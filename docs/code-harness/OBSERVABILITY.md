@@ -488,7 +488,8 @@ renderer makes only the tags of `Markdown.Tags`, each one closed. Only a link to
 underscore after a letter opens no emphasis, so `snake_case` stays as it is. A fence of `scala`, `scala3` or `sc` has
 the colors of Scala source (5.3).
 
-**The trajectory view.** Each turn is open, with one row for each part of each step:
+**The trajectory view.** Each turn is open, with one row for each part of each step. The trajectory view and the
+Entries view use the whole width of the window (2026-11-28), and the chat view keeps its column of 780 pixels:
 
 - `HTTP`: an exchange, that is an HTTP request to the model and its reply. It links to the page of the exchange.
 - `MODEL`: the `Acted` of the policy calls of the step, with its text, and the reasoning behind a click.
@@ -706,7 +707,8 @@ The inspector:
   one item, and the items keep the order of the journal. A turn holds its message, and a step holds its policy calls,
   its `Acted`, its API calls with their ends, and its `Observed`. The numbers of a turn are the counts and the sums of
   its parts. An end that is not a reply has its words, and each text of the views is escaped. The page of a session
-  opens on the chat view, and it still holds the entries. The Entries view is flat, its `Indent` switch is off at
+  opens on the chat view, and it still holds the entries. The trajectory view and the Entries view use the whole
+  width of the window, and the chat view keeps its column. The Entries view is flat, its `Indent` switch is off at
   the start, and a row has a dot of its kind and no thick bar. `/story?from=` gives the items from that `seq`.
 - **L25. The chat view and its Markdown.** For any text, `Markdown.html` gives only the tags of `Markdown.Tags`, each one
   closed, no markup from the text, and an `href` only for a safe target. A code fence keeps each line, escaped, with

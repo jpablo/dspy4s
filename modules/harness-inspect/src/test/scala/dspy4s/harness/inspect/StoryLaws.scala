@@ -483,6 +483,10 @@ class StoryLaws extends ScalaCheckSuite:
         assert(!page.contains("{.depth-1{") && page.contains("body.classList.toggle('indent'"), page.take(4000))
         assert(page.contains(".kind-Input .kind::before{background:var(--good)}"), page.take(4000))
         assert(!page.contains("border-left:3px solid var(--good)"), page.take(4000))
+        // The trajectory view and the Entries view use the whole width of the window, and the chat view keeps its
+        // column.
+        assert(page.contains("body.mode-trajectory #story,body.mode-entries #rows{max-width:none}"), page.take(4000))
+        assert(page.contains("body.mode-chat #story{max-width:780px;margin:0 auto}"), page.take(4000))
         assert(page.contains(Html.escape(FirstMessage)), page.take(2000))
         assertEquals(seqsOf(page), turn.indices.map(_.toLong).toVector)
         val from1 = get(s"s/${session.value}/story?from=1")

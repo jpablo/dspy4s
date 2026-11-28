@@ -1385,3 +1385,12 @@ name = "Mutant: text: the list of the steps shows the escaped text"
 file = "Story.scala"
 old = '''<span class="t">${Markdown.inline(text)}$run</span>'''
 new = '''<span class="t">${escape(text)}$run</span>'''
+
+# ── The width of the views of a session (5.7, law L23) ──
+
+[[mutant]]
+name = "Mutant: width: the trajectory and the Entries view stop at 1100 pixels"
+[[mutant.edit]]
+file = "Html.scala"
+old = "body.mode-trajectory #story,body.mode-entries #rows{max-width:none}"
+new = "body.mode-trajectory #story,body.mode-entries #rows{max-width:1100px}"

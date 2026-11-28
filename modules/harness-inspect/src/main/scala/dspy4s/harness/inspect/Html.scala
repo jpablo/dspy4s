@@ -214,6 +214,7 @@ body.mode-trajectory .say{max-width:none;margin-left:0;border-radius:6px}
 .say .meta{font-size:11.5px;color:var(--muted);margin-top:6px}
 body:not(.mode-chat) .c-only,body.mode-chat .t-only,body.mode-chat .item.quiet{display:none}
 body.mode-chat #story{max-width:780px;margin:0 auto}
+body.mode-trajectory #story,body.mode-entries #rows{max-width:none}
 #story .item{scroll-margin-top:120px}
 body.mode-chat #story .item{margin:6px 0}
 body.mode-chat #story .item.turn{margin:22px 0 26px}
