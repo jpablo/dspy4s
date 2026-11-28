@@ -598,12 +598,13 @@ object Story:
     *     with no words, the memory summaries and the other model calls outside a turn are `quiet`: only the trajectory
     *     shows them.
     *
-    * `now` gives the time so far of a turn that runs.
+    * `now` gives the time so far of a turn that runs. With `open`, the line of the work of each turn is open, as the
+    * trajectory view shows it (L32).
     */
-  def html(session: SessionId, items: Vector[Item], now: Long): String =
+  def html(session: SessionId, items: Vector[Item], now: Long, open: Boolean = false): String =
     items.map { item =>
       val body = item match
-        case Item.OfTurn(turn) => turnHtml(session, turn, now)
+        case Item.OfTurn(turn) => turnHtml(session, turn, now, open)
         case Item.Message(row) => say("other", who(row), row, Markdown.html(messageText(row)))
         case Item.Note(row)    =>
           val note = noteRow(row)
@@ -696,7 +697,7 @@ object Story:
         s"$count · ${duration(memory.flatMap(timeOf).sum)} · "
     lines.mkString + s"""<div class="bfoot">${escape(words)}<button data-goto>Open in the trajectory</button></div>"""
 
-  private def turnHtml(session: SessionId, turn: Turn, now: Long): String =
+  private def turnHtml(session: SessionId, turn: Turn, now: Long, open: Boolean): String =
     val s     = summary(turn)
     val time  = s.millis.orElse(at(turn.start).map(now - _)).fold("")(duration)
     val verb  = if turn.end.isEmpty then "Working" else "Worked"
@@ -728,5 +729,5 @@ object Story:
       val meta = Vector(at(e).map(Html.minute), s.millis.map(duration)).flatten.mkString(" · ")
       say(if bad then "reply bad" else "reply", "The reply", e, text, meta)
     }
-    s"""$message<details class="work"><summary>$mark${escape(facts)}</summary>""" +
+    s"""$message<details class="work"${if open then " open" else ""}><summary>$mark${escape(facts)}</summary>""" +
       s"""<div class="brief c-only">${brief(turn)}</div><div class="traj t-only">$lead$steps</div></details>$end"""

@@ -101,7 +101,9 @@ first message, with a link to the journal of each probe.
 
 - the facts: the id, the folder, the status, the counts of the entries and of the exchanges, and the totals of the
   turns on the page;
-- `View:` with the buttons `Chat`, `Trajectory` and `Entries`;
+- `View:` with the buttons `Chat`, `Trajectory` and `Entries`. Each view has its own address: `/s/<id>` for the
+  chat, `/s/<id>/trajectory` and `/s/<id>/entries`. A reload keeps the view, and the back button of the browser
+  goes to the view before;
 - `Follow`, on by default: each second, the page asks for the new entries and adds them;
 - in the `Entries` view only: `Entry:` with the buttons `Card`, `Scala` and `JSON` for all the rows, and `Filters`,
   with a box for each kind of entry and a box for each predictor of the exchanges;
@@ -256,5 +258,9 @@ An example of `exchanges.py --width 60`, with values for this page:
 
 6. In the `Trajectory` view, find `Step 1`. Its first row is an `HTTP` row with `#1`. Click `#1`. You must see the
    page `Exchange 1 of N`, where N is the count of exchanges of the session.
+
+7. Go back to the page of the session. The address ends with `/trajectory`. Reload the page. You must see the
+   `Trajectory` view again, with each turn open. Click `Entries`, and then the back button of the browser. You must
+   see the `Trajectory` view.
 
 Next: [Code harness](index.md).

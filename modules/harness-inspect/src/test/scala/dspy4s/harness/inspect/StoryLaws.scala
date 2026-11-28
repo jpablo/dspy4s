@@ -498,3 +498,40 @@ class StoryLaws extends ScalaCheckSuite:
       finally inspector.close()
     }
   }
+
+  // ── L32: the paths of the views ──
+
+  test("Story L32: each view of a session has its own path, and the page of a path opens on its view") {
+    withRoot { root =>
+      val (session, _) = fixture(root)
+      val inspector    = Inspector.start(root, 0).fold(e => fail(e), identity)
+      try
+        val client            = HttpClient.newHttpClient()
+        def get(path: String) =
+          val uri = URI.create(inspector.url + path.stripPrefix("/"))
+          client.send(HttpRequest.newBuilder(uri).GET().build(), BodyHandlers.ofString())
+        val base  = s"/s/${session.value}"
+        val paths = Vector("chat" -> base, "trajectory" -> s"$base/trajectory", "entries" -> s"$base/entries")
+        paths.foreach { (mode, path) =>
+          val reply = get(path)
+          assertEquals(reply.statusCode(), 200, path)
+          val page = reply.body()
+          assert(page.contains(s"""<body class="mode-$mode """), page.take(2000))
+          // Each button has the path of its view, and only the button of this view is on.
+          paths.foreach { (other, to) =>
+            val on = if other == mode then """ class="on"""" else ""
+            assert(page.contains(s"""<button data-mode="$other" data-path="$to"$on>"""), s"$mode: $other")
+          }
+          // Only the trajectory opens the work of each turn.
+          assert(page.contains("""<details class="work""""), page.take(3000))
+          assertEquals(page.contains("""<details class="work" open>"""), mode == "trajectory", mode)
+        }
+        // A click puts the path of its view in the address bar, and the back button gives the view of the path.
+        val page = get(base).body()
+        assert(page.contains("history.pushState(null, '', b.dataset.path)"), page.takeRight(8000))
+        assert(page.contains("addEventListener('popstate'"), page.takeRight(8000))
+        assertEquals(get(s"$base/fake").statusCode(), 404)
+        assertEquals(get("/s/fake-none/trajectory").statusCode(), 404)
+      finally inspector.close()
+    }
+  }

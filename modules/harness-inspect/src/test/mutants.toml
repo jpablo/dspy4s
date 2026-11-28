@@ -1,5 +1,5 @@
 # The mutants of the inspector. Each mutant breaks one rule of section 5 of docs/code-harness/OBSERVABILITY.md, and
-# laws L10 to L31 of its section 6 must kill it.
+# laws L10 to L32 of its section 6 must kill it.
 #
 # `python3 scripts/mutants/mutants.py modules/harness-inspect/src/test/mutants.toml` applies each mutant alone, runs the
 # tests of the module, and restores the code. At least one test must fail for each mutant.
@@ -559,9 +559,9 @@ new = 'yield s"${Math.round(100.0 * hit / (p + 100L))}%"'
 [[mutant]]
 name = "Mutant: the page of a session opens on the entries"
 [[mutant.edit]]
-file = "Pages.scala"
-old = 'Html.page(s"Session ${session.value.take(8)}", nonce, bar + main, "mode-chat view-card")'
-new = 'Html.page(s"Session ${session.value.take(8)}", nonce, bar + main, "mode-entries view-card")'
+file = "Inspector.scala"
+old = "withSession(id)(s => page(Pages.session(store, s, nonce, SessionView.Chat)))"
+new = "withSession(id)(s => page(Pages.session(store, s, nonce, SessionView.Entries)))"
 
 [[mutant]]
 name = "Mutant: the follow of the story reads the rows from the start"
@@ -1394,3 +1394,61 @@ name = "Mutant: width: the trajectory and the Entries view stop at 1100 pixels"
 file = "Html.scala"
 old = "body.mode-trajectory #story,body.mode-entries #rows{max-width:none}"
 new = "body.mode-trajectory #story,body.mode-entries #rows{max-width:1100px}"
+
+# ── The paths of the views of a session (5.7, law L32) ──
+
+[[mutant]]
+name = "Mutant: paths: the path of the trajectory opens the chat"
+[[mutant.edit]]
+file = "Inspector.scala"
+old = '''withSession(id)(s => page(Pages.session(store, s, nonce, SessionView.Trajectory)))'''
+new = '''withSession(id)(s => page(Pages.session(store, s, nonce, SessionView.Chat)))'''
+
+[[mutant]]
+name = "Mutant: paths: the path of the entries is unknown"
+[[mutant.edit]]
+file = "Inspector.scala"
+old = '''        case "s" :: id :: "entries" :: Nil =>'''
+new = '''        case "s" :: id :: "entries-off" :: Nil =>'''
+
+[[mutant]]
+name = "Mutant: paths: the chat has a path of its own name"
+[[mutant.edit]]
+file = "Pages.scala"
+old = '''    if this == SessionView.Chat then base else s"$base/$key"'''
+new = '''    if this == SessionView.Trajectory then base else s"$base/$key"'''
+
+[[mutant]]
+name = "Mutant: paths: the page of the trajectory does not open the turns"
+[[mutant.edit]]
+file = "Pages.scala"
+old = '''        open = view == SessionView.Trajectory'''
+new = '''        open = view == SessionView.Entries'''
+
+[[mutant]]
+name = "Mutant: paths: the button of the chat is always on"
+[[mutant.edit]]
+file = "Pages.scala"
+old = '''      val on = if v == view then " class=\"on\"" else ""'''
+new = '''      val on = if v == view || v == SessionView.Chat then " class=\"on\"" else ""'''
+
+[[mutant]]
+name = "Mutant: paths: the page of each path opens on the chat"
+[[mutant.edit]]
+file = "Pages.scala"
+old = '''s"mode-${view.key} view-card"'''
+new = '''s"mode-chat view-card${view.key.take(0)}"'''
+
+[[mutant]]
+name = "Mutant: paths: a click does not put the path in the history"
+[[mutant.edit]]
+file = "Html.scala"
+old = "history.pushState(null, '', b.dataset.path)"
+new = "history.replaceState(null, '', b.dataset.path)"
+
+[[mutant]]
+name = "Mutant: paths: the back button does not change the view"
+[[mutant.edit]]
+file = "Html.scala"
+old = "window.addEventListener('popstate', () => {"
+new = "window.addEventListener('popstate-off', () => {"

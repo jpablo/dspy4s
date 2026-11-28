@@ -254,6 +254,8 @@ token and a prompt of 20 to 80 KB.
     connection with no reply. The store finds the last `seq` with one query, so it reads no earlier row. When the
     page does not show all the entries, the bar has a note, for example `the last 2000 of 2500 entries`, with a link
     to `journal.jsonl`, which has all the rows. The counts of the bar are of the whole session.
+- **`/s/{id}/trajectory` and `/s/{id}/entries`: the same page** on the trajectory view and on the Entries view
+  (5.7). `/s/{id}` opens on the chat view.
 - **`/p/{name}`: the journal of a probe,** as a tree with no exchanges. Its exchanges are in the file of its caller.
 - **`/s/{id}/x/{xid}`: one exchange** with the four views of 5.4.
 - **A session that runs.** Each second, the page asks for `/s/{id}/after/{seq}?size=N`. The fragment has each entry
@@ -543,6 +545,13 @@ example `Activated( versions = Versions(compiler = …`. The user asked for read
   text.
 - A row that does not decode is a bad row with the words `A row that does not decode` and its `seq`.
 
+**The paths of the views (2026-11-28).** A click on a view changed only the class of the page, so a reload gave the
+chat view again. Now each view has its own path (`SessionView`): `/s/{id}` for the chat, `/s/{id}/trajectory` and
+`/s/{id}/entries`. The server sends the page on the view of its path, with the button of that view on, and the
+trajectory has the work of each turn open. Each view button holds the path of its view. A click puts that path in
+the address bar with `history.pushState`, so a reload keeps the view, and the back button gives the view of the
+path before. `Open in the trajectory` also changes the path.
+
 **The text of the model (2026-11-23).** The `MODEL` row and the list of the steps in the chat showed the text of the
 model as escaped text, so the marks of its Markdown showed, for example `**assistant model for this session**`. Now:
 
@@ -765,6 +774,11 @@ The inspector:
   heading mark at the start goes away. The `MODEL` row shows the first line of the text with its inline parts and
   the whole text as Markdown behind its `all` click, and the list of the steps shows the first line with its inline
   parts.
+- **L32. The paths of the views.** `/s/{id}`, `/s/{id}/trajectory` and `/s/{id}/entries` each give the page on
+  its view: the class of the body, the button of the view on and the other buttons off, and the work of each turn
+  open only in the trajectory. The button of each view holds the path that gives that view. A click puts the path in
+  the history, and the back button gives the view of the path. Another name after `/s/{id}/` and an unknown session
+  give 404.
 - **The links to the views.** The `request` and `reply` links of a row open the page of the exchange with
   `?tab=request` and `?tab=reply`, and no row links to a raw path. `?tab=` opens the page on that view, an unknown
   tab opens the chat, and `?against=` with no tab opens the diff. The links to the exchange before and after keep

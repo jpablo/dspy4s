@@ -5,6 +5,19 @@ import dspy4s.harness.kernel.SessionId
 
 import Html.escape
 
+/** A view of the page of a session (docs/code-harness/OBSERVABILITY.md, 5.7 and L32), with its own path, so a reload
+  * and the back button keep the view.
+  */
+enum SessionView(val key: String) derives CanEqual:
+  case Chat       extends SessionView("chat")
+  case Trajectory extends SessionView("trajectory")
+  case Entries    extends SessionView("entries")
+
+  /** The path of this view of `session`: `/s/{id}` for the chat, and `/s/{id}/{key}` for the other views. */
+  def path(session: SessionId): String =
+    val base = s"/s/${session.value}"
+    if this == SessionView.Chat then base else s"$base/$key"
+
 /** The pages of the inspector (docs/code-harness/OBSERVABILITY.md, 5.2). */
 object Pages:
 
@@ -41,10 +54,16 @@ object Pages:
   val LastEntries: Int = 2_000
 
   /** The page of a session: the chat and the trajectory of its last `LastEntries` rows (5.7), and the same rows in a
-    * tree, with each exchange after its entry. The page opens on the chat, and it follows the session. When the page
-    * does not show all the entries, a note in the bar gives the two counts and links to the raw journal.
+    * tree, with each exchange after its entry. The page opens on `view`, with the work of each turn open in the
+    * trajectory (L32), and it follows the session. When the page does not show all the entries, a note in the bar gives
+    * the two counts and links to the raw journal.
     */
-  def session(store: Store, session: SessionId, nonce: String): Either[String, String] =
+  def session(
+      store  : Store,
+      session: SessionId,
+      nonce  : String,
+      view   : SessionView = SessionView.Chat
+  ): Either[String, String] =
     store.last(session, LastEntries).map { (skipped, rows) =>
       val (all, size) = store.exchanges(session)
       // An exchange after an entry that the page does not show stays out too.
@@ -70,15 +89,20 @@ object Pages:
       // The raw paths are in a menu, so the bar stays short (5.7).
       val raw = """<details class="files"><summary>Files</summary><div class="menu">""" +
         Html.rawLinks(base, Vector("journal.jsonl", "http.jsonl")) + "</div></details>"
-      val bar     = header(title, facts, modes + controls(withPredictors = true) + note + raw)
+      val bar     = header(title, facts, modes(session, view) + controls(withPredictors = true) + note + raw)
       val prompts = promptsOf(store, session, exchanges, Long.MinValue)
-      val story   = Story.html(session, Story.of(rows, exchanges, prompts), System.currentTimeMillis())
-      val cols    = """<div class="r cols"><span>Kind</span><span>Summary</span><span class="n">Time</span>""" +
+      val story   = Story.html(
+        session,
+        Story.of(rows, exchanges, prompts),
+        System.currentTimeMillis(),
+        open = view == SessionView.Trajectory
+      )
+      val cols = """<div class="r cols"><span>Kind</span><span>Summary</span><span class="n">Time</span>""" +
         """<span class="n">In → out</span><span class="n">Cached</span><span class="n">Speed</span></div>"""
       val main = s"""<main id="story" data-session="${session.value}">$cols$story</main>""" +
         s"""<main id="rows" data-session="${session.value}" data-last="${lastOf(rows)}" data-size="$size" """ +
         s"""data-skipped="$skipped">""" + tree(session, rows, exchanges) + "</main>"
-      Html.page(s"Session ${session.value.take(8)}", nonce, bar + main, "mode-chat view-card")
+      Html.page(s"Session ${session.value.take(8)}", nonce, bar + main, s"mode-${view.key} view-card")
     }
 
   /** The items of the chat and the trajectory from the entry `from` (5.7): the rows from `from`, and the exchanges
@@ -149,9 +173,14 @@ object Pages:
     s"""<header class="bar"><div class="facts"><a href="/">Sessions</a></div><h1>${escape(title)}</h1>""" +
       s"""<div class="facts">$facts</div><div class="controls">$controls</div></header>"""
 
-  /** The buttons of the three views of a session page (5.7): the chat, the trajectory and the entries. */
-  private val modes: String = """<span class="group">View: <button data-mode="chat" class="on">Chat</button>""" +
-    """<button data-mode="trajectory">Trajectory</button><button data-mode="entries">Entries</button></span>"""
+  /** The buttons of the three views of a session page (5.7): the chat, the trajectory and the entries. Each button has
+    * the path of its view, and the button of `view` is on (L32).
+    */
+  private def modes(session: SessionId, view: SessionView): String =
+    SessionView.values.map { v =>
+      val on = if v == view then " class=\"on\"" else ""
+      s"""<button data-mode="${v.key}" data-path="${escape(v.path(session))}"$on>${v.key.capitalize}</button>"""
+    }.mkString("""<span class="group">View: """, "", "</span>")
 
   private def controls(withPredictors: Boolean): String =
     val views = """<span class="group entries-only">Entry: <button data-view="card" class="on">Card</button>""" +

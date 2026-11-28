@@ -313,13 +313,24 @@ document.querySelectorAll('button[data-view]').forEach(b => b.addEventListener('
   document.querySelectorAll('button[data-view]').forEach(x => x.classList.toggle('on', x === b));
 }));
 const story = document.getElementById('story');
-document.querySelectorAll('button[data-mode]').forEach(b => b.addEventListener('click', () => {
+const modes = [...document.querySelectorAll('button[data-mode]')];
+const setMode = b => {
   body.classList.remove('mode-chat', 'mode-trajectory', 'mode-entries');
   body.classList.add('mode-' + b.dataset.mode);
-  document.querySelectorAll('button[data-mode]').forEach(x => x.classList.toggle('on', x === b));
+  modes.forEach(x => x.classList.toggle('on', x === b));
   if (story && b.dataset.mode !== 'entries')
     story.querySelectorAll('details.work').forEach(d => { d.open = b.dataset.mode === 'trajectory'; });
+};
+// Each view has its own path (5.7, L32): a click puts it in the address bar, so a reload keeps the view, and the back
+// button gives the view of the path.
+modes.forEach(b => b.addEventListener('click', () => {
+  setMode(b);
+  if (b.dataset.path && location.pathname !== b.dataset.path) history.pushState(null, '', b.dataset.path);
 }));
+window.addEventListener('popstate', () => {
+  const b = modes.find(x => x.dataset.path === location.pathname);
+  if (b) setMode(b);
+});
 document.querySelectorAll('button[data-tab]').forEach(b => b.addEventListener('click', () => {
   body.classList.remove('tab-chat', 'tab-request', 'tab-reply', 'tab-diff');
   body.classList.add('tab-' + b.dataset.tab);

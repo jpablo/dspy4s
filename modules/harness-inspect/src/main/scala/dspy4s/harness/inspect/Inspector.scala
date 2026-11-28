@@ -195,9 +195,13 @@ private[inspect] final class Routes(store: Store, port: Int):
     else
       val parts = uri.getRawPath.split('/').toList.filter(_.nonEmpty)
       parts match
-        case Nil                            => page(Right(Pages.sessions(store, nonce)))
-        case "root" :: Nil                  => Reply(200, "text/plain", Body.Text(Inspector.rootText(store.root)))
-        case "s" :: id :: Nil               => withSession(id)(s => page(Pages.session(store, s, nonce)))
+        case Nil                              => page(Right(Pages.sessions(store, nonce)))
+        case "root" :: Nil                    => Reply(200, "text/plain", Body.Text(Inspector.rootText(store.root)))
+        case "s" :: id :: Nil                 => withSession(id)(s => page(Pages.session(store, s, nonce, SessionView.Chat)))
+        case "s" :: id :: "trajectory" :: Nil =>
+          withSession(id)(s => page(Pages.session(store, s, nonce, SessionView.Trajectory)))
+        case "s" :: id :: "entries" :: Nil =>
+          withSession(id)(s => page(Pages.session(store, s, nonce, SessionView.Entries)))
         case "s" :: id :: "x" :: xid :: Nil => withSession(id) { s =>
             val asked = query(uri)
             ExchangePage.html(store, s, xid, asked.get("against"), asked.get("tab"), nonce)
