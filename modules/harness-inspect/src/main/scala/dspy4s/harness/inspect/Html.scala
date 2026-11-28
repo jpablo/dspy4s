@@ -100,6 +100,12 @@ overflow-wrap:anywhere}
 button{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);
 border-radius:5px;padding:1px 8px;cursor:pointer}
 button.on{border-color:var(--accent);color:var(--accent)}
+summary{list-style:none}summary::-webkit-details-marker{display:none}
+summary:not(.r)::before,summary.r .sum::before{content:"";display:inline-block;width:5px;height:5px;
+border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin:0 8px 0 2px;vertical-align:2px;
+transition:transform .12s}
+details[open]>summary:not(.r)::before,details[open]>summary.r .sum::before{transform:rotate(45deg);vertical-align:3px}
+body:not(.mode-trajectory) .traj-only{display:none}
 main{padding:8px 16px 48px;max-width:1100px}
 .row{padding:6px 10px;margin:4px 0;background:var(--card);border-radius:6px;border:1px solid var(--line)}
 body.indent .depth-1{margin-left:18px}body.indent .depth-2{margin-left:36px}
@@ -229,9 +235,6 @@ body.mode-chat .say.reply.bad .text{color:var(--bad)}
 .mk.ok{color:var(--good)}.mk.bad{color:var(--bad)}.mk.run{color:var(--warn)}.mk{margin-right:5px}
 body.mode-chat details.work>summary{display:inline-flex;align-items:center;list-style:none;border:1px solid var(--line);
 border-radius:7px;padding:2px 9px;background:var(--card);margin:10px 0 8px}
-body.mode-chat details.work>summary::-webkit-details-marker{display:none}
-body.mode-chat details.work>summary::before{content:"▸";margin-right:6px}
-body.mode-chat details.work[open]>summary::before{content:"▾"}
 .brief{border-left:2px solid var(--line);margin:0 0 12px 6px;padding:2px 0 2px 14px;font-size:12.5px}
 .bstep{display:grid;grid-template-columns:22px minmax(0,1fr) 56px;gap:8px;padding:3px 0;align-items:baseline}
 .bstep .i,.bstep .n{color:var(--muted);font-variant-numeric:tabular-nums}.bstep .n{text-align:right;white-space:nowrap}
@@ -259,14 +262,11 @@ border-bottom:1px solid var(--line);font-size:11.5px;color:var(--muted)}
 .md-table{overflow-x:auto;margin:6px 0 10px}.md table{width:auto}
 .md th,.md td{border:1px solid var(--line);padding:4px 8px}
 .md .md-link{color:var(--accent);border-bottom:1px dotted var(--accent);cursor:help}
-.files{position:relative}.files>summary{cursor:pointer;list-style:none}
-.files>summary::-webkit-details-marker{display:none}.files>summary::after{content:" ▾"}
+.files{position:relative}.files>summary{cursor:pointer}
+.files>summary::before{content:none}.files>summary::after{content:" ▾"}
 .files .menu{position:absolute;right:0;top:1.7em;background:var(--card);border:1px solid var(--line);border-radius:6px;
 padding:6px 10px;z-index:3;display:flex;flex-direction:column;gap:4px;white-space:nowrap}
-details.prompt>summary{list-style:none;cursor:pointer}
-details.prompt>summary::-webkit-details-marker{display:none}
-details.prompt>summary .sum::before{content:"▸ ";color:var(--muted)}
-details.prompt[open]>summary .sum::before{content:"▾ "}
+details.prompt>summary{cursor:pointer}
 .k-system .kind{color:var(--accent)}
 .pbox{border:1px solid var(--line);border-radius:6px;background:var(--card);padding:8px 10px;margin:2px 0 10px}
 .ptabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
@@ -331,6 +331,24 @@ window.addEventListener('popstate', () => {
   const b = modes.find(x => x.dataset.path === location.pathname);
   if (b) setMode(b);
 });
+// The button of the trajectory (5.7, L33): it opens each fold when one is closed, and else it closes each fold. The
+// folds in the box of a prompt keep their state. Its label follows each change of a fold.
+const fold = document.getElementById('fold-all');
+const folds = () => story ? [...story.querySelectorAll('details:not(.pbox details)')] : [];
+const relabel = () => { if (fold) fold.textContent = folds().some(d => !d.open) ? 'Expand all' : 'Collapse all'; };
+if (fold && story) {
+  fold.addEventListener('click', () => {
+    const open = folds().some(d => !d.open);
+    folds().forEach(d => { d.open = open; });
+    relabel();
+  });
+  let queued = false;
+  story.addEventListener('toggle', () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; relabel(); });
+  }, true);
+}
 document.querySelectorAll('button[data-tab]').forEach(b => b.addEventListener('click', () => {
   body.classList.remove('tab-chat', 'tab-request', 'tab-reply', 'tab-diff');
   body.classList.add('tab-' + b.dataset.tab);
@@ -469,6 +487,7 @@ const refreshStory = async () => {
     story.appendChild(e);
   }
   totals();
+  relabel();
 };
 const tick = async () => {
   if (busy || !follow || !follow.checked) return;

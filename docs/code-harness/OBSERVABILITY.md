@@ -552,6 +552,17 @@ trajectory has the work of each turn open. Each view button holds the path of it
 the address bar with `history.pushState`, so a reload keeps the view, and the back button gives the view of the
 path before. `Open in the trajectory` also changes the path.
 
+**The folds of the trajectory (2026-11-28).** The bar of the trajectory has a button, `Expand all`. When a fold
+of the rows is closed, a click opens each fold: the work of each turn, the box of each prompt, and each `entry`,
+`all`, `code` and `Reasoning` click. When each fold is open, the button is `Collapse all`, and a click closes each
+fold. The folds in the box of a prompt keep their state, because the box has a fold for each call of the API
+reference. The label follows each change of a fold. The other views do not show the button.
+
+Each fold of the inspector also has one chevron now. Before, most folds had the marker of the browser, whose size
+follows the font, and the row of a prompt and the line of the work in the chat had the small characters `▸` and
+`▾`. Now each fold has a thin chevron of 5 pixels in the muted color, which turns down when the fold opens. The
+`Files` menu keeps its `▾`, because it opens a menu and not a fold.
+
 **The text of the model (2026-11-23).** The `MODEL` row and the list of the steps in the chat showed the text of the
 model as escaped text, so the marks of its Markdown showed, for example `**assistant model for this session**`. Now:
 
@@ -779,6 +790,9 @@ The inspector:
   open only in the trajectory. The button of each view holds the path that gives that view. A click puts the path in
   the history, and the back button gives the view of the path. Another name after `/s/{id}/` and an unknown session
   give 404.
+- **L33. The folds of the trajectory.** The page of the trajectory has the button `Expand all`, which only the
+  trajectory shows. It opens or closes the folds of the rows and not the folds in the box of a prompt. No fold has
+  the marker of the browser or a chevron of text, and each fold, the row of a prompt too, has the same chevron.
 - **The links to the views.** The `request` and `reply` links of a row open the page of the exchange with
   `?tab=request` and `?tab=reply`, and no row links to a raw path. `?tab=` opens the page on that view, an unknown
   tab opens the chat, and `?against=` with no tab opens the diff. The links to the exchange before and after keep

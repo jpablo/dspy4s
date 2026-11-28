@@ -89,7 +89,9 @@ object Pages:
       // The raw paths are in a menu, so the bar stays short (5.7).
       val raw = """<details class="files"><summary>Files</summary><div class="menu">""" +
         Html.rawLinks(base, Vector("journal.jsonl", "http.jsonl")) + "</div></details>"
-      val bar     = header(title, facts, modes(session, view) + controls(withPredictors = true) + note + raw)
+      // The button opens or closes each fold of the trajectory (L33).
+      val fold    = """<button id="fold-all" class="traj-only">Expand all</button>"""
+      val bar     = header(title, facts, modes(session, view) + fold + controls(withPredictors = true) + note + raw)
       val prompts = promptsOf(store, session, exchanges, Long.MinValue)
       val story   = Story.html(
         session,

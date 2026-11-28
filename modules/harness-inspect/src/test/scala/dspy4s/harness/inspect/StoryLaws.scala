@@ -535,3 +535,26 @@ class StoryLaws extends ScalaCheckSuite:
       finally inspector.close()
     }
   }
+
+  // ── L33: the folds of the trajectory ──
+
+  test("Story L33: the trajectory has a button that opens or closes each fold, and each fold has the same chevron") {
+    withRoot { root =>
+      val (session, _) = fixture(root)
+      val inspector    = Inspector.start(root, 0).fold(e => fail(e), identity)
+      try
+        val client = HttpClient.newHttpClient()
+        val uri    = URI.create(inspector.url + s"s/${session.value}/trajectory")
+        val page   = client.send(HttpRequest.newBuilder(uri).GET().build(), BodyHandlers.ofString()).body()
+        // The button is in the bar, only in the trajectory, and it starts as Expand all.
+        assert(page.contains("""<button id="fold-all" class="traj-only">Expand all</button>"""), page.take(3000))
+        assert(page.contains("body:not(.mode-trajectory) .traj-only{display:none}"), page.take(8000))
+        // It opens or closes the folds of the rows, and not the folds in the box of a prompt.
+        assert(page.contains("story.querySelectorAll('details:not(.pbox details)')"), page.takeRight(10000))
+        // Each fold has the same chevron: no marker of the browser, and no chevron of text.
+        assert(page.contains("summary{list-style:none}summary::-webkit-details-marker{display:none}"), page.take(8000))
+        assert(page.contains("""summary:not(.r)::before,summary.r .sum::before{content:"";"""), page.take(8000))
+        Vector("▸", "▾").foreach(c => assert(!page.contains(s"""content:"$c"""), c))
+      finally inspector.close()
+    }
+  }

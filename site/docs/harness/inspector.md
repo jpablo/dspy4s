@@ -128,8 +128,9 @@ first message, with a link to the journal of each probe.
 The bar shows the totals of the turns on the page, for example `3 turns · 1 min 1 s of work · 145.2k → 3.2k tokens`.
 The raw files are in the `Files` menu.
 
-**The `Trajectory` view** opens each turn. It uses the whole width of the window, as the `Entries` view does. Each
-step has its number from 1, its time, and one row for each part:
+**The `Trajectory` view** opens each turn. It uses the whole width of the window, as the `Entries` view does. The
+button `Expand all` in the bar opens each fold of the rows, and then it is `Collapse all`, which closes each fold.
+Each step has its number from 1, its time, and one row for each part:
 
 | Row | What it shows |
 |---|---|

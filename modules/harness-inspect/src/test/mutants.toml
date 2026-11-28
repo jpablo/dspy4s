@@ -1,5 +1,5 @@
 # The mutants of the inspector. Each mutant breaks one rule of section 5 of docs/code-harness/OBSERVABILITY.md, and
-# laws L10 to L32 of its section 6 must kill it.
+# laws L10 to L33 of its section 6 must kill it.
 #
 # `python3 scripts/mutants/mutants.py modules/harness-inspect/src/test/mutants.toml` applies each mutant alone, runs the
 # tests of the module, and restores the code. At least one test must fail for each mutant.
@@ -1452,3 +1452,40 @@ name = "Mutant: paths: the back button does not change the view"
 file = "Html.scala"
 old = "window.addEventListener('popstate', () => {"
 new = "window.addEventListener('popstate-off', () => {"
+
+# ── The folds of the trajectory and their chevron (5.7, law L33) ──
+
+[[mutant]]
+name = "Mutant: folds: the trajectory has no button for the folds"
+[[mutant.edit]]
+file = "Pages.scala"
+old = '''<button id="fold-all" class="traj-only">Expand all</button>'''
+new = '''<button id="fold-off" class="traj-only">Expand all</button>'''
+
+[[mutant]]
+name = "Mutant: folds: the button shows in each view"
+[[mutant.edit]]
+file = "Html.scala"
+old = "body:not(.mode-trajectory) .traj-only{display:none}"
+new = "body:not(.mode-trajectory) .traj-off{display:none}"
+
+[[mutant]]
+name = "Mutant: folds: the button opens the folds in the box of a prompt"
+[[mutant.edit]]
+file = "Html.scala"
+old = "story.querySelectorAll('details:not(.pbox details)')"
+new = "story.querySelectorAll('details')"
+
+[[mutant]]
+name = "Mutant: folds: a fold keeps the marker of the browser"
+[[mutant.edit]]
+file = "Html.scala"
+old = "summary{list-style:none}summary::-webkit-details-marker{display:none}"
+new = "summary{}summary::-webkit-details-marker{}"
+
+[[mutant]]
+name = "Mutant: folds: the row of a prompt has no chevron"
+[[mutant.edit]]
+file = "Html.scala"
+old = '''summary:not(.r)::before,summary.r .sum::before{content:"";'''
+new = '''summary:not(.r)::before{content:"";'''
