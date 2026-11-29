@@ -93,17 +93,15 @@ object Pages:
       val fold    = """<button id="fold-all">Expand all</button>"""
       val bar     = header(title, facts, modes(session, view) + fold + controls(withPredictors = true) + note + raw)
       val prompts = promptsOf(store, session, exchanges, Long.MinValue)
-      val story   = Story.html(
-        session,
-        Story.of(rows, exchanges, prompts),
-        System.currentTimeMillis(),
-        open = view == SessionView.Trajectory
-      )
-      val cols = """<div class="r cols"><span>Kind</span><span>Summary</span><span class="n">Time</span>""" +
+      val items   = Story.of(rows, exchanges, prompts)
+      val now     = System.currentTimeMillis()
+      val story   = Story.html(session, items, now, open = view == SessionView.Trajectory)
+      val cols    = """<div class="r cols"><span>Kind</span><span>Summary</span><span class="n">Time</span>""" +
         """<span class="n">In → out</span><span class="n">Cached</span><span class="n">Speed</span></div>"""
       val main = s"""<main id="story" data-session="${session.value}">$cols$story</main>""" +
         s"""<main id="rows" data-session="${session.value}" data-last="${lastOf(rows)}" data-size="$size" """ +
-        s"""data-skipped="$skipped">""" + EntryViews.Head + tree(session, rows, exchanges) + "</main>"
+        s"""data-skipped="$skipped">""" + EntryViews.Head + tree(session, rows, exchanges, Story.turns(items), now) +
+        "</main>"
       Html.page(s"Session ${session.value.take(8)}", nonce, bar + main, s"mode-${view.key} view-card")
     }
 
@@ -134,39 +132,63 @@ object Pages:
   def probe(store: Store, name: String, nonce: String): Either[String, String] =
     store.probe(name).map { (session, rows) =>
       val facts = escape(s"the probe $name · session ${session.value} · ${rows.size} entries")
-      val main  = s"""<main id="rows">${EntryViews.Head}${EntryViews.lines(rows).mkString}</main>"""
+      val turns = Story.turns(Story.of(rows, Vector.empty, Map.empty))
+      val lines = EntryViews.lines(rows, None, turns, System.currentTimeMillis())
+      val main  = s"""<main id="rows">${EntryViews.Head}${lines.mkString}</main>"""
       Html.page(s"Probe $name", nonce, header(s"Probe $name", facts, controls(withPredictors = false)) + main)
     }
 
   /** The rows after `seq` (5.2): each entry with a greater `seq`, in their order, the `seq` of the last one, and the
     * status of the session. The row of `seq` gives the gap of the first line (L34), and it does not come again. When
     * the size of the exchange file is not `size`, the fragment also has each exchange row again, with the new size.
+    *
+    * `turn` is the `seq` of the band of a turn that runs on the page (L35). When new rows or exchanges come, the
+    * fragment also has that band again (`band`), with the numbers of its turn up to now. The read then starts at the
+    * row before the band, so the turn has its message.
     */
-  def after(store: Store, session: SessionId, seq: Long, size: Long): Either[String, String] =
-    store.rows(session, seq.max(0L)).map { read =>
+  def after(store: Store, session: SessionId, seq: Long, size: Long, turn: Option[Long] = None)
+      : Either[String, String] =
+    val open = turn.filter(t => t >= 0L && t <= seq)
+    val from = open.fold(seq)(t => (t - 1L).min(seq)).max(0L)
+    store.rows(session, from).map { read =>
       val (prior, rows) = read.span(_.seq <= seq)
       val before        = prior.lastOption.flatMap(_.logged.toOption).map(_.meta.atMillis)
       val last          = if rows.isEmpty then seq else lastOf(rows)
       val status        = escape(store.row(session).fold("")(_.status.toString))
-      val entries       = s"""<div id="entries" data-last="$last" data-status="$status">""" +
-        EntryViews.lines(rows, before).mkString + "</div>"
-      // The size comes first, so a poll with no new exchange does not read the file.
-      val changed =
-        if store.exchangeSize(session) == size then ""
-        else
-          val (exchanges, now) = store.exchanges(session)
-          s"""<div id="exchanges" data-size="$now">${exchanges.map(Exchanges.html(session, _)).mkString}</div>"""
-      entries + changed
+      // The size comes first, so a poll with no new row and no new exchange does not read the file.
+      val changed            = store.exchangeSize(session) != size
+      val grew               = rows.nonEmpty || changed
+      val (exchanges, bytes) = if grew then store.exchanges(session) else (Vector.empty[Exchange], size)
+      val clock              = System.currentTimeMillis()
+      val shown              = exchanges.filter(_.after >= from)
+      val turns              = if grew then Story.turns(Story.of(read, shown, Map.empty)) else Map.empty
+      val entries            = s"""<div id="entries" data-last="$last" data-status="$status">""" +
+        EntryViews.lines(rows, before, turns, clock).mkString + "</div>"
+      val band = open.flatMap(turns.get).fold("") { t =>
+        val start = read.takeWhile(_.seq < t.start.seq).lastOption.flatMap(_.logged.toOption).map(_.meta.atMillis)
+        s"""<div id="band">${EntryViews.html(t.start, start, Some(t), clock)}</div>"""
+      }
+      val fresh =
+        if !changed then ""
+        else s"""<div id="exchanges" data-size="$bytes">${exchanges.map(Exchanges.html(session, _)).mkString}</div>"""
+      entries + band + fresh
     }
 
   /** The entries of `rows` in their order, each with the exchanges whose `after` is its `seq` or is between its `seq`
-    * and the next one. An exchange with an `after` before the first entry comes first.
+    * and the next one. An exchange with an `after` before the first entry comes first. The line of each `TurnStarted`
+    * is the band of its turn in `turns` (L35).
     */
-  def tree(session: SessionId, rows: Vector[SessionFile.Row], exchanges: Vector[Exchange]): String =
+  def tree(
+      session  : SessionId,
+      rows     : Vector[SessionFile.Row],
+      exchanges: Vector[Exchange],
+      turns    : Map[Long, Turn] = Map.empty,
+      now      : Long            = 0L
+  ): String =
     val seqs    = rows.map(_.seq)
     val placed  = exchanges.groupBy(x => seqs.filter(_ <= x.after).lastOption)
     val before  = placed.getOrElse(None, Vector.empty).map(Exchanges.html(session, _)).mkString
-    val entries = rows.zip(EntryViews.lines(rows)).map((row, line) =>
+    val entries = rows.zip(EntryViews.lines(rows, None, turns, now)).map((row, line) =>
       line + placed.getOrElse(Some(row.seq), Vector.empty).map(Exchanges.html(session, _)).mkString
     )
     before + entries.mkString
@@ -186,11 +208,20 @@ object Pages:
       s"""<button data-mode="${v.key}" data-path="${escape(v.path(session))}"$on>${v.key.capitalize}</button>"""
     }.mkString("""<span class="group">View: """, "", "</span>")
 
+  /** The controls of the turns of the Entries view (L35): the buttons and the keys `[` and `]` that go to the band of
+    * the previous or the next turn, the list of the turns, and the switch that folds each turn to its band.
+    */
+  val turns: String =
+    """<span class="group entries-only">Turns: <button id="turn-prev" title="The previous turn ([)">‹</button>""" +
+      """<button id="turn-next" title="The next turn (])">›</button><details class="turns"><summary>List</summary>""" +
+      """<div class="menu" id="turn-list"></div></details>""" +
+      """<button id="fold-turns" title="Show only the band of each turn">Fold</button></span>"""
+
   private def controls(withPredictors: Boolean): String =
     val views = """<span class="group entries-only">Entry: <button data-view="card" class="on">Card</button>""" +
       """<button data-view="scala">Scala</button><button data-view="json">JSON</button></span>""" +
       // The rows are flat, and this switch gives the indent of the tree (5.2).
-      """<label class="entries-only"><input type="checkbox" id="indent"> Indent</label>"""
+      """<label class="entries-only"><input type="checkbox" id="indent"> Indent</label>""" + turns
     val kinds = Html.kinds.map(k => s"""<label><input type="checkbox" data-hide="kind-$k" checked> $k</label>""")
       .mkString("""<div class="group">Kinds: """, "", "</div>")
     val predictors =

@@ -121,6 +121,15 @@ summary.line{cursor:pointer}summary.line::before{align-self:center;margin:0 0 0 
 .row>summary.line:hover,.row[open]>summary.line{background:var(--card)}
 .row:target>summary.line{box-shadow:inset 3px 0 var(--accent)}
 .row>.body{padding:4px 10px 10px 30px;background:var(--card)}
+#rows{counter-reset:turn}
+.row.kind-TurnStarted{counter-increment:turn;border-top:2px solid var(--accent)}
+.row.kind-TurnStarted>summary.line{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.row.kind-TurnStarted>summary.line:hover{background:color-mix(in srgb,var(--accent) 18%,transparent)}
+.row.kind-TurnStarted .kind{color:var(--accent)}
+.row.kind-TurnStarted .sum::before{content:"Turn " counter(turn) " · ";color:var(--accent);font-weight:600}
+.row.kind-TurnEnded{border-bottom-color:var(--accent)}
+.line .said{display:none}body.fold-turns .line .said{display:inline}
+body.fold-turns .row.tucked,body.fold-turns .row.kind-TurnStarted>.body{display:none}
 .body>.views{display:flex;gap:4px;justify-content:flex-end}.views button{font-size:11px;padding:0 6px}
 body.indent .line{grid-template-columns:14px 52px 92px 72px 72px 172px minmax(0,1fr) auto}
 body.indent .depth-1 .kind{padding-left:16px}body.indent .depth-2 .kind{padding-left:32px}
@@ -271,10 +280,13 @@ border-bottom:1px solid var(--line);font-size:11.5px;color:var(--muted)}
 .md-table{overflow-x:auto;margin:6px 0 10px}.md table{width:auto}
 .md th,.md td{border:1px solid var(--line);padding:4px 8px}
 .md .md-link{color:var(--accent);border-bottom:1px dotted var(--accent);cursor:help}
-.files{position:relative}.files>summary{cursor:pointer}
-.files>summary::before{content:none}.files>summary::after{content:" ▾"}
-.files .menu{position:absolute;right:0;top:1.7em;background:var(--card);border:1px solid var(--line);border-radius:6px;
-padding:6px 10px;z-index:3;display:flex;flex-direction:column;gap:4px;white-space:nowrap}
+.files,.turns{position:relative}.files>summary,.turns>summary{cursor:pointer}
+.files>summary::before,.turns>summary::before{content:none}
+.files>summary::after,.turns>summary::after{content:" ▾"}
+.files .menu,.turns .menu{position:absolute;right:0;top:1.7em;background:var(--card);border:1px solid var(--line);
+border-radius:6px;padding:6px 10px;z-index:3;display:flex;flex-direction:column;gap:4px;white-space:nowrap}
+.turns .menu{left:0;right:auto;max-height:60vh;overflow:auto;max-width:min(640px,90vw)}
+.turns .menu a{overflow:hidden;text-overflow:ellipsis}
 details.prompt>summary{cursor:pointer}
 .k-system .kind{color:var(--accent)}
 .pbox{border:1px solid var(--line);border-radius:6px;background:var(--card);padding:8px 10px;margin:2px 0 10px}
@@ -364,11 +376,108 @@ if (fold) {
   [story, rows].forEach(m => { if (m) m.addEventListener('toggle', later, true); });
   relabel();
 }
-// A link to a row (L34): the address `#e{seq}` opens the line of that seq in the Entries view.
+// The turns of the Entries view (L35). The band of a turn is the line of its TurnStarted.
+const bands = () => rows ? [...rows.querySelectorAll('.row.kind-TurnStarted')] : [];
+// The parts of each turn, as the trajectory groups them: the Input before the band with its exchanges, and each row
+// after the band up to its TurnEnded. When the Fold switch is on, the parts of a closed band are tucked, so only the
+// band shows. A click on the band opens or closes its turn.
+const tuck = () => {
+  if (!rows) return;
+  const on = body.classList.contains('fold-turns');
+  const hide = (e, band) => { e.dataset.band = band.dataset.seq; e.classList.toggle('tucked', on && !band.open); };
+  let band = null, pending = [];
+  for (const e of rows.children) {
+    if (!e.classList.contains('row')) continue;
+    const entry = e.classList.contains('entry');
+    if (entry && e.classList.contains('kind-TurnStarted')) {
+      band = e;
+      pending.forEach(p => hide(p, e));
+      pending = [];
+      continue;
+    }
+    if (band) {
+      hide(e, band);
+      if (entry && e.classList.contains('kind-TurnEnded')) band = null;
+      continue;
+    }
+    delete e.dataset.band;
+    e.classList.remove('tucked');
+    if (entry && e.classList.contains('kind-Input')) pending = [e];
+    else if (!entry && pending.length) pending.push(e);
+    else pending = [];
+  }
+};
+const foldTurns = document.getElementById('fold-turns');
+if (foldTurns) foldTurns.addEventListener('click', () => {
+  const on = body.classList.toggle('fold-turns');
+  foldTurns.classList.toggle('on', on);
+  foldTurns.title = on ? 'Show each row again' : 'Show only the band of each turn';
+  bands().forEach(b => { b.open = false; });
+  tuck();
+});
+if (rows) rows.addEventListener('toggle', ev => {
+  if (body.classList.contains('fold-turns') && ev.target.classList.contains('kind-TurnStarted')) tuck();
+}, true);
+// The jumps: the buttons and the keys [ and ] go to the band of the previous or the next turn. The current turn is the
+// band of the address when the screen shows it, and else the last band above the line under the bar.
+const go = b => { b.scrollIntoView({block: 'start'}); history.replaceState(null, '', '#e' + b.dataset.seq); };
+const jump = step => {
+  const all = bands().filter(b => b.offsetParent !== null);
+  if (!all.length) return;
+  const line = 140, top = k => all[k].getBoundingClientRect().top;
+  const m = /^#e(\d+)$/.exec(location.hash);
+  const marked = m ? all.findIndex(b => b.dataset.seq === m[1]) : -1;
+  let k = marked >= 0 && top(marked) >= 0 && top(marked) < innerHeight ? marked : -1;
+  if (k < 0) all.forEach((b, i) => { if (top(i) <= line) k = i; });
+  // Inside a turn, the step back goes to the band of that turn first.
+  const to = step < 0 && k >= 0 && top(k) < line - 20 ? k : k + step;
+  go(all[Math.max(0, Math.min(all.length - 1, to))]);
+};
+const prev = document.getElementById('turn-prev'), next = document.getElementById('turn-next');
+if (prev) prev.addEventListener('click', () => jump(-1));
+if (next) next.addEventListener('click', () => jump(1));
+document.addEventListener('keydown', ev => {
+  if (ev.key !== '[' && ev.key !== ']') return;
+  if (ev.metaKey || ev.ctrlKey || ev.altKey || !rows || rows.offsetParent === null) return;
+  if (ev.target.closest && ev.target.closest('input, textarea, select, [contenteditable]')) return;
+  ev.preventDefault();
+  jump(ev.key === ']' ? 1 : -1);
+});
+// The list of the turns: each band with its number, its mark, its time and its message. A click goes to the band.
+const list = document.getElementById('turn-list');
+const menu = list && list.closest('details');
+if (menu) menu.addEventListener('toggle', () => {
+  if (!menu.open) return;
+  const items = bands().map((b, i) => {
+    const part = q => { const e = b.querySelector(q); return e ? e.textContent.trim() : ''; };
+    const said = part('.said').replace(/\s*·$/, '') || 'no message';
+    const a = document.createElement('a');
+    a.href = '#e' + b.dataset.seq;
+    a.dataset.band = b.dataset.seq;
+    a.textContent = [String(i + 1), part('.mk'), part('.time')].filter(Boolean).join(' ') + ' · ' + said;
+    return a;
+  });
+  if (items.length) list.replaceChildren(...items); else list.textContent = 'The page has no turn.';
+});
+if (list) list.addEventListener('click', ev => {
+  const a = ev.target.closest('a[data-band]');
+  const b = a && document.getElementById('e' + a.dataset.band);
+  if (!b) return;
+  ev.preventDefault();
+  menu.open = false;
+  go(b);
+});
+// A link to a row (L34): the address `#e{seq}` opens the line of that seq in the Entries view. A row in a folded turn
+// opens its turn first (L35).
 const openTarget = () => {
   const m = /^#e(\d+)$/.exec(location.hash);
   const row = m && document.getElementById('e' + m[1]);
-  if (row && row.tagName === 'DETAILS') { row.open = true; row.scrollIntoView({block: 'start'}); }
+  if (row && row.tagName === 'DETAILS') {
+    const band = row.classList.contains('tucked') && document.getElementById('e' + row.dataset.band);
+    if (band) { band.open = true; tuck(); }
+    row.open = true;
+    row.scrollIntoView({block: 'start'});
+  }
 };
 openTarget();
 window.addEventListener('hashchange', openTarget);
@@ -521,7 +630,10 @@ const tick = async () => {
   if (busy || !follow || !follow.checked) return;
   busy = true;
   try {
-    const r = await fetch('/s/' + rows.dataset.session + '/after/' + last + '?size=' + size, {cache: 'no-store'});
+    // The band of a turn that runs comes again with the new rows, with the numbers of its turn up to now (L35).
+    const running = bands().filter(b => b.classList.contains('running')).pop();
+    const r = await fetch('/s/' + rows.dataset.session + '/after/' + last + '?size=' + size +
+      (running ? '&turn=' + running.dataset.seq : ''), {cache: 'no-store'});
     if (!r.ok) return;
     const t = document.createElement('template');
     t.innerHTML = await r.text();
@@ -531,6 +643,14 @@ const tick = async () => {
     if (entries) {
       for (const row of [...entries.children]) { rows.appendChild(row); grew = true; }
       last = Number(entries.dataset.last);
+    }
+    const band = t.content.getElementById('band');
+    const fresh = band && band.firstElementChild;
+    const old = fresh && document.getElementById(fresh.id);
+    if (old) {
+      fresh.open = old.open;
+      if (old.dataset.view) fresh.dataset.view = old.dataset.view;
+      old.replaceWith(fresh);
     }
     const xs = t.content.getElementById('exchanges');
     if (xs) {
@@ -546,6 +666,7 @@ const tick = async () => {
     count('count-entries', skipped + shown);
     count('count-shown', shown);
     count('count-all', skipped + shown);
+    if (grew) tuck();
     if (grew && story) await refreshStory();
     if (grew && end) window.scrollTo(0, document.body.scrollHeight);
   } finally { busy = false; }

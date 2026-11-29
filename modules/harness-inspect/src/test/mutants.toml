@@ -1,5 +1,5 @@
 # The mutants of the inspector. Each mutant breaks one rule of section 5 of docs/code-harness/OBSERVABILITY.md, and
-# laws L10 to L34 of its section 6 must kill it.
+# laws L10 to L35 of its section 6 must kill it.
 #
 # `python3 scripts/mutants/mutants.py modules/harness-inspect/src/test/mutants.toml` applies each mutant alone, runs the
 # tests of the module, and restores the code. At least one test must fail for each mutant.
@@ -1422,8 +1422,8 @@ new = '''    if this == SessionView.Trajectory then base else s"$base/$key"'''
 name = "Mutant: paths: the page of the trajectory does not open the turns"
 [[mutant.edit]]
 file = "Pages.scala"
-old = '''        open = view == SessionView.Trajectory'''
-new = '''        open = view == SessionView.Entries'''
+old = "open = view == SessionView.Trajectory)"
+new = "open = view == SessionView.Entries)"
 
 [[mutant]]
 name = "Mutant: paths: the button of the chat is always on"
@@ -1496,8 +1496,8 @@ new = '''summary:not(.r)::before{content:"";'''
 name = "Mutant: lines: the gap of each line is from the line itself"
 [[mutant.edit]]
 file = "EntryViews.scala"
-old = "rows.zip(times).map((row, prior) => html(row, prior))"
-new = "rows.zip(times.drop(1)).map((row, prior) => html(row, prior))"
+old = "rows.zip(times).map((row, prior) => html(row, prior, turns.get(row.seq), now))"
+new = "rows.zip(times.drop(1)).map((row, prior) => html(row, prior, turns.get(row.seq), now))"
 
 [[mutant]]
 name = "Mutant: lines: a slow gap has no mark"
@@ -1581,15 +1581,15 @@ new = "escape(numbers)"
 name = "Mutant: lines: the page has no head of the columns"
 [[mutant.edit]]
 file = "Pages.scala"
-old = "EntryViews.Head + tree(session, rows, exchanges)"
-new = "tree(session, rows, exchanges)"
+old = "EntryViews.Head + tree(session, rows, exchanges, Story.turns(items), now)"
+new = "tree(session, rows, exchanges, Story.turns(items), now)"
 
 [[mutant]]
 name = "Mutant: lines: the first line of the follow has no gap"
 [[mutant.edit]]
 file = "Pages.scala"
-old = "EntryViews.lines(rows, before).mkString"
-new = "EntryViews.lines(rows, before.filter(_ => false)).mkString"
+old = "EntryViews.lines(rows, before, turns, clock).mkString"
+new = "EntryViews.lines(rows, before.filter(_ => false), turns, clock).mkString"
 
 [[mutant]]
 name = "Mutant: lines: an exchange before the first entry goes before the head"
@@ -1611,3 +1611,124 @@ name = "Mutant: lines: the button of the folds opens no line of the Entries view
 file = "Html.scala"
 old = "rows.querySelectorAll('details.row')"
 new = "rows.querySelectorAll('details.none')"
+
+# ── The turns of the Entries view (5.2, L35) ──
+
+[[mutant]]
+name = "Mutant: turns: the band of a turn has no numbers"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "Story.mark(turn) + said + escape(Story.facts(turn, now))"
+new = "Story.mark(turn) + said + escape(Story.facts(turn, now).take(0))"
+
+[[mutant]]
+name = "Mutant: turns: the band of a turn has no message"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "val said = turn.message.fold(\"\")("
+new = "val said = turn.message.filter(_ => false).fold(\"\")("
+
+[[mutant]]
+name = "Mutant: turns: a turn that runs has no class running"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "if band.exists(_.end.isEmpty) then \" running\" else \"\""
+new = "if band.exists(_.end.isDefined) then \" running\" else \"\""
+
+[[mutant]]
+name = "Mutant: turns: a turn that failed has the mark of a turn that ended well"
+[[mutant.edit]]
+file = "Story.scala"
+old = "else if !endedWell(turn) then \"\"\"<span class=\"mk bad\">"
+new = "else if false then \"\"\"<span class=\"mk bad\">"
+
+[[mutant]]
+name = "Mutant: turns: the page has no bands"
+[[mutant.edit]]
+file = "Pages.scala"
+old = "tree(session, rows, exchanges, Story.turns(items), now)"
+new = "tree(session, rows, exchanges, Map.empty, now)"
+
+[[mutant]]
+name = "Mutant: turns: the Entries view has no controls of the turns"
+[[mutant.edit]]
+file = "Pages.scala"
+old = "Indent</label>\"\"\" + turns"
+new = "Indent</label>\"\"\""
+
+[[mutant]]
+name = "Mutant: turns: the follow gives no band again"
+[[mutant.edit]]
+file = "Pages.scala"
+old = "val band = open.flatMap(turns.get).fold"
+new = "val band = open.filter(_ => false).flatMap(turns.get).fold"
+
+[[mutant]]
+name = "Mutant: turns: a poll with no new row gives the band again"
+[[mutant.edit]]
+file = "Pages.scala"
+old = "if grew then Story.turns("
+new = "if true || grew then Story.turns("
+
+[[mutant]]
+name = "Mutant: turns: the follow gives the band of a turn that the page does not show"
+[[mutant.edit]]
+file = "Pages.scala"
+old = "turn.filter(t => t >= 0L && t <= seq)"
+new = "turn.filter(t => t >= 0L)"
+
+[[mutant]]
+name = "Mutant: turns: the read of a band starts at the band, so the band loses its message"
+[[mutant.edit]]
+file = "Pages.scala"
+old = "open.fold(seq)(t => (t - 1L).min(seq))"
+new = "open.fold(seq)(t => t.min(seq))"
+
+[[mutant]]
+name = "Mutant: turns: the route drops the turn of the follow"
+[[mutant.edit]]
+file = "Inspector.scala"
+old = "Pages.after(store, s, from, size, turn)"
+new = "Pages.after(store, s, from, size, turn.filter(_ => false))"
+
+[[mutant]]
+name = "Mutant: turns: the bands have no number"
+[[mutant.edit]]
+file = "Html.scala"
+old = "content:\"Turn \" counter(turn) \" · \";"
+new = "content:\"\";"
+
+[[mutant]]
+name = "Mutant: turns: the fold hides no row"
+[[mutant.edit]]
+file = "Html.scala"
+old = "e.classList.toggle('tucked', on && !band.open)"
+new = "e.classList.toggle('tucked', false)"
+
+[[mutant]]
+name = "Mutant: turns: the keys go to no other turn"
+[[mutant.edit]]
+file = "Html.scala"
+old = "jump(ev.key === ']' ? 1 : -1)"
+new = "jump(0)"
+
+[[mutant]]
+name = "Mutant: turns: a link to a row in a folded turn does not open its turn"
+[[mutant.edit]]
+file = "Html.scala"
+old = "if (band) { band.open = true; tuck(); }"
+new = "if (band) { tuck(); }"
+
+[[mutant]]
+name = "Mutant: turns: the follow does not ask for the band of a turn that runs"
+[[mutant.edit]]
+file = "Html.scala"
+old = "(running ? '&turn=' + running.dataset.seq : '')"
+new = "''"
+
+[[mutant]]
+name = "Mutant: turns: the follow does not put in the new band"
+[[mutant.edit]]
+file = "Html.scala"
+old = "old.replaceWith(fresh);"
+new = "old.after(fresh);"

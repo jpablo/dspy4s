@@ -123,27 +123,37 @@ object EntryViews:
       """<span class="sum">Summary</span><span></span></div>"""
 
   /** The lines of `rows` (L34), each with the gap from the row before it. `before` is the time of the row before the
-    * first one, when the caller has it.
+    * first one, when the caller has it. The line of a `TurnStarted` with its turn in `turns` is the band of the turn
+    * (L35), with the time of a turn that runs up to `now`.
     */
-  def lines(rows: Vector[SessionFile.Row], before: Option[Long] = None): Vector[String] =
+  def lines(
+      rows  : Vector[SessionFile.Row],
+      before: Option[Long]    = None,
+      turns : Map[Long, Turn] = Map.empty,
+      now   : Long            = 0L
+  ): Vector[String] =
     val times = before +: rows.map(_.logged.toOption.map(_.meta.atMillis))
-    rows.zip(times).map((row, prior) => html(row, prior))
+    rows.zip(times).map((row, prior) => html(row, prior, turns.get(row.seq), now))
 
   /** The HTML of a row (5.2, L34): one line with its `seq`, its time, the gap from `before`, its source, its kind, its
     * summary and its marks, and its three views behind a click. The `seq` links to the row, so the address of the
     * Entries view with `#e{seq}` opens it. A row that does not decode has the kind `Undecoded`, and its card holds the
-    * error.
+    * error. The line of a `TurnStarted` with its `turn` is the band of the turn (L35), and the class `running` marks a
+    * turn with no end, so the follow asks for its band again.
     */
-  def html(row: SessionFile.Row, before: Option[Long] = None): String =
+  def html(row: SessionFile.Row, before: Option[Long] = None, turn: Option[Turn] = None, now: Long = 0L): String =
     val (kind, depthOf, classes, cells, shown) = row.logged match
       case Right(logged) =>
         val source  = logged.meta.source.productPrefix
         val outside = logged.meta.taint == Taint.External
-        val marks   = s"src-$source" + (if outside then " taint-external" else "")
-        val at      = logged.meta.atMillis
-        val cells   = s"""<span class="time">${Html.time(at)}</span>${gap(before.map(at - _))}""" +
+        val band    = turn.filter(_ => logged.entry == Entry.TurnStarted)
+        val marks   = s"src-$source" + (if outside then " taint-external" else "") +
+          (if band.exists(_.end.isEmpty) then " running" else "")
+        val at    = logged.meta.atMillis
+        val cells = s"""<span class="time">${Html.time(at)}</span>${gap(before.map(at - _))}""" +
           s"""<span class="src">${escape(source)}</span><span class="kind">${logged.entry.productPrefix}</span>""" +
-          s"""<span class="sum">${summary(logged.entry)}</span><span class="marks">${sender(logged.meta.source)}""" +
+          s"""<span class="sum">${band.fold(summary(logged.entry))(bandOf(_, now))}</span>""" +
+          s"""<span class="marks">${sender(logged.meta.source)}""" +
           (if outside then """<span class="taint">external</span>""" else "")
         (logged.entry.productPrefix, depth(logged.entry), marks, cells, card(logged))
       case Left(error) =>
@@ -164,6 +174,14 @@ object EntryViews:
       s"""<pre class="v v-json">${jsonOf(row).fold(escape(row.text))(value =>
           Highlight.html(Highlight.json(JsonText.pretty(value)))
         )}</pre></div></details>"""
+
+  /** The summary of the band of `turn` (L35): the mark of its end, the first line of its message, and its numbers in
+    * words, as the trajectory gives them. The style puts `Turn` and the number of the turn on the page before it. Only
+    * the folded view shows the message (`said`), because the flat view has the line of the `Input` right above.
+    */
+  def bandOf(turn: Turn, now: Long): String =
+    val said = turn.message.fold("")(m => s"""<span class="said">${markdown(Story.messageText(m))} · </span>""")
+    Story.mark(turn) + said + escape(Story.facts(turn, now))
 
   /** The cell of the gap from the row before (L34): empty for the first row, and marked `slow` from one second. */
   private def gap(millis: Option[Long]): String =

@@ -105,8 +105,9 @@ first message, with a link to the journal of each probe.
   chat, `/s/<id>/trajectory` and `/s/<id>/entries`. A reload keeps the view, and the back button of the browser
   goes to the view before;
 - `Follow`, on by default: each second, the page asks for the new entries and adds them;
-- in the `Entries` view only: `Entry:` with the buttons `Card`, `Scala` and `JSON` for all the rows, and `Filters`,
-  with a box for each kind of entry and a box for each predictor of the exchanges;
+- in the `Entries` view only: `Entry:` with the buttons `Card`, `Scala` and `JSON` for all the rows, `Turns:` with
+  the controls of the turns, and `Filters`, with a box for each kind of entry and a box for each predictor of the
+  exchanges;
 - `Files`, a menu with `Raw:` and `Download:`, and the links `journal.jsonl` and `http.jsonl`.
 
 **The `Chat` view** opens first. It shows the session as you saw it in the client, in one column in the center:
@@ -188,6 +189,17 @@ Click a line to open it. An open line has the buttons `card`, `scala` and `json`
 `Expand all` in the bar opens each line, and then `Collapse all` closes each line. Turn on `Indent` in the bar to give a
 step an indent in the `Kind` column, and the parts of a step (`Acted`, the calls, `Observed`) two indents. Your
 browser keeps the choice.
+
+The line of each `TurnStarted` is the band of its turn: it has a blue top border, `Turn` and the number of the turn,
+the mark of its end (`✓`, `✗`, or `…` while it runs), and the numbers of the trajectory, for example
+`Turn 2 · ✓ Worked 5.7 s · 1 step · 0 cells · 0 calls · 5.3k → 339 tokens`. Use `Turns:` in the bar to move between
+the turns:
+
+| Control | What it does |
+|---|---|
+| `‹` and `›`, or the keys `[` and `]` | go to the band of the previous or the next turn |
+| `List` | shows each turn with its number, its mark, its time and its message. Click a turn to go to its band. |
+| `Fold` | shows only the band of each turn, with the first line of its message. Click a band to open or close its turn. Click `Fold` again to see each row. |
 
 Each exchange has an `HTTP` line after the entry of its `after`. A policy exchange comes after the `StepStarted` entry
 of its step. As the `HTTP` row of the trajectory, the line has the link `#N` to the page of the exchange, the path,
@@ -273,5 +285,8 @@ An example of `exchanges.py --width 60`, with values for this page:
 
 8. Click `Entries`. Find the first `StepStarted` line, and click it. You must see the card `Step 1`. Click its `Seq`
    number, and reload the page. You must see the same line open.
+
+9. In the `Entries` view, press `]`. You must see the band `Turn 1` under the bar. Click `Fold`. You must see one band
+   for each turn, with your message. Click the band `Turn 1`. You must see the rows of that turn.
 
 Next: [Code harness](index.md).

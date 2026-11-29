@@ -627,7 +627,7 @@ object Story:
       if body.isEmpty then "" else s"""<section class="item $kind" data-key="${item.key}"$attrs>$body</section>"""
     }.mkString
 
-  private def messageText(row: Row): String =
+  private[inspect] def messageText(row: Row): String =
     row.logged.toOption.map(_.entry).collect { case Entry.Input(_, text, _) => text }.getOrElse("")
 
   /** The time of each step of `turn`: from its `StepStarted` to the next one, or to the end of the turn. */
@@ -697,11 +697,18 @@ object Story:
         s"$count · ${duration(memory.flatMap(timeOf).sum)} · "
     lines.mkString + s"""<div class="bfoot">${escape(words)}<button data-goto>Open in the trajectory</button></div>"""
 
-  private def turnHtml(session: SessionId, turn: Turn, now: Long, open: Boolean): String =
-    val s     = summary(turn)
-    val time  = s.millis.orElse(at(turn.start).map(now - _)).fold("")(duration)
-    val verb  = if turn.end.isEmpty then "Working" else "Worked"
-    val facts = Vector(
+  /** The turns of `items` by the `seq` of their `TurnStarted`, for the bands of the Entries view (L35). */
+  private[inspect] def turns(items: Vector[Item]): Map[Long, Turn] =
+    items.collect { case Item.OfTurn(turn) => turn.start.seq -> turn }.toMap
+
+  /** The numbers of `turn` in words (5.7): its time, its steps, its cells, its calls, its tokens and its errors. A turn
+    * that runs is `Working`, with its time up to `now`. The trajectory and the band of the Entries view show them.
+    */
+  private[inspect] def facts(turn: Turn, now: Long): String =
+    val s    = summary(turn)
+    val time = s.millis.orElse(at(turn.start).map(now - _)).fold("")(duration)
+    val verb = if turn.end.isEmpty then "Working" else "Worked"
+    Vector(
       Some(s"$verb $time"),
       Some(plural(s.steps, "step")),
       Some(plural(s.cells, "cell")),
@@ -709,11 +716,16 @@ object Story:
       Option.when(s.prompt + s.completion > 0L)(s"${compact(s.prompt)} → ${compact(s.completion)} tokens"),
       Option.when(s.errors > 0)(plural(s.errors, "error"))
     ).flatten.mkString(" · ")
-    val bad  = turn.end.isDefined && !endedWell(turn)
-    val mark =
-      if turn.end.isEmpty then """<span class="mk run">…</span>"""
-      else if bad then """<span class="mk bad">✗</span>"""
-      else """<span class="mk ok">✓</span>"""
+
+  /** The mark of the end of `turn`: `…` for a turn that runs, `✗` for a turn that did not end well, and else `✓`. */
+  private[inspect] def mark(turn: Turn): String =
+    if turn.end.isEmpty then """<span class="mk run">…</span>"""
+    else if !endedWell(turn) then """<span class="mk bad">✗</span>"""
+    else """<span class="mk ok">✓</span>"""
+
+  private def turnHtml(session: SessionId, turn: Turn, now: Long, open: Boolean): String =
+    val s       = summary(turn)
+    val bad     = turn.end.isDefined && !endedWell(turn)
     val message = turn.message.fold("")(m => say("person", who(m), m, Markdown.html(messageText(m))))
     val lead    = if turn.lead.isEmpty then "" else s"""<div class="step">${parts(session, turn.lead)}</div>"""
     val times   = stepTimes(turn)
@@ -729,5 +741,6 @@ object Story:
       val meta = Vector(at(e).map(Html.minute), s.millis.map(duration)).flatten.mkString(" · ")
       say(if bad then "reply bad" else "reply", "The reply", e, text, meta)
     }
-    s"""$message<details class="work"${if open then " open" else ""}><summary>$mark${escape(facts)}</summary>""" +
+    s"""$message<details class="work"${if open then " open" else ""}><summary>${mark(turn)}""" +
+      s"""${escape(facts(turn, now))}</summary>""" +
       s"""<div class="brief c-only">${brief(turn)}</div><div class="traj t-only">$lead$steps</div></details>$end"""

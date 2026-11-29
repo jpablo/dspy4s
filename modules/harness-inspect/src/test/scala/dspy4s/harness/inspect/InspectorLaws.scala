@@ -409,6 +409,109 @@ class InspectorLaws extends ScalaCheckSuite:
     }
   }
 
+  // ── L35: the turns of the Entries view ──
+
+  test("Inspect L35: the band of a turn has its mark, its message and its numbers, and a turn that runs is running") {
+    def band(entries: Vector[Entry], now: Long): String =
+      val rows  = logRows(entries)
+      val turns = Story.turns(Story.of(rows, Vector.empty, Map.empty))
+      EntryViews.lines(rows, None, turns, now)(2)
+    val said  = """<span class="said">How many lines does notes.txt have? · </span>"""
+    val ended = band(turn, Start)
+    assert(ended.startsWith("""<details class="row entry kind-TurnStarted depth-0 src-Harness" id="e2" """), ended)
+    assert(
+      ended.contains(
+        s"""<span class="sum"><span class="mk ok">✓</span>${said}Worked 8.0 s · 2 steps · 1 cell · 1 call</span>"""
+      ),
+      ended
+    )
+    // A turn with no TurnEnded runs: the band has the class running, the mark …, and the time up to now.
+    val open = band(turn.take(9), Start + 60_000L)
+    assert(open.startsWith("""<details class="row entry kind-TurnStarted depth-0 src-Harness running" """), open)
+    assert(open.contains(s"""<span class="mk run">…</span>${said}Working 58.0 s · 2 steps"""), open)
+    // A turn that failed has the mark ✗. A turn with no Input before it has no message.
+    assert(band(turn.updated(10, Entry.TurnEnded(TurnOutcome.Failed("x"))), Start).contains("""mk bad">✗"""))
+    val alone = band(turn.updated(1, Entry.StopRequested("x")), Start)
+    assert(alone.contains("""<span class="mk ok">✓</span>Worked 8.0 s"""), alone)
+    // With no turn, the line of a TurnStarted has no summary.
+    assert(EntryViews.lines(logRows(turn))(2).contains("""<span class="sum"></span>"""))
+  }
+
+  test("Inspect L35: the Entries view has the controls of the turns, the bands, the fold, and the jumps") {
+    withRoot { root =>
+      val (session, _) = fixture(root)
+      serving(root) { inspector =>
+        val (_, page) = get(inspector, s"/s/${session.value}/entries")
+        assert(page.contains(Pages.turns), page.take(3000))
+        assert(
+          page.contains("""<span class="said">How many lines does notes.txt have? · </span>Worked 8.0 s · 2 steps"""),
+          page
+        )
+        // The style numbers the bands and folds the turns. The script tucks the parts of each closed turn, goes to
+        // the next or the previous band, opens the turn of a link, and asks for the band of a turn that runs again.
+        Vector(
+          "#rows{counter-reset:turn}",
+          ".row.kind-TurnStarted{counter-increment:turn;",
+          """.row.kind-TurnStarted .sum::before{content:"Turn " counter(turn) " · ";""",
+          ".line .said{display:none}body.fold-turns .line .said{display:inline}",
+          "body.fold-turns .row.tucked,body.fold-turns .row.kind-TurnStarted>.body{display:none}",
+          "if (entry && e.classList.contains('kind-TurnEnded')) band = null;",
+          "e.classList.toggle('tucked', on && !band.open)",
+          "jump(ev.key === ']' ? 1 : -1)",
+          "if (band) { band.open = true; tuck(); }",
+          "(running ? '&turn=' + running.dataset.seq : '')",
+          "fresh.open = old.open;",
+          "old.replaceWith(fresh);"
+        ).foreach(part => assert(page.contains(part), part))
+      }
+    }
+  }
+
+  test("Inspect L35: the follow gives the band of a turn that runs again when new rows come") {
+    withRoot { root =>
+      val session = SessionId("fake-session-2")
+      journal(root, session, turn.take(9)): Unit
+      serving(root) { inspector =>
+        val (_, page) = get(inspector, s"/s/${session.value}/entries")
+        assert(page.contains("""kind-TurnStarted depth-0 src-Harness running" id="e2""""), page)
+        // With no new row, the poll gives no band.
+        val (_, quiet) = get(inspector, s"/s/${session.value}/after/8?size=0&turn=2")
+        assert(!quiet.contains("""id="band""""), quiet)
+        val writer = SessionFile.open(SessionFile.pathOf(root, session), session).fold(e => fail(e), identity)
+        try writer.append(
+            Vector(9, 10).map(i =>
+              Logged(i.toLong, Meta(Start + i * 1000L, Source.Harness, Taint.Trusted, true), turn(i))
+            ),
+            flush = true
+          ).fold(e => fail(e), identity)
+        finally writer.close()
+        // The end came: the band comes again with its message, the gap from its Input, and no class running.
+        val (_, fresh) = get(inspector, s"/s/${session.value}/after/8?size=0&turn=2")
+        assert(
+          fresh.contains(
+            """<div id="band"><details class="row entry kind-TurnStarted depth-0 src-Harness" id="e2" data-seq="2">""" +
+              s"""<summary class="line"><a class="seq" href="#e2">#2</a><span class="time">${Html.time(Start +
+                  2_000L)}""" +
+              """</span><span class="gap slow">1.0 s</span>"""
+          ),
+          fresh
+        )
+        assert(
+          fresh.contains("""<span class="said">How many lines does notes.txt have? · </span>Worked 8.0 s"""),
+          fresh
+        )
+        assertEquals(seqsOf(fresh), Vector(9L, 10L, 2L))
+        // With no turn, or with a turn that the page does not show yet, the fragment has no band.
+        val (_, plain) = get(inspector, s"/s/${session.value}/after/8?size=0")
+        assertEquals(seqsOf(plain), Vector(9L, 10L))
+        val (_, from1) = get(inspector, s"/s/${session.value}/after/1?size=0&turn=2")
+        assert(!from1.contains("""id="band""""), from1)
+        // A band in the new rows has its message: the read starts at the row of the seq.
+        assert(from1.contains("""<span class="said">How many lines does notes.txt have? · </span>"""), from1)
+      }
+    }
+  }
+
   // ── L15: follow ──
 
   test("Inspect L15: after/{seq} gives the rows with a greater seq, all of them, in their order") {
@@ -799,6 +902,13 @@ object InspectorLaws:
     Files.readAllLines(path, UTF_8).asScala.toVector.filter(_.nonEmpty).map(l =>
       Json.parse(l).fold(e => throw AssertionError(e), identity)
     )
+
+  /** The rows of `entries`, as a journal holds them: the `seq` from 0, a row each second from `Start`. */
+  def logRows(entries: Vector[Entry]): Vector[SessionFile.Row] =
+    entries.zipWithIndex.map { (value, i) =>
+      val logged = Logged(i.toLong, Meta(Start + i * 1000L, Source.Harness, Taint.Trusted, required = true), value)
+      SessionFile.Row(i.toLong, true, LoggedCodec.encodeToString(logged), Right(logged))
+    }
 
   def rowsOf(root: Path, session: SessionId): Vector[SessionFile.Row] =
     val file =

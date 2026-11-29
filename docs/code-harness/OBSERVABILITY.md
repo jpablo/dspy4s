@@ -266,6 +266,22 @@ token and a prompt of 20 to 80 KB.
     or closes each line.
   - The `seq` of a line links to `/s/{id}/entries#e{seq}`, and that address opens the line. A person can send the
     address of one entry.
+  - **The turns (2026-11-28).** The user wants to find each turn fast. The line of a `TurnStarted` is now the band
+    of its turn, with a thick top border and a tint in the color of the accent. Its summary has `Turn` and the number
+    of the turn, the mark of the end (`✓`, `✗`, or `…` for a turn that runs), and the numbers of the trajectory
+    (5.7), for example `Turn 2 · ✓ Worked 5.7 s · 1 step · 0 cells · 0 calls · 5.3k → 339 tokens`. A counter of the
+    style gives the number, so it counts the bands on the page. A page that does not show the first entries counts
+    from its first band.
+  - The `Turns:` group of the bar has `‹`, `›`, a `List` menu and the `Fold` switch. The `‹` and `›` buttons and the
+    keys `[` and `]` go to the band of the previous or the next turn, and the address gets the `#e{seq}` of that band.
+    The current turn is the band of the address when the screen shows it, and else the last band above the line under
+    the bar. Inside a turn, `‹` goes to the band of that turn first. The `List` menu shows each turn with its number,
+    its mark, its time and its message, and a click goes to its band.
+  - `Fold` shows only the band of each turn. The parts of a turn are the parts of the trajectory: the `Input` before
+    the band with its exchanges, and each row after the band up to its `TurnEnded`. The rows between the turns stay.
+    In this view the band also shows the first line of its message, because the line of the `Input` is hidden. A
+    click on a band opens or closes its turn, and a second click on `Fold` shows each row again. A link to a row in
+    a folded turn opens that turn. In the test session, the fold shows 11 lines in place of 119.
   - The page shows only the last 2,000 entries of a session (`Pages.LastEntries`), with their exchanges. In a live
     run of 2026-11-16, the page of a session with 502,350 entries filled a heap of 12 GB, and the server closed the
     connection with no reply. The store finds the last `seq` with one query, so it reads no earlier row. When the
@@ -280,6 +296,10 @@ token and a prompt of 20 to 80 KB.
   each exchange row again. The page adds the entries, places the exchanges after their entries again, updates the
   status and the counts, and goes to the end when it was at the end. The journal uses WAL, so a reader sees each commit
   whole. An exchange with a `request` line and no `reply` line shows as open.
+  - When the page has the band of a turn that runs (the class `running`), the request also has `&turn={seq}` of that
+    band (L35). When new rows or exchanges come, the fragment then has that band again, with the numbers of its turn
+    up to now. The read starts at the row before the band, so the band keeps its message and its gap. The page puts
+    the new band in place of the old one, and the band keeps its state.
 
 ### 5.3 The views of an entry
 
@@ -576,7 +596,7 @@ of the rows is closed, a click opens each fold: the work of each turn, the box o
 `all`, `code` and `Reasoning` click. When each fold is open, the button is `Collapse all`, and a click closes each
 fold. The folds in the box of a prompt keep their state, because the box has a fold for each call of the API
 reference. The label follows each change of a fold. The Entries view also shows the button, and there it opens or
-closes each line (5.2, L34). The chat does not show it.
+closes each line (5.2, L34). With `Fold` on, it also opens or closes each turn (L35). The chat does not show it.
 
 Each fold of the inspector also has one chevron now. Before, most folds had the marker of the browser, whose size
 follows the font, and the row of a prompt and the line of the work in the chat had the small characters `▸` and
@@ -820,6 +840,12 @@ The inspector:
   line of an exchange has the link and the words of the `HTTP` row of the trajectory, and no raw path. The page has
   the head of the columns. The follow gives the gap of its first line from the row before. The address `#e{seq}`
   opens its line, and `Expand all` opens each line.
+- **L35. The turns of the Entries view.** The line of a `TurnStarted` with its turn has the mark of the end, the first
+  line of the message, and the numbers of the trajectory. A turn with no `TurnEnded` has the class `running` and the
+  mark `…`, and a turn that failed has `✗`. With no turn, the line has no summary. The page has the controls of the
+  turns. The style numbers the bands, and the fold hides the parts of a closed turn. `after/{seq}` with `turn` gives
+  that band again only when new rows or exchanges come, and only for a band at or before `seq`. That band has its
+  message and the gap from its `Input`.
 - **The links to the views.** No line of an exchange links to a raw path. `?tab=` opens the page of an exchange on
   that view, an unknown tab opens the chat, and `?against=` with no tab opens the diff. The links to the exchange
   before and after keep the view.

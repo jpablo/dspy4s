@@ -216,8 +216,10 @@ private[inspect] final class Routes(store: Store, port: Int):
           }
         case "s" :: id :: "after" :: seq :: Nil => withSession(id) { s =>
             seq.toLongOption.fold(missing) { from =>
-              val size = query(uri).get("size").flatMap(_.toLongOption).getOrElse(-1L)
-              Pages.after(store, s, from, size).fold(failed, html => Reply(200, "text/html", Body.Text(html)))
+              val asked = query(uri)
+              val size  = asked.get("size").flatMap(_.toLongOption).getOrElse(-1L)
+              val turn  = asked.get("turn").flatMap(_.toLongOption)
+              Pages.after(store, s, from, size, turn).fold(failed, html => Reply(200, "text/html", Body.Text(html)))
             }
           }
         case "p" :: name :: Nil                    => if store.hasProbe(name) then page(Pages.probe(store, name, nonce)) else missing
