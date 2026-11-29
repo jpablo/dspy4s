@@ -1011,6 +1011,13 @@ old = "if part.text.length == part.size then \"\""
 new = "if part.text.length <= part.size then \"\""
 
 [[mutant]]
+name = "Mutant: the block of a file of the project has no label"
+[[mutant.edit]]
+file = "ProjectFiles.scala"
+old = "Doc.text(block(p)).label(p.name)"
+new = "Doc.text(block(p))"
+
+[[mutant]]
 name = "Mutant: only a binary file gives a part"
 [[mutant.edit]]
 file = "ProjectFiles.scala"

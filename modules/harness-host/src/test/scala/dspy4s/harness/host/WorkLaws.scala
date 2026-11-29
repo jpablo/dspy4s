@@ -2,7 +2,9 @@ package dspy4s.harness.host
 
 import dspy4s.core.contracts.{DynamicValues, RuntimeContext}
 import dspy4s.core.runtime.RuntimeEnvironment
-import dspy4s.harness.{HarnessLimits, MemoryTree, Models, Place, PolicyRunner, RequestLm, Secrets, StreamLm}
+import dspy4s.harness.{
+  HarnessLimits, MemoryTree, Models, Place, PolicyRunner, ProjectFiles, RequestLm, Secrets, StreamLm
+}
 import dspy4s.harness.Models.policy
 import dspy4s.harness.guest.{Access, JobStatus, Mode, Scope, StrategyName}
 import dspy4s.harness.kernel.*
@@ -1225,16 +1227,17 @@ class WorkLaws extends munit.FunSuite:
     val scope = Path.of("/tmp/fake-scope")
     val home  = Path.of("/tmp/fake-home")
     val mine  = WorkRuntime.config(scope, "fake-model", limits)
-    val task  = WorkRuntime.taskOf(id(1), mine, scope, "FAKE-SHELL", "FAKE-PROJECT")
-    assertEquals(task, WorkRuntime.chatTask(scope, "FAKE-SHELL", "FAKE-PROJECT"))
+    val files = Vector(ProjectFiles.Part("FAKE.md", "FAKE-PROJECT\n", 13))
+    val task  = WorkRuntime.taskOf(id(1), mine, scope, "FAKE-SHELL", files)
+    assertEquals(task, WorkRuntime.chatTask(scope, "FAKE-SHELL", files))
     assert(task.indexOf("FAKE-PROJECT") > task.indexOf("FAKE-SHELL"), task)
     val owned   = mine.copy(owner = Owner.Session(Controller.id), goal = Some("fake goal"))
-    val ownTask = WorkRuntime.taskOf(SessionId("fake-owned"), owned, scope, "FAKE-SHELL", "FAKE-PROJECT")
+    val ownTask = WorkRuntime.taskOf(SessionId("fake-owned"), owned, scope, "FAKE-SHELL", files)
     assert(ownTask.indexOf("FAKE-PROJECT") > ownTask.indexOf("FAKE-SHELL"), ownTask)
     assert(ownTask.indexOf("FAKE-PROJECT") < ownTask.indexOf("The goal of the session"), ownTask)
     val control = Controller.config(home, "fake-model", limits)
-    assert(!WorkRuntime.taskOf(Controller.id, control, home, "FAKE-SHELL", "FAKE-PROJECT").contains("FAKE-PROJECT"))
-    assertEquals(WorkRuntime.chatTask(scope, "FAKE-SHELL", ""), WorkRuntime.chatTask(scope, "FAKE-SHELL"))
+    assert(!WorkRuntime.taskOf(Controller.id, control, home, "FAKE-SHELL", files).contains("FAKE-PROJECT"))
+    assertEquals(WorkRuntime.chatTask(scope, "FAKE-SHELL", Vector.empty), WorkRuntime.chatTask(scope, "FAKE-SHELL"))
   }
 
   test("Work: the task holds AGENTS.md and the README of the folder from the open, and a reopen reads them again") {

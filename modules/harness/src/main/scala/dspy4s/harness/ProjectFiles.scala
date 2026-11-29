@@ -1,5 +1,6 @@
 package dspy4s.harness
 
+import dspy4s.core.prompt.{Doc, Render}
 import dspy4s.harness.guest.Files
 
 import scala.util.control.NonFatal
@@ -45,13 +46,21 @@ object ProjectFiles:
       val end = text.lastIndexOf('\n', MaxChars - 1)
       if end >= 0 then text.substring(0, end + 1) else textPrefix(text, MaxChars)
 
-  /** The text of `parts` for the task, or an empty text for no part. */
-  def section(parts: Vector[Part]): String =
-    if parts.isEmpty then ""
-    else
-      val head =
-        "The files of the project, as they were when this session started. read(path) gives a file as it is now."
-      (head +: parts.map(block)).mkString("\n\n")
+  /** The first text of the section, before the files. */
+  val Head: String =
+    "The files of the project, as they were when this session started. read(path) gives a file as it is now."
+
+  /** The section of `parts` in the task (docs/signatures/PROMPT_FORMS.md): nothing for no part, else `Head` and the
+    * block of each part. The name of the file of a part is the label of its block, so the outline of the task finds
+    * each file.
+    */
+  val render: Render[Vector[Part]] = Render { parts =>
+    if parts.isEmpty then Doc.empty
+    else Doc.text(Head) ++ Render.each(Doc.Blank)(Render[Part](p => Doc.text(block(p)).label(p.name))).render(parts)
+  }
+
+  /** The text of `parts` for the task, or an empty text for no part (`render`). */
+  def section(parts: Vector[Part]): String = render.render(parts).layout
 
   /** One part of the section: what the file is, and its text between two lines. */
   private def block(part: Part): String =

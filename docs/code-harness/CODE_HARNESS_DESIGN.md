@@ -2827,6 +2827,9 @@ These points are proposals for the review:
   the person types `/allow`, and a message refuses the call (2026-11-19). The instructions of the policy come one time,
   in the system message, so the task does not repeat them (2026-11-12). The controller gets its own instructions as
   the instructions of its policy (`WorkRuntime.policyOf`), and its task holds only the home folder.
+  The task is typed parts (`WorkTask`): the folder, the approval rule, the shell, the files of the project and the
+  goal with the rule of its owner. `WorkTask.render` gives the text and an outline with a label for each part
+  (docs/signatures/PROMPT_FORMS.md, 2026-11-29). The text is the same as the text of the builders before the parts.
   A chat turn ends with a step with no code, so the task has no text about input fields and no text about `submit`.
   Before this rule, a chat turn had the task of a program call, which told the model to give the result with
   `submit`. The live sessions of 2026-11-10 gave this rule.

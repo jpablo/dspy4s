@@ -91,3 +91,14 @@ class ProjectFilesLaws extends FunSuite:
     )
     assert(!text.contains("The file has 11"), text)
   }
+
+  test("Project files: the render labels the block of each file with its name, and gives nothing for no part") {
+    assertEquals(ProjectFiles.render.render(Vector.empty), dspy4s.core.prompt.Doc.empty)
+    val doc = ProjectFiles.render.render(
+      Vector(ProjectFiles.Part("AGENTS.md", "FAKE-AGENTS", 11), ProjectFiles.Part("README.md", "FAKE-README\n", 12))
+    )
+    assertEquals(doc.outline.map(_.path), Vector(Vector("AGENTS.md"), Vector("README.md")))
+    val blocks = doc.outline.map(s => doc.layout.substring(s.start, s.end))
+    assert(blocks(0).startsWith("AGENTS.md holds") && blocks(0).endsWith("----- end of AGENTS.md -----"), blocks(0))
+    assert(blocks(1).startsWith("README.md describes") && blocks(1).endsWith("----- end of README.md -----"), blocks(1))
+  }

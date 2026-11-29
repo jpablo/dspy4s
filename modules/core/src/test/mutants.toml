@@ -1,0 +1,77 @@
+# The mutants of the prompt forms. Each mutant breaks one law of 4.2 or 5.2 of docs/signatures/PROMPT_FORMS.md, and
+# the laws of PromptLawSuite must kill it.
+#
+# `python3 scripts/mutants/mutants.py modules/core/src/test/mutants.toml` applies each mutant alone, runs the suite of
+# `tests`, and restores the code. At least one law must fail for each mutant.
+
+module = "core"
+project = "core"
+sources = "modules/core/src/main/scala/dspy4s/core/prompt"
+tests = "dspy4s.core.prompt.PromptLawSuite"
+
+# ── Doc (4.2) ──
+
+[[mutant]]
+name = "Mutant: a join with an empty left side keeps the separator"
+[[mutant.edit]]
+file = "Doc.scala"
+old = "if a.isEmpty then b"
+new = "if false then b"
+
+[[mutant]]
+name = "Mutant: a join does not move the spans of the right side"
+[[mutant.edit]]
+file = "Doc.scala"
+old = "a.outline ++ b.outline.map(_.shift(offset))"
+new = "a.outline ++ b.outline.map(_.shift(offset - offset))"
+
+[[mutant]]
+name = "Mutant: the spans of the right side move by the left text only, not by the separator"
+[[mutant.edit]]
+file = "Doc.scala"
+old = "val offset = a.layout.length + sep.length"
+new = "val offset = a.layout.length"
+
+[[mutant]]
+name = "Mutant: a label of the empty document adds a span"
+[[mutant.edit]]
+file = "Doc.scala"
+old = "    if d.isEmpty then empty\n    else new Doc(d.layout, Span(0, d.layout.length, Vector(name))"
+new = "    if false then empty\n    else new Doc(d.layout, Span(0, d.layout.length, Vector(name))"
+
+[[mutant]]
+name = "Mutant: a label does not put its name at the start of the paths in it"
+[[mutant.edit]]
+file = "Doc.scala"
+old = "d.outline.map(s => s.copy(path = name +: s.path))"
+new = "d.outline"
+
+# ── Render (5.2) ──
+
+[[mutant]]
+name = "Mutant: a join of renders keeps only the first render"
+[[mutant.edit]]
+file = "Render.scala"
+old = "a => Doc.join(sep)(renders.map(_(a))*)"
+new = "a => Doc.join(sep)(renders.take(1).map(_(a))*)"
+
+[[mutant]]
+name = "Mutant: each shows the items in the reverse order"
+[[mutant.edit]]
+file = "Render.scala"
+old = "items => Doc.join(sep)(items.map(r)*)"
+new = "items => Doc.join(sep)(items.reverse.map(r)*)"
+
+[[mutant]]
+name = "Mutant: the label of a render does not label its documents"
+[[mutant.edit]]
+file = "Render.scala"
+old = "def label(name: String): Render[A] = a => Doc.label(name, r(a))"
+new = "def label(name: String): Render[A] = a => if name.isEmpty then Doc.label(name, r(a)) else r(a)"
+
+[[mutant]]
+name = "Mutant: either shows nothing for a Right"
+[[mutant.edit]]
+file = "Render.scala"
+old = "_.fold(left, right)"
+new = "_.fold(left, b => Doc.label(right(b).layout, Doc.empty))"

@@ -190,8 +190,8 @@ final class WorkRuntime(
         // activation (`ProjectFiles`). The controller works in the home folder, so its task gets no files.
         val reader  = Option.when(config.mode.files != Access.None)(LocalFiles(scope, profile, made.secretNames))
         val project =
-          if session == Controller.id then ""
-          else reader.fold("")(files => ProjectFiles.section(ProjectFiles.of(files)))
+          if session == Controller.id then Vector.empty
+          else reader.fold(Vector.empty[ProjectFiles.Part])(ProjectFiles.of)
         val bindings = Bindings(
           turn = JournalTurn(journal, () => System.currentTimeMillis(), zooms),
           files = reader,
@@ -440,21 +440,24 @@ object WorkRuntime:
     else policy
 
   /** The task of each chat turn of a work session in the folder `scope`: the folder, `Controller.approvalRule` when
-    * `asks` is true, the words of its shell `shell` (`shellWords`), and the section `project` of the files of the
-    * project (`ProjectFiles.section`), when it is not empty. The instructions are the instructions of the policy
-    * signature, so they come one time, in the system message. A chat turn ends with a step with no code, and its text
-    * is the reply. So the task has no text about input fields and no text about `submit`. The task of a program call
-    * (`Harness.task`) has both.
+    * `asks` is true, the words of its shell `shell` (`shellWords`), and the section of the files `project` of the
+    * project (`ProjectFiles.render`), when it is not empty. `WorkTask.render` gives the text. The instructions are the
+    * instructions of the policy signature, so they come one time, in the system message. A chat turn ends with a step
+    * with no code, and its text is the reply. So the task has no text about input fields and no text about `submit`.
+    * The task of a program call (`Harness.task`) has both.
     *
     * `asks` is true when a rule of the guard of the session can ask (`taskOf`). The default guard of a work session
     * asks for no call (`defaultGuard`), so its task has no `approvalRule`, and that text costs no tokens. The guard of
     * a session does not change during an activation, so the task is the same at each turn, and the prompt cache stays
     * valid.
     */
-  def chatTask(scope: Path, shell: String, project: String = "", asks: Boolean = false): String =
-    val files    = if project.isEmpty then "" else s"\n\n$project"
-    val approval = if asks then s" ${Controller.approvalRule}" else ""
-    s"The folder of the session: $scope.$approval\n\n$shell$files"
+  def chatTask(
+      scope  : Path,
+      shell  : String,
+      project: Vector[ProjectFiles.Part] = Vector.empty,
+      asks   : Boolean                   = false
+  ): String =
+    WorkTask.render.render(WorkTask.Chat(scope, asks, shell, project, None)).layout
 
   /** What the model does when the shell refuses a write. In the live session 00429ec8, each `git worktree add` failed
     * with "Operation not permitted", and the model used three steps to find the cause. It never told the person.
@@ -473,10 +476,10 @@ object WorkRuntime:
 
   /** The task of a step of the session `session` with `config` in the folder `scope` (8.6, 8.7): `Controller.task` for
     * the controller (`Controller.id`), the goal of a session whose owner is a session, and `chatTask` for a session of
-    * the person. `shell` is the text of the shell of the session (`shellWords`), and `project` the section of its files
-    * (`ProjectFiles.section`), for each task apart from the task of the controller. The files come after the shell
-    * rules and before the goal. Each task apart from the task of the controller has `Controller.approvalRule` only when
-    * a rule of the guard of `config` gives `Ask` (`chatTask`).
+    * the person. `shell` is the text of the shell of the session (`shellWords`), and `project` the files of the project
+    * (`ProjectFiles.of`), for each task apart from the task of the controller. The files come after the shell rules and
+    * before the goal. Each task apart from the task of the controller has `Controller.approvalRule` only when a rule of
+    * the guard of `config` gives `Ask` (`chatTask`).
     *
     * `owes` is true when the step owes the owner a report (`owes` of the kernel, after the journal so far). Then the
     * task of a session with a goal has the rule to end the work with a cell that calls `submit(...)`. After the debt
@@ -497,34 +500,37 @@ object WorkRuntime:
       config : SessionConfig,
       scope  : Path,
       shell  : String,
-      project: String  = "",
-      owes   : Boolean = true,
-      looping: Boolean = false
+      project: Vector[ProjectFiles.Part] = Vector.empty,
+      owes   : Boolean                   = true,
+      looping: Boolean                   = false
   ): String =
-    if session == Controller.id then Controller.task(scope)
+    WorkTask.render.render(taskParts(session, config, scope, shell, project, owes = owes, looping = looping)).layout
+
+  /** The parts of the task of `taskOf`, with the same parameters. The rule of the goal comes from the owner of the
+    * session, `looping` and `owes` (`WorkTask.GoalRule`).
+    */
+  def taskParts(
+      session: SessionId,
+      config : SessionConfig,
+      scope  : Path,
+      shell  : String,
+      project: Vector[ProjectFiles.Part] = Vector.empty,
+      owes   : Boolean                   = true,
+      looping: Boolean                   = false
+  ): WorkTask =
+    if session == Controller.id then WorkTask.Control(scope)
     else
-      val chat = chatTask(scope, shell, project, asks = config.guard.rules.exists(_.verdict == Verdict.Ask))
-      (config.owner, config.goal) match
-        case (Owner.Session(_), Some(goal)) if looping =>
-          val owner =
-            "Another session started this session, and it gets a report when the goal loop of this session ends. " +
-              s"$LoopRule When you complete the goal, write a cell that calls submit with the result as one String, " +
-              "for example submit(\"The file has 42 lines.\")."
-          s"$chat\n\nThe goal of the session: $goal\n\n$owner"
-        case (Owner.Session(_), Some(goal)) =>
-          val owner =
-            if owes then
-              "Another session started this session, and it gets a report at the end of each turn. When you complete " +
-                "the work, write a cell that calls submit with the result as one String, for example " +
-                "submit(\"The file has 42 lines.\"). A reply with no cell does not give the result to the other session."
-            else
-              "Another session started this session. It does not wait for a result now, so this turn gives it no " +
-                "report. A step with no code ends the turn, and its text is the reply to the person."
-          s"$chat\n\nThe goal of the session: $goal\n\n$owner"
-        case (_, Some(goal)) =>
-          val loop = if looping then s"\n\n$LoopRule" else ""
-          s"$chat\n\nThe goal of the session: $goal$loop"
-        case _ => chat
+      val rule = config.owner match
+        case Owner.Session(_) if looping => WorkTask.GoalRule.AfterLoop
+        case Owner.Session(_)            => if owes then WorkTask.GoalRule.EachTurn else WorkTask.GoalRule.NotNow
+        case _                           => if looping then WorkTask.GoalRule.Loop else WorkTask.GoalRule.Plain
+      WorkTask.Chat(
+        scope,
+        asks = config.guard.rules.exists(_.verdict == Verdict.Ask),
+        shell,
+        project,
+        config.goal.map(WorkTask.Goal(_, rule))
+      )
 
   /** The rule of a goal loop in the task (8.5). */
   val LoopRule: String =

@@ -11,12 +11,13 @@
 # 8.5 of the same file, and the laws of GoalHostLaws kill them. The mutants of the close of a session break the rule of
 # 10.2 that the close is a crash for the open turn, and the laws of GoalHostLaws and CloseLaws kill them. The mutants of
 # the task of a work session break the rule that the task tells how the person answers an approval only when a rule of
-# the guard can ask (10.6 of the same file), and the laws of WorkLaws kill them.
+# the guard can ask (10.6 of the same file), and the laws of WorkLaws kill them. The mutants of the task as typed parts
+# break a rule of `WorkTask` (docs/signatures/PROMPT_FORMS.md), and the laws of WorkTaskLaws kill them.
 
 module = "harness-host"
 project = "harnessHost"
 sources = "modules/harness-host/src/main/scala/dspy4s/harness/host"
-tests = "dspy4s.harness.host.ExchangeFileLaws dspy4s.harness.host.SessionFileLaws dspy4s.harness.host.ScopesLaws dspy4s.harness.host.JobLaws dspy4s.harness.host.ControllerLaws dspy4s.harness.host.GoalHostLaws dspy4s.harness.host.CloseLaws dspy4s.harness.host.WorkLaws"
+tests = "dspy4s.harness.host.ExchangeFileLaws dspy4s.harness.host.SessionFileLaws dspy4s.harness.host.ScopesLaws dspy4s.harness.host.JobLaws dspy4s.harness.host.ControllerLaws dspy4s.harness.host.GoalHostLaws dspy4s.harness.host.CloseLaws dspy4s.harness.host.WorkLaws dspy4s.harness.host.WorkTaskLaws"
 
 # ── The labels (4.2) ──
 
@@ -297,8 +298,8 @@ new = ""
 name = "Mutant: the task of a loop has no rule of the loop"
 [[mutant.edit]]
 file = "WorkRuntime.scala"
-old = "val loop = if looping then s\"\\n\\n$LoopRule\" else \"\""
-new = "val loop = if looping then \"\" else \"\""
+old = "case _                           => if looping then WorkTask.GoalRule.Loop else WorkTask.GoalRule.Plain"
+new = "case _                           => WorkTask.GoalRule.Plain"
 
 # ── The close of a session (10.2) ──
 
@@ -332,9 +333,9 @@ new = "if !endedFlag || fresh then\n          val reason"
 [[mutant]]
 name = "Mutant: the task of a work session whose guard can ask does not tell that the person types /allow"
 [[mutant.edit]]
-file = "WorkRuntime.scala"
-old = 'val approval = if asks then s" ${Controller.approvalRule}" else ""'
-new = 'val approval = if asks then "" else ""'
+file = "WorkTask.scala"
+old = 'if c.asks then Controller.approvalRule else ""'
+new = 'if c.asks then "" else ""'
 
 [[mutant]]
 name = "Mutant: the task of a work session whose guard cannot ask tells that the person types /allow"
@@ -342,6 +343,36 @@ name = "Mutant: the task of a work session whose guard cannot ask tells that the
 file = "WorkRuntime.scala"
 old = "asks = config.guard.rules.exists(_.verdict == Verdict.Ask)"
 new = "asks = true"
+
+# ── The task as typed parts (WorkTask, docs/signatures/PROMPT_FORMS.md) ──
+
+[[mutant]]
+name = "Mutant: an owned session in a goal loop gets the rule of a report at each turn"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "case Owner.Session(_) if looping => WorkTask.GoalRule.AfterLoop"
+new = "case Owner.Session(_) if looping => WorkTask.GoalRule.EachTurn"
+
+[[mutant]]
+name = "Mutant: an owned session whose debt is closed still gets the rule of submit"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "if owes then WorkTask.GoalRule.EachTurn else WorkTask.GoalRule.NotNow"
+new = "if owes || !owes then WorkTask.GoalRule.EachTurn else WorkTask.GoalRule.NotNow"
+
+[[mutant]]
+name = "Mutant: the rule of the goal has no label"
+[[mutant.edit]]
+file = "WorkTask.scala"
+old = 'Render.text.contramap[Goal](g => ruleText(g.rule)).label("rule")'
+new = 'Render.text.contramap[Goal](g => ruleText(g.rule))'
+
+[[mutant]]
+name = "Mutant: the task of the controller has the approval rule after the commands"
+[[mutant.edit]]
+file = "WorkTask.scala"
+old = 'Render.text.contramap[Control](_ => Controller.commands).label("commands")'
+new = 'Render.text.contramap[Control](_ => Controller.commands).label("commands") ++ Render.text.contramap[Control](_ => Controller.approvalRule)'
 
 # ── The build numbers of the lines of the memory (CODE_HARNESS_DESIGN.md, 7.2, choice 3) ──
 
