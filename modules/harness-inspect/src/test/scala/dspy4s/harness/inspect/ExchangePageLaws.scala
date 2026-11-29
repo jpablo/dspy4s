@@ -207,18 +207,15 @@ class ExchangePageLaws extends ScalaCheckSuite:
     }
   }
 
-  test("Inspect: the row of an exchange in the tree links to its page") {
+  test("Inspect: the line of an exchange in the Entries view links to its page") {
     withRoot { root =>
       val session = fixture(root)
       serving(root) { inspector =>
-        val (_, page) = get(inspector, s"/s/${session.value}")
-        assert(page.contains(s"""href="/s/${session.value}/x/x1""""), page)
-        // The request and reply links of a row open the views of the page, and no row links to a raw path: a raw path
-        // in a browser shows the exact text with no layout (bug of 2026-11-12).
-        val exchange = s"/s/${session.value}/x/x1"
-        assert(page.contains(s"""href="$exchange?tab=request">request</a>"""), page)
-        assert(page.contains(s"""href="$exchange?tab=reply">reply</a>"""), page)
-        val rows = """(?s)<section class="row exchange.*?</section>""".r.findAllIn(page).toVector
+        val (_, page) = get(inspector, s"/s/${session.value}/entries")
+        // The link of a line opens the page of the exchange, and no line links to a raw path: a raw path in a browser
+        // shows the exact text with no layout (bug of 2026-11-12).
+        assert(page.contains(s"""<a class="xref" href="/s/${session.value}/x/x1" """), page)
+        val rows = """(?s)<div class="row exchange.*?</div></div>""".r.findAllIn(page).toVector
         assert(rows.nonEmpty && rows.forall(!_.contains("/raw/")), rows)
       }
     }

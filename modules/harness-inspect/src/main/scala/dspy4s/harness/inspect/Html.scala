@@ -105,14 +105,25 @@ summary:not(.r)::before,summary.r .sum::before{content:"";display:inline-block;w
 border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin:0 8px 0 2px;vertical-align:2px;
 transition:transform .12s}
 details[open]>summary:not(.r)::before,details[open]>summary.r .sum::before{transform:rotate(45deg);vertical-align:3px}
-body:not(.mode-trajectory) .traj-only{display:none}
+body.mode-chat #fold-all{display:none}
 main{padding:8px 16px 48px;max-width:1100px}
-.row{padding:6px 10px;margin:4px 0;background:var(--card);border-radius:6px;border:1px solid var(--line)}
-body.indent .depth-1{margin-left:18px}body.indent .depth-2{margin-left:36px}
-.meta{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;color:var(--muted);font-size:12px}
-.meta .kind{font-weight:600;color:var(--fg)}
-.meta .views{margin-left:auto;display:flex;gap:4px}
-.meta .views button{font-size:11px;padding:0 6px}
+.row{border-bottom:1px solid var(--line);scroll-margin-top:130px}
+.line{display:grid;grid-template-columns:14px 52px 92px 72px 72px 140px minmax(0,1fr) auto;gap:8px;
+align-items:baseline;padding:3px 6px;font-size:12.5px;white-space:nowrap}
+.line>*{overflow:hidden;text-overflow:ellipsis}
+summary.line{cursor:pointer}summary.line::before{align-self:center;margin:0 0 0 4px}
+.line .seq,.line .time,.line .gap{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
+.line .gap{text-align:right}.line .gap.slow{color:var(--warn)}
+.line .src{color:var(--muted)}.line .kind{font-weight:600}
+.line .sum code{background:var(--code);padding:0 4px;border-radius:4px;font-size:12px}
+.line .marks{display:flex;gap:6px;color:var(--muted);font-size:12px}
+.line.cols{color:var(--muted);font-size:11.5px}.line.cols>*{font:inherit;color:inherit}
+.row>summary.line:hover,.row[open]>summary.line{background:var(--card)}
+.row:target>summary.line{box-shadow:inset 3px 0 var(--accent)}
+.row>.body{padding:4px 10px 10px 30px;background:var(--card)}
+.body>.views{display:flex;gap:4px;justify-content:flex-end}.views button{font-size:11px;padding:0 6px}
+body.indent .line{grid-template-columns:14px 52px 92px 72px 72px 172px minmax(0,1fr) auto}
+body.indent .depth-1 .kind{padding-left:16px}body.indent .depth-2 .kind{padding-left:32px}
 .taint{color:var(--warn)}
 .v{display:none}
 body.view-card .row:not([data-view]) .v-card,body.view-scala .row:not([data-view]) .v-scala,
@@ -161,26 +172,24 @@ pre.diff{padding:4px 0}
 .v-card .error{color:var(--bad)}
 .v-card dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px;margin:4px 0;font-size:12.5px}
 .v-card dt{color:var(--muted)}.v-card dd{margin:0;overflow-wrap:anywhere}
-.meta .kind::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;
+.line .kind::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;
 vertical-align:1px;background:transparent}
 .kind-TurnStarted .kind::before,.kind-TurnEnded .kind::before{background:var(--accent)}
 .kind-Input .kind::before{background:var(--good)}
 .kind-StopRequested .kind::before,.kind-JobsStopRequested .kind::before{background:var(--warn)}
-.exchange{background:var(--x)}
-.exchange .meta a.kind{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+.exchange{background:var(--x)}.exchange.bad .kind{color:var(--bad)}
 .exchange.pred-policy .kind::before{background:var(--policy)}
 .exchange.pred-compress .kind::before,.exchange.pred-merge .kind::before,.exchange.pred-shorten .kind::before{
 background:var(--memory)}
 .exchange.pred-subQuery .kind::before{background:var(--leaf)}
-.exchange.open .kind::after{content:" (open)";color:var(--warn)}
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--muted);font-weight:500}
 td.first{overflow-wrap:anywhere}
 .probes{font-size:12px;color:var(--muted)}
-@media (max-width:640px){body.indent .depth-1{margin-left:8px}body.indent .depth-2{margin-left:16px}
-main{padding:8px 16px 40px}
-.meta .views{margin-left:0}}
+@media (max-width:640px){.line,body.indent .line{grid-template-columns:14px 44px 128px minmax(0,1fr) auto}
+.line .time,.line .gap,.line .src{display:none}
+main{padding:8px 16px 40px}}
 body.mode-chat #rows,body.mode-trajectory #rows,body.mode-entries #story{display:none}
 body.mode-chat .entries-only,body.mode-trajectory .entries-only{display:none}
 body:not(.mode-trajectory) #story .cols{display:none}
@@ -320,6 +329,7 @@ const setMode = b => {
   modes.forEach(x => x.classList.toggle('on', x === b));
   if (story && b.dataset.mode !== 'entries')
     story.querySelectorAll('details.work').forEach(d => { d.open = b.dataset.mode === 'trajectory'; });
+  relabel();
 };
 // Each view has its own path (5.7, L32): a click puts it in the address bar, so a reload keeps the view, and the back
 // button gives the view of the path.
@@ -331,24 +341,37 @@ window.addEventListener('popstate', () => {
   const b = modes.find(x => x.dataset.path === location.pathname);
   if (b) setMode(b);
 });
-// The button of the trajectory (5.7, L33): it opens each fold when one is closed, and else it closes each fold. The
-// folds in the box of a prompt keep their state. Its label follows each change of a fold.
+// The button of the folds (5.7, L33, L34): it opens each fold of the view when one is closed, and else it closes each
+// fold. In the trajectory, the folds in the box of a prompt keep their state. In the Entries view, the folds are the
+// lines of the rows, and the folds in a card keep their state. Its label follows each change of a fold and of the view.
 const fold = document.getElementById('fold-all');
-const folds = () => story ? [...story.querySelectorAll('details:not(.pbox details)')] : [];
-const relabel = () => { if (fold) fold.textContent = folds().some(d => !d.open) ? 'Expand all' : 'Collapse all'; };
-if (fold && story) {
+const folds = () => body.classList.contains('mode-entries')
+  ? (rows ? [...rows.querySelectorAll('details.row')] : [])
+  : (story ? [...story.querySelectorAll('details:not(.pbox details)')] : []);
+function relabel() { if (fold) fold.textContent = folds().some(d => !d.open) ? 'Expand all' : 'Collapse all'; }
+if (fold) {
   fold.addEventListener('click', () => {
     const open = folds().some(d => !d.open);
     folds().forEach(d => { d.open = open; });
     relabel();
   });
   let queued = false;
-  story.addEventListener('toggle', () => {
+  const later = () => {
     if (queued) return;
     queued = true;
     requestAnimationFrame(() => { queued = false; relabel(); });
-  }, true);
+  };
+  [story, rows].forEach(m => { if (m) m.addEventListener('toggle', later, true); });
+  relabel();
 }
+// A link to a row (L34): the address `#e{seq}` opens the line of that seq in the Entries view.
+const openTarget = () => {
+  const m = /^#e(\d+)$/.exec(location.hash);
+  const row = m && document.getElementById('e' + m[1]);
+  if (row && row.tagName === 'DETAILS') { row.open = true; row.scrollIntoView({block: 'start'}); }
+};
+openTarget();
+window.addEventListener('hashchange', openTarget);
 document.querySelectorAll('button[data-tab]').forEach(b => b.addEventListener('click', () => {
   body.classList.remove('tab-chat', 'tab-request', 'tab-reply', 'tab-diff');
   body.classList.add('tab-' + b.dataset.tab);
@@ -460,7 +483,12 @@ const place = x => {
   const after = Number(x.dataset.after);
   let anchor = null;
   for (const e of rows.querySelectorAll('.row.entry')) { if (Number(e.dataset.seq) <= after) anchor = e; else break; }
-  if (!anchor) { if (!skipped) rows.prepend(x); return; }
+  // An exchange before the first entry goes after the head of the columns.
+  if (!anchor) {
+    const head = rows.querySelector('.cols');
+    if (!skipped) { if (head) head.after(x); else rows.prepend(x); }
+    return;
+  }
   let at = anchor;
   while (at.nextElementSibling && at.nextElementSibling.classList.contains('exchange')) at = at.nextElementSibling;
   at.after(x);

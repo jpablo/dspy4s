@@ -2,7 +2,7 @@ package dspy4s.harness.inspect
 
 import dspy4s.harness.host.{SessionFile, jobName, jobStatusOf, jobStatusWords}
 import dspy4s.harness.kernel.{DerivationName, EffectResult, Entry, Logged, SessionId, Source, Taint}
-import dspy4s.harness.kernel.{limitLines, modeWords, sandboxLines}
+import dspy4s.harness.kernel.{EffectId, ModelChoice, limitLines, modeWords, sandboxLines}
 import zio.blocks.schema.json.Json
 
 import Html.escape
@@ -77,7 +77,7 @@ object EntryViews:
           (if values.isEmpty then "" else facts(values.toVector.map((k, v) => k -> v.print)*)) +
           note(s"request ${request.value}")
       case Entry.TurnStarted                  => "<h2>Turn</h2>"
-      case Entry.StepStarted(step)            => s"<h2>Step $step</h2>"
+      case Entry.StepStarted(step)            => s"<h2>Step ${step + 1}</h2>"
       case Entry.Acted(reasoning, text, code) =>
         (if reasoning.trim.isEmpty then "" else folded("Reasoning", escape(reasoning))) + paragraph(text) +
           code.fold("")(c => s"<pre><code>${Highlight.sourceHtml(c)}</code></pre>")
@@ -116,34 +116,142 @@ object EntryViews:
       case Entry.DerivedRead(derivation, build) =>
         paragraph(s"The step reads ${readWords(derivation)} up to the build number $build.")
 
-  /** The HTML of a row: its meta line, the buttons of its views, and its three views. A row that does not decode has
-    * the kind `Undecoded`, and its card holds the error.
+  /** The head of the lines of the Entries view (5.2, L34): the name of each column. */
+  val Head: String =
+    """<div class="line cols"><span></span><span class="seq">Seq</span><span class="time">Time</span>""" +
+      """<span class="gap">Gap</span><span class="src">Source</span><span class="kind">Kind</span>""" +
+      """<span class="sum">Summary</span><span></span></div>"""
+
+  /** The lines of `rows` (L34), each with the gap from the row before it. `before` is the time of the row before the
+    * first one, when the caller has it.
     */
-  def html(row: SessionFile.Row): String =
-    val (kind, depthOf, classes, meta, shown) = row.logged match
+  def lines(rows: Vector[SessionFile.Row], before: Option[Long] = None): Vector[String] =
+    val times = before +: rows.map(_.logged.toOption.map(_.meta.atMillis))
+    rows.zip(times).map((row, prior) => html(row, prior))
+
+  /** The HTML of a row (5.2, L34): one line with its `seq`, its time, the gap from `before`, its source, its kind, its
+    * summary and its marks, and its three views behind a click. The `seq` links to the row, so the address of the
+    * Entries view with `#e{seq}` opens it. A row that does not decode has the kind `Undecoded`, and its card holds the
+    * error.
+    */
+  def html(row: SessionFile.Row, before: Option[Long] = None): String =
+    val (kind, depthOf, classes, cells, shown) = row.logged match
       case Right(logged) =>
         val source  = logged.meta.source.productPrefix
         val outside = logged.meta.taint == Taint.External
         val marks   = s"src-$source" + (if outside then " taint-external" else "")
-        val line    = s"""<span class="time">${Html.time(logged.meta.atMillis)}</span>""" +
-          s"""<span class="src">${escape(source)}</span>""" + sender(logged.meta.source) +
+        val at      = logged.meta.atMillis
+        val cells   = s"""<span class="time">${Html.time(at)}</span>${gap(before.map(at - _))}""" +
+          s"""<span class="src">${escape(source)}</span><span class="kind">${logged.entry.productPrefix}</span>""" +
+          s"""<span class="sum">${summary(logged.entry)}</span><span class="marks">${sender(logged.meta.source)}""" +
           (if outside then """<span class="taint">external</span>""" else "")
-        (logged.entry.productPrefix, depth(logged.entry), marks, line, card(logged))
+        (logged.entry.productPrefix, depth(logged.entry), marks, cells, card(logged))
       case Left(error) =>
-        ("Undecoded", 0, "", "", s"""<p class="error">${escape(s"The row does not decode: $error")}</p>""")
+        val said  = s"The row does not decode: $error"
+        val cells = """<span class="time"></span><span class="gap"></span><span class="src"></span>""" +
+          s"""<span class="kind">Undecoded</span><span class="sum">${text(said)}</span><span class="marks">"""
+        ("Undecoded", 0, "", cells, s"""<p class="error">${escape(said)}</p>""")
     val views = """<span class="views"><button data-v="card">card</button><button data-v="scala">scala</button>""" +
       """<button data-v="json">json</button></span>"""
-    s"""<section class="row entry kind-$kind depth-$depthOf $classes" id="e${row.seq}" data-seq="${row.seq}">""" +
-      s"""<div class="meta"><span class="seq">#${row.seq}</span><span class="kind">$kind</span>$meta""" +
-      (if row.required then "" else """<span class="note">not required</span>""") + views + "</div>" +
-      s"""<div class="v v-card">$shown</div>""" +
+    s"""<details class="row entry kind-$kind depth-$depthOf $classes" id="e${row.seq}" data-seq="${row.seq}">""" +
+      s"""<summary class="line"><a class="seq" href="#e${row.seq}">#${row.seq}</a>$cells""" +
+      (if row.required then "" else """<span class="note">not required</span>""") + "</span></summary>" +
+      s"""<div class="body">$views<div class="v v-card">$shown</div>""" +
       s"""<pre class="v v-scala">${row.logged.fold(
           _ => escape(scala(row)),
           _ => Highlight.html(Highlight.scala(scala(row)))
         )}</pre>""" +
       s"""<pre class="v v-json">${jsonOf(row).fold(escape(row.text))(value =>
           Highlight.html(Highlight.json(JsonText.pretty(value)))
-        )}</pre></section>"""
+        )}</pre></div></details>"""
+
+  /** The cell of the gap from the row before (L34): empty for the first row, and marked `slow` from one second. */
+  private def gap(millis: Option[Long]): String =
+    millis.fold("""<span class="gap"></span>""") { ms =>
+      s"""<span class="gap${if ms >= 1_000L then " slow" else ""}">${Story.duration(ms)}</span>"""
+    }
+
+  /** The most characters of the summary of a line. A narrow window cuts it more. */
+  private val Cut = 200
+
+  /** The summary of an entry on its line (L34), as HTML: its main fact, on one line. The text of the person and the
+    * text of the model have their inline Markdown. The `match` covers each case of `Entry`, as for the card.
+    */
+  def summary(entry: Entry): String =
+    entry match
+      case Entry.Activated(_, config) =>
+        text(s"${modelWords(config.model)} · ${config.kind} · ${config.strategy} · ${config.steps} steps a turn")
+      case Entry.Input(_, said, _)    => markdown(said)
+      case Entry.TurnStarted          => ""
+      case Entry.StepStarted(step)    => text(s"Step ${step + 1}")
+      case Entry.Acted(_, said, code) => markdown(said) + code.fold("")(c =>
+          s""" <span class="note">· ${escape(Story.plural(c.linesIterator.size.toLong, "line"))} of code</span>"""
+        )
+      case Entry.EffectStarted(id, op, args)  => call(id) + text(op + argsWords(args))
+      case Entry.EffectDone(id, result)       => call(id) + text(resultWords(result))
+      case Entry.Observed(output, outcome, _) => text(outcome.words) +
+          (if output.trim.isEmpty then "" else " · " + text(output))
+      case Entry.StopRequested(reason)            => text(reason)
+      case Entry.JobsStopRequested(which, reason) => text(s"${ScalaText.line(which)} · $reason")
+      case Entry.Granted(_, rule, lifetime)       => text(s"${ScalaText.line(rule)} ${lifetime.words}")
+      case Entry.ScopeRecorded(sha, clean)        =>
+        text(s"git head ${sha.take(12)} · ${if clean then "no change" else "with changes"}")
+      case Entry.ModelChanged(model)            => text(modelWords(model))
+      case Entry.Releasing(plan)                => text(Story.plural(plan.size.toLong, "step"))
+      case Entry.Released(step)                 => text(ScalaText.line(step))
+      case Entry.TurnEnded(outcome)             => text(outcome.report)
+      case Entry.Ended(outcome, reason)         => text(outcome.report(reason))
+      case Entry.JobEnded(job, end)             => text(s"${jobName(job)} ${jobStatusWords(jobStatusOf(end))}")
+      case Entry.GoalChanged(goal)              => text(goal)
+      case Entry.GoalLoopStarted(limit)         => text(s"at most $limit turns with no person")
+      case Entry.GoalChecked(check)             => text(s"${if check.met then "met" else "not met"} · ${check.reason}")
+      case Entry.GoalLoopEnded(why)             => text(why.report)
+      case Entry.DerivedRead(derivation, build) => text(s"${readWords(derivation)}, build $build")
+
+  /** The words of a call on its line, before the text that the line cuts. */
+  private def call(id: EffectId): String = escape(s"call ${id.cell}.${id.n} · ")
+
+  /** The arguments of a call, or nothing for `Json.Null`. */
+  private def argsWords(args: Json): String =
+    args match
+      case Json.Null => ""
+      case other     => s" ${other.print}"
+
+  /** The result of a call in words. */
+  private def resultWords(result: EffectResult): String =
+    result match
+      case EffectResult.Value(_, rendered)  => rendered
+      case EffectResult.Error(message)      => s"error: $message"
+      case EffectResult.NeedsApproval(rule) => s"needs an approval: ${ScalaText.line(rule)}"
+      case EffectResult.Unknown             => "unknown: a stop left the call open"
+
+  /** A text on its line: its first line, escaped (`head`). */
+  private def text(words: String): String = escape(head(words))
+
+  /** The first line of `text` that is not blank, cut at `Cut` characters, with the count of the lines of a text with
+    * more than one line.
+    */
+  private def head(text: String): String =
+    val all   = text.linesIterator.toVector
+    val first = all.map(_.trim).find(_.nonEmpty).getOrElse("")
+    val cut   = if first.length > Cut then first.take(Cut) + "…" else first
+    if all.size > 1 then s"$cut (${Story.plural(all.size.toLong, "line")})" else cut
+
+  /** A text of the person or of the model on its line: its first line with its inline Markdown, and the count of its
+    * lines.
+    */
+  private def markdown(text: String): String =
+    val all   = text.linesIterator.toVector
+    val first = all.map(_.trim).find(_.nonEmpty).getOrElse("")
+    val cut   = if first.length > Cut then first.take(Cut) + "…" else first
+    Markdown.inline(cut) + (if all.size > 1 then escape(s" (${Story.plural(all.size.toLong, "line")})") else "")
+
+  /** A model and its options in words: `gpt-6 · effort high`. */
+  private[inspect] def modelWords(choice: ModelChoice): String =
+    (choice.model +: choice.options.toVector.sortBy(_._1).map {
+      case ("reasoning_effort", value) => s"effort ${Prompt.words(value)}"
+      case (name, value)               => s"$name ${Prompt.words(value)}"
+    }).mkString(" · ")
 
   /** The fields of a source with fields, for the bar: the session of a child, and the session and the call of a parent,
     * with a link to the page of the session.

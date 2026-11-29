@@ -165,11 +165,19 @@ with these tabs:
 | `Settings` | the exchange of the request, the URL, each option, the place of the fixed fields, the size of each part, and the configuration of the last `Activated`, with its preamble in the colors of Scala |
 | `Changes` | only for a prompt that changed: the line diff of each part that changed. The box opens on this tab. |
 
-**The `Entries` view** shows the entries of the journal in the order of their `seq`, in flat rows. Turn on `Indent`
-in the bar to give a step an indent, and the parts of a step (`Acted`, the calls, `Observed`) two indents. Your
-browser keeps the choice.
+**The `Entries` view** shows the record that the two other views come from: each row of the journal, in the order of
+its `seq`, one line for each row. Use it to find an entry and to see its exact value. A line has these columns:
 
-Each entry row has its `seq`, its kind, its time and its source, and the buttons `card`, `scala` and `json`:
+| Column | What it shows |
+|---|---|
+| `Seq` | the `seq` of the row, with a link to the row. The address `/s/<id>/entries#e<seq>` opens the line. |
+| `Time` | the time of the entry, to the millisecond |
+| `Gap` | the time from the row before. A gap of 1 s or more has the color of a warning. |
+| `Source` | who wrote the entry, for example `User`, `Harness` or `Policy` |
+| `Kind` | the case of the entry, for example `EffectStarted` |
+| `Summary` | the main fact of the entry on one line, for example `call 45.0 · exec {"command":"ls"}`, and the marks `external` and `not required` |
+
+Click a line to open it. An open line has the buttons `card`, `scala` and `json`:
 
 | View | What it shows |
 |---|---|
@@ -177,14 +185,13 @@ Each entry row has its `seq`, its kind, its time and its source, and the buttons
 | `scala` | the entry as a Scala value, with indents and colors |
 | `json` | the `entry` field of the row, as the file has it, with indents and colors |
 
-Each exchange row comes after the entry of its `after`. A policy exchange comes after the `StepStarted` entry of its
-step. An exchange row has these parts:
+`Expand all` in the bar opens each line, and then `Collapse all` closes each line. Turn on `Indent` in the bar to give a
+step an indent in the `Kind` column, and the parts of a step (`Acted`, the calls, `Observed`) two indents. Your
+browser keeps the choice.
 
-- the link `exchange`, the predictor, and `stream` or `plain`
-- the status, and the end (or `open`)
-- the time to the first line, and the whole time
-- the bytes of the request and of the reply, and the tokens
-- the links `request` and `reply`
+Each exchange has an `HTTP` line after the entry of its `after`. A policy exchange comes after the `StepStarted` entry
+of its step. As the `HTTP` row of the trajectory, the line has the link `#N` to the page of the exchange, the path,
+the status, `stream`, the time and the tokens.
 
 **One exchange, at `/s/<id>/x/<xid>`.** The title is `Exchange N of M · <predictor>`. The bar has the facts of the
 exchange, the `seq` of its entry (`after #41`), the links `earlier` and `later`, and four buttons:
@@ -263,5 +270,8 @@ An example of `exchanges.py --width 60`, with values for this page:
 7. Go back to the page of the session. The address ends with `/trajectory`. Reload the page. You must see the
    `Trajectory` view again, with each turn open. Click `Entries`, and then the back button of the browser. You must
    see the `Trajectory` view.
+
+8. Click `Entries`. Find the first `StepStarted` line, and click it. You must see the card `Step 1`. Click its `Seq`
+   number, and reload the page. You must see the same line open.
 
 Next: [Code harness](index.md).

@@ -81,21 +81,22 @@ object Exchanges:
       val requests = lines.filter(text(_, "kind").contains("request"))
       (requests.zipWithIndex.map((r, i) => Exchange(i, r, text(r, "id").flatMap(replies.get))), size)
 
-  /** The row of an exchange in the tree of a session, after the entry of its `after`. The `request` and `reply` links
-    * open the page of the exchange on that view. A raw path shows the exact text with no layout, so no row links to it.
+  /** The line of an exchange in the Entries view (5.2, L34), after the entry of its `after`: the time of the request,
+    * and, as the HTTP row of the trajectory, its link, its words, its time and its tokens. The link opens the page of
+    * the exchange. A raw path shows the exact text with no layout, so no line links to it.
     */
   def html(session: SessionId, x: Exchange): String =
     val predictor = x.predictor.getOrElse("none")
-    val parts     = facts(x)
-    val base      = s"/s/${session.value}/x/${escape(x.id)}"
-    val links     = s"""<a href="$base?tab=request">request</a><a href="$base?tab=reply">reply</a>"""
-    s"""<section class="row exchange pred-${escape(predictor)} depth-2${if x.open then " open" else ""}" id="x${escape(
-        x.id
-      )}" """ +
-      s"""data-after="${x.after}"><div class="meta">""" +
-      s"""<a class="kind" href="$base">exchange</a>""" +
-      s"""<span class="pred">${escape(predictor)}</span>""" +
-      parts.map(p => s"<span>${escape(p)}</span>").mkString + links + "</div></section>"
+    val numbers   = Vector(
+      x.at.zip(x.ended).map((a, b) => Story.duration(b - a)),
+      x.usage.map((p, c) => s"${Story.thousands(p)} → ${Story.thousands(c)} tokens")
+    ).flatten.map(" · " + _).mkString
+    val marks = (if x.open then " open" else "") + (if Story.failedExchange(x) then " bad" else "")
+    s"""<div class="row exchange pred-${escape(predictor)} depth-2$marks" id="x${escape(x.id)}" """ +
+      s"""data-after="${x.after}"><div class="line"><span></span><span class="seq"></span>""" +
+      s"""<span class="time">${x.at.fold("")(Html.time)}</span><span class="gap"></span><span class="src"></span>""" +
+      s"""<span class="kind">HTTP</span><span class="sum">${Story.xref(session, x)} """ +
+      s"""${escape(Story.httpWords(x) + numbers)}</span><span class="marks"></span></div></div>"""
 
   /** The facts of an exchange in words: the probe, stream or plain, the status, the end, the times, the bytes, the
     * tokens and the error. The row in the tree and the page of the exchange show them.

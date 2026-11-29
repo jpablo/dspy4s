@@ -89,8 +89,8 @@ object Pages:
       // The raw paths are in a menu, so the bar stays short (5.7).
       val raw = """<details class="files"><summary>Files</summary><div class="menu">""" +
         Html.rawLinks(base, Vector("journal.jsonl", "http.jsonl")) + "</div></details>"
-      // The button opens or closes each fold of the trajectory (L33).
-      val fold    = """<button id="fold-all" class="traj-only">Expand all</button>"""
+      // The button opens or closes each fold of the trajectory (L33) and each line of the Entries view (L34).
+      val fold    = """<button id="fold-all">Expand all</button>"""
       val bar     = header(title, facts, modes(session, view) + fold + controls(withPredictors = true) + note + raw)
       val prompts = promptsOf(store, session, exchanges, Long.MinValue)
       val story   = Story.html(
@@ -103,7 +103,7 @@ object Pages:
         """<span class="n">In → out</span><span class="n">Cached</span><span class="n">Speed</span></div>"""
       val main = s"""<main id="story" data-session="${session.value}">$cols$story</main>""" +
         s"""<main id="rows" data-session="${session.value}" data-last="${lastOf(rows)}" data-size="$size" """ +
-        s"""data-skipped="$skipped">""" + tree(session, rows, exchanges) + "</main>"
+        s"""data-skipped="$skipped">""" + EntryViews.Head + tree(session, rows, exchanges) + "</main>"
       Html.page(s"Session ${session.value.take(8)}", nonce, bar + main, s"mode-${view.key} view-card")
     }
 
@@ -134,20 +134,22 @@ object Pages:
   def probe(store: Store, name: String, nonce: String): Either[String, String] =
     store.probe(name).map { (session, rows) =>
       val facts = escape(s"the probe $name · session ${session.value} · ${rows.size} entries")
-      val main  = s"""<main id="rows">${rows.map(EntryViews.html).mkString}</main>"""
+      val main  = s"""<main id="rows">${EntryViews.Head}${EntryViews.lines(rows).mkString}</main>"""
       Html.page(s"Probe $name", nonce, header(s"Probe $name", facts, controls(withPredictors = false)) + main)
     }
 
   /** The rows after `seq` (5.2): each entry with a greater `seq`, in their order, the `seq` of the last one, and the
-    * status of the session. When the size of the exchange file is not `size`, the fragment also has each exchange row
-    * again, with the new size.
+    * status of the session. The row of `seq` gives the gap of the first line (L34), and it does not come again. When
+    * the size of the exchange file is not `size`, the fragment also has each exchange row again, with the new size.
     */
   def after(store: Store, session: SessionId, seq: Long, size: Long): Either[String, String] =
-    store.rows(session, seq + 1).map { rows =>
-      val last    = if rows.isEmpty then seq else lastOf(rows)
-      val status  = escape(store.row(session).fold("")(_.status.toString))
-      val entries =
-        s"""<div id="entries" data-last="$last" data-status="$status">${rows.map(EntryViews.html).mkString}</div>"""
+    store.rows(session, seq.max(0L)).map { read =>
+      val (prior, rows) = read.span(_.seq <= seq)
+      val before        = prior.lastOption.flatMap(_.logged.toOption).map(_.meta.atMillis)
+      val last          = if rows.isEmpty then seq else lastOf(rows)
+      val status        = escape(store.row(session).fold("")(_.status.toString))
+      val entries       = s"""<div id="entries" data-last="$last" data-status="$status">""" +
+        EntryViews.lines(rows, before).mkString + "</div>"
       // The size comes first, so a poll with no new exchange does not read the file.
       val changed =
         if store.exchangeSize(session) == size then ""
@@ -164,8 +166,8 @@ object Pages:
     val seqs    = rows.map(_.seq)
     val placed  = exchanges.groupBy(x => seqs.filter(_ <= x.after).lastOption)
     val before  = placed.getOrElse(None, Vector.empty).map(Exchanges.html(session, _)).mkString
-    val entries = rows.map(row =>
-      EntryViews.html(row) + placed.getOrElse(Some(row.seq), Vector.empty).map(Exchanges.html(session, _)).mkString
+    val entries = rows.zip(EntryViews.lines(rows)).map((row, line) =>
+      line + placed.getOrElse(Some(row.seq), Vector.empty).map(Exchanges.html(session, _)).mkString
     )
     before + entries.mkString
 

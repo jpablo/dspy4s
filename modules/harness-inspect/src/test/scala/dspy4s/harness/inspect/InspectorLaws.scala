@@ -199,7 +199,7 @@ class InspectorLaws extends ScalaCheckSuite:
       val logged = Logged(seq, meta, value)
       val row    = SessionFile.Row(seq, meta.required, LoggedCodec.encodeToString(logged), Right(logged))
       assertEquals(EntryViews.scala(row), ScalaText.of(value))
-      val bar = """(?s)<div class="meta">(.*?)</div>""".r.findFirstMatchIn(EntryViews.html(row)).map(_.group(1))
+      val bar = """(?s)<summary class="line">(.*?)</summary>""".r.findFirstMatchIn(EntryViews.html(row)).map(_.group(1))
         .getOrElse(fail("the row has no bar"))
       assert(bar.contains(s"#$seq<"), bar)
       assert(bar.contains(Html.time(meta.atMillis)), bar)
@@ -291,6 +291,121 @@ class InspectorLaws extends ScalaCheckSuite:
         case Entry.Observed(output, _, _) => Some(output)
         case _                            => None
       shown.foreach(text => assert(card.contains(Html.escape(text)), card))
+    }
+  }
+
+  // ── L34: the lines of the Entries view ──
+
+  property(
+    "Inspect L34: each row is one line with its seq, time, gap, source, kind and summary, and its views after it"
+  ) {
+    val gaps  = Gen.oneOf(Gen.choose(0L, 999L), Gen.choose(1_000L, 400_000L))
+    val parts = Gen.zip(entry(text), gaps, Gen.oneOf(Source.User, Source.Harness, Source.Policy))
+    forAllNoShrink(Gen.listOfN(8, parts)) { all =>
+      val times = all.scanLeft(Start)((at, part) => at + part._2).tail.toVector
+      val rows  = all.toVector.zip(times).zipWithIndex.map { case (((value, _, source), at), i) =>
+        val logged = Logged(i.toLong, Meta(at, source, Taint.Trusted, required = true), value)
+        SessionFile.Row(i.toLong, true, LoggedCodec.encodeToString(logged), Right(logged))
+      }
+      val lines = EntryViews.lines(rows)
+      assertEquals(lines.size, rows.size)
+      rows.zip(lines).zipWithIndex.foreach { case ((row, html), i) =>
+        val logged = row.logged.fold(e => fail(e), identity)
+        val kind   = logged.entry.productPrefix
+        assert(html.startsWith(s"""<details class="row entry kind-$kind """), html)
+        assert(html.contains(s"""id="e${row.seq}""""), html)
+        val line = """(?s)<summary class="line">(.*?)</summary>""".r.findFirstMatchIn(html).map(_.group(1))
+          .getOrElse(fail(html))
+        // The first line has no row before it. Each other line has the time from the row before it, slow from 1 s.
+        val gap =
+          if i == 0 then """<span class="gap"></span>"""
+          else
+            val ms = times(i) - times(i - 1)
+            s"""<span class="gap${if ms >= 1_000L then " slow" else ""}">${Story.duration(ms)}</span>"""
+        val cells = s"""<a class="seq" href="#e${row.seq}">#${row.seq}</a>""" +
+          s"""<span class="time">${Html.time(times(i))}</span>$gap""" +
+          s"""<span class="src">${logged.meta.source.productPrefix}</span><span class="kind">$kind</span>""" +
+          s"""<span class="sum">${EntryViews.summary(logged.entry)}</span>"""
+        assert(line.startsWith(cells), s"$cells\n$line")
+        // The summary is on one line, and the three views come after the line, behind its click.
+        assert(!EntryViews.summary(logged.entry).contains('\n'), line)
+        assert(html.contains("""</summary><div class="body">"""), html)
+        Vector("v-card", "v-scala", "v-json").foreach(v => assert(html.contains(s"""class="v $v""""), v))
+      }
+    }
+  }
+
+  test("Inspect L34: the summary of an entry gives its main fact on one line, and a step counts from 1") {
+    def sum(value: Entry) = EntryViews.summary(value)
+    val meta              = Meta(Start, Source.Harness, Taint.Trusted, true)
+    assertEquals(sum(Entry.StepStarted(0)), "Step 1")
+    assertEquals(EntryViews.card(Logged(3L, meta, Entry.StepStarted(0))), "<h2>Step 1</h2>")
+    assertEquals(sum(Entry.TurnStarted), "")
+    assertEquals(
+      sum(Entry.EffectStarted(EffectId(45L, 0), "exec", Json.Object("command" -> Json.String("ls")))),
+      "call 45.0 · exec {&quot;command&quot;:&quot;ls&quot;}"
+    )
+    assertEquals(sum(Entry.EffectStarted(EffectId(2L, 1), "now", Json.Null)), "call 2.1 · now")
+    // The summary cuts the text of the result, and not the words of the call.
+    assertEquals(
+      sum(Entry.EffectDone(EffectId(45L, 0), EffectResult.Value(Json.Null, "\nfirst\nsecond"))),
+      "call 45.0 · first (3 lines)"
+    )
+    assertEquals(
+      sum(Entry.EffectDone(EffectId(1L, 0), EffectResult.Error("no <file>"))),
+      "call 1.0 · error: no &lt;file&gt;"
+    )
+    assertEquals(
+      sum(Entry.Observed("\na\nb", CellOutcome.Ok, Map.empty)),
+      s"${Html.escape(CellOutcome.Ok.words)} · a (3 lines)"
+    )
+    assertEquals(sum(Entry.ScopeRecorded("6e4d30c4f9cc0b93fd", false)), "git head 6e4d30c4f9cc · with changes")
+    assertEquals(sum(Entry.DerivedRead(DerivationName.Memory, 6L)), "the lines of the memory, build 6")
+    assertEquals(
+      sum(Entry.Acted("", "Read **the** file.\nThen stop.", Some("val n = 1\nval m = 2"))),
+      Markdown.inline("Read **the** file.") + " (2 lines)" + """ <span class="note">· 2 lines of code</span>"""
+    )
+    assertEquals(sum(Entry.StopRequested("x" * 300)), "x" * 200 + "…")
+  }
+
+  test("Inspect L34: the page has the head of the columns, the lines of the exchanges, and a gap for each new line") {
+    withRoot { root =>
+      val (session, xid) = fixture(root)
+      serving(root) { inspector =>
+        val (_, page) = get(inspector, s"/s/${session.value}/entries")
+        val head      = page.indexOf(EntryViews.Head)
+        assert(head >= 0 && head < page.indexOf("data-seq="), page.take(3000))
+        // An HTTP line has the link and the words of the HTTP row of the trajectory, and no raw path.
+        val lines = """(?s)<div class="row exchange.*?</div></div>""".r.findAllIn(page).toVector
+        assertEquals(lines.size, 2, lines)
+        assert(lines.forall(l => l.contains("""<span class="kind">HTTP</span>""") && !l.contains("/raw/")), lines)
+        val done = lines.find(_.contains(s"""id="x$xid"""")).getOrElse(fail(lines.toString))
+        assert(done.contains(s"""<a class="xref" href="/s/${session.value}/x/$xid" """), done)
+        assert(done.contains("POST /v1/chat/completions · 200 · stream"), done)
+        assert(lines.exists(l => l.contains(" open\"") && l.contains("no reply yet")), lines)
+        // The journal of the fixture has a row each second. The follow gives the gap of its first line from the row
+        // before it, and the first row of the journal has no gap.
+        val (_, from3) = get(inspector, s"/s/${session.value}/after/3?size=0")
+        assert(
+          from3.contains(s"""<a class="seq" href="#e4">#4</a><span class="time">${Html.time(Start + 4_000L)}</span>""" +
+            """<span class="gap slow">1.0 s</span>"""),
+          from3
+        )
+        val (_, all) = get(inspector, s"/s/${session.value}/after/-1?size=0")
+        assert(
+          all.contains(s"""<a class="seq" href="#e0">#0</a><span class="time">${Html.time(Start)}</span>""" +
+            """<span class="gap"></span>"""),
+          all
+        )
+        // The script puts an exchange before the first entry after the head, opens the line of the address
+        // `#e{seq}`, and the button of the folds opens the lines of the Entries view.
+        Vector(
+          "if (head) head.after(x); else rows.prepend(x);",
+          "row.open = true;",
+          "window.addEventListener('hashchange', openTarget)",
+          "rows.querySelectorAll('details.row')"
+        ).foreach(part => assert(page.contains(part), part))
+      }
     }
   }
 

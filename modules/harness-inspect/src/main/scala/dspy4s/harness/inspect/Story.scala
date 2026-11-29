@@ -261,7 +261,7 @@ object Story:
       case _                                          => false
     }
 
-  private def failedExchange(x: Exchange): Boolean = x.error.nonEmpty || x.status.exists(_ != 200L)
+  private[inspect] def failedExchange(x: Exchange): Boolean = x.error.nonEmpty || x.status.exists(_ != 200L)
 
   /** True for the outcome of a cell that did not end well: each outcome but `Ok` and `Submitted`. */
   private def failedOutcome(outcome: CellOutcome): Boolean =
@@ -308,7 +308,7 @@ object Story:
   private[inspect] def thousands(n: Long): String = String.format(Locale.ROOT, "%,d", java.lang.Long.valueOf(n))
 
   /** A time in words: milliseconds under a second, then seconds with one decimal, then minutes and seconds. */
-  private def duration(millis: Long): String =
+  private[inspect] def duration(millis: Long): String =
     if millis < 1_000L then s"$millis ms"
     else if millis < 60_000L then String.format(Locale.ROOT, "%.1f s", java.lang.Double.valueOf(millis / 1000.0))
     else s"${millis / 60_000L} min ${millis % 60_000L / 1000L} s"
@@ -376,21 +376,25 @@ object Story:
   private def pathOf(url: String): String =
     scala.util.Try(java.net.URI(url)).toOption.flatMap(u => Option(u.getRawPath)).filter(_.nonEmpty).getOrElse(url)
 
-  /** The row of an HTTP request to a model (5.7, L29): its link, the predictor when it is not the policy, the method
-    * and the path, the status, the word `stream` for a stream, the error, and the numbers of the request.
+  /** An HTTP request to a model in words (5.7, L29): the predictor when it is not the policy, the method and the path,
+    * the status, the word `stream` for a stream, and the error. The HTTP rows of the trajectory and the HTTP lines of
+    * the Entries view (L34) use these words.
     */
-  private def httpRow(session: SessionId, x: Exchange): String =
+  private[inspect] def httpWords(x: Exchange): String =
     val state = if x.open then "no reply yet" else x.status.fold("no status")(_.toString)
-    val facts = Vector(
+    Vector(
       x.predictor.filterNot(_ == "policy"),
       Some(s"POST ${pathOf(x.url)}"),
       Some(state),
       Option.when(x.stream)("stream"),
       x.error.flatMap(firstLine(_, 120)).map(e => s"error: $e")
     ).flatten.mkString(" · ")
+
+  /** The row of an HTTP request to a model (5.7, L29): its link, its words, and the numbers of the request. */
+  private def httpRow(session: SessionId, x: Exchange): String =
     row(
       "HTTP",
-      s"""${xref(session, x)} <span class="note">${escape(facts)}</span>""",
+      s"""${xref(session, x)} <span class="note">${escape(httpWords(x))}</span>""",
       "",
       numbers(timeOf(x), Some(x)),
       failedExchange(x)
@@ -448,13 +452,9 @@ object Story:
     row.logged match
       case Left(_)       => Some(("A row that does not decode", s"#${row.seq}"))
       case Right(logged) =>
-        val minute                             = Html.minute(logged.meta.atMillis)
-        def first(text: String): String        = firstLine(text, 160).getOrElse("")
-        def model(choice: ModelChoice): String =
-          (choice.model +: choice.options.toVector.sortBy(_._1).map {
-            case ("reasoning_effort", value) => s"effort ${Prompt.words(value)}"
-            case (name, value)               => s"$name ${Prompt.words(value)}"
-          }).mkString(" · ")
+        val minute                        = Html.minute(logged.meta.atMillis)
+        def first(text  : String): String = firstLine(text, 160).getOrElse("")
+        def model(choice: ModelChoice)    = EntryViews.modelWords(choice)
         logged.entry match
           case Entry.Activated(_, config) =>
             val title = if row.seq == 0L then "Session started" else "Session opened again"

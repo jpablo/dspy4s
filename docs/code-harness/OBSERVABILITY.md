@@ -236,19 +236,36 @@ token and a prompt of 20 to 80 KB.
   to the parent. The probes of a session show under it, with a link to `/p/{name}`.
 - **`/s/{id}`: one session as a tree.** An `Input` comes first, then its turn, then the steps of the turn. Each step
   holds its `Acted`, its effects and its `Observed`, and the turn ends with its `TurnEnded`.
-  - Each exchange shows after the last entry whose `seq` is not more than its `after`. Its row has the predictor,
-    stream or plain, the status, the end (or `open`), the wait for the first line, the whole time, the bytes of the
-    request and of the reply, the tokens of the usage, and the links `request` and `reply`. The word `exchange` at
-    the start of the row links to the page of the exchange (5.4), and `request` and `reply` open that page on
-    their view. A first version linked `request` and `reply` to the raw paths, so a browser showed the exact text
-    with no layout (a bug of 2026-11-12). No row links to a raw path now.
+  - Each exchange shows after the last entry whose `seq` is not more than its `after`. Its line has the time of the
+    request and the kind `HTTP`. As the `HTTP` row of the trajectory (5.7), it then has the link `#N` to the page of
+    the exchange (5.4), its words, its time and its tokens (2026-11-28). The other facts of the exchange are on its
+    page. A first version linked `request` and `reply` to the raw paths, so a browser showed the exact text with no
+    layout (a bug of 2026-11-12). No line links to a raw path now.
   - The bar has the facts (the id, the folder, the status and the counts), a switch for the view of all the entries
     (card, Scala or JSON), the follow, the filters, and the raw paths. The filters of the kinds of entries and of the
-    predictors are folded, so the bar stays short in a small window. Each entry also has its own switch.
+    predictors are folded, so the bar stays short in a small window. An open line also has its own switch.
   - The rows are flat (2026-11-23). The user found the indent of the tree hard to read: a step and its parts moved
     to the right, and a deep row lost its width. The `Indent` switch of the bar gives the indent again, one step for
-    a step and two for the parts of a step, and the browser keeps the choice. A row of a turn, of a message, of a
+    a step and two for the parts of a step, and the browser keeps the choice. Since the lines of 2026-11-28, the
+    indent is in the column of the kind, so the other columns stay in place. A row of a turn, of a message, of a
     stop or of an exchange has a small dot of its color before its kind, in place of a thick bar on its left.
+  - **One line for each row (2026-11-28).** The page showed a card for each entry, so the 88 entries of a test
+    session made a page of 18,203 pixels, and the cards repeated the work of the trajectory. The chat shows what the
+    person and the model said, and the trajectory shows what the agent did and its cost. The Entries view shows the
+    record that the two other views come from: each row, in the order of its `seq`, with all its fields. Now each
+    row is one line in fixed columns: the `seq`, the time, the gap from the row before, the source, the kind, a
+    summary, and the marks (`external`, `not required`, and the session of a child or of a parent). A head names the
+    columns. The same 88 entries make a page of 3,184 pixels.
+  - The summary is the main fact of the entry on one line, cut at 200 characters, with the count of the lines of a
+    longer text, for example `call 45.0 · exec {"command":"ls"}`. The text of the person and of the model has its
+    inline Markdown. `EntryViews.summary` is a `match` on `Entry`, so a new case of `Entry` must get a summary.
+  - The gap is the time from the row before. A gap of one second or more has the color of a warning, so a slow model
+    call or a wait for the person is easy to see. The first line of the page has no gap. The follow reads the row of
+    its `seq` again, so its first new line gets its gap, and it does not add that row again.
+  - A click on a line opens its three views (5.3), with the switch of the line. The `Expand all` button (5.7) opens
+    or closes each line.
+  - The `seq` of a line links to `/s/{id}/entries#e{seq}`, and that address opens the line. A person can send the
+    address of one entry.
   - The page shows only the last 2,000 entries of a session (`Pages.LastEntries`), with their exchanges. In a live
     run of 2026-11-16, the page of a session with 502,350 entries filled a heap of 12 GB, and the server closed the
     connection with no reply. The store finds the last `seq` with one query, so it reads no earlier row. When the
@@ -306,7 +323,9 @@ token and a prompt of 20 to 80 KB.
     `extension` before `(` or `[`, and a soft modifier such as `inline` or `update` before a keyword. So the
     `update` of `m.update(k)` stays a name.
 - **Card.** A formatted card for each case of `Entry`. It shows the reasoning folded, the text, the code of a cell,
-  the output and the outcome. It also shows the time, the source, and a mark for `Taint.External`.
+  the output and the outcome. It also shows the time, the source, and a mark for `Taint.External`. The card of a
+  `StepStarted` counts the steps from 1, as the trajectory does (2026-11-28). The Scala and JSON views keep the value
+  of the file, which counts from 0.
   - The server makes the HTML of the card with a `match` on `Entry`. With `-Werror`, a `match` that does not cover each
     case does not compile. So a new case of `Entry` must get a card.
   - Each text goes through an HTML escape. A long block of a card has a scroll.
@@ -556,7 +575,8 @@ path before. `Open in the trajectory` also changes the path.
 of the rows is closed, a click opens each fold: the work of each turn, the box of each prompt, and each `entry`,
 `all`, `code` and `Reasoning` click. When each fold is open, the button is `Collapse all`, and a click closes each
 fold. The folds in the box of a prompt keep their state, because the box has a fold for each call of the API
-reference. The label follows each change of a fold. The other views do not show the button.
+reference. The label follows each change of a fold. The Entries view also shows the button, and there it opens or
+closes each line (5.2, L34). The chat does not show it.
 
 Each fold of the inspector also has one chevron now. Before, most folds had the marker of the browser, whose size
 follows the font, and the row of a prompt and the line of the work in the chat had the small characters `▸` and
@@ -790,13 +810,19 @@ The inspector:
   open only in the trajectory. The button of each view holds the path that gives that view. A click puts the path in
   the history, and the back button gives the view of the path. Another name after `/s/{id}/` and an unknown session
   give 404.
-- **L33. The folds of the trajectory.** The page of the trajectory has the button `Expand all`, which only the
-  trajectory shows. It opens or closes the folds of the rows and not the folds in the box of a prompt. No fold has
-  the marker of the browser or a chevron of text, and each fold, the row of a prompt too, has the same chevron.
-- **The links to the views.** The `request` and `reply` links of a row open the page of the exchange with
-  `?tab=request` and `?tab=reply`, and no row links to a raw path. `?tab=` opens the page on that view, an unknown
-  tab opens the chat, and `?against=` with no tab opens the diff. The links to the exchange before and after keep
-  the view.
+- **L33. The folds of the trajectory.** The page of the trajectory has the button `Expand all`, which the
+  trajectory and the Entries view show, and the chat does not. It opens or closes the folds of the rows and not the
+  folds in the box of a prompt. No fold has the marker of the browser or a chevron of text, and each fold, the row of
+  a prompt too, has the same chevron.
+- **L34. The lines of the Entries view.** For any rows, each row is one line: its `seq` with a link to `#e{seq}`,
+  its time, the gap from the row before (none for the first row, and marked from one second), its source, its kind,
+  its summary, and then its three views. The summary is on one line, cut and escaped, and a step counts from 1. The
+  line of an exchange has the link and the words of the `HTTP` row of the trajectory, and no raw path. The page has
+  the head of the columns. The follow gives the gap of its first line from the row before. The address `#e{seq}`
+  opens its line, and `Expand all` opens each line.
+- **The links to the views.** No line of an exchange links to a raw path. `?tab=` opens the page of an exchange on
+  that view, an unknown tab opens the chat, and `?against=` with no tab opens the diff. The links to the exchange
+  before and after keep the view.
 
 ## 7. The tools outside dspy4s
 

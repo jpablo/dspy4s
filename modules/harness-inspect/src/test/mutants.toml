@@ -1,5 +1,5 @@
 # The mutants of the inspector. Each mutant breaks one rule of section 5 of docs/code-harness/OBSERVABILITY.md, and
-# laws L10 to L33 of its section 6 must kill it.
+# laws L10 to L34 of its section 6 must kill it.
 #
 # `python3 scripts/mutants/mutants.py modules/harness-inspect/src/test/mutants.toml` applies each mutant alone, runs the
 # tests of the module, and restores the code. At least one test must fail for each mutant.
@@ -55,8 +55,8 @@ new = "Catalog.open(Catalog.pathOf(root)).toOption.flatMap"
 name = "Mutant: after/{seq} gives the row of seq again"
 [[mutant.edit]]
 file = "Pages.scala"
-old = "store.rows(session, seq + 1).map { rows =>"
-new = "store.rows(session, seq).map { rows =>"
+old = "read.span(_.seq <= seq)"
+new = "read.span(_.seq < seq)"
 
 [[mutant]]
 name = "Mutant: the page of a long session shows all its entries"
@@ -369,11 +369,11 @@ new = '<button data-copy="$item${copied.take(0)}">Copy</button>'
 # ── The links to the views of an exchange (5.2 and 5.4, the bug of 2026-11-12) ──
 
 [[mutant]]
-name = "Mutant: the request and reply links of a row go to the raw paths"
+name = "Mutant: the line of an exchange links to the raw path"
 [[mutant.edit]]
 file = "Exchanges.scala"
-old = 'val base      = s"/s/${session.value}/x/${escape(x.id)}"'
-new = 'val base      = s"/raw/${session.value}/x/${escape(x.id)}"'
+old = '${Story.xref(session, x)} '
+new = '<a href="/raw/${escape(session.value)}/x/${escape(x.id)}">#</a> '
 
 [[mutant]]
 name = "Mutant: the page of an exchange takes no tab from the query"
@@ -1142,8 +1142,8 @@ new = '''  if (form) {
 name = "Mutant: entries: the rows have the indent with no switch"
 [[mutant.edit]]
 file = "Html.scala"
-old = "body.indent .depth-1{margin-left:18px}body.indent .depth-2{margin-left:36px}"
-new = ".depth-1{margin-left:18px}.depth-2{margin-left:36px}"
+old = "body.indent .depth-1 .kind{padding-left:16px}body.indent .depth-2 .kind{padding-left:32px}"
+new = ".depth-1 .kind{padding-left:16px}.depth-2 .kind{padding-left:32px}"
 
 [[mutant]]
 name = "Mutant: entries: the page has no Indent switch"
@@ -1459,15 +1459,15 @@ new = "window.addEventListener('popstate-off', () => {"
 name = "Mutant: folds: the trajectory has no button for the folds"
 [[mutant.edit]]
 file = "Pages.scala"
-old = '''<button id="fold-all" class="traj-only">Expand all</button>'''
-new = '''<button id="fold-off" class="traj-only">Expand all</button>'''
+old = '''<button id="fold-all">Expand all</button>'''
+new = '''<button id="fold-off">Expand all</button>'''
 
 [[mutant]]
 name = "Mutant: folds: the button shows in each view"
 [[mutant.edit]]
 file = "Html.scala"
-old = "body:not(.mode-trajectory) .traj-only{display:none}"
-new = "body:not(.mode-trajectory) .traj-off{display:none}"
+old = "body.mode-chat #fold-all{display:none}"
+new = "body.mode-chat #fold-off{display:none}"
 
 [[mutant]]
 name = "Mutant: folds: the button opens the folds in the box of a prompt"
@@ -1489,3 +1489,125 @@ name = "Mutant: folds: the row of a prompt has no chevron"
 file = "Html.scala"
 old = '''summary:not(.r)::before,summary.r .sum::before{content:"";'''
 new = '''summary:not(.r)::before{content:"";'''
+
+# ── The lines of the Entries view (5.2, law L34) ──
+
+[[mutant]]
+name = "Mutant: lines: the gap of each line is from the line itself"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "rows.zip(times).map((row, prior) => html(row, prior))"
+new = "rows.zip(times.drop(1)).map((row, prior) => html(row, prior))"
+
+[[mutant]]
+name = "Mutant: lines: a slow gap has no mark"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = '''if ms >= 1_000L then " slow"'''
+new = '''if ms >= 1_000_000L then " slow"'''
+
+[[mutant]]
+name = "Mutant: lines: the seq does not link to its row"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = '''<a class="seq" href="#e${row.seq}">'''
+new = '''<a class="seq" href="#">'''
+
+[[mutant]]
+name = "Mutant: lines: the summary shows each line of a text"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = '''if all.size > 1 then s"$cut (${Story.plural(all.size.toLong, "line")})" else cut'''
+new = '''if all.size > 1 then s"$text" else cut'''
+
+[[mutant]]
+name = "Mutant: lines: the summary of a long text has no cut"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "private val Cut = 200"
+new = "private val Cut = 2000"
+
+[[mutant]]
+name = "Mutant: lines: the summary of a text has no escape"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "private def text(words: String): String = escape(head(words))"
+new = "private def text(words: String): String = head(words)"
+
+[[mutant]]
+name = "Mutant: lines: the summary of a step counts from 0"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = '''text(s"Step ${step + 1}")'''
+new = '''text(s"Step $step")'''
+
+[[mutant]]
+name = "Mutant: lines: the card of a step counts from 0"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = '''s"<h2>Step ${step + 1}</h2>"'''
+new = '''s"<h2>Step $step</h2>"'''
+
+[[mutant]]
+name = "Mutant: lines: the text of the model has no Markdown"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "Markdown.inline(cut) +"
+new = "escape(cut) +"
+
+[[mutant]]
+name = "Mutant: lines: the summary of an output cuts the outcome and the output together"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = '''text(outcome.words) +
+          (if output.trim.isEmpty then "" else " · " + text(output))'''
+new = '''text(outcome.words + " · " + output)'''
+
+[[mutant]]
+name = "Mutant: lines: the summary cuts the words of the call with the result"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "call(id) + text(resultWords(result))"
+new = '''text(s"call ${id.cell}.${id.n} · " + resultWords(result))'''
+
+[[mutant]]
+name = "Mutant: lines: the line of an exchange has no words of the trajectory"
+[[mutant.edit]]
+file = "Exchanges.scala"
+old = "escape(Story.httpWords(x) + numbers)"
+new = "escape(numbers)"
+
+[[mutant]]
+name = "Mutant: lines: the page has no head of the columns"
+[[mutant.edit]]
+file = "Pages.scala"
+old = "EntryViews.Head + tree(session, rows, exchanges)"
+new = "tree(session, rows, exchanges)"
+
+[[mutant]]
+name = "Mutant: lines: the first line of the follow has no gap"
+[[mutant.edit]]
+file = "Pages.scala"
+old = "EntryViews.lines(rows, before).mkString"
+new = "EntryViews.lines(rows, before.filter(_ => false)).mkString"
+
+[[mutant]]
+name = "Mutant: lines: an exchange before the first entry goes before the head"
+[[mutant.edit]]
+file = "Html.scala"
+old = "if (head) head.after(x); else rows.prepend(x);"
+new = "rows.prepend(x);"
+
+[[mutant]]
+name = "Mutant: lines: a link to a row does not open it"
+[[mutant.edit]]
+file = "Html.scala"
+old = "row.open = true;"
+new = "row.open = false;"
+
+[[mutant]]
+name = "Mutant: lines: the button of the folds opens no line of the Entries view"
+[[mutant.edit]]
+file = "Html.scala"
+old = "rows.querySelectorAll('details.row')"
+new = "rows.querySelectorAll('details.none')"

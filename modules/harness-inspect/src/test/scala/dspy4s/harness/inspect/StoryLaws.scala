@@ -477,10 +477,10 @@ class StoryLaws extends ScalaCheckSuite:
         // keeps the choice. A row has a dot of its kind, and no thick bar.
         assert(page.contains("""<label class="entries-only"><input type="checkbox" id="indent"> Indent</label>"""))
         assert(
-          page.contains("body.indent .depth-1{margin-left:18px}") && !page.contains("\n.depth-1{"),
+          page.contains("body.indent .depth-1 .kind{padding-left:16px}") && !page.contains("\n.depth-1 "),
           page.take(4000)
         )
-        assert(!page.contains("{.depth-1{") && page.contains("body.classList.toggle('indent'"), page.take(4000))
+        assert(!page.contains("}.depth-1 ") && page.contains("body.classList.toggle('indent'"), page.take(4000))
         assert(page.contains(".kind-Input .kind::before{background:var(--good)}"), page.take(4000))
         assert(!page.contains("border-left:3px solid var(--good)"), page.take(4000))
         // The trajectory view and the Entries view use the whole width of the window, and the chat view keeps its
@@ -546,9 +546,9 @@ class StoryLaws extends ScalaCheckSuite:
         val client = HttpClient.newHttpClient()
         val uri    = URI.create(inspector.url + s"s/${session.value}/trajectory")
         val page   = client.send(HttpRequest.newBuilder(uri).GET().build(), BodyHandlers.ofString()).body()
-        // The button is in the bar, only in the trajectory, and it starts as Expand all.
-        assert(page.contains("""<button id="fold-all" class="traj-only">Expand all</button>"""), page.take(3000))
-        assert(page.contains("body:not(.mode-trajectory) .traj-only{display:none}"), page.take(8000))
+        // The button is in the bar, in the trajectory and in the Entries view (L34), and it starts as Expand all.
+        assert(page.contains("""<button id="fold-all">Expand all</button>"""), page.take(3000))
+        assert(page.contains("body.mode-chat #fold-all{display:none}"), page.take(8000))
         // It opens or closes the folds of the rows, and not the folds in the box of a prompt.
         assert(page.contains("story.querySelectorAll('details:not(.pbox details)')"), page.takeRight(10000))
         // Each fold has the same chevron: no marker of the browser, and no chevron of text.
