@@ -1,6 +1,7 @@
 package dspy4s.signatures
 
 import dspy4s.core.contracts.{DspyError, DynamicValues, FieldSpec, JsonSchemaRefs, ValidationError, updated}
+import dspy4s.core.prompt.PromptView
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{DynamicValue, Schema}
 
@@ -153,6 +154,9 @@ object OutputAugmentation:
           yield augmented
 
       override def nestedDecisionFields: Vector[String] = base.nestedDecisionFields
+
+      // The prepended field is a `String`, so it has no form: the view is the view of `base` (V5).
+      override def view: PromptView = base.view
 
       // `base` encodes the base value with its schema. When `base` has the field, the base value holds it.
       def encode(value: Out): DynamicValue.Record =

@@ -6,12 +6,17 @@ Status: round 4, 2026-11-29: the boundary of section 7 is accepted. Built so far
   task of a work session (`WorkTask`), and it records the parts in the journal (`PromptRecorded`, commit 63cb7ff5).
 - Part 1 of the boundary (2026-11-29, commit 92eca684): `Read`, `Form`, `InputType`, `OutputType`, `Code`,
   `FieldForm` and `PromptView`, with the laws Q1 to Q4, F1, F2, V0 to V3 in `FormLawSuite`.
-- Part 2 of the boundary (2026-11-29): `ViewAdapter` in the adapters module, `FieldSpec.typeDescription` and
-  `FieldSpec.typeNote` with their text in the prompt, and the install in `PredictEngine`, with the laws B1, B4, V2,
-  V6, V7 and V8 in `ViewAdapterSuite` and `ViewEngineSuite`.
+- Part 2 of the boundary (2026-11-29, commit e28cbb46): `ViewAdapter` in the adapters module,
+  `FieldSpec.typeDescription` and `FieldSpec.typeNote` with their text in the prompt, and the install in
+  `PredictEngine`, with the laws B1, B4, V2, V6, V7 and V8 in `ViewAdapterSuite` and `ViewEngineSuite`.
+- Part 3 of the boundary (2026-11-29): the derivation of 7.5. `Shape.view`, the union of the views of a composed shape,
+  the search of givens in `Signature.derived` and in the signature macros (`ShapeForms`), `withInputForm` and
+  `withOutputForm`, and `Predict` gives the view to the engine. The tests are in `ShapeFormsSuite` (signatures) and
+  `SignatureViewSuite` (programs), with V1, V2, V4, V5, V6 and V7 end to end.
 
-Part 3 (the derivation, 7.5) is not built. Until then, no signature has a view, so no prompt changes. This file is the running record of the algebra: the
-types, the operations and the laws.
+So a signature with a field of a type that has a form, for example `Code["scala"]`, now shows that field with its form.
+A signature with no such field gives the same prompt as before (B1). This file is the running record of the algebra:
+the types, the operations and the laws.
 
 ## 1. The need
 
@@ -294,18 +299,37 @@ optimizer makes from the traces, and the decode of the output shape (V4).
 
 ### 7.5 How a signature gets its view (O1, revised)
 
-- `Shape` gets a member `view: PromptView`, empty by default. A composed shape (a pair, `prependOutput`,
-  `appendInput`) has the union of the views of its parts (V5). So `ChainOfThought` and `ReAct`, which build their
-  signatures with these operations, keep the forms of the fields of the user.
-- `Signature.derived` has the `Mirror` of each type, and the macros of `Spec` and of named tuples read the type of each
-  field. Each one looks for an `InputType` (for an input field) or an `OutputType` (for an output field) of the type of
-  each field, with the normal search of givens, at the place of the derivation. A type with no form gets no entry, so
-  its value is JSON as now (E6). An output field whose type has an `InputType` and no `OutputType` does not compile.
-- `signature.withForm(field, form)` changes the form of one field.
+- `Shape` has a member `view: PromptView`, empty by default, and `withView(view)`, which keeps the fields, the codec
+  and the JSON schema. A composed shape has the union of the views of its parts (V5): `Shape.pair`, so
+  `appendInput` and `appendInputs`, and the prepended output of `prependOutput`. `withOutputs` takes the view of its
+  new output shape. So `ChainOfThought`, `ReAct` and `MultiChainComparison`, which build their signatures with these
+  operations, keep the forms of the fields of the user. `Signature.view` is the union of the views of the two shapes.
+- `Signature.derived` and the signature macros (`of`, `fromType`, `from` and `fromString`) use
+  `Shape.canonicalInput` for the inputs and `Shape.canonicalOutput` for the outputs. Each one is `inline`. Through
+  the `Mirror` of the type (a case class, a named tuple or a tuple), `ShapeForms` looks for an `InputType` (for an
+  input field) or an `OutputType` (for an output field) of the type of each field, with the normal search of givens,
+  at the place of the derivation. A type with no form gets no entry, so its value is JSON as before (E6). An output
+  field whose type has an `InputType` and no `OutputType` does not compile, and the error names the field.
+- The search gives the name in the code of each field. The shape keys its view by the wire name of the field
+  (`Modifier.rename`, `Modifier.fieldNaming`), from the reflect of its schema. A transient field gets no form.
+- The codec of a form is the canonical schema of the type of its field (`Shape.canonicalSchema`), with the decode of
+  the shape and the wire encode. The record of a canonical shape holds the field with the same structure, so the form
+  and the record agree on each value. `ShapeFormsSuite` checks this agreement for a list of texts.
+- `signature.withInputForm(field, form)` and `signature.withOutputForm(field, form)` change the form of one field.
+  The round 4 decision called them `withForm`. Two names are necessary, because an input needs an `InputType` and an
+  output needs an `OutputType`. `field` is the name in the code. A macro (`FormMacro`) checks at compile time that the
+  inputs (or the outputs) have the field and that its type is the type of the form, and it gives the wire name. The
+  last form of a field wins. A composed input is a pair, so apply these operations before `appendInput`.
 - **Why not the companion only (the proposal of round 2).** With the rule of 7.2, a form changes only the text of a
   prompt, not a stored value. A trace, a demo and a dataset do not depend on it. The unit of one meaning is the value
   of the signature, which fixes its view one time, where it is derived. So the normal rules of givens are enough, and a
-  given in scope or `withForm` can give a second form (E7) with no new type.
+  given in scope or `withInputForm` can give a second form (E7) with no new type.
+- **Why not a field selector.** `withInputForm(_.context, form)` would get the type from the selector. But the
+  compiler writes the selection of a field of a named tuple as `NamedTuple.apply(x)(1)`, so the macro would depend on
+  a detail of the compiler. The name and the macro check give the same safety.
+- **A note of the build.** An output form uses `ZioSchemaCodec.valueEncoder`, a normal function. The first build used
+  the eta expansion `Reflects.wireOf[A](_)` in the inline code. With Scala 3.10.1, the inlined code then referred to
+  the package `dspy4s.core.contracts` as a class, and the call failed with a `NoClassDefFoundError`.
 
 ### 7.6 The laws of the boundary
 
@@ -380,8 +404,13 @@ Each law is a property with generated values:
 - `valid(d)`: each span is in the text, and the spans nest. The generator is checked against it.
 - The equality of two `Doc` values is the equality of `layout` and `outline`.
 - R7 and B1 run the existing adapter suites with no change.
-- V1 to V8 run in the programs module with a scripted model: a signature with `Code` fields, its demos, its history,
-  its trace, a failed read with the fallback, and `ChainOfThought` over it.
+- V1 to V8 run with a scripted model: `ViewAdapterSuite` (adapters) and `ViewEngineSuite` (programs) with a view by
+  hand, and `SignatureViewSuite` (programs) with a derived signature with `Code` fields: its request, its demos, its
+  trace, a failed read with the fallback, `ChainOfThought` over it, and the signatures of `ReAct`.
+- The derivation runs in `ShapeFormsSuite` (signatures): the search, the wire names, a given in scope (E7), the compile
+  errors, the union of a composed shape (V5), and the two operations of one field.
+- The mutant files `modules/core/src/test/mutants.toml`, `modules/adapters/src/test/mutants.toml`,
+  `modules/programs/src/test/mutants.toml` and `modules/signatures/src/test/mutants.toml` hold a mutant for each rule.
 - F1 runs for each `OutputType` of the library, with replies from the generator and from real replies.
 
 ## 10. The seven marks
@@ -400,12 +429,12 @@ Each law is a property with generated values:
 
 | | Question | Proposal |
 |---|---|---|
-| O1 | How does the derivation find the `InputType` of a type? | Accepted in round 4 (7.5): the normal search of givens where the signature is derived, and `withForm` for one field. Round 2 proposed the companion object only, through a macro. The rule of 7.2 makes a form a part of the prompt only, so the coherence of a type is not needed. |
-| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), and part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`). Next: part 3, the derivation (7.5): `Shape.view`, its union for composed shapes, the search of givens, `withForm`, and V4 and V5 end to end. |
+| O1 | How does the derivation find the `InputType` of a type? | Accepted in round 4 and built in part 3 (7.5): the normal search of givens where the signature is derived, and `withInputForm` or `withOutputForm` for one field. Round 2 proposed the companion object only, through a macro. The rule of 7.2 makes a form a part of the prompt only, so the coherence of a type is not needed. |
+| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`), and part 3 (the derivation, 7.5). Next, when a user needs them: the reflection of GEPA through the view (O5), the outline sink (O6), and the harness on the boundary (7.8). |
 | O3 | Does the derivation give a `Render` for a case class with no form, made from the labeled fields? | Not now. JSON stays the default (E6). A derived labeled render can come later as an explicit choice. |
 | O4 | The module | Built in `core` (`dspy4s.core.prompt`): `Doc` and `Render` need only the `Monoid` of the algebra module, and the harness uses them now. `Render.default` needs the text of the chat adapter, so it goes with the boundary. |
 | O5 | What does the reflection of GEPA show for a formed field: the structural JSON of the trace, or the text that the model got? | The text, through the view of the signature of the predictor, because the reflection reasons about the prompt. |
 | O6 | Does `ViewAdapter` give the `Doc` of each formed field to a sink of the context? | Later, after a first user of the boundary. The harness can then record its parts with it. |
 | O7 | How does a formed output stream? | The listener gets the text of the field as it comes, as for a text field now. The read runs at the end of the reply. |
-| O8 | Where do the new types go? | `Read`, `InputType`, `OutputType`, `FieldForm` and `PromptView` in `dspy4s.core.prompt`: they need only `Doc` and the `Schema` of zio-blocks, which core has. `ViewAdapter` in adapters. `Shape.view`, `withForm` and the derivation in signatures. The install in `PredictEngine`. |
+| O8 | Where do the new types go? | `Read`, `InputType`, `OutputType`, `FieldForm` and `PromptView` in `dspy4s.core.prompt`: they need only `Doc` and the `Schema` of zio-blocks, which core has. `ViewAdapter` in adapters. `Shape.view`, `ShapeForms`, `withInputForm`, `withOutputForm` and `FormMacro` in signatures. The install in `PredictEngine`, and the view of `Predict`. |
 | O9 | Does a form apply to a value inside a record field? | No. A form is a property of the type of a field. A value inside a record of a field is JSON with its structure, unless the form of the outer type uses the render of the inner type. |

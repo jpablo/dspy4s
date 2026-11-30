@@ -11,7 +11,9 @@ import MacroTypeSupport.{namedTupleParts, namedTupleType, unnamedTupleParts}
 /** The signature that the signature macros emit, and the compile-time checks that they share. */
 private[signatures] object MacroSignatureSupport:
 
-  /** A call of `Signature.fromShapes` with the canonical shapes of `inputType` and `outputType`. */
+  /** A call of `Signature.fromShapes` with the canonical shapes of `inputType` and `outputType`, with the prompt forms
+    * of their fields (`Shape.canonicalInput` and `Shape.canonicalOutput`).
+    */
   def signatureExpr(using
       quotes: Quotes
   )(
@@ -26,8 +28,8 @@ private[signatures] object MacroSignatureSupport:
               Signature.fromShapes[i, o](
                 $nameExpr,
                 $instructionsExpr,
-                Shape.canonicalDerived[i],
-                Shape.canonicalDerived[o]
+                Shape.canonicalInput[i],
+                Shape.canonicalOutput[o]
               )
             }
 
@@ -68,18 +70,27 @@ private[signatures] object MacroSignatureSupport:
     * transient field: the check of the names compares what the layout has at run time.
     */
   private def wireFieldNames(using quotes: Quotes)(tpe: quotes.reflect.TypeRepr): List[String] =
+    tpe.dealias.typeSymbol.caseFields.filterNot(isTransient).map(wireFieldName(tpe, _))
+
+  /** The wire name of the case field `field` of the case class `tpe`, with the rule of `Reflects.fieldWireName`: its
+    * `Modifier.rename`, else the `Modifier.fieldNaming` of `tpe` applied to its name, else its name.
+    */
+  def wireFieldName(using
+      quotes: Quotes
+  )(tpe: quotes.reflect.TypeRepr, field: quotes.reflect.Symbol): String =
     import quotes.reflect.*
     def argument(annotations: List[Term], annotation: TypeRepr): Option[String] =
       annotations.filter(_.tpe <:< annotation).collectFirst { case Apply(_, List(value)) =>
         constantText(value)
       }.flatten
-    val symbol = tpe.dealias.typeSymbol
-    val naming = argument(symbol.annotations, TypeRepr.of[Modifier.fieldNaming]).map(NameMapper.fromString)
-    symbol.caseFields
-      .filterNot(_.annotations.exists(_.tpe <:< TypeRepr.of[Modifier.transient]))
-      .map(field =>
-        argument(field.annotations, TypeRepr.of[Modifier.rename]).getOrElse(naming.fold(field.name)(_(field.name)))
-      )
+    val naming =
+      argument(tpe.dealias.typeSymbol.annotations, TypeRepr.of[Modifier.fieldNaming]).map(NameMapper.fromString)
+    argument(field.annotations, TypeRepr.of[Modifier.rename]).getOrElse(naming.fold(field.name)(_(field.name)))
+
+  /** True for a case field with the annotation `Modifier.transient`: the record does not hold it. */
+  def isTransient(using quotes: Quotes)(field: quotes.reflect.Symbol): Boolean =
+    import quotes.reflect.*
+    field.annotations.exists(_.tpe <:< TypeRepr.of[Modifier.transient])
 
   /** True for a case class that the framework reads as one value, not as a record of fields: a type whose marker
     * ([[TypeMarker]]) is in [[TypeMarker.singleValue]], for example `Noul`, `Score`, `Choice`, or `History`. The macro

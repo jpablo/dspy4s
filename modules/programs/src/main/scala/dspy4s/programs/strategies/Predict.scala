@@ -74,7 +74,8 @@ final case class Predict[I, O](
     field.optional || field.defaultValue.isDefined
   ).map(_.name).toSet
 
-  // The same engine `DynamicPredict` builds; `Predict` adds only the encode/decode around it.
+  // The same engine `DynamicPredict` builds; `Predict` adds only the encode/decode around it, and the prompt view of the
+  // signature (docs/signatures/PROMPT_FORMS.md, 7.5): the adapter shows each formed field with its form.
   private val engine = PredictEngine(
     layout = signature.layout,
     demos = demos,
@@ -86,7 +87,8 @@ final case class Predict[I, O](
     tools = tools,
     decisions = decisions,
     nestedDecisionFields = signature.outputShape.nestedDecisionFields,
-    checkOutput = values => signature.outputShape.decode(values).map(_ => ())
+    checkOutput = values => signature.outputShape.decode(values).map(_ => ()),
+    view = signature.view
   )
 
   /** Pin a bound LM to this predictor (immutable `set_lm`): returns a copy that resolves to `model` instead of the

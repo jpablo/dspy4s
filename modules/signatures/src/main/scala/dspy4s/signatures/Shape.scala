@@ -3,6 +3,7 @@ package dspy4s.signatures
 import dspy4s.core.collections.Traverse
 import dspy4s.core.contracts.{DspyError, DynamicValues, FieldSpec, NotFoundError, Reasoning}
 import dspy4s.algebra.{IsEq, Law, <->}
+import dspy4s.core.prompt.PromptView
 import zio.blocks.chunk.Chunk
 import zio.blocks.maybe.Maybe
 import zio.blocks.schema.{DynamicValue, PrimitiveValue, Schema}
@@ -36,6 +37,17 @@ trait Shape[A]:
     * tell.
     */
   def nestedDecisionFields: Vector[String] = Vector.empty
+
+  /** The prompt forms of the fields of this shape, by the name of the field in the record
+    * (docs/signatures/PROMPT_FORMS.md, 7.5). The adapter of a call shows each formed field with its form, and each
+    * other field as now. The default is empty. A canonical shape finds the forms of its fields where it is derived
+    * ([[Shape.canonicalInput]] and [[Shape.canonicalOutput]]), and a composed shape has the union of the views of its
+    * parts (V5).
+    */
+  def view: PromptView = PromptView.empty
+
+  /** This shape with the view `view` in place of its view. The fields, the codec and the JSON schema stay. */
+  def withView(view: PromptView): Shape[A] = Shape.Viewed(this, view)
 
 /** A [[Shape]] whose carrier contains only values accepted by its decoder. Schema-backed product shapes have this
   * property; [[Shape.MapShape]] deliberately does not, because a plain `DynamicValue.Record` can omit fields that its
@@ -177,6 +189,21 @@ object Shape:
   inline def canonicalDerived[A]: RoundTripShape[A] =
     ZioSchemaCodec.derivedFromZioSchema[A](using canonicalSchema[A])
 
+  /** The canonical shape of the inputs `A`, with the form of each field whose type has an `InputType`
+    * (docs/signatures/PROMPT_FORMS.md, 7.5). The search for each form is the normal search of givens where the shape is
+    * derived ([[ShapeForms.inputs]]). A field with no form shows its value as JSON, as now. `Signature.derived` and the
+    * signature macros use this shape for the inputs.
+    */
+  inline def canonicalInput[A]: RoundTripShape[A] =
+    ZioSchemaCodec.derivedWithForms[A](ShapeForms.inputs[A])(using canonicalSchema[A])
+
+  /** The canonical shape of the outputs `A`, with the form of each field whose type has an `OutputType`. A field whose
+    * type has an `InputType` and no `OutputType` does not compile, because the reply gives the value of an output
+    * ([[ShapeForms.outputs]]).
+    */
+  inline def canonicalOutput[A]: RoundTripShape[A] =
+    ZioSchemaCodec.derivedWithForms[A](ShapeForms.outputs[A])(using canonicalSchema[A])
+
   /** A `Shape[DynamicValue.Record]` for the dynamic path (`Signature.fromStringDynamic`). The DSL has no static schema,
     * thus the value stays a record. `encode` gives the value as it is. `decode` checks that the record has each
     * required field of `fieldSpecs` (see [[requiredFieldsCheck]]), and adds the default value of each absent field that
@@ -236,11 +263,13 @@ object Shape:
 
   /** The shape of the pair `(A, B)`: the fields of `first`, and then the fields of `second`. The two shapes must have
     * different field names. The encode joins the two records, and the decode reads the two values from one record. The
-    * pair has no JSON schema.
+    * pair has no JSON schema. Its view is the union of the two views (V5).
     */
   private[signatures] def pair[A, B](first: Shape[A], second: Shape[B]): Shape[(A, B)] =
     new Shape[(A, B)]:
       val fieldSpecs: Vector[FieldSpec] = first.fieldSpecs ++ second.fieldSpecs
+
+      override val view: PromptView = first.view ++ second.view
 
       def encode(value: (A, B)): DynamicValue.Record =
         DynamicValues.mergeRecords(first.encode(value._1), second.encode(value._2))
@@ -250,6 +279,15 @@ object Shape:
           a <- first.decode(raw)
           b <- second.decode(raw)
         yield (a, b)
+
+  /** `base` with the view `view`: each other member is the member of `base`. */
+  private final class Viewed[A](base: Shape[A], override val view: PromptView) extends Shape[A]:
+    def fieldSpecs: Vector[FieldSpec]                                      = base.fieldSpecs
+    def encode(value          : A): DynamicValue.Record                    = base.encode(value)
+    def decode(raw            : DynamicValue.Record): Either[DspyError, A] = base.decode(raw)
+    override def jsonSchema: Option[DynamicValue.Record]                   = base.jsonSchema
+    override def nestedDecisionFields: Vector[String]                      = base.nestedDecisionFields
+    override def withView(view: PromptView): Shape[A]                      = Viewed(base, view)
 
   /** The check that a record has each required field of `fieldSpecs`. The wire does not require an optional field or a
     * field with a default value: the decode gives the default to such an absent field. A field is also present under a

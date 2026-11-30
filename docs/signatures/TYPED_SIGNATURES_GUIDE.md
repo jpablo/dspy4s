@@ -311,6 +311,36 @@ and import it into scope.
 
 ---
 
+## Prompt forms of a field type
+
+A field type can have a prompt form: the text of a value in the prompt, the type description in the field list, and,
+for an output, the read of a value from the reply. Upstream DSPy does this with a subclass of `dspy.Type`. In dspy4s, a
+given `InputType[A]` (for an input) or `OutputType[A]` (for an output) gives the form of the type `A`. The package
+`dspy4s.core.prompt` has the algebra (`Render`, `Read`, `Doc`) and the type `Code`.
+
+```scala
+import dspy4s.core.prompt.Code
+
+final case class Ask(question: String, context: Code["scala"])
+final case class Answer(explanation: String, fix: Code["scala"])
+
+val fix = Predict(Signature.derived[Ask, Answer]("fix"))
+```
+
+- The request shows `context` in a ```` ```scala ```` fence, and the field list names the type `Code` with its
+  description. The note of `fix` asks for one fence, and the read takes the body of the fence.
+- The derivation looks for each form with the normal search of givens, where you derive the signature: a given in the
+  companion of the type, an import, or a given in scope. A field with no form shows its value as JSON, as before.
+- An output field whose type has an `InputType` and no `OutputType` does not compile.
+- The record stays structural: the inputs, the traces, the demos and `Prediction.raw` hold `{"text": "..."}` for a
+  `Code` value. Only the prompt shows the form.
+- `signature.withInputForm("context", form)` and `signature.withOutputForm("fix", form)` change the form of one field.
+  The compiler checks the name of the field and its type.
+
+The design and the laws are in [PROMPT_FORMS.md](PROMPT_FORMS.md).
+
+---
+
 ## Enum support and the wire-format note
 
 For DSPy-style flat enum fields, define the enum normally and make its

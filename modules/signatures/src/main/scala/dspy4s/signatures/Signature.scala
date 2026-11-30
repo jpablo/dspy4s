@@ -1,6 +1,7 @@
 package dspy4s.signatures
 
 import dspy4s.core.contracts.{DspyError, FieldSpec, SignatureLayout, SignatureOps, ValidationError}
+import dspy4s.core.prompt.{InputType, OutputType, PromptView}
 import dspy4s.signatures.OutputAugmentation.PrependField
 import zio.blocks.schema.DynamicValue
 
@@ -34,6 +35,27 @@ final case class Signature[I, O](
   /** Add `text` after the instructions, with a blank line between them. See [[SignatureLayout.appendInstructions]]. */
   def appendInstructions(text: String): Signature[I, O] =
     copy(layout = layout.appendInstructions(text))
+
+  /** The prompt view of this signature: the forms of its inputs and of its outputs (docs/signatures/PROMPT_FORMS.md,
+    * 7.5). `Predict` gives it to the adapter of each call. Outside the adapter, each value stays structural.
+    */
+  def view: PromptView = inputShape.view ++ outputShape.view
+
+  /** This signature with the form of the input type `form` for the input `field`, in place of the form that the
+    * derivation found, if any. `field` is the name in the code of a field of `I`, a case class or a named tuple. The
+    * code does not compile when `I` has no such field, or when the type of the field is not `A`. Apply it before an
+    * operation that composes the inputs, for example [[appendInput]], because the composed input is a pair.
+    */
+  inline def withInputForm[A](inline field: String, form: InputType[A]): Signature[I, O] =
+    val formed = PromptView(Map(internal.FormMacro.wireName[I, A](field, "inputs") -> ShapeForms.input(form)))
+    copy(inputShape = inputShape.withView(formed ++ inputShape.view))
+
+  /** This signature with the form of the output type `form` for the output `field`, in place of the form that the
+    * derivation found, if any. `field` is the name in the code of a field of `O`, with the rules of [[withInputForm]].
+    */
+  inline def withOutputForm[A](inline field: String, form: OutputType[A]): Signature[I, O] =
+    val formed = PromptView(Map(internal.FormMacro.wireName[O, A](field, "outputs") -> ShapeForms.output(form)))
+    copy(outputShape = outputShape.withView(formed ++ outputShape.view))
 
   // The field operations below change the layout and the shapes in one call, thus the two always agree on the names
   // and the order of the fields. A composite program (ChainOfThought, ReAct, MultiChainComparison) uses them. Each
@@ -156,7 +178,8 @@ object Signature:
 
   /** Derives a `Signature[I, O]` from two case classes. The runtime layout has the input fields, and then the output
     * fields. The derivation is structural and closed: an ambient `Schema[I]` or `Schema[O]` cannot change the meaning
-    * of a type at the boundary.
+    * of a type at the boundary. The view of the signature has the form of each field whose type has one, from the
+    * normal search of givens at the place of the call ([[Shape.canonicalInput]] and [[Shape.canonicalOutput]]).
     */
   inline def derived[I <: Product, O <: Product](
       name        : String,
@@ -165,7 +188,7 @@ object Signature:
       mi: scala.deriving.Mirror.ProductOf[I],
       mo: scala.deriving.Mirror.ProductOf[O]
   ): Signature[I, O] =
-    fromShapes(name, instructions, Shape.canonicalDerived[I], Shape.canonicalDerived[O])
+    fromShapes(name, instructions, Shape.canonicalInput[I], Shape.canonicalOutput[O])
 
   /** The signature `name` with the inputs of `in` and the outputs of `out`. An empty `instructions` means no
     * instructions. The layout comes from `SignatureLayout.create`, which normalizes the fields (the prefix and the

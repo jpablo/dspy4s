@@ -1,0 +1,131 @@
+# The mutants of the derivation of a prompt view (docs/signatures/PROMPT_FORMS.md, 7.5). Each mutant breaks the search
+# of the forms, the view by the wire names, the union of a composed shape (V5), or withInputForm and withOutputForm. The
+# tests of ShapeFormsSuite must kill each one.
+#
+# `python3 scripts/mutants/mutants.py modules/signatures/src/test/mutants.toml` applies each mutant alone, runs the
+# suites of `tests`, and restores the code. At least one test must fail for each mutant.
+
+module = "signatures"
+project = "signatures"
+sources = "modules/signatures/src/main/scala/dspy4s/signatures"
+tests = "dspy4s.signatures.ShapeFormsSuite"
+
+# ── The search ──
+
+[[mutant]]
+name = "Mutant: the form of an input drops the forms of the fields after it"
+[[mutant.edit]]
+file = "ShapeForms.scala"
+old = "case form: InputType[A] => (constValue[L & String] -> input(form)) +: rest"
+new = "case form: InputType[A] => (constValue[L & String] -> input(form)) +: Vector.empty"
+
+[[mutant]]
+name = "Mutant: an output with an InputType and no OutputType compiles"
+[[mutant.edit]]
+file = "ShapeForms.scala"
+old = "case _: InputType[A]     =>"
+new = "case _: InputType[Nothing] =>"
+
+[[mutant]]
+name = "Mutant: the outputs get the forms of inputs"
+[[mutant.edit]]
+file = "Shape.scala"
+old = "derivedWithForms[A](ShapeForms.outputs[A])"
+new = "derivedWithForms[A](ShapeForms.inputs[A])"
+
+[[mutant]]
+name = "Mutant: Signature.derived finds no output form"
+[[mutant.edit]]
+file = "Signature.scala"
+old = "fromShapes(name, instructions, Shape.canonicalInput[I], Shape.canonicalOutput[O])"
+new = "fromShapes(name, instructions, Shape.canonicalInput[I], Shape.canonicalDerived[O])"
+
+[[mutant]]
+name = "Mutant: the signature macros find no input form"
+[[mutant.edit]]
+file = "internal/MacroSignatureSupport.scala"
+old = "Shape.canonicalInput[i],"
+new = "Shape.canonicalDerived[i],"
+
+# ── The view by the wire names ──
+
+[[mutant]]
+name = "Mutant: the view has the name in the code of a renamed field"
+[[mutant.edit]]
+file = "ZioSchemaCodec.scala"
+old = "byName.get(term.name).map(Reflects.fieldWireName(record, term) -> _)"
+new = "byName.get(term.name).map(term.name -> _)"
+
+[[mutant]]
+name = "Mutant: a transient field gets a form"
+[[mutant.edit]]
+file = "ZioSchemaCodec.scala"
+old = "PromptView(record.fields.iterator.filterNot(Reflects.isTransient).flatMap(term =>"
+new = "PromptView(record.fields.iterator.flatMap(term =>"
+
+[[mutant]]
+name = "Mutant: the view of a signature has no output form"
+[[mutant.edit]]
+file = "Signature.scala"
+old = "def view: PromptView = inputShape.view ++ outputShape.view"
+new = "def view: PromptView = inputShape.view"
+
+# ── V5: the view of a composed shape ──
+
+[[mutant]]
+name = "Mutant: a pair has the view of its first part only"
+[[mutant.edit]]
+file = "Shape.scala"
+old = "override val view: PromptView = first.view ++ second.view"
+new = "override val view: PromptView = first.view"
+
+[[mutant]]
+name = "Mutant: a prepended output loses the view of its base"
+[[mutant.edit]]
+file = "OutputAugmentation.scala"
+old = "override def view: PromptView = base.view"
+new = "override def view: PromptView = PromptView.empty"
+
+# ── withInputForm and withOutputForm ──
+
+[[mutant]]
+name = "Mutant: withInputForm keeps the old form of the field"
+[[mutant.edit]]
+file = "Signature.scala"
+old = "copy(inputShape = inputShape.withView(formed ++ inputShape.view))"
+new = "copy(inputShape = inputShape.withView(inputShape.view ++ formed))"
+
+[[mutant]]
+name = "Mutant: withInputForm drops the forms of the other fields"
+[[mutant.edit]]
+file = "Signature.scala"
+old = "copy(inputShape = inputShape.withView(formed ++ inputShape.view))"
+new = "copy(inputShape = inputShape.withView(formed))"
+
+[[mutant]]
+name = "Mutant: withOutputForm keeps the old form of the field"
+[[mutant.edit]]
+file = "Signature.scala"
+old = "copy(outputShape = outputShape.withView(formed ++ outputShape.view))"
+new = "copy(outputShape = outputShape.withView(outputShape.view ++ formed))"
+
+[[mutant]]
+name = "Mutant: a second withView keeps the first view"
+[[mutant.edit]]
+file = "Shape.scala"
+old = "= Viewed(base, view)"
+new = "= Viewed(base, this.view ++ view)"
+
+[[mutant]]
+name = "Mutant: withInputForm accepts a field of another type"
+[[mutant.edit]]
+file = "internal/FormMacro.scala"
+old = "if !(tpe =:= form) then"
+new = "if false && !(tpe =:= form) then"
+
+[[mutant]]
+name = "Mutant: withInputForm keys the view by the name in the code"
+[[mutant.edit]]
+file = "internal/FormMacro.scala"
+old = "(f.name, record.memberType(f), MacroSignatureSupport.wireFieldName(record, f))"
+new = "(f.name, record.memberType(f), f.name)"

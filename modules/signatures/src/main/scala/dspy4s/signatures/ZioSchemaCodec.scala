@@ -13,6 +13,7 @@ import dspy4s.core.contracts.{
 }
 import dspy4s.core.contracts.Reflects
 import dspy4s.core.contracts.Reflects.{caseNames, withoutDeferred}
+import dspy4s.core.prompt.{FieldForm, PromptView}
 import zio.blocks.chunk.{Chunk, ChunkMap, NonEmptyChunk}
 import zio.blocks.docs.Doc
 import zio.blocks.maybe.Maybe
@@ -754,6 +755,32 @@ private[signatures] object ZioSchemaCodec:
   def decodeValue[A](dv: DynamicValue)(using schema: Schema[A]): Either[DspyError, A] =
     decodeWith(withAbsentMaybes(schema), dv)
 
+  /** The decode of one value as an `A`, as [[decodeValue]] does it. The decode makes the schema of [[withAbsentMaybes]]
+    * one time, at its first value. A prompt form of a field uses it ([[ShapeForms]]).
+    */
+  def valueDecoder[A](using schema: Schema[A]): DynamicValue => Either[DspyError, A] =
+    lazy val decodeSchema = withAbsentMaybes(schema)
+    value => decodeWith(decodeSchema, value)
+
+  /** The encode of one value of type `A` to its wire form ([[Reflects.wireOf]]), as a field of a record of
+    * [[derivedFromZioSchema]] holds it. A prompt form of an output field uses it ([[ShapeForms]]).
+    */
+  def valueEncoder[A](using schema: Schema[A]): A => DynamicValue = value => Reflects.wireOf(value)
+
+  /** The view of `forms`, which has the name in the code of each field, with the wire name of each field of the record
+    * behind `reflect` ([[Reflects.fieldWireName]]). A transient field gets no form, because the record does not hold
+    * it. A name that names no field gets no form too.
+    */
+  private def viewOf(reflect: Reflect.Bound[?], forms: Vector[(String, FieldForm)]): PromptView =
+    if forms.isEmpty then PromptView.empty
+    else
+      val byName = forms.toMap
+      recordOf(reflect).fold(PromptView.empty)(record =>
+        PromptView(record.fields.iterator.filterNot(Reflects.isTransient).flatMap(term =>
+          byName.get(term.name).map(Reflects.fieldWireName(record, term) -> _)
+        ).toMap)
+      )
+
   /** Decode `dv` as an `A` with `schema`, a schema of [[withAbsentMaybes]] (see [[decodeValue]]). */
   private def decodeWith[A](schema: Schema[A], dv: DynamicValue): Either[DspyError, A] =
     schema.fromDynamicValue(normalize(dv, schema.reflect)).left.map(err => ValidationError(DspyError.messageOf(err)))
@@ -795,13 +822,21 @@ private[signatures] object ZioSchemaCodec:
     * signature. The decode first checks that the record has each required field, and then decodes as [[decodeValue]]
     * does, with a schema of [[withAbsentMaybes]] that the shape makes at the first decode.
     */
-  def derivedFromZioSchema[A](using schema: Schema[A]): RoundTripShape[A] =
+  def derivedFromZioSchema[A](using schema: Schema[A]): RoundTripShape[A] = derivedWithForms[A](Vector.empty)
+
+  /** The shape of [[derivedFromZioSchema]] with the view of `forms` (docs/signatures/PROMPT_FORMS.md, 7.5). `forms` has
+    * the name in the code of each field, and the view has its wire name ([[viewOf]]).
+    */
+  def derivedWithForms[A](forms: Vector[(String, FieldForm)])(using schema: Schema[A]): RoundTripShape[A] =
     val rootReflect   = schema.reflect
     val specs         = fieldSpecsFromReflect(rootReflect)
     val requireFields = Shape.requiredFieldsCheck(specs, otherNamesOf(rootReflect))
+    val formView      = viewOf(rootReflect, forms)
 
     new RoundTripShape[A]:
       override val fieldSpecs: Vector[FieldSpec] = specs
+
+      override val view: PromptView = formView
 
       private lazy val decodeSchema: Schema[A] = withAbsentMaybes(schema)
 

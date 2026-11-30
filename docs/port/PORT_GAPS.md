@@ -1471,7 +1471,10 @@ the first.
 **Status:** Open. Nested XML is not mirrored (decision A6, 2026-10-18). · **Verification:** R · **Upgrade item:**
 A6
 
-- **Custom types.** `Image`, `Audio`, `File`, `Document`, `Citations`, and `Code` have no port.
+- **Custom types.** `Image`, `Audio`, `File`, `Document`, and `Citations` have no port. `Code` has a port
+  (2026-11-29, `dspy4s.core.prompt.Code`, with the language in the type), and the `format()` and `description()` hook
+  of `dspy.Type` has a typed port: a given `InputType` or `OutputType` of a field type
+  (docs/signatures/PROMPT_FORMS.md). Tests: `FormLawSuite`, `ViewAdapterSuite`, `ShapeFormsSuite`, `SignatureViewSuite`.
   `ContentPart` encodes `type`, `text`, and `metadata` only (`ChatWire.encodePart` in `modules/lm/.../providers/ChatWire.scala`), and no
   adapter makes parts. `Reasoning` has a port (2026-11-04, `NativeReasoning`, PORT_DIFFERENCES section 28). Tests:
   `ReasoningSuite`, `ReasoningFieldSuite`, `NativeReasoningSuite`, `NativeReasoningProgramsSuite`, `ReasoningStreamSuite`.

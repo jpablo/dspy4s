@@ -164,8 +164,8 @@ private[signatures] object FunctionMacro:
                 $instructions,
                 ${ fieldSpecsExpr(layout.inputFields) },
                 ${ fieldSpecsExpr(layout.outputFields) },
-                Shape.canonicalDerived[i],
-                Shape.canonicalDerived[o]
+                Shape.canonicalInput[i],
+                Shape.canonicalOutput[o]
               )
             }
 
