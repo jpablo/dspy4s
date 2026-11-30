@@ -1,6 +1,7 @@
 # Prompt forms: the algebra
 
-Status: round 4, 2026-11-29: the boundary of section 7 is accepted. Built so far, in `dspy4s.core.prompt`:
+Status: round 5, 2026-11-29: the boundary of section 7 and the harness on the boundary (7.8) are accepted. Built so
+far, in `dspy4s.core.prompt`:
 
 - `Doc` and `Render`, with the laws of 4.2 and 5.2 in `PromptLawSuite` (commit 0a853998). The harness uses them for the
   task of a work session (`WorkTask`), and it records the parts in the journal (`PromptRecorded`, commit 63cb7ff5).
@@ -13,6 +14,10 @@ Status: round 4, 2026-11-29: the boundary of section 7 is accepted. Built so far
   the search of givens in `Signature.derived` and in the signature macros (`ShapeForms`), `withInputForm` and
   `withOutputForm`, and `Predict` gives the view to the engine. The tests are in `ShapeFormsSuite` (signatures) and
   `SignatureViewSuite` (programs), with V1, V2, V4, V5, V6 and V7 end to end.
+
+Round 5 (7.8, the harness on the boundary) is accepted. Step 1 is built (2026-11-29): `PromptView.docs`, with
+`show` as the layout of its Docs, and `InputType.text`, with the laws V9, V9b and V10 in `FormLawSuite` and
+`ViewAdapterSuite`.
 
 So a signature with a field of a type that has a form, for example `Code["scala"]`, now shows that field with its form.
 A signature with no such field gives the same prompt as before (B1). This file is the running record of the algebra:
@@ -54,6 +59,7 @@ the first three. The other three are separate algebras (section 8).
 | 2 | Accepted: build `Doc` and `Render` first, as a pure library, with the harness as the first user. The boundary of section 7, O1, `Read`, `Form` and the field types wait for that evidence. |
 | 3 | Found: the boundary of round 2 has a flaw (7.2). The record must stay structural, and the prompt must be a view of the record. |
 | 4 | Accepted (2026-11-29): the record stays structural (7.2), and the view runs in an adapter that wraps the adapter of the call (`ViewAdapter`, 7.4). A signature finds its forms by the normal search of givens where it is derived, and `withForm` can change the form of one field (7.5, O1 revised). |
+| 5 | Accepted (2026-11-29): the task of the policy of the harness goes on the boundary (7.8). The policy input is `PolicyInput[T]` for the kind of the session, the record of the parts comes from `PromptView.docs`, and the first step changes no byte of a request (H1). |
 
 ## 4. `Doc`: the content of a prompt
 
@@ -257,6 +263,7 @@ object FieldForm:
 final case class PromptView(forms: Map[String, FieldForm]):
   def show(values: DynamicValue.Record): Either[DspyError, DynamicValue.Record] // each formed field becomes its text
   def read(values: DynamicValue.Record): Either[DspyError, DynamicValue.Record] // each formed output becomes a value
+  def docs(values: DynamicValue.Record): Either[DspyError, Vector[(String, Doc)]] // the Doc of each formed field (7.8)
   def ++(other: PromptView): PromptView                                         // the union; this side wins a name
 
 object PromptView:
@@ -378,13 +385,121 @@ val fix = Predict(Signature.derived[Ask, Answer]("fix"))
   the line end `\r\n` read back with `\n`. So the plain read of `Code` refuses a text with a fence line, and it joins
   the lines with `\n`. The generator of `FormLawSuite` makes such replies, and two mutants check each rule.
 
-### 7.8 The harness on the boundary (later)
+### 7.8 The harness on the boundary (round 5)
 
-- `PolicyInput` can then hold typed fields: the task as an enum of `WorkTask` and the task of a program call, the API
-  reference as its calls, and the status. Until then, the harness keeps its `String` fields and makes the text with
-  `Render` itself, as now.
-- An outline sink (O6) can give the `Doc` of each formed field to a service of the context, as `ExchangeSink` gives
-  each exchange. Then the harness can write `PromptRecorded` from it, and each program gets the outlines.
+Status: accepted, 2026-11-29. Step 1 is built.
+
+The policy of the harness is the first real user of the boundary. Today each input field of `PolicyInput` but
+`history` is a `String`:
+
+- The harness makes each text with `Render` or by hand: `WorkTask.render`, `Harness.task`, `Harness.apiReference`,
+  `Status.render` and `MemoryTree.render`.
+- It records the parts of the task with a second call of the render (`HarnessEffects.field`).
+- The output `code` is an `Option[String]`. `HarnessEffects.unfenced` and `NoCode` read it by hand.
+
+Round 5 puts the task of the policy on the boundary first.
+
+**The goals**
+
+- The task of a policy call is a typed value up to the adapter, and the trace keeps its structure (7.2).
+- The view of the policy signature is the one source of the text of the task and of its record (`PromptRecorded`).
+- The first step gives the same bytes in each request as now. A change of the text that the model reads comes later,
+  with a live check.
+
+**Two operations for the algebra (core)**
+
+```scala
+final case class PromptView(forms: Map[String, FieldForm]):
+  /** The Doc of each formed field of `values` that has a value, in the order of the record. */
+  def docs(values: DynamicValue.Record): Either[DspyError, Vector[(String, Doc)]]
+
+object InputType:
+  /** The input type of a value that the model reads as plain text: the name of `TypeRef.string`, no description. */
+  def text[A](render: Render[A]): InputType[A]
+```
+
+- `show` factors through `docs`: the text of each formed field is the layout of its Doc (V9). So the record and the
+  request come from one function, and P8 of PROMPT_PARTS.md holds by construction.
+- A field with an `InputType.text` form has the field list of a `String` field (V10). The name is true: the model
+  reads the task as a text, and the parts are only in the outline.
+
+**The types (harness and harness-host)**
+
+```scala
+final case class PolicyInput[T](
+    task        : T,
+    apiReference: String,
+    memory      : String,
+    status      : String,
+    observation : String,
+    history     : History
+)
+
+/** The task of a program call: the head, the input fields with their cut texts, and the preamble. */
+final case class ProgramTask(head: String, inputs: Vector[(String, String)], preamble: Option[String])
+
+object ProgramTask:
+  given InputType[ProgramTask] = InputType.text(render) // the labels head, inputs/<name>, preamble and submit
+
+// harness-host
+object WorkTask:
+  given InputType[WorkTask] = InputType.text(render)    // the render of PROMPT_PARTS.md, 4.1
+```
+
+- The type parameter `T` is the kind of the session: `ProgramTask` for a program call (`Harness.forTask`), and
+  `WorkTask` for a work session and for the controller.
+- Each kind derives its policy signature where `T` is known: `inline def policySignature[T](instructions)`. So the
+  search of givens finds the form of `T` (7.5).
+- `WorkTask` holds its folder and its home as a `String`, because the canonical schema has no `Path`, and the record
+  must stay structural.
+- `HarnessEffects[T]` takes `task: Vector[Logged] => T` and `policy: Predict[PolicyInput[T], PolicyStep]`. Before
+  the call, it gets the Doc of the task from the view of the policy signature (`docs` of the encoded input), and it
+  records it. It does not render the task itself.
+- The order of the adapters: `PredictEngine` puts the `ViewAdapter` around the adapter of the context, which is the
+  `PolicyAdapter` of the call. So the view first gives the text of the task, and then `PolicyAdapter` moves the fixed
+  fields to the end of the system message, as now. The parse goes the other way: `PolicyAdapter`, with its rule for a
+  reply with no markers, and then `view.read`.
+
+**The laws**
+
+| Law | Statement |
+|---|---|
+| V9 | For each formed field `n` of `values`: the text of `show(values)` at `n` is the layout of the Doc of `docs(values)` at `n`. |
+| V9b | `docs` has one Doc for each formed field with a value, in the order of the record. A null has no Doc. |
+| V10 | A field with an `InputType.text` form gives the same field list, the same structure and the same request as a `String` field with the same text. |
+| H1 | For each kind of task, the request of a policy call has the same bytes as the request before round 5. The reference keeps the builders before the round: `WorkTaskLaws`, with its 768 combinations, and the program task. |
+| H2 | The fields of a `PromptRecorded` are the Docs of the view: `docs(encode(input))` for the recorded names. |
+| H3 | `decode(encode(input)) == Right(input)` for `PolicyInput[ProgramTask]` and `PolicyInput[WorkTask]`, and the trace of a policy call holds the encoded task. |
+| H4 | An optimizer changes only the instructions of the policy, so the view of its signature stays. |
+
+**The order of the work**
+
+1. Core: `docs` (V9) and `InputType.text` (V10). Done on 2026-11-29. V9b is a second law of `docs`: one Doc for each
+   formed field with a value, in the order of the record.
+2. The harness and the host, in one change, because `HarnessEffects` is generic: `ProgramTask`, `PolicyInput[T]`,
+   `HarnessEffects[T]`, `policySignature[T]`, the record from the view, and `WorkTask` with a `String` folder. The
+   laws H1 to H4. No byte of a request changes.
+3. The API reference as its calls (C7 of PROMPT_PARTS.md): a typed `Reference` with one label for each definition,
+   recorded as a second field. The inspector shows the calls from the record, and the parse of the text stays for an
+   old journal (C3). The MCP server gives the same text as now.
+4. A live run: the record of the task and of the reference in the inspector, and the share of the prompt that the
+   endpoint reuses from its cache (PROMPT_PARTS.md, step 5).
+5. Later, each with a live check, because each one changes the text that the model reads:
+   - The output `code` as a typed cell: an `OutputType` whose read takes the body of a fence, with a form for
+     `Option` (E4). Then `unfenced` and `NoCode` go. The read must accept what the models write. The rule of
+     `PolicyAdapter.values` comes from the live session of 2026-11-11.
+   - The status and the memory as typed values, through `Projection`. The budget of a strategy then counts the layout
+     of their Docs.
+
+**The choices**
+
+| | The question | The proposal |
+|---|---|---|
+| R1 | One policy input for each kind of session (`PolicyInput[T]`), or one closed task type in the harness? | `PolicyInput[T]`. `WorkTask` is in harness-host, and the harness does not depend on that module. The kind of the session picks the type, and the search of givens picks the form, as for each signature. |
+| R2 | The record from `docs` in `HarnessEffects`, or from an outline sink of the adapter (O6)? | `docs`. It is pure, so the record and the request agree with no new service. O6 stays for a program that does not know its view. |
+| R3 | The type name of the task in the field list | `str`, through `InputType.text`. A new name, for example `Task`, changes the bytes of the system message, and the model gets no new fact from it. |
+| R4 | Does the trace hold the typed task, with the files of the project in it? | Yes, by the rule of 7.2. Each file has at most 8,000 characters (`ProjectFiles.MaxChars`), and the trace holds the same text now. |
+| R5 | Do the status and the memory come first? | No. They go through `Projection` and the budget of the strategies, and they change at each step. The task and the reference stay the same in a session, so they come first. |
 
 ## 8. What stays out
 
@@ -430,11 +545,11 @@ Each law is a property with generated values:
 | | Question | Proposal |
 |---|---|---|
 | O1 | How does the derivation find the `InputType` of a type? | Accepted in round 4 and built in part 3 (7.5): the normal search of givens where the signature is derived, and `withInputForm` or `withOutputForm` for one field. Round 2 proposed the companion object only, through a macro. The rule of 7.2 makes a form a part of the prompt only, so the coherence of a type is not needed. |
-| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`), and part 3 (the derivation, 7.5). Next, when a user needs them: the reflection of GEPA through the view (O5), the outline sink (O6), and the harness on the boundary (7.8). |
+| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`), and part 3 (the derivation, 7.5). Next: the harness on the boundary (7.8, round 5, accepted), step 2. Step 1 is done. Later, when a user needs them: the reflection of GEPA through the view (O5) and the outline sink (O6). |
 | O3 | Does the derivation give a `Render` for a case class with no form, made from the labeled fields? | Not now. JSON stays the default (E6). A derived labeled render can come later as an explicit choice. |
 | O4 | The module | Built in `core` (`dspy4s.core.prompt`): `Doc` and `Render` need only the `Monoid` of the algebra module, and the harness uses them now. `Render.default` needs the text of the chat adapter, so it goes with the boundary. |
 | O5 | What does the reflection of GEPA show for a formed field: the structural JSON of the trace, or the text that the model got? | The text, through the view of the signature of the predictor, because the reflection reasons about the prompt. |
-| O6 | Does `ViewAdapter` give the `Doc` of each formed field to a sink of the context? | Later, after a first user of the boundary. The harness can then record its parts with it. |
+| O6 | Does `ViewAdapter` give the `Doc` of each formed field to a sink of the context? | Later, for a program that does not know its view. Round 5 records the parts of the harness with `PromptView.docs` (7.8, R2). |
 | O7 | How does a formed output stream? | The listener gets the text of the field as it comes, as for a text field now. The read runs at the end of the reply. |
 | O8 | Where do the new types go? | `Read`, `InputType`, `OutputType`, `FieldForm` and `PromptView` in `dspy4s.core.prompt`: they need only `Doc` and the `Schema` of zio-blocks, which core has. `ViewAdapter` in adapters. `Shape.view`, `ShapeForms`, `withInputForm`, `withOutputForm` and `FormMacro` in signatures. The install in `PredictEngine`, and the view of `Predict`. |
 | O9 | Does a form apply to a value inside a record field? | No. A form is a property of the type of a field. A value inside a record of a field is JSON with its structure, unless the form of the outer type uses the render of the inner type. |

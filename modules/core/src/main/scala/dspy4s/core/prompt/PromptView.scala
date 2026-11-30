@@ -46,17 +46,29 @@ final case class PromptView(forms: Map[String, FieldForm]) derives CanEqual:
 
   def isEmpty: Boolean = forms.isEmpty
 
-  /** `values` with the text of each formed field as a `String` value. A null value stays, because it is the value of an
-    * absent optional field. A value that the form cannot decode is an error.
+  /** The Doc of each formed field of `values` that has a value, in the order of the record
+    * (docs/signatures/PROMPT_FORMS.md, 7.8). A null value has no Doc, because it is the value of an absent optional
+    * field. A value that the form cannot decode is an error. The harness records the parts of its prompt from these
+    * Docs, so the record and the request come from one function (V9).
+    */
+  def docs(values: DynamicValue.Record): Either[DspyError, Vector[(String, Doc)]] =
+    val formed = DynamicValues.recordEntries(values).flatMap { (name, value) =>
+      forms.get(name).filterNot(_ => PromptView.isNull(value)).map(form => (name, form, value))
+    }
+    Traverse.either(formed) { (name, form, value) =>
+      form.show(value).left.map(e => ValidationError(s"The field $name: ${e.message}")).map(name -> _)
+    }
+
+  /** `values` with the text of each formed field as a `String` value: the layout of its Doc ([[docs]], V9). A null
+    * value stays, because it is the value of an absent optional field. A value that the form cannot decode is an error.
     */
   def show(values: DynamicValue.Record): Either[DspyError, DynamicValue.Record] =
-    Traverse.either(DynamicValues.recordEntries(values)) { (name, value) =>
-      forms.get(name) match
-        case Some(form) if !PromptView.isNull(value) =>
-          form.show(value).left.map(e => ValidationError(s"The field $name: ${e.message}"))
-            .map(doc => name -> DynamicValues.string(doc.layout))
-        case _ => Right(name -> value)
-    }.map(DynamicValues.recordFromEntries)
+    docs(values).map { shown =>
+      val texts = shown.toMap
+      DynamicValues.recordFromEntries(DynamicValues.recordEntries(values).map { (name, value) =>
+        name -> texts.get(name).fold(value)(doc => DynamicValues.string(doc.layout))
+      })
+    }
 
   /** `values` with the structural value of each formed output that has a text. A field with no read, and a null value,
     * stay as they are. A failed read is an error with the errors of the read.
@@ -129,6 +141,21 @@ object PromptView:
       view.read(DynamicValues.recordFromEntries(Vector(name -> DynamicValues.string(text))))
         .toOption.flatMap(DynamicValues.recordGet(_, name)).flatMap(decode(_).toOption) <->
         t.read.read(text).toOption
+
+    @Law("V9 show is the layout of docs, and no other field changes")
+    def showDocs(view: PromptView, values: DynamicValue.Record): IsEq[Either[DspyError, DynamicValue.Record]] =
+      view.show(values) <-> view.docs(values).map { docs =>
+        DynamicValues.recordFromEntries(DynamicValues.recordEntries(values).map { (name, value) =>
+          name -> docs.collectFirst { case (`name`, doc) => DynamicValues.string(doc.layout) }.getOrElse(value)
+        })
+      }
+
+    /** The law holds when each formed field of `values` with a value decodes. */
+    @Law("V9b docs has one Doc for each formed field with a value, in the order of the record")
+    def docsNames(view: PromptView, values: DynamicValue.Record): IsEq[Either[DspyError, Vector[String]]] =
+      view.docs(values).map(_.map(_._1)) <-> Right(DynamicValues.recordEntries(values).collect {
+        case (name, value) if view.forms.contains(name) && !isNull(value) => name
+      })
 
     /** The law holds for a record of the outputs of a reply: each formed field of `values` has a read. */
     @Law("V3 F1 through the view: the read of the shown value of a read record gives that record again")

@@ -184,12 +184,41 @@ class FormLawSuite extends munit.ScalaCheckSuite:
     }
   }
 
+  /** A record for the views of `genView`: each value is a code record, a null or a text, and only a formed name with a
+    * text fails to decode.
+    */
+  private def genValues(texts: Boolean): Gen[DynamicValue.Record] =
+    val value = Gen.frequency(
+      4                        -> genText.map(text => encode(Code["scala"](text))),
+      1                        -> Gen.const(DynamicValue.Null),
+      (if texts then 1 else 0) -> Gen.alphaNumStr.map(DynamicValues.string)
+    )
+    Gen.listOf(Gen.zip(Gen.oneOf("a", "b", "c", "d"), value)).map(pairs =>
+      DynamicValues.recordFromEntries(pairs.toMap.toVector.sortBy(_._1).reverse)
+    )
+
+  property("V9 show is the layout of docs, also when a value does not decode") {
+    Prop.forAll(genView, genValues(texts = true))((view, values) => holds(PromptView.laws.showDocs(view, values)))
+  }
+
+  property("V9b docs has one Doc for each formed field with a value, in the order of the record") {
+    Prop.forAll(genView, genValues(texts = false))((view, values) => holds(PromptView.laws.docsNames(view, values)))
+  }
+
+  test("V10 a text input type has the name of a String field, no description, and its render") {
+    val render = Render.text.contramap[Scala](_.text)
+    val t      = InputType.text(render)
+    assertEquals(t.name, "string")
+    assertEquals(t.description, None)
+    assertEquals(t.render.render(Code["scala"]("val a = 1")), render.render(Code["scala"]("val a = 1")))
+  }
+
   test("PromptView: the empty view changes nothing, a null stays, and a value that does not decode is an error") {
     val values = DynamicValues.recordFromEntries(Vector("fix" -> DynamicValues.string("x"), "n" -> DynamicValue.Null))
     assertEquals(PromptView.empty.show(values), Right(values))
     assertEquals(PromptView.empty.read(values), Right(values))
     val view = PromptView(Map("fix" -> FieldForm.output(scala)(decode, encode), "n" -> FieldForm.input(scala)(decode)))
-    assert(view.show(values).isLeft, view.show(values).toString)
+    assert(view.show(values).left.exists(_.message.startsWith("The field fix: ")), view.show(values).toString)
     assertEquals(view.read(values).map(DynamicValues.recordGet(_, "n")), Right(Some(DynamicValue.Null)))
     assert(view.read(DynamicValues.recordFromEntries(Vector("fix" -> encode(Code["scala"]("x"))))).isLeft)
     val failed = view.read(DynamicValues.recordFromEntries(Vector("fix" -> DynamicValues.string("```python\nx\n```"))))

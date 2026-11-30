@@ -1,5 +1,7 @@
 package dspy4s.core.prompt
 
+import dspy4s.core.contracts.TypeRef
+
 /** The prompt form of a type in an input field (docs/signatures/PROMPT_FORMS.md, 7.1): the name of the type in the
   * field list, the line of its description, and its render.
   *
@@ -22,6 +24,13 @@ object InputType:
   /** The input type with `name`, `description` and `render`. */
   def apply[A](name: String, description: Option[String], render: Render[A]): InputType[A] =
     Plain(name, description, render)
+
+  /** The input type of a value that the model reads as plain text (docs/signatures/PROMPT_FORMS.md, 7.8): the type name
+    * of a `String` field, and no description. So a field with this form has the field list and the request of a
+    * `String` field with the same text (V10), and only the outline of the text has its parts. The task of the policy of
+    * the harness has this form.
+    */
+  def text[A](render: Render[A]): InputType[A] = Plain(TypeRef.string.repr, None, render)
 
   private final case class Plain[A](name: String, description: Option[String], render: Render[A]) extends InputType[A]
 

@@ -133,15 +133,15 @@ new = "code => s\"${code.text}\""
 name = "Mutant: the view shows a formed field as its structural value"
 [[mutant.edit]]
 file = "PromptView.scala"
-old = ".map(doc => name -> DynamicValues.string(doc.layout))"
-new = ".map(doc => name -> (if doc.isEmpty then DynamicValues.string(doc.layout) else value))"
+old = "name -> texts.get(name).fold(value)(doc => DynamicValues.string(doc.layout))"
+new = "name -> texts.get(name).fold(value)(_ => value)"
 
 [[mutant]]
 name = "Mutant: the read of the view keeps the text of a formed output"
 [[mutant.edit]]
 file = "PromptView.scala"
-old = ").map(name -> _)"
-new = ").map(_ => name -> value)"
+old = "          ).map(name -> _)"
+new = "          ).map(_ => name -> value)"
 
 [[mutant]]
 name = "Mutant: for a name in two views, the right view wins"
@@ -149,3 +149,40 @@ name = "Mutant: for a name in two views, the right view wins"
 file = "PromptView.scala"
 old = "PromptView(other.forms ++ forms)"
 new = "PromptView(forms ++ other.forms)"
+
+# ── docs and the text input type (7.8, round 5) ──
+
+[[mutant]]
+name = "Mutant: docs gives a Doc for a null value"
+[[mutant.edit]]
+file = "PromptView.scala"
+old = "forms.get(name).filterNot(_ => PromptView.isNull(value)).map(form => (name, form, value))"
+new = "forms.get(name).map(form => (name, form, value))"
+
+[[mutant]]
+name = "Mutant: docs gives the Docs in the reverse order of the record"
+[[mutant.edit]]
+file = "PromptView.scala"
+old = "Traverse.either(formed) { (name, form, value) =>"
+new = "Traverse.either(formed.reverse) { (name, form, value) =>"
+
+[[mutant]]
+name = "Mutant: an error of docs does not name its field"
+[[mutant.edit]]
+file = "PromptView.scala"
+old = "form.show(value).left.map(e => ValidationError(s\"The field $name: ${e.message}\")).map(name -> _)"
+new = "form.show(value).left.map(e => ValidationError(s\"$name: ${e.message}\")).map(name -> _)"
+
+[[mutant]]
+name = "Mutant: a text input type has another name than a String field"
+[[mutant.edit]]
+file = "FieldTypes.scala"
+old = "Plain(TypeRef.string.repr, None, render)"
+new = "Plain(TypeRef.json.repr, None, render)"
+
+[[mutant]]
+name = "Mutant: a text input type has a description"
+[[mutant.edit]]
+file = "FieldTypes.scala"
+old = "Plain(TypeRef.string.repr, None, render)"
+new = "Plain(TypeRef.string.repr, Some(\"A text.\"), render)"

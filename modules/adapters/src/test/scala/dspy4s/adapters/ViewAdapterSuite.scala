@@ -13,7 +13,7 @@ import dspy4s.core.contracts.{
   ValidationError
 }
 import dspy4s.core.data.Example
-import dspy4s.core.prompt.{Code, FieldForm, OutputType, PromptView}
+import dspy4s.core.prompt.{Code, FieldForm, InputType, OutputType, PromptView, Render}
 import dspy4s.lm.contracts.{LmOutput, LmRequest, MessageRole}
 import zio.blocks.schema.{DynamicValue, Schema}
 
@@ -194,6 +194,39 @@ class ViewAdapterSuite extends munit.FunSuite:
       kept.seen.flatMap(_.inputs.get("context")),
       Some(DynamicValues.string(fenced("val a = 1")))
     )
+  }
+
+  // ── V10: a text input type ──
+
+  test("V10 a field with a text form gives the request of a String field with the same text") {
+    val prose                                           = InputType.text(Render.text.contramap[Scala](code => s"The code:\n${code.text}"))
+    val view                                            = PromptView(Map("context" -> FieldForm.input(prose)(decode)))
+    def layoutWith(context: FieldSpec): SignatureLayout =
+      SignatureLayout.create(
+        "fix",
+        Vector(FieldSpec("question"), context),
+        Vector(FieldSpec("explanation")),
+        Some("Fix the code.")
+      ).fold(e => throw AssertionError(e.message), identity)
+    def invocationOf(layout: SignatureLayout, context: DynamicValue): AdapterInvocation =
+      AdapterInvocation(
+        layout = layout,
+        demos = Vector.empty,
+        inputs = Example(
+          values =
+            DynamicValues.recordFromEntries(Vector("question" -> DynamicValues.string("FAKE-Q"), "context" -> context)),
+          inputKeys = Set("question", "context")
+        ),
+        request = LmRequest(model = "fake-model")
+      )
+    Vector("val a = 1", "", "line 1\nline 2").foreach { text =>
+      val formed    = invocationOf(layoutWith(FieldSpec("context", TypeRef.json)), code(text))
+      val reference = invocationOf(layoutWith(FieldSpec("context")), DynamicValues.string(s"The code:\n$text"))
+      Vector(ChatAdapter(), JSONAdapter()).foreach { adapter =>
+        val expected = adapter.format(reference).fold(e => fail(e.message), identity)
+        assertEquals(ViewAdapter(view, adapter).format(formed), Right(expected), text)
+      }
+    }
   }
 
   // ── B1: the empty view ──
