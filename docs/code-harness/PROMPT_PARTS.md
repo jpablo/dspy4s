@@ -200,6 +200,6 @@ Steps 2 and 3 go together. Step 4 does not depend on them.
 | C2 | Does the record hold the view of the memory? | Not in the first version. Later, record the keys of the lines of the view, not their text. |
 | C3 | Do the text parsers of the inspector stay for old sessions? | Yes, for a session with no record. The record covers only the task now, so the parse of the instructions and of the API reference stays in each case. |
 | C4 | Does the record hold the typed parts (`WorkTask` as JSON) or the text with its spans? | The text with its spans. The kernel does not depend on the types of the host, the mask works on texts, and the inspector shows texts. The typed parts can come later if a view needs a value that the text does not show. |
-| C5 | Does dspy4s get a text form for a typed field? | See PROMPT_FORMS.md, 7.3. |
+| C5 | Does dspy4s get a text form for a typed field? | See PROMPT_FORMS.md, 7.2 to 7.8 (round 4). |
 | C6 | Does the task become more input fields, for example `rules` and `project`? | Later, with a live check. It changes the text that the model reads. |
 | C7 | Which field gets parts next? | The API reference (its calls), then the status and the program task. |

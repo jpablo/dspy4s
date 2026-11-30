@@ -1,9 +1,14 @@
 # Prompt forms: the algebra
 
-Status: round 3, 2026-11-29. `Doc` and `Render` are built in `dspy4s.core.prompt`, with the laws of 4.2 and 5.2 in
-`PromptLawSuite` and the mutants of `modules/core/src/test/mutants.toml`. The harness uses them for the task of a work
-session (`WorkTask` in harness-host, and `ProjectFiles.render`). `Read`, `Form`, the field types and the boundary of
-section 7 are not built. This file is the running record of the algebra: the types, the operations and the laws.
+Status: round 4, 2026-11-29: the boundary of section 7 is accepted. Built so far, in `dspy4s.core.prompt`:
+
+- `Doc` and `Render`, with the laws of 4.2 and 5.2 in `PromptLawSuite` (commit 0a853998). The harness uses them for the
+  task of a work session (`WorkTask`), and it records the parts in the journal (`PromptRecorded`, commit 63cb7ff5).
+- Part 1 of the boundary (2026-11-29): `Read`, `Form`, `InputType`, `OutputType`, `Code`, `FieldForm` and
+  `PromptView`, with the laws Q1 to Q4, F1, F2, V0 to V3 in `FormLawSuite`.
+
+Part 2 (`ViewAdapter` and its install) and part 3 (the derivation) are not built. This file is the running record of the algebra: the
+types, the operations and the laws.
 
 ## 1. The need
 
@@ -39,7 +44,8 @@ the first three. The other three are separate algebras (section 8).
 |---|---|
 | 1 | Accepted: `Render` (for inputs) and `Form` (for outputs) are two algebras. Reason: the render of a product composes, but the read of a product cannot split the text back (5.3). |
 | 2 | Accepted: build `Doc` and `Render` first, as a pure library, with the harness as the first user. The boundary of section 7, O1, `Read`, `Form` and the field types wait for that evidence. |
-| 3 | Found: the boundary of 7.2 has a flaw (7.3). The record must stay structural, and the prompt must be a view of the record. |
+| 3 | Found: the boundary of round 2 has a flaw (7.2). The record must stay structural, and the prompt must be a view of the record. |
+| 4 | Accepted (2026-11-29): the record stays structural (7.2), and the view runs in an adapter that wraps the adapter of the call (`ViewAdapter`, 7.4). A signature finds its forms by the normal search of givens where it is derived, and `withForm` can change the form of one field (7.5, O1 revised). |
 
 ## 4. `Doc`: the content of a prompt
 
@@ -169,7 +175,7 @@ read: Read[A] => String => Either[Vector[ReadError], A]
 |---|---|
 | Q1 | `r.map(identity) == r`, and `r.map(f).map(g) == r.map(g compose f)`. |
 | Q2 | `orElse` is a monoid with the identity `Read.never`. A failure of `r1 orElse r2` has the errors of `r1`, then the errors of `r2`. `Read.never` fails with no error. |
-| Q3 | `Read.fence(l)` reads the body of a fence of the language `l`, with no space at its two ends. A text with no such fence fails. |
+| Q3 | `Read.fence(l)` reads the body of the first fence of the language `l`, with no space at its two ends. A text with no such fence fails. The law holds when the text before the fence has no fence line of `l` and the body has no line of ```. |
 | Q4 | `Read.text(s) == Right(s.strip)` |
 | F1 | The round trip on the values that `read` gives: when `read(s) == Right(a)`, then `read(layout(render(a))) == Right(a)`. |
 | F2 | `form.imap(f, g)` keeps F1 when `f(g(b)) == b` for each `b`. |
@@ -209,39 +215,146 @@ trait OutputType[A] extends InputType[A]:
   it. A type with only an `InputType` cannot be the type of an output field. The compiler refuses such a signature, so
   each signature that compiles is valid.
 
-### 7.2 Where the types meet the adapter
+### 7.2 The rule: the record stays structural
 
-The adapter sees only a `DynamicValue` and a `FieldSpec`. The Scala type is gone there. So the render and the read
-happen at the typed boundary, in the `Shape` of the signature, where the type is still known:
+Round 2 put the boundary in the `Shape`: `encode` wrote `layout(render(a))` as a `String` value, and `decode` applied
+`read`. Round 3 found the flaw. dspy4s uses the encoded record as data, not only as the text of a prompt:
+`ProgramRunner.fromSignature` decodes input records to run a program, the harness does the same (`HarnessGivens`), and
+the traces, the demos and the datasets keep the records. If `encode` writes the text of a formed field, the decode of
+an input type with no read fails, and the law `decode(encode(a)) == Right(a)` of `RoundTripShape` breaks. The traces
+would also keep text in place of structure.
 
-- The derivation of the signature finds the `InputType` or `OutputType` of each field type.
-- `encode` writes `layout(render(a))` as a `String` value. The `FieldSpec` gets an opaque `TypeRef` with the name of
-  the type, and the description.
-- The chat parser already reads a field with an unknown `TypeRef` as plain text (`AdapterTextSupport.coerceText`), and
-  the writer writes a `String` value as it is (`PythonText.str`). So the adapter needs one change only: the line of the
-  type description, which today exists only for `ToolCalls`.
-- The output reminder of such a field says `must be formatted as a valid <name>` (`PromptText.reminderHint`). The
-  `note` of the type can take the place of that text.
-- `decode` applies `read` to the text of a formed output field, before the decode of the `Schema`.
+So the rule is: **the record stays structural, and the prompt is a view of the record.** The render runs when the
+request is made, on the inputs, the demos and the messages of the history. The read runs when the reply comes, and
+its value goes into a structural record. Upstream DSPy calls `format()` at the same moment, on the objects of the
+inputs, the demos and the history. In dspy4s these are records, so the view decodes a value before its render.
+
+### 7.3 `FieldForm` and `PromptView`: the forms at the level of the record
+
+```scala
+/** The form of one field at the level of the record. */
+final case class FieldForm(
+    name       : String,                                            // the type name in the field list
+    description: Option[String],                                    // "Type description of <name>: ..."
+    show       : DynamicValue => Either[DspyError, Doc],            // decode the value, then render it
+    read       : Option[String => Either[DspyError, DynamicValue]], // an output: read the text, then encode it
+    note       : Option[String]                                     // the note of the placeholder of an output
+)
+
+object FieldForm:
+  def input[A](t: InputType[A])(decode: DynamicValue => Either[DspyError, A]): FieldForm
+  def output[A](t: OutputType[A])(decode: DynamicValue => Either[DspyError, A], encode: A => DynamicValue): FieldForm
+
+/** The forms of the fields of a signature, by the name of the field. */
+final case class PromptView(forms: Map[String, FieldForm]):
+  def show(values: DynamicValue.Record): Either[DspyError, DynamicValue.Record] // each formed field becomes its text
+  def read(values: DynamicValue.Record): Either[DspyError, DynamicValue.Record] // each formed output becomes a value
+  def ++(other: PromptView): PromptView                                         // the union; this side wins a name
+
+object PromptView:
+  val empty: PromptView
+```
+
+- `FieldForm` is the bridge between the typed algebra (sections 4 to 7.1) and the records. `FieldForm.input` is the
+  decode of the field, then `render`. `FieldForm.output` adds `read`, then the encode of the field. The typed render
+  stays the only place that makes the text of a value.
+- The codec of the field comes as two functions, not as a `Schema`. A record holds the wire form of a value
+  (`Reflects.wireOf`), and the decode of the wire form is in the signatures module. So the derivation (part 3) gives
+  the codec of its shape, and the form and the record agree on each structural value.
+- The form of an input field has no `read`. The form of an output field has both, because the demos and the history
+  show an output too.
+- `PromptView` is data with functions in it, so it is not in `SignatureLayout`. The layout stays data that a
+  `PredictorKey` can compare.
+
+### 7.4 `ViewAdapter`: where the view runs
+
+`ViewAdapter(view, delegate)` is a `DelegatingAdapter`, as `PolicyAdapter` of the harness is:
+
+- **format:** it applies `view.show` to the inputs of the call, to each demo, and to each message of the history
+  field. Then it calls `delegate.format`. A formed field is then a `String` value: the chat writer writes it as it
+  is (`PythonText.str`).
+- **parse:** it calls `delegate.parse`, then `view.read` on the values. The chat parser reads a field with an opaque
+  `TypeRef` as plain text (`AdapterTextSupport.coerceText`). A failed read is a `ParseError` with the raw reply, so the
+  fallback adapter gets the call, and `wrap` gives the fallback the same view (V7).
+- **formatUserMessageContent:** it applies `view.show` too, so the trajectory of `ReAct` shows the same text.
+- **The layout:** the `FieldSpec` of a formed field has `typeRef = TypeRef(name)` and a new data member
+  `typeDescription`. `PromptText.descriptions` writes the line of the type description for each field that has one,
+  as it does now for `ToolCalls` (B4). The output JSON schema of a formed output field is a string schema (V8).
+- **Where it goes:** `PredictEngine` wraps the resolved adapter in a `ViewAdapter` when the view of the signature is
+  not empty. `DynamicPredict` has no view, so it does not change (B1).
+
+Outside the adapter, each value is structural: the encoded inputs, `Prediction.raw`, the traces, the demos that an
+optimizer makes from the traces, and the decode of the output shape (V4).
+
+### 7.5 How a signature gets its view (O1, revised)
+
+- `Shape` gets a member `view: PromptView`, empty by default. A composed shape (a pair, `prependOutput`,
+  `appendInput`) has the union of the views of its parts (V5). So `ChainOfThought` and `ReAct`, which build their
+  signatures with these operations, keep the forms of the fields of the user.
+- `Signature.derived` has the `Mirror` of each type, and the macros of `Spec` and of named tuples read the type of each
+  field. Each one looks for an `InputType` (for an input field) or an `OutputType` (for an output field) of the type of
+  each field, with the normal search of givens, at the place of the derivation. A type with no form gets no entry, so
+  its value is JSON as now (E6). An output field whose type has an `InputType` and no `OutputType` does not compile.
+- `signature.withForm(field, form)` changes the form of one field.
+- **Why not the companion only (the proposal of round 2).** With the rule of 7.2, a form changes only the text of a
+  prompt, not a stored value. A trace, a demo and a dataset do not depend on it. The unit of one meaning is the value
+  of the signature, which fixes its view one time, where it is derived. So the normal rules of givens are enough, and a
+  given in scope or `withForm` can give a second form (E7) with no new type.
+
+### 7.6 The laws of the boundary
 
 | Law | Statement |
 |---|---|
-| B1 | A signature with no formed field gives the same prompt bytes as today. |
-| B2 | The adapter text of a formed input field is `layout(render(a))`. |
-| B3 | The decode of a formed output field is `read` of the text that the parser gives. |
-| B4 | The field list has `Type description of <name>: <description>` after the field, when the type has a description. |
+| V0 | `PromptView` with `++` is a monoid with the identity `empty`. |
+| V1 | For a formed input field of type `A`: the text of `view.show(encode(a))` at the field is `layout(render(a))`. |
+| V2 | For a formed output field of type `A`: `decode(view.read(text))` is `OutputType.read(text)`. |
+| V3 | F1 through the view: when `view.read` gives `v` for a reply, the read of the text of `view.show(v)` gives `v`. So a step of the history reads the same. |
+| V4 | Outside the adapter each value is structural: `Prediction.raw` decodes to `O`, a trace holds the encoded inputs, and `decode(encode(a)) == Right(a)` still holds. |
+| V5 | The view of a composed shape is the union of the views of its parts. |
+| V6 | One view for each place: a value has the same text in a demo, in a message of the history and in the request. |
+| V7 | A failed read is a `ParseError` with the raw reply, and the fallback adapter has the same view. |
+| V8 | The output JSON schema of a formed output field is a string schema. |
+| B1 | A signature with no formed field gives the same prompt bytes as today. An empty view does nothing. |
+| B4 | The field list has `Type description of <name>: <description>` after a field whose type has a description. |
 
-### 7.3 A flaw of 7.2 (round 3)
+### 7.7 An example
 
-dspy4s uses the encoded record as data, not only as the text of a prompt. `ProgramRunner.fromSignature` decodes input
-records to run a program, the harness does the same (`HarnessGivens`), and the traces, the demos and the datasets keep
-the records. If `encode` writes the text of a formed field, the decode of an input type with no read fails, and the law
-`decode(encode(a)) == Right(a)` of `RoundTripShape` breaks. The traces would also keep text in place of structure.
+```scala
+final case class Code[L <: String & Singleton](text: String) derives Schema
 
-So the rule is: the record stays structural, and the prompt is a view of the record. The render runs when the request
-is made, on the inputs, the demos and the messages of the history. The read runs when the reply comes, and its value
-goes into a structural record. That touches `Predict`, the demos and `History`, so it is more work than one change of
-the adapter. The next design round starts here.
+object Code:
+  given [L <: String & Singleton](using lang: ValueOf[L]): OutputType[Code[L]] =
+    OutputType(
+      name = "Code",
+      description = Some(s"Source code in ${lang.value}."),
+      render = Render.text.contramap[Code[L]](c => s"```${lang.value}\n${c.text}\n```"),
+      read = (Read.fence(lang.value) orElse Read.text).map(Code(_)),
+      note = Some(s"the source in one ```${lang.value} fence")
+    )
+
+final case class Ask(question: String, context: Code["scala"])
+final case class Answer(explanation: String, fix: Code["scala"])
+
+val fix = Predict(Signature.derived[Ask, Answer]("fix"))
+```
+
+- The request shows `context` in a fence, with the type `Code` and its description in the field list. The note of
+  `fix` asks for one fence. The read takes the body of the fence, or the whole text with no fence.
+- The trace keeps `{"text": "..."}` for `context` and for `fix`. A demo that an optimizer makes from the trace shows
+  the two fences again, with the same render.
+- F1 holds for the values that the read gives: such a value has no fence in it and no space at its two ends.
+- The build of part 1 found two cases where F1 failed. First, a text with a fence line of another language read as
+  plain text: its render made a second fence, and the read of the history gave a part of it. Second, a plain text with
+  the line end `\r\n` read back with `\n`. So the plain read of `Code` refuses a text with a fence line, and it joins
+  the lines with `\n`. The generator of `FormLawSuite` makes such replies, and two mutants check each rule.
+
+### 7.8 The harness on the boundary (later)
+
+- `PolicyInput` can then hold typed fields: the task as an enum of `WorkTask` and the task of a program call, the API
+  reference as its calls, and the status. Until then, the harness keeps its `String` fields and makes the text with
+  `Render` itself, as now.
+- An outline sink (O6) can give the `Doc` of each formed field to a service of the context, as `ExchangeSink` gives
+  each exchange. Then the harness can write `PromptRecorded` from it, and each program gets the outlines.
 
 ## 8. What stays out
 
@@ -261,6 +374,8 @@ Each law is a property with generated values:
 - `valid(d)`: each span is in the text, and the spans nest. The generator is checked against it.
 - The equality of two `Doc` values is the equality of `layout` and `outline`.
 - R7 and B1 run the existing adapter suites with no change.
+- V1 to V8 run in the programs module with a scripted model: a signature with `Code` fields, its demos, its history,
+  its trace, a failed read with the fallback, and `ChainOfThought` over it.
 - F1 runs for each `OutputType` of the library, with replies from the generator and from real replies.
 
 ## 10. The seven marks
@@ -271,7 +386,7 @@ Each law is a property with generated values:
 | Task-relevant | Each operation has an example: E1 to E5. |
 | Parsimonious | `zip`, `option` and `each` are derived. `++` and `+/` are two separators of one `join`. |
 | Orthogonal | The name is out of `Render`. The read is out of `Render`. Streaming and native features are out. |
-| Closed | `Doc` has no error case. An output field with no `OutputType` does not compile. |
+| Closed | `Doc` has no error case. An output field with no `OutputType` does not compile. A failed read is a `ParseError`, so a call keeps its fallback. |
 | Complete | Open: a `Form` with markers for a composite output. |
 | Generalized | Open: the type of the atoms of `Doc` (E8). |
 
@@ -279,7 +394,12 @@ Each law is a property with generated values:
 
 | | Question | Proposal |
 |---|---|---|
-| O1 | How does the derivation find the `InputType` of a type? | Only in the companion object of the type, through a macro, as `Shape.canonicalSchema` ignores ambient schemas. So a type has one prompt form. A second form needs a second type (E7), for example `opaque type FileNames = Vector[ProjectFile]`. |
-| O2 | The order of the work | Done for `Doc` and `Render` (round 3), and for the record of the outlines in the harness (`PromptRecorded`, 2026-11-29). Next: the boundary (7.3) with `InputType`, then `Read`, `Form` and `OutputType`, with `Code` as the first type. |
+| O1 | How does the derivation find the `InputType` of a type? | Accepted in round 4 (7.5): the normal search of givens where the signature is derived, and `withForm` for one field. Round 2 proposed the companion object only, through a macro. The rule of 7.2 makes a form a part of the prompt only, so the coherence of a type is not needed. |
+| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), and part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`). Next: part 2, `ViewAdapter` and its install in `PredictEngine`, with `typeDescription` in `FieldSpec`. Then part 3, the derivation (7.5). |
 | O3 | Does the derivation give a `Render` for a case class with no form, made from the labeled fields? | Not now. JSON stays the default (E6). A derived labeled render can come later as an explicit choice. |
 | O4 | The module | Built in `core` (`dspy4s.core.prompt`): `Doc` and `Render` need only the `Monoid` of the algebra module, and the harness uses them now. `Render.default` needs the text of the chat adapter, so it goes with the boundary. |
+| O5 | What does the reflection of GEPA show for a formed field: the structural JSON of the trace, or the text that the model got? | The text, through the view of the signature of the predictor, because the reflection reasons about the prompt. |
+| O6 | Does `ViewAdapter` give the `Doc` of each formed field to a sink of the context? | Later, after a first user of the boundary. The harness can then record its parts with it. |
+| O7 | How does a formed output stream? | The listener gets the text of the field as it comes, as for a text field now. The read runs at the end of the reply. |
+| O8 | Where do the new types go? | `Read`, `InputType`, `OutputType`, `FieldForm` and `PromptView` in `dspy4s.core.prompt`: they need only `Doc` and the `Schema` of zio-blocks, which core has. `ViewAdapter` in adapters. `Shape.view`, `withForm` and the derivation in signatures. The install in `PredictEngine`. |
+| O9 | Does a form apply to a value inside a record field? | No. A form is a property of the type of a field. A value inside a record of a field is JSON with its structure, unless the form of the outer type uses the render of the inner type. |

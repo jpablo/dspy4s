@@ -1,5 +1,5 @@
-# The mutants of the prompt forms. Each mutant breaks one law of 4.2 or 5.2 of docs/signatures/PROMPT_FORMS.md, and
-# the laws of PromptLawSuite must kill it.
+# The mutants of the prompt forms. Each mutant breaks one law of 4.2, 5.2, 6.2 or 7.6 of
+# docs/signatures/PROMPT_FORMS.md, and the laws of PromptLawSuite and FormLawSuite must kill it.
 #
 # `python3 scripts/mutants/mutants.py modules/core/src/test/mutants.toml` applies each mutant alone, runs the suite of
 # `tests`, and restores the code. At least one law must fail for each mutant.
@@ -7,7 +7,7 @@
 module = "core"
 project = "core"
 sources = "modules/core/src/main/scala/dspy4s/core/prompt"
-tests = "dspy4s.core.prompt.PromptLawSuite"
+tests = "dspy4s.core.prompt.PromptLawSuite dspy4s.core.prompt.FormLawSuite"
 
 # ── Doc (4.2) ──
 
@@ -75,3 +75,77 @@ name = "Mutant: either shows nothing for a Right"
 file = "Render.scala"
 old = "_.fold(left, right)"
 new = "_.fold(left, b => Doc.label(right(b).layout, Doc.empty))"
+
+# ── Read, Form and Code (6.2, 7.7) ──
+
+[[mutant]]
+name = "Mutant: a failure of orElse loses the errors of the first read"
+[[mutant.edit]]
+file = "Read.scala"
+old = "case Left(first) => other(s).left.map(first ++ _)"
+new = "case Left(first) => other(s).left.map(_ ++ first.take(0))"
+
+[[mutant]]
+name = "Mutant: the text read keeps the white space at the two ends"
+[[mutant.edit]]
+file = "Read.scala"
+old = "val text: Read[String] = s => Right(s.strip)"
+new = "val text: Read[String] = s => Right(s)"
+
+[[mutant]]
+name = "Mutant: a fence with no language ends at its own first line"
+[[mutant.edit]]
+file = "Read.scala"
+old = "lines.indexWhere(_.strip == \"```\", open + 1)"
+new = "lines.indexWhere(_.strip == \"```\", open)"
+
+[[mutant]]
+name = "Mutant: the body of a fence keeps the white space at its two ends"
+[[mutant.edit]]
+file = "Read.scala"
+old = "Right(lines.slice(open + 1, close).mkString(\"\\n\").strip)"
+new = "Right(lines.slice(open + 1, close).mkString(\"\\n\"))"
+
+[[mutant]]
+name = "Mutant: the text read of Code takes a text with a fence line"
+[[mutant.edit]]
+file = "Code.scala"
+old = "if lines.exists(_.strip.startsWith(\"```\")) then"
+new = "if lines.exists(_.strip.startsWith(\"```\")) && lines.isEmpty then"
+
+[[mutant]]
+name = "Mutant: the text read of Code keeps each line end as it is"
+[[mutant.edit]]
+file = "Code.scala"
+old = "else Right(lines.mkString(\"\\n\"))"
+new = "else Right(text.strip)"
+
+[[mutant]]
+name = "Mutant: the render of Code shows no fence"
+[[mutant.edit]]
+file = "Code.scala"
+old = "code => s\"```$name\\n${code.text}\\n```\""
+new = "code => s\"${code.text}\""
+
+# ── PromptView (7.6) ──
+
+[[mutant]]
+name = "Mutant: the view shows a formed field as its structural value"
+[[mutant.edit]]
+file = "PromptView.scala"
+old = ".map(doc => name -> DynamicValues.string(doc.layout))"
+new = ".map(doc => name -> (if doc.isEmpty then DynamicValues.string(doc.layout) else value))"
+
+[[mutant]]
+name = "Mutant: the read of the view keeps the text of a formed output"
+[[mutant.edit]]
+file = "PromptView.scala"
+old = ").map(name -> _)"
+new = ").map(_ => name -> value)"
+
+[[mutant]]
+name = "Mutant: for a name in two views, the right view wins"
+[[mutant.edit]]
+file = "PromptView.scala"
+old = "PromptView(other.forms ++ forms)"
+new = "PromptView(forms ++ other.forms)"
