@@ -17,7 +17,8 @@ far, in `dspy4s.core.prompt`:
 
 Round 5 (7.8, the harness on the boundary) is accepted. Step 1 is built (2026-11-29): `PromptView.docs`, with
 `show` as the layout of its Docs, and `InputType.text`, with the laws V9, V9b and V10 in `FormLawSuite` and
-`ViewAdapterSuite`.
+`ViewAdapterSuite`. Step 2 is built (2026-11-29): the task of the policy is a `ProgramTask` or a `WorkTask` on the
+boundary, the record of its parts comes from the view, and each request has the same bytes as before (H1).
 
 So a signature with a field of a type that has a form, for example `Code["scala"]`, now shows that field with its form.
 A signature with no such field gives the same prompt as before (B1). This file is the running record of the algebra:
@@ -387,7 +388,7 @@ val fix = Predict(Signature.derived[Ask, Answer]("fix"))
 
 ### 7.8 The harness on the boundary (round 5)
 
-Status: accepted, 2026-11-29. Step 1 is built.
+Status: accepted, 2026-11-29. Steps 1 and 2 are built.
 
 The policy of the harness is the first real user of the boundary. Today each input field of `PolicyInput` but
 `history` is a `String`:
@@ -467,7 +468,7 @@ object WorkTask:
 | V9 | For each formed field `n` of `values`: the text of `show(values)` at `n` is the layout of the Doc of `docs(values)` at `n`. |
 | V9b | `docs` has one Doc for each formed field with a value, in the order of the record. A null has no Doc. |
 | V10 | A field with an `InputType.text` form gives the same field list, the same structure and the same request as a `String` field with the same text. |
-| H1 | For each kind of task, the request of a policy call has the same bytes as the request before round 5. The reference keeps the builders before the round: `WorkTaskLaws`, with its 768 combinations, and the program task. |
+| H1 | For each kind of task, the request of a policy call has the same bytes as the request before round 5. The reference keeps the builders before the round: `WorkTaskLaws`, with its 1,024 combinations, and the program task in `PolicyPromptLaws`. The one change: a program task with an empty head has no two blank lines at its start, because an empty part of a Doc leaves no separator. |
 | H2 | The fields of a `PromptRecorded` are the Docs of the view: `docs(encode(input))` for the recorded names. |
 | H3 | `decode(encode(input)) == Right(input)` for `PolicyInput[ProgramTask]` and `PolicyInput[WorkTask]`, and the trace of a policy call holds the encoded task. |
 | H4 | An optimizer changes only the instructions of the policy, so the view of its signature stays. |
@@ -478,7 +479,15 @@ object WorkTask:
    formed field with a value, in the order of the record.
 2. The harness and the host, in one change, because `HarnessEffects` is generic: `ProgramTask`, `PolicyInput[T]`,
    `HarnessEffects[T]`, `policySignature[T]`, the record from the view, and `WorkTask` with a `String` folder. The
-   laws H1 to H4. No byte of a request changes.
+   laws H1 to H4. No byte of a request changes. Done on 2026-11-29:
+   - The reference of H1 is `PolicyInput[String]`: a `String` task has no form, so its request is the request before
+     round 5. H1 compares the request of each typed task with the request of its text.
+   - The probe of a work runtime runs a program call, so it gets `Harness.programPolicy`: the leaf of a program call
+     with the instructions and the settings of the work leaf, and with no demos.
+   - The first message of a program call (`Entry.Input`) is the text of its task, as before.
+   - The tests: `PolicyPromptLaws` (H1, H3, H4, the outline of a program task, `programPolicy`), `WorkTaskLaws` (H1
+     and H3 for each of the 1,024 work tasks) and `HarnessLaws` (H2, the record, and the first message). Mutants: 9
+     in the harness module and 1 in the host.
 3. The API reference as its calls (C7 of PROMPT_PARTS.md): a typed `Reference` with one label for each definition,
    recorded as a second field. The inspector shows the calls from the record, and the parse of the text stays for an
    old journal (C3). The MCP server gives the same text as now.
@@ -545,7 +554,7 @@ Each law is a property with generated values:
 | | Question | Proposal |
 |---|---|---|
 | O1 | How does the derivation find the `InputType` of a type? | Accepted in round 4 and built in part 3 (7.5): the normal search of givens where the signature is derived, and `withInputForm` or `withOutputForm` for one field. Round 2 proposed the companion object only, through a macro. The rule of 7.2 makes a form a part of the prompt only, so the coherence of a type is not needed. |
-| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`), and part 3 (the derivation, 7.5). Next: the harness on the boundary (7.8, round 5, accepted), step 2. Step 1 is done. Later, when a user needs them: the reflection of GEPA through the view (O5) and the outline sink (O6). |
+| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`), and part 3 (the derivation, 7.5). Next: the harness on the boundary (7.8, round 5, accepted), step 3. Steps 1 and 2 are done. Later, when a user needs them: the reflection of GEPA through the view (O5) and the outline sink (O6). |
 | O3 | Does the derivation give a `Render` for a case class with no form, made from the labeled fields? | Not now. JSON stays the default (E6). A derived labeled render can come later as an explicit choice. |
 | O4 | The module | Built in `core` (`dspy4s.core.prompt`): `Doc` and `Render` need only the `Monoid` of the algebra module, and the harness uses them now. `Render.default` needs the text of the chat adapter, so it goes with the boundary. |
 | O5 | What does the reflection of GEPA show for a formed field: the structural JSON of the trace, or the text that the model got? | The text, through the view of the signature of the predictor, because the reflection reasons about the prompt. |

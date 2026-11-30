@@ -3,7 +3,6 @@ package dspy4s.harness
 import dspy4s.core.contracts.{ConfigurationError, DspyError, FieldSpec, ParseError, RuntimeContext, RuntimeError}
 import dspy4s.core.contracts.SignatureLayout
 import dspy4s.core.data.RawPrediction
-import dspy4s.core.prompt.Doc
 import dspy4s.harness.guest.{Access, Data, DataShape, Mode, Scope, preamble}
 import dspy4s.harness.kernel.*
 import dspy4s.harness.repl.{ApiReference, Bindings, ScalaRepl}
@@ -45,7 +44,7 @@ import scala.util.control.NonFatal
   */
 final case class Harness[I, O](
     signature: Signature[I, O],
-    policy   : Predict[PolicyInput, PolicyStep],
+    policy   : Predict[PolicyInput[ProgramTask], PolicyStep],
     finisher : Predict[FinishInput, O],
     subQuery : Predict[SubQuery, SubAnswer],
     strategy : ContextStrategy,
@@ -116,7 +115,7 @@ final case class Harness[I, O](
     val files   = LocalFiles(fork, profile, layout.secretNames)
     val tree    = Harness.CallTree(Budget(limits.modelCalls), host, fork, files, shell, config.scope)
     try
-      val task = Harness.task(Harness.instructions(signature), fields, Some(text))
+      val task = Harness.programTask(Harness.instructions(signature), fields, Some(text))
       session(config, task, fields, 0, journal, tree, id, Source.User)
     finally
       tree.budget.close()
@@ -133,7 +132,7 @@ final case class Harness[I, O](
 
   private def session(
       config : SessionConfig,
-      task   : String,
+      task   : ProgramTask,
       fields : Vector[(String, Json)],
       depth  : Int,
       journal: MemoryJournal,
@@ -144,7 +143,8 @@ final case class Harness[I, O](
     for
       _ <- journal.run(Command.Activate(Harness.versions, config.copy(host = Some(factsOf(config)))), Source.Harness)
              .left.map(rejected)
-      _ <- journal.run(Command.Send(RequestId("task"), task, fields.toMap), source).left.map(rejected)
+      _ <- journal.run(Command.Send(RequestId("task"), ProgramTask.render.render(task).layout, fields.toMap), source)
+             .left.map(rejected)
     yield
       val recorder = Recorder(journal, () => tree.budget.closed, env.secrets.maskJson)
       val store    = SnapshotStore()
@@ -171,7 +171,7 @@ final case class Harness[I, O](
           limits.callsPerCell
         )
       val effects = HarnessEffects(
-        _ => Doc.text(task),
+        _ => task,
         Harness.apiReference(config.mode),
         policy,
         strategyAt(depth),
@@ -235,7 +235,7 @@ final case class Harness[I, O](
       try
         val source = Source.Parent(parent, Harness.openCall(parentJournal))
         Harness.repaired(journal)(
-          session(config, Harness.task(task, fields, Some(text)), fields, depth, journal, tree, id, source)
+          session(config, Harness.programTask(task, fields, Some(text)), fields, depth, journal, tree, id, source)
         )
       finally env.journals(id, journal.log)
     outcome.flatMap(Harness.submitted(_, journal.log, data)) match
@@ -320,11 +320,16 @@ object Harness extends HarnessGivens:
     "code"         -> "The Scala 3 code of one cell. A step with no code ends the turn."
   )
 
-  /** The signature of the policy leaf with `instructions` and the descriptions of `policyFields`. Each policy of the
-    * harness and of a work session has this signature.
+  /** The signature of the policy leaf with `instructions` and the descriptions of `policyFields`, for a task of type
+    * `T`: `ProgramTask` for a program call, and `WorkTask` of harness-host for a work session. Each policy of the
+    * harness and of a work session has this signature. It is `inline`, so the derivation finds the form of `T` where
+    * `T` is known (docs/signatures/PROMPT_FORMS.md, 7.5 and 7.8).
     */
-  def policySignature(instructions: String): Signature[PolicyInput, PolicyStep] =
-    val base                                                    = Signature.derived[PolicyInput, PolicyStep]("policy", instructions)
+  inline def policySignature[T](instructions: String): Signature[PolicyInput[T], PolicyStep] =
+    withPolicyFields(Signature.derived[PolicyInput[T], PolicyStep]("policy", instructions))
+
+  /** `base` with the descriptions of `policyFields` in its layout. The shapes, and so the view, stay. */
+  private[harness] def withPolicyFields[I, O](base: Signature[I, O]): Signature[I, O] =
     val layout                                                  = base.layout
     def described(fields: Vector[FieldSpec]): Vector[FieldSpec] =
       fields.map(field => policyFields.get(field.name).fold(field)(text => field.copy(description = Some(text))))
@@ -338,6 +343,21 @@ object Harness extends HarnessGivens:
         error => throw IllegalStateException(s"the policy signature is not valid: ${error.message}"),
         made => base.copy(layout = made)
       )
+
+  /** The policy leaf of a program call with the instructions and the settings of `policy`, the policy leaf of another
+    * kind of task. The probe of a work runtime runs a program call with the leaf of the work sessions. The demos stay
+    * out, because a demo of `policy` holds a task of another type.
+    */
+  def programPolicy[T](policy: Predict[PolicyInput[T], PolicyStep]): Predict[PolicyInput[ProgramTask], PolicyStep] =
+    Predict(
+      signature = policySignature[ProgramTask](policy.signature.instructions.getOrElse("")),
+      name = policy.name,
+      runtime = policy.runtime,
+      config = policy.config,
+      lm = policy.lm,
+      tools = policy.tools,
+      decisions = policy.decisions
+    )
 
   /** The name of the model of the runtime, for the configuration of the session. */
   private def modelName(using context: RuntimeContext): String =
@@ -380,7 +400,7 @@ object Harness extends HarnessGivens:
       env      : HarnessEnv,
       limits   : HarnessLimits = HarnessLimits()
   ): Harness[I, O] =
-    val policy   = policySignature(policyInstructions)
+    val policy   = policySignature[ProgramTask](policyInstructions)
     val finisher =
       Signature.fromShapes("finisher", finisherInstructions, Shape.derived[FinishInput], signature.outputShape)
     val subQuery = Signature.derived[SubQuery, SubAnswer]("subQuery", subQueryInstructions)
@@ -436,19 +456,23 @@ object Harness extends HarnessGivens:
     signature.layout.instructions.filter(_.trim.nonEmpty).getOrElse("Do the task.")
 
   /** The task of a session: the head, the instructions of the signature or the task of a child, and the input fields
-    * with their values. The preamble has a val for each input field, so a cell reads the whole value.
+    * with their values, each cut to `InputLimit` characters. The preamble has a val for each input field, so a cell
+    * reads the whole value.
     *
-    * The task of the policy also shows the source of `preamble`, so the model sees the types of `submit` and of the
-    * input vals (5.1). The task of the finisher has no preamble, because the finisher writes no code.
+    * The task of the policy also has the source of `preamble`, so the model sees the types of `submit` and of the input
+    * vals (5.1). The task of the finisher has no preamble, because the finisher writes no code.
     */
+  private[harness] def programTask(head: String, fields: Vector[(String, Json)], preamble: Option[String] = None)
+      : ProgramTask =
+    ProgramTask(
+      head,
+      fields.map((name, value) => ProgramTask.Input(name, Window.cut(value.print, InputLimit))),
+      preamble
+    )
+
+  /** The text of the task of `programTask` (`ProgramTask.render`), for the task of the finisher. */
   private[harness] def task(head: String, fields: Vector[(String, Json)], preamble: Option[String] = None): String =
-    val inputs =
-      if fields.isEmpty then "The task has no input fields."
-      else
-        "The input fields, each also a val of the preamble:\n" +
-          fields.map((name, value) => s"- $name: ${Window.cut(value.print, InputLimit)}").mkString("\n")
-    val source = preamble.fold("")(p => s"\n\nThe preamble of the REPL defines these names:\n```scala\n${p.trim}\n```")
-    s"$head\n\n$inputs$source\n\nGive the result with submit."
+    ProgramTask.render.render(programTask(head, fields, preamble)).layout
 
   /** The value of a turn (5.1, 9). `Submitted` gives its value through `data`. `Replied` and `Exhausted` give no value,
     * and the caller chooses: the top session runs the finisher, and a child fails. `Failed`, `Aborted` and `Crashed`

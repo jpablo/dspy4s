@@ -100,7 +100,7 @@ object WorkEnv:
 final class WorkRuntime(
     env     : WorkEnv,
     limits  : HarnessLimits,
-    policy  : Predict[PolicyInput, PolicyStep],
+    policy  : Predict[PolicyInput[WorkTask], PolicyStep],
     subQuery: Predict[SubQuery, SubAnswer],
     peers   : Peers                             = Peers.none,
     goalLeaf: Predict[GoalQuestion, GoalAnswer] = Predict(GoalLeaf.signature, name = Some("goal"))
@@ -185,7 +185,7 @@ final class WorkRuntime(
         ).fold(error => throw IllegalStateException(error), identity)
         val gated = new PolicyRunner:
           def run[A](call: () => Either[String, A]): Either[String, A] = gate.during(calls.run(call))
-        val probe = HarnessProbe(env.journals, env.home, env.secrets, limits, policy, subQuery)
+        val probe = HarnessProbe(env.journals, env.home, env.secrets, limits, Harness.programPolicy(policy), subQuery)
         // The files of the cells. The task gets AGENTS.md and the README of the folder through them, once for this
         // activation (`ProjectFiles`). The controller works in the home folder, so its task gets no files.
         val reader  = Option.when(config.mode.files != Access.None)(LocalFiles(scope, profile, made.secretNames))
@@ -229,16 +229,14 @@ final class WorkRuntime(
           case _                => None
         val effects = HarnessEffects(
           log =>
-            WorkTask.render.render(
-              WorkRuntime.taskParts(
-                session,
-                journal.state.config,
-                scope,
-                words,
-                project,
-                owes = owner.exists(source => dspy4s.harness.kernel.owes(source, log)),
-                looping = journal.state.loop.isDefined
-              )
+            WorkRuntime.taskParts(
+              session,
+              journal.state.config,
+              scope,
+              words,
+              project,
+              owes = owner.exists(source => dspy4s.harness.kernel.owes(source, log)),
+              looping = journal.state.loop.isDefined
             ),
           Harness.apiReference(config.mode),
           WorkRuntime.policyOf(session, policy),
@@ -295,7 +293,7 @@ final class WorkRuntime(
   * wakes after each commit, and it closes first, before the store of the lines (7.2, choice 5).
   */
 private final class WorkActivation(
-    inner                  : HarnessEffects,
+    inner                  : HarnessEffects[WorkTask],
     private[host] val shell: SandboxedShell,
     calls                  : StoppablePolicy,
     turns                  : Vector[TurnBudget],
@@ -437,7 +435,8 @@ object WorkRuntime:
   /** The policy leaf of `session`: `policy`, and for the controller (`Controller.id`) `policy` with the instructions of
     * the controller. So the system message of each session has the instructions of its own work, one time.
     */
-  def policyOf(session: SessionId, policy: Predict[PolicyInput, PolicyStep]): Predict[PolicyInput, PolicyStep] =
+  def policyOf(session: SessionId, policy: Predict[PolicyInput[WorkTask], PolicyStep])
+      : Predict[PolicyInput[WorkTask], PolicyStep] =
     if session == Controller.id then policy.copy(signature = policy.signature.withInstructions(Controller.instructions))
     else policy
 
@@ -459,7 +458,7 @@ object WorkRuntime:
       project: Vector[ProjectFiles.Part] = Vector.empty,
       asks   : Boolean                   = false
   ): String =
-    WorkTask.render.render(WorkTask.Chat(scope, asks, shell, project, None)).layout
+    WorkTask.render.render(WorkTask.Chat(scope.toString, asks, shell, project, None)).layout
 
   /** What the model does when the shell refuses a write. In the live session 00429ec8, each `git worktree add` failed
     * with "Operation not permitted", and the model used three steps to find the cause. It never told the person.
@@ -520,14 +519,14 @@ object WorkRuntime:
       owes   : Boolean                   = true,
       looping: Boolean                   = false
   ): WorkTask =
-    if session == Controller.id then WorkTask.Control(scope)
+    if session == Controller.id then WorkTask.Control(scope.toString)
     else
       val rule = config.owner match
         case Owner.Session(_) if looping => WorkTask.GoalRule.AfterLoop
         case Owner.Session(_)            => if owes then WorkTask.GoalRule.EachTurn else WorkTask.GoalRule.NotNow
         case _                           => if looping then WorkTask.GoalRule.Loop else WorkTask.GoalRule.Plain
       WorkTask.Chat(
-        scope,
+        scope.toString,
         asks = config.guard.rules.exists(_.verdict == Verdict.Ask),
         shell,
         project,
@@ -657,7 +656,7 @@ object WorkRuntime:
     * sessions of the host.
     */
   def forHost(env: WorkEnv, limits: HarnessLimits = HarnessLimits())(peers: Peers)(using RuntimeContext): WorkRuntime =
-    val policy   = Harness.policySignature(instructions)
+    val policy   = Harness.policySignature[WorkTask](instructions)
     val subQuery = Signature.derived[SubQuery, SubAnswer]("subQuery", Harness.subQueryInstructions)
     WorkRuntime(env, limits, Predict(policy, name = Some("policy")), Predict(subQuery, name = Some("subQuery")), peers)
 

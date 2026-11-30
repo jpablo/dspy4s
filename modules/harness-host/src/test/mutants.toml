@@ -419,3 +419,12 @@ name = "Mutant: the writer does not wake the builder"
 file = "SessionHost.scala"
 old = "        activation.foreach((_, live) => Try(live.committed()): Unit)\n"
 new = ""
+
+# ── The work task on the boundary (docs/signatures/PROMPT_FORMS.md, 7.8, round 5) ──
+
+[[mutant]]
+name = "Mutant: a work task has the type name WorkTask in the field list"
+[[mutant.edit]]
+file = "WorkTask.scala"
+old = "given InputType[WorkTask] = InputType.text(render)"
+new = "given InputType[WorkTask] = InputType(\"WorkTask\", None, render)"

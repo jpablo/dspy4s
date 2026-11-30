@@ -1,9 +1,11 @@
 package dspy4s.harness
 
-import dspy4s.core.contracts.{History, RuntimeContext}
+import dspy4s.core.contracts.{DynamicValues, History, RuntimeContext}
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.lm.contracts.{LmRequest, MessageRole}
+import dspy4s.programs.optimization.OptimizableLeaf
 import dspy4s.programs.strategies.Predict
+import zio.blocks.schema.json.Json
 
 import Models.*
 
@@ -24,10 +26,10 @@ class PolicyPromptLaws extends munit.FunSuite:
     "[[ ## task ## ]]\nFAKE-TASK\n\n[[ ## apiReference ## ]]\nFAKE-API\n\n[[ ## memory ## ]]\nFAKE-MEMORY"
 
   /** The request of one call to the policy of the harness with `input`, through the adapter of a call to the policy. */
-  private def requestOf(input: PolicyInput): LmRequest =
+  private def requestOf(input: PolicyInput[String]): LmRequest =
     val model = ScriptLm(policy("FAKE-DONE", None))
     withModel(model) {
-      val leaf = Predict(Harness.policySignature(Harness.policyInstructions), name = Some("policy"))
+      val leaf = Predict(Harness.policySignature[String](Harness.policyInstructions), name = Some("policy"))
       leaf(input)(using PolicyAdapter.around(summon[RuntimeContext])).fold(e => fail(e.message), identity): Unit
     }
     model.requests.headOption.getOrElse(fail("no request"))
@@ -38,7 +40,7 @@ class PolicyPromptLaws extends munit.FunSuite:
   // ── The fields ──
 
   test("Prompt: each field of the policy has a description, and the system message names it") {
-    val signature = Harness.policySignature(Harness.policyInstructions)
+    val signature = Harness.policySignature[String](Harness.policyInstructions)
     val fields    = signature.layout.inputFields ++ signature.layout.outputFields
     assertEquals(fields.map(_.name).toSet, Harness.policyFields.keySet)
     val text = system(requestOf(input))
@@ -170,7 +172,7 @@ class PolicyPromptLaws extends munit.FunSuite:
     * gives for the adapter of the context.
     */
   private def messagesOf(
-      input : PolicyInput,
+      input : PolicyInput[String],
       around: dspy4s.adapters.contracts.Adapter => dspy4s.adapters.contracts.Adapter
   )
       : Vector[(MessageRole, Option[String])] =
@@ -178,14 +180,14 @@ class PolicyPromptLaws extends munit.FunSuite:
     withModel(model) {
       val context = summon[RuntimeContext]
       val adapter = around(dspy4s.programs.runtime.SettingsProgramRuntime.adapterOrChat(context))
-      val leaf    = Predict(Harness.policySignature(Harness.policyInstructions), name = Some("policy"))
+      val leaf    = Predict(Harness.policySignature[String](Harness.policyInstructions), name = Some("policy"))
       leaf(input)(using context.withServices(context.services.copy(adapter = Some(adapter))))
         .fold(e => fail(e.message), identity): Unit
     }
     model.requests.headOption.getOrElse(fail("no request")).messages.map(m => m.role -> m.text)
 
   /** Each combination of fixed fields with white space, empty fields, and a history of zero or one step. */
-  private def inputs: Vector[PolicyInput] =
+  private def inputs: Vector[PolicyInput[String]] =
     val step = dspy4s.core.contracts.DynamicValues.record(
       "observation" -> dspy4s.core.contracts.DynamicValues.string("FAKE-EARLIER"),
       "reasoning"   -> dspy4s.core.contracts.DynamicValues.string(""),
@@ -226,5 +228,120 @@ class PolicyPromptLaws extends munit.FunSuite:
     assert(matched.size >= inputs.size / 2, s"${matched.size} of ${inputs.size}")
     matched.foreach(in =>
       assertEquals(messagesOf(in, PolicyAdapter(_)), messagesOf(in, OldPolicyAdapter(_)), in.toString)
+    )
+  }
+
+  // ── Round 5: the program task on the boundary (docs/signatures/PROMPT_FORMS.md, 7.8) ──
+
+  /** The task text of a program call before round 5 (2026-11-29), with no change: the reference of H1. */
+  private def taskBefore(head: String, fields: Vector[(String, Json)], preamble: Option[String]): String =
+    val inputs =
+      if fields.isEmpty then "The task has no input fields."
+      else
+        "The input fields, each also a val of the preamble:\n" +
+          fields.map((name, value) => s"- $name: ${Window.cut(value.print, 2_000)}").mkString("\n")
+    val source = preamble.fold("")(p => s"\n\nThe preamble of the REPL defines these names:\n```scala\n${p.trim}\n```")
+    s"$head\n\n$inputs$source\n\nGive the result with submit."
+
+  /** Each combination of a head, the input fields (none, one, and two with a long value that the task cuts) and a
+    * preamble (none, empty, and with white space at its two ends).
+    */
+  private def programTasks: Vector[(String, Vector[(String, Json)], Option[String])] =
+    for
+      head   <- Vector("", "Do the task.", "FAKE HEAD\n\nline two  ", " ")
+      fields <- Vector(
+                  Vector.empty,
+                  Vector("question" -> Json.String("FAKE-Q")),
+                  Vector("a"        -> Json.String("x" * 2_100), "b" -> Json.Boolean(true))
+                )
+      preamble <- Vector(None, Some(""), Some("  val question: String = ???  "))
+    yield (head, fields, preamble)
+
+  /** The request of one call of `leaf` with `input`, through the adapter of a call to the policy. */
+  private def requestWith[T](leaf: Predict[PolicyInput[T], PolicyStep], input: PolicyInput[T]): LmRequest =
+    val model = ScriptLm(policy("FAKE-DONE", None))
+    withModel(model) {
+      leaf(input)(using PolicyAdapter.around(summon[RuntimeContext])).fold(e => fail(e.message), identity): Unit
+    }
+    model.requests.headOption.getOrElse(fail("no request"))
+
+  test("H1 the text of a program task is the text of the builder before round 5, but for an empty head") {
+    programTasks.foreach { (head, fields, preamble) =>
+      val text   = ProgramTask.render.render(Harness.programTask(head, fields, preamble)).layout
+      val before = taskBefore(head, fields, preamble)
+      // An empty head leaves no part of the Doc, so its two blank lines go (PROMPT_FORMS.md, 7.8).
+      assertEquals(text, if head.isEmpty then before.stripPrefix("\n\n") else before, s"$head $fields $preamble")
+    }
+  }
+
+  test("H1 a program task gives the bytes of the request of a String task with its text") {
+    val typed = Predict(Harness.policySignature[ProgramTask](Harness.policyInstructions), name = Some("policy"))
+    val plain = Predict(Harness.policySignature[String](Harness.policyInstructions), name = Some("policy"))
+    programTasks.foreach { (head, fields, preamble) =>
+      val task = Harness.programTask(head, fields, preamble)
+      val text = ProgramTask.render.render(task).layout
+      assertEquals(requestWith(typed, input.copy(task = task)), requestWith(plain, input.copy(task = text)), head)
+    }
+  }
+
+  test("H3 the policy input of a program task has a round trip, and the trace holds the structure of the task") {
+    val signature = Harness.policySignature[ProgramTask](Harness.policyInstructions)
+    programTasks.foreach { (head, fields, preamble) =>
+      val typed = input.copy(task = Harness.programTask(head, fields, preamble))
+      assertEquals(signature.inputShape.decode(signature.inputShape.encode(typed)), Right(typed))
+    }
+    val task  = Harness.programTask("Do the task.", Vector("question" -> Json.String("FAKE-Q")), None)
+    val trace = withModel(ScriptLm(policy("FAKE-DONE", None))) {
+      Predict(signature, name = Some("policy"))(input.copy(task = task))(using
+        PolicyAdapter.around(summon[RuntimeContext])
+      ).fold(e => fail(e.message), identity): Unit
+      RuntimeEnvironment.current.trace
+    }
+    val held = trace.lastOption.flatMap(entry => DynamicValues.recordGet(entry.inputs, "task"))
+    assertEquals(held, DynamicValues.recordGet(signature.inputShape.encode(input.copy(task = task)), "task"))
+    val structural = held.exists {
+      case _: zio.blocks.schema.DynamicValue.Record => true
+      case _                                        => false
+    }
+    assert(structural, held.toString)
+  }
+
+  test("H4 an optimizer changes the instructions of the policy, and the view of its signature stays") {
+    val leaf     = Predict(Harness.policySignature[ProgramTask](Harness.policyInstructions), name = Some("policy"))
+    val optimize = summon[OptimizableLeaf[Predict[PolicyInput[ProgramTask], PolicyStep]]]
+    val changed  = optimize.set(leaf, optimize.get(leaf).copy(instructions = Some("FAKE-NEW")))
+    assertEquals(changed.signature.instructions, Some("FAKE-NEW"))
+    assertEquals(changed.signature.view, leaf.signature.view)
+    assertEquals(leaf.signature.view.forms.keySet, Set("task"))
+  }
+
+  test("ProgramTask: the outline names the head, each input field, the preamble and the line about submit") {
+    val task = Harness.programTask("FAKE-HEAD", Vector("question" -> Json.String("FAKE-Q")), Some("val question = 1"))
+    val doc  = ProgramTask.render.render(task)
+    assertEquals(
+      doc.outline.map(_.path),
+      Vector(Vector("head"), Vector("inputs"), Vector("inputs", "question"), Vector("preamble"), Vector("submit"))
+    )
+    doc.outline.foreach(span => assert(span.start < span.end && span.end <= doc.layout.length, span.toString))
+    val question = doc.outline.find(_.path == Vector("inputs", "question")).getOrElse(fail("no span of question"))
+    assertEquals(doc.layout.substring(question.start, question.end), "- question: \"FAKE-Q\"")
+  }
+
+  test("programPolicy: the leaf of a program call keeps the instructions and the settings of the other leaf") {
+    val other = Predict(
+      Harness.policySignature[String]("FAKE-INSTRUCTIONS"),
+      name = Some("policy"),
+      config = DynamicValues.record("temperature" -> DynamicValues.string("0.5"))
+    )
+    val leaf = Harness.programPolicy(other)
+    assertEquals(leaf.signature.instructions, Some("FAKE-INSTRUCTIONS"))
+    assertEquals(
+      (leaf.name, leaf.config, leaf.lm, leaf.tools, leaf.decisions),
+      (other.name, other.config, other.lm, other.tools, other.decisions)
+    )
+    assertEquals(leaf.signature.view.forms.keySet, Set("task"))
+    assertEquals(
+      leaf.signature.layout.inputFields.map(_.description),
+      other.signature.layout.inputFields.map(_.description)
     )
   }

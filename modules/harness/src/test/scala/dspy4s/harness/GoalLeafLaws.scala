@@ -38,12 +38,15 @@ class GoalLeafLaws extends FunSuite:
       Right(LmResponse(outputs = Vector(LmOutput(text = reply))))
 
   /** The effects of a harness on `journal`, with the goal leaf when `leaf` is true. */
-  private def effectsOf(journal: MemoryJournal, leaf: Boolean)(using RuntimeContext): HarnessEffects =
+  private def effectsOf(journal: MemoryJournal, leaf: Boolean)(using RuntimeContext): HarnessEffects[String] =
     val zooms = ZoomSource()
     HarnessEffects(
-      _ => dspy4s.core.prompt.Doc.text("FAKE-TASK"),
+      _ => "FAKE-TASK",
       Harness.apiReference(none),
-      Predict(Signature.derived[PolicyInput, PolicyStep]("policy", Harness.policyInstructions), name = Some("policy")),
+      Predict(
+        Signature.derived[PolicyInput[String], PolicyStep]("policy", Harness.policyInstructions),
+        name = Some("policy")
+      ),
       Window,
       journal,
       () => ScalaRepl(none, Bindings(JournalTurn(journal, () => 0L, zooms))),

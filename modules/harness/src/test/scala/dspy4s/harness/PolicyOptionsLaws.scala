@@ -25,7 +25,7 @@ class PolicyOptionsLaws extends munit.FunSuite:
   override def afterEach(context : AfterEach): Unit  = RuntimeEnvironment.resetForTests()
 
   private val none = Mode(Access.None, Access.None, Access.None, Access.None, Access.None, Access.None, Access.None)
-  private val leaf = Signature.derived[PolicyInput, PolicyStep]("policy", Harness.policyInstructions)
+  private val leaf = Signature.derived[PolicyInput[String], PolicyStep]("policy", Harness.policyInstructions)
 
   private def effort(level: String): Map[String, Json] = Map("reasoning_effort" -> Json.String(level))
 
@@ -54,14 +54,14 @@ class PolicyOptionsLaws extends munit.FunSuite:
       options : Map[String, Json],
       progress: MemoryProgress = MemoryProgress.none,
       drafts  : Option[Drafts] = None
-  )(body: (MemoryJournal, HarnessEffects) => A): A =
+  )(body: (MemoryJournal, HarnessEffects[String]) => A): A =
     val journal = Support.journal()
     Support.open(journal, Support.config().copy(model = ModelChoice("fake-model", options)))
     journal.commit(Entry.StepStarted(0)): Unit
     val zooms = ZoomSource()
     withModel(model) {
       val effects = HarnessEffects(
-        _ => dspy4s.core.prompt.Doc.text("FAKE-TASK"),
+        _ => "FAKE-TASK",
         Harness.apiReference(none),
         Predict(leaf, name = Some("policy")),
         Window,

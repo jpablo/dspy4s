@@ -53,14 +53,14 @@ class PromptLaws extends munit.FunSuite:
         : Either[DspyError, HttpStreamResponse] = Left(LmTransportError("FAKE: no stream"))
 
   /** The exact body of one call to the policy of the harness with `input`, as the OpenAI client sends it. */
-  private def bodyOf(input: PolicyInput, effort: Option[String] = None): String =
+  private def bodyOf(input: PolicyInput[String], effort: Option[String] = None): String =
     val kept    = Kept()
     val client  = OpenAiClient(apiKey = "", baseUrl = "http://test.invalid/v1", transport = kept)
     val options = DynamicValues.record(effort.toVector.map(e => "reasoning_effort" -> DynamicValues.string(e))*)
     val model   = OpenAiLanguageModel("fake-model", LmMode.Chat, client, defaultOptions = options)
     RuntimeEnvironment.withSettings(RuntimeContext(lm = Some(model))) {
       given RuntimeContext = PolicyAdapter.around(RuntimeEnvironment.current)
-      val leaf             = Predict(Harness.policySignature(Harness.policyInstructions), name = Some("policy"))
+      val leaf             = Predict(Harness.policySignature[String](Harness.policyInstructions), name = Some("policy"))
       leaf(input).fold(e => fail(e.message), identity): Unit
     }
     kept.bodies.headOption.getOrElse(fail("no request"))

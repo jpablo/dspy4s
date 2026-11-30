@@ -26,7 +26,7 @@ class DraftLaws extends ScalaCheckSuite:
   override def beforeEach(context: BeforeEach): Unit = RuntimeEnvironment.resetForTests()
   override def afterEach(context : AfterEach): Unit  = RuntimeEnvironment.resetForTests()
 
-  private val leaf  = Signature.derived[PolicyInput, PolicyStep]("policy", Harness.policyInstructions)
+  private val leaf  = Signature.derived[PolicyInput[String], PolicyStep]("policy", Harness.policyInstructions)
   private val input = PolicyInput("FAKE-TASK", "FAKE-API", "", "FAKE-STATUS", "FAKE-OBSERVATION", History.empty)
   private val none  = Mode(Access.None, Access.None, Access.None, Access.None, Access.None, Access.None, Access.None)
 
@@ -180,7 +180,7 @@ class DraftLaws extends ScalaCheckSuite:
     val zooms = ZoomSource()
     withModel(model) {
       val effects = HarnessEffects(
-        _ => dspy4s.core.prompt.Doc.text("FAKE-TASK"),
+        _ => "FAKE-TASK",
         Harness.apiReference(none),
         Predict(leaf, name = Some("policy")),
         Window,

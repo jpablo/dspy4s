@@ -10,6 +10,9 @@ What is built:
   docs/signatures/PROMPT_FORMS.md (commit 0a853998). The text is the same as before for each kind of task.
 - 2026-11-29: the record of the parts (4.3) and the inspector view of the record (4.5), commit 63cb7ff5.
 - 2026-11-29: the fixed place of the fixed fields (4.4), with the laws P6 and P7 in `PolicyPromptLaws`.
+- 2026-11-29: the task of the policy is a typed value on the boundary of dspy4s (PROMPT_FORMS.md, 7.8, round 5,
+  steps 1 and 2). The task of a program call has parts too (`ProgramTask`), and the record comes from the view of the
+  policy signature.
 
 Section 2 gives what the harness has now. Section 4 gives the design: typed parts, one render, a record of the parts,
 a fixed place for the fixed fields, and an inspector that reads the record. Section 6 gives the order of the work, and
@@ -93,7 +96,10 @@ Each one can get its own type later, in the same way (7, C7).
 `HarnessEffects` takes the task as a function from the journal to a `Doc`, not to a `String`. The text of the policy
 input is the layout of that `Doc`. A program call gives `Doc.text` of its task, with no label. A work session gives
 `WorkTask.render` of `WorkRuntime.taskParts`. `WorkTaskLaws` keeps the builders of the text before the parts, and it
-checks that the text is the same for each of 768 combinations of the inputs (P1).
+checks that the text is the same for each of 1,024 combinations of the inputs (P1).
+
+Since round 5 of PROMPT_FORMS.md (7.8, step 2), the function gives a typed task, a `ProgramTask` or a `WorkTask`. The
+view of the policy signature gives its `Doc`, for the request and for the record (4.3).
 
 ### 4.3 The record of the parts
 
@@ -202,4 +208,4 @@ Steps 2 and 3 go together. Step 4 does not depend on them.
 | C4 | Does the record hold the typed parts (`WorkTask` as JSON) or the text with its spans? | The text with its spans. The kernel does not depend on the types of the host, the mask works on texts, and the inspector shows texts. The typed parts can come later if a view needs a value that the text does not show. |
 | C5 | Does dspy4s get a text form for a typed field? | Built: PROMPT_FORMS.md, 7.2 to 7.7 (round 4, parts 1 to 3). Round 5 (PROMPT_FORMS.md, 7.8, accepted on 2026-11-29) puts the task of the policy on the boundary. |
 | C6 | Does the task become more input fields, for example `rules` and `project`? | Later, with a live check. It changes the text that the model reads. |
-| C7 | Which field gets parts next? | The program task, with the task of a work session (PROMPT_FORMS.md, 7.8, step 2). Then the API reference (its calls), and later the status. |
+| C7 | Which field gets parts next? | Done: the program task, with the task of a work session (PROMPT_FORMS.md, 7.8, step 2). Next: the API reference (its calls, step 3), and later the status. |

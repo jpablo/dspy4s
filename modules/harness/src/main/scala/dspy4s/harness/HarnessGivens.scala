@@ -21,18 +21,20 @@ trait HarnessGivens:
     * name of its own, so the names of its leaves stay as in phase 4.
     */
   def structure[I, O]: OptimizableStructure[Harness[I, O]] =
-    val first =
-      OptimizableStructure.pair[Harness[I, O], Predict[PolicyInput, PolicyStep], Predict[FinishInput, O], 1, 1](
-        "Harness",
-        Some("policy"),
-        Some("finisher"),
-        _.policy,
-        _.finisher,
-        (harness, policy, finisher) =>
-          harness.copy(policy = policy, finisher = finisher)(using harness.inputData, harness.outputData),
-        OptimizableStructure.fromOptimizableLeaf[Predict[PolicyInput, PolicyStep]],
-        OptimizableStructure.fromOptimizableLeaf[Predict[FinishInput, O]]
-      )
+    val first = OptimizableStructure.pair[Harness[
+      I,
+      O
+    ], Predict[PolicyInput[ProgramTask], PolicyStep], Predict[FinishInput, O], 1, 1](
+      "Harness",
+      Some("policy"),
+      Some("finisher"),
+      _.policy,
+      _.finisher,
+      (harness, policy, finisher) =>
+        harness.copy(policy = policy, finisher = finisher)(using harness.inputData, harness.outputData),
+      OptimizableStructure.fromOptimizableLeaf[Predict[PolicyInput[ProgramTask], PolicyStep]],
+      OptimizableStructure.fromOptimizableLeaf[Predict[FinishInput, O]]
+    )
     OptimizableStructure.pair[Harness[I, O], Harness[I, O], Predict[SubQuery, SubAnswer], 2, 1](
       "Harness",
       None,

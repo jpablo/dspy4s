@@ -22,6 +22,19 @@ import Models.*
 /** The laws of a harness for one task (CODE_HARNESS_DESIGN.md, 9), with a scripted model, a real REPL and the sandbox
   * of the host. The journal of each call goes to the test through `HarnessEnv.journals`.
   */
+/** A task with parts for the laws of the record of a policy call: a folder, a shell and an optional goal, each with its
+  * label, and a text form (docs/signatures/PROMPT_FORMS.md, 7.8).
+  */
+final case class RecordTask(folder: String, shell: String, goal: Option[String])
+
+object RecordTask:
+  val render: dspy4s.core.prompt.Render[RecordTask] =
+    import dspy4s.core.prompt.Render
+    Render.text.contramap[RecordTask](_.folder).label("folder") ++
+      Render.text.contramap[RecordTask](_.shell).label("shell") ++
+      Render.option(Render.text).contramap[RecordTask](_.goal).label("goal")
+  given dspy4s.core.prompt.InputType[RecordTask] = dspy4s.core.prompt.InputType.text(render)
+
 class HarnessLaws extends FunSuite:
 
   override def beforeEach(context: BeforeEach): Unit = RuntimeEnvironment.resetForTests()
@@ -66,6 +79,22 @@ class HarnessLaws extends FunSuite:
       assertEquals(result, Right(Answer("42")))
       assertEquals(ended(journal).size, 1)
       assert(Support.isTurn(journal.map(_.entry).dropWhile(_ != Entry.TurnStarted).drop(1)), journal.mkString("\n"))
+    }
+  }
+
+  test("Harness: the first message of a call is the whole text of its task, as the task field of the policy shows it") {
+    val model = ScriptLm(policy("compute", Some("submit(\"42\")")))
+    call(model) { (_, result, journal) =>
+      assertEquals(result, Right(Answer("42")))
+      val input =
+        journal.collectFirst { case Logged(_, _, Entry.Input(_, text, _)) => text }.getOrElse(fail("no input"))
+      val system = model.requests.head.messages.find(_.role == dspy4s.lm.contracts.MessageRole.System)
+        .flatMap(_.text).getOrElse("")
+      // The fixed fields come after `FixedHeader`, at the end of the system message (PROMPT_PARTS.md, 4.4).
+      val fixed = system.split(java.util.regex.Pattern.quote(PolicyAdapter.FixedHeader), 2).lift(1).getOrElse("")
+      val task  = fixed.split("\\[\\[ ## task ## \\]\\]\n", 2).lift(1).map(_.split("\n\n\\[\\[ ## apiReference", 2).head)
+      assertEquals(task, Some(input))
+      assert(input.startsWith(Harness.instructions(signature)) && input.endsWith("Give the result with submit."), input)
     }
   }
 
@@ -592,10 +621,10 @@ class HarnessLaws extends FunSuite:
     val limits = HarnessLimits(budget = 12_345)
     val zooms  = ZoomSource()
     val none   = Mode(Access.None, Access.None, Access.None, Access.None, Access.None, Access.None, Access.None)
-    val leaf   = Signature.derived[PolicyInput, PolicyStep]("policy", Harness.policyInstructions)
+    val leaf   = Signature.derived[PolicyInput[String], PolicyStep]("policy", Harness.policyInstructions)
     withModel(ScriptLm(policy("FAKE-DONE", None))) {
       val effects = HarnessEffects(
-        _ => dspy4s.core.prompt.Doc.text("FAKE-TASK"),
+        _ => "FAKE-TASK",
         Harness.apiReference(none),
         Predict(leaf, name = Some("policy")),
         Window,
@@ -637,11 +666,11 @@ class HarnessLaws extends FunSuite:
     Support.open(journal, Support.config(TurnKind.Chat))
     val zooms = ZoomSource()
     val none  = Mode(Access.None, Access.None, Access.None, Access.None, Access.None, Access.None, Access.None)
-    val leaf  = Signature.derived[PolicyInput, PolicyStep]("policy", Harness.policyInstructions)
+    val leaf  = Signature.derived[PolicyInput[String], PolicyStep]("policy", Harness.policyInstructions)
     def reads = journal.log.collect { case Logged(_, _, read @ Entry.DerivedRead(_, _)) => read }
     withModel(ScriptLm(policy("look", Some("println(1)")), policy("FAKE-ONE", None), policy("FAKE-TWO", None))) {
       val effects = HarnessEffects(
-        _ => dspy4s.core.prompt.Doc.text("FAKE-TASK"),
+        _ => "FAKE-TASK",
         Harness.apiReference(none),
         Predict(leaf, name = Some("policy")),
         counting,
@@ -686,16 +715,16 @@ class HarnessLaws extends FunSuite:
   }
 
   test("Harness: a policy call records the task with its parts at the first call and when it changes, in the step") {
-    // The inspector reads the parts of the task from the journal (docs/code-harness/PROMPT_PARTS.md, 4.3).
-    import dspy4s.core.prompt.Doc
-    val first   = Doc.text("FAKE-FOLDER").label("folder") ++ Doc.text("FAKE-SHELL").label("shell")
-    val second  = first ++ Doc.text("FAKE-GOAL").label("goal")
+    // The inspector reads the parts of the task from the journal (docs/code-harness/PROMPT_PARTS.md, 4.3). The parts
+    // come from the view of the policy signature, as the text of the request (docs/signatures/PROMPT_FORMS.md, 7.8).
+    val first   = RecordTask("FAKE-FOLDER", "FAKE-SHELL", None)
+    val second  = first.copy(goal = Some("FAKE-GOAL"))
     val current = java.util.concurrent.atomic.AtomicReference(first)
     val journal = Support.journal()
     Support.open(journal, Support.config(TurnKind.Chat))
     val zooms                                               = ZoomSource()
     val none                                                = Mode(Access.None, Access.None, Access.None, Access.None, Access.None, Access.None, Access.None)
-    val leaf                                                = Signature.derived[PolicyInput, PolicyStep]("policy", Harness.policyInstructions)
+    val leaf                                                = Harness.policySignature[RecordTask](Harness.policyInstructions)
     def records                                             = journal.log.collect { case Logged(_, _, Entry.PromptRecorded(fields)) => fields }
     def effects(using dspy4s.core.contracts.RuntimeContext) =
       HarnessEffects(
@@ -717,13 +746,18 @@ class HarnessLaws extends FunSuite:
       journal.commit(Entry.Acted("", "look", Some("println(1)")), Entry.Observed("1", CellOutcome.Ok, Map.empty)): Unit
       journal.commit(Entry.StepStarted(n)): Unit
     val script = (1 to 4).map(_ => policy("look", Some("println(1)")))
-    withModel(ScriptLm(script*)) {
+    val model  = ScriptLm(script*)
+    withModel(model) {
       val one = effects
       try
         journal.commit(Entry.StepStarted(0)): Unit
         assert(one.callPolicy(mustAnswer = false).isRight)
         val parts = Vector(PromptPart(0, 11, Vector("folder")), PromptPart(13, 23, Vector("shell")))
         assertEquals(records, Vector(Vector(PromptField("task", "FAKE-FOLDER\n\nFAKE-SHELL", parts))))
+        // H2: the request has the recorded text of the task in the system message.
+        val system = model.requests.head.messages.find(_.role == dspy4s.lm.contracts.MessageRole.System)
+          .flatMap(_.text).getOrElse("")
+        assert(system.contains("[[ ## task ## ]]\nFAKE-FOLDER\n\nFAKE-SHELL\n"), system)
         // The same task at the next step gives no record.
         step(1)
         assert(one.callPolicy(mustAnswer = false).isRight)
@@ -732,7 +766,11 @@ class HarnessLaws extends FunSuite:
         current.set(second)
         step(2)
         assert(one.callPolicy(mustAnswer = false).isRight)
-        assertEquals(records.map(_.head.text), Vector(first.layout, second.layout))
+        assertEquals(
+          records.map(_.head.text),
+          Vector(RecordTask.render.render(first), RecordTask.render.render(second))
+            .map(_.layout)
+        )
         assertEquals(records.last.head.texts.map(_._1), Vector(Vector("folder"), Vector("shell"), Vector("goal")))
       finally one.close()
       // New effects start a new activation, so their first call records the same task again.

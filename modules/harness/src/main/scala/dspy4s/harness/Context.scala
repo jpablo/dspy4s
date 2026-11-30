@@ -9,17 +9,20 @@ import zio.blocks.schema.{DynamicValue, PrimitiveValue, Schema}
 import java.util.Locale
 import scala.annotation.unused
 
-/** The input of the policy leaf (CODE_HARNESS_DESIGN.md, 7 and 9). `task` holds the instructions and the input fields
-  * of the call. `apiReference` is the API reference (5.1): an input field, so an optimizer cannot change it.
+/** The input of the policy leaf (CODE_HARNESS_DESIGN.md, 7 and 9). `task` holds the instructions and the facts of the
+  * place of the work, as a value of the type `T` of the kind of the session (docs/signatures/PROMPT_FORMS.md, 7.8):
+  * `ProgramTask` for a program call, and `WorkTask` of harness-host for a work session. The form of `T` gives the text
+  * of the task in the prompt, and a trace keeps its structure. A `String` task has no form, so it shows as it is.
+  * `apiReference` is the API reference (5.1): an input field, so an optimizer cannot change it.
   */
-final case class PolicyInput(
-    task        : String,
+final case class PolicyInput[T](
+    task        : T,
     apiReference: String,
     memory      : String,
     status      : String,
     observation : String,
     history     : History
-) derives Schema
+)
 
 /** The output of the policy leaf (9): the thought, a text, and the code of a cell, if any. A step with no code answers.
   *

@@ -423,8 +423,8 @@ new = "PolicyReply(\"\","
 name = "Mutant: the task of the policy has no preamble"
 [[mutant.edit]]
 file = "Harness.scala"
-old = "Harness.task(Harness.instructions(signature), fields, Some(text))"
-new = "Harness.task(Harness.instructions(signature), fields)"
+old = "Harness.programTask(Harness.instructions(signature), fields, Some(text))"
+new = "Harness.programTask(Harness.instructions(signature), fields)"
 
 [[mutant]]
 name = "Mutant: the two leaves have one name"
@@ -1264,3 +1264,68 @@ name = "Mutant: a secret that crosses the edge of a part keeps the parts"
 file = "Secrets.scala"
 old = "if pieces.mkString != whole then PromptField(field.name, whole, Vector.empty)"
 new = "if pieces.mkString != whole then PromptField(field.name, whole, field.parts)"
+
+# ── The program task on the boundary (docs/signatures/PROMPT_FORMS.md, 7.8, round 5) ──
+
+[[mutant]]
+name = "Mutant: the input fields of a program task have a blank line after their head"
+[[mutant.edit]]
+file = "ProgramTask.scala"
+old = "Doc.text(InputsHead) +/"
+new = "Doc.text(InputsHead) ++"
+
+[[mutant]]
+name = "Mutant: the preamble of a program task keeps its white space"
+[[mutant.edit]]
+file = "ProgramTask.scala"
+old = "${source.trim}"
+new = "${source}"
+
+[[mutant]]
+name = "Mutant: the line of an input field has no label of its name"
+[[mutant.edit]]
+file = "ProgramTask.scala"
+old = ".label(field.name)"
+new = ".label(\"field\")"
+
+[[mutant]]
+name = "Mutant: a program task does not cut a long input value"
+[[mutant.edit]]
+file = "Harness.scala"
+old = "Window.cut(value.print, InputLimit)"
+new = "Window.cut(value.print, InputLimit * 2)"
+
+[[mutant]]
+name = "Mutant: the first message of a program call is the head of its task only"
+[[mutant.edit]]
+file = "Harness.scala"
+old = "Command.Send(RequestId(\"task\"), ProgramTask.render.render(task).layout"
+new = "Command.Send(RequestId(\"task\"), task.head"
+
+[[mutant]]
+name = "Mutant: the record of a policy call has no parts"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "signature.view.docs(signature.inputShape.encode(input)).map(_.map(field))"
+new = "signature.view.docs(signature.inputShape.encode(input)).map(_.map((name, doc) => field(name, Doc.text(doc.layout))))"
+
+[[mutant]]
+name = "Mutant: a policy call records nothing"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "if fields.nonEmpty then record(fields)"
+new = "if fields.isEmpty then record(fields)"
+
+[[mutant]]
+name = "Mutant: the policy signature has no descriptions of its fields"
+[[mutant.edit]]
+file = "Harness.scala"
+old = "withPolicyFields(Signature.derived[PolicyInput[T], PolicyStep](\"policy\", instructions))"
+new = "Signature.derived[PolicyInput[T], PolicyStep](\"policy\", instructions)"
+
+[[mutant]]
+name = "Mutant: the policy of a program call loses the instructions of the other leaf"
+[[mutant.edit]]
+file = "Harness.scala"
+old = "policySignature[ProgramTask](policy.signature.instructions.getOrElse(\"\"))"
+new = "policySignature[ProgramTask](\"\")"

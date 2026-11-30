@@ -1,7 +1,7 @@
 package dspy4s.harness.host
 
 import dspy4s.core.runtime.RuntimeEnvironment
-import dspy4s.harness.{Budget, Harness, HarnessLimits, Models, Place, PolicyInput, PolicyStep, RequestLm, Secrets}
+import dspy4s.harness.{Budget, Harness, HarnessLimits, Models, Place, PolicyStep, ProgramTask, RequestLm, Secrets}
 import dspy4s.harness.{SubAnswer, SubQuery}
 import dspy4s.harness.Models.policy
 import dspy4s.harness.kernel.*
@@ -37,7 +37,7 @@ class ProbeLaws extends munit.FunSuite:
 
   /** A probe at `root` with the leaves of a work runtime. */
   private def probeAt(root: Path, place: Place): HarnessProbe =
-    val policyOf = Signature.derived[PolicyInput, PolicyStep]("policy", WorkRuntime.instructions)
+    val policyOf = Harness.policySignature[ProgramTask](WorkRuntime.instructions)
     val subOf    = Signature.derived[SubQuery, SubAnswer]("subQuery", Harness.subQueryInstructions)
     HarnessProbe(
       root,

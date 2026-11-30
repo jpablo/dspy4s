@@ -1,24 +1,25 @@
 package dspy4s.harness.host
 
-import dspy4s.core.prompt.Render
+import dspy4s.core.prompt.{InputType, Render}
 import dspy4s.harness.ProjectFiles
-
-import java.nio.file.Path
 
 /** The task of a turn of a work session, as typed parts (docs/code-harness/PROMPT_PARTS.md, 4.1). `WorkTask.render`
   * gives its text and its outline (docs/signatures/PROMPT_FORMS.md). `WorkRuntime.taskParts` makes the parts.
+  *
+  * The policy input of a work session holds this value (docs/signatures/PROMPT_FORMS.md, 7.8), so a trace keeps its
+  * structure. The places are texts, because the canonical schema of a record has no `Path`.
   */
 enum WorkTask derives CanEqual:
 
   /** The task of the controller of the person with the home `home` (`Controller.task`). */
-  case Control(home: Path)
+  case Control(home: String)
 
   /** The task of a chat turn of a work session in the folder `folder` (`WorkRuntime.chatTask`). `asks` is true when a
     * rule of the guard of the session can ask, `shell` is the words of its shell, `project` the files of the project,
     * and `goal` the goal of the session with the rule of its owner.
     */
   case Chat(
-      folder : Path,
+      folder : String,
       asks   : Boolean,
       shell  : String,
       project: Vector[ProjectFiles.Part],
@@ -94,3 +95,6 @@ object WorkTask:
     case task: Control => control.render(task)
     case task: Chat    => chat.render(task)
   }
+
+  /** The form of a task in the prompt: its text, as a `String` field shows a text (PROMPT_FORMS.md, 7.8, R3). */
+  given InputType[WorkTask] = InputType.text(render)

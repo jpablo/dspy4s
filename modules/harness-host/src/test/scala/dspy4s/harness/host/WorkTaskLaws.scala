@@ -1,7 +1,12 @@
 package dspy4s.harness.host
 
+import dspy4s.core.contracts.{History, RuntimeContext}
 import dspy4s.core.prompt.Doc
-import dspy4s.harness.{HarnessLimits, ProjectFiles}
+import dspy4s.harness.{Harness, HarnessLimits, PolicyAdapter, PolicyInput, PolicyStep, ProjectFiles}
+import dspy4s.harness.ScriptLm
+import dspy4s.harness.Models.{policy, withModel}
+import dspy4s.lm.contracts.LmRequest
+import dspy4s.programs.strategies.Predict
 import dspy4s.harness.guest.{Access, Mode}
 import dspy4s.harness.kernel.*
 
@@ -192,7 +197,7 @@ class WorkTaskLaws extends munit.FunSuite:
   }
 
   test("WorkTask: the outline of the task of the controller names the home, the approval rule and the commands") {
-    val doc = WorkTask.render.render(WorkTask.Control(scopes.head))
+    val doc = WorkTask.render.render(WorkTask.Control(scopes.head.toString))
     assertEquals(
       parts(doc),
       Map(
@@ -201,4 +206,53 @@ class WorkTaskLaws extends munit.FunSuite:
         Vector("commands") -> Controller.commands
       )
     )
+  }
+
+  // ── Round 5: the work task on the boundary (docs/signatures/PROMPT_FORMS.md, 7.8) ──
+
+  /** Each task of the combinations of the inputs above, with the parts of `taskParts`. */
+  private def tasks: Vector[WorkTask] =
+    for
+      scope   <- scopes
+      shell   <- shells
+      project <- projects
+      config  <- configs(scope)
+      session <- sessions
+      owes    <- Vector(true, false)
+      looping <- Vector(true, false)
+    yield WorkRuntime.taskParts(session, config, scope, shell, project, owes, looping)
+
+  private def base: PolicyInput[String] =
+    PolicyInput("", "FAKE-API", "FAKE-MEMORY", "FAKE-STATUS", "FAKE-OBSERVATION", History.empty)
+
+  /** The request of one call of `leaf` with `input`, through the adapter of a call to the policy. */
+  private def requestWith[T](leaf: Predict[PolicyInput[T], PolicyStep], input: PolicyInput[T]): LmRequest =
+    val model = ScriptLm(policy("FAKE-DONE", None))
+    withModel(model) {
+      leaf(input)(using PolicyAdapter.around(summon[RuntimeContext])).fold(e => fail(e.message), identity): Unit
+    }
+    model.requests.headOption.getOrElse(fail("no request"))
+
+  test("H1 a work task gives the bytes of the request of a String task with its text") {
+    val typed = Predict(Harness.policySignature[WorkTask](WorkRuntime.instructions), name = Some("policy"))
+    val plain = Predict(Harness.policySignature[String](WorkRuntime.instructions), name = Some("policy"))
+    val all   = tasks
+    all.foreach { task =>
+      val text = WorkTask.render.render(task).layout
+      assertEquals(
+        requestWith(typed, base.copy(task = task)),
+        requestWith(plain, base.copy(task = text)),
+        task.toString
+      )
+    }
+    assertEquals(all.size, 2 * 2 * 4 * 8 * 2 * 2 * 2)
+  }
+
+  test("H3 the policy input of a work task has a round trip") {
+    val signature = Harness.policySignature[WorkTask](WorkRuntime.instructions)
+    tasks.foreach { task =>
+      val input = base.copy(task = task)
+      assertEquals(signature.inputShape.decode(signature.inputShape.encode(input)), Right(input), task.toString)
+    }
+    assertEquals(signature.view.forms.keySet, Set("task"))
   }

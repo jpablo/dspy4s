@@ -9,8 +9,8 @@ import dspy4s.harness.{
   HarnessLimits,
   Models,
   Place,
-  PolicyInput,
   PolicyStep,
+  ProgramTask,
   Secrets,
   SubAnswer,
   SubQuery
@@ -333,7 +333,7 @@ class ExchangeFileLaws extends ScalaCheckSuite:
 
   /** A probe at `root` with the leaves of a work runtime, as in `ProbeLaws`. */
   private def probeAt(root: Path, place: Place): HarnessProbe =
-    val policyOf = Signature.derived[PolicyInput, PolicyStep]("policy", WorkRuntime.instructions)
+    val policyOf = Harness.policySignature[ProgramTask](WorkRuntime.instructions)
     val subOf    = Signature.derived[SubQuery, SubAnswer]("subQuery", Harness.subQueryInstructions)
     HarnessProbe(
       root,

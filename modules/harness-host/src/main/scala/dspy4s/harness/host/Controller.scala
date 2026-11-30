@@ -45,7 +45,7 @@ object Controller:
     * come one time, in the system message. The guard of the controller always has an `Ask` rule (`guard`), so its task
     * always has `approvalRule`. The task is the same at each turn of an activation, so the prompt cache stays valid.
     */
-  def task(home: Path): String = WorkTask.render.render(WorkTask.Control(home)).layout
+  def task(home: Path): String = WorkTask.render.render(WorkTask.Control(home.toString)).layout
 
   /** How the person answers a call that needs an approval, in words for the model. The task of the controller has it,
     * and the task of a work session has it when a rule of its guard can ask (`WorkRuntime.taskOf`).

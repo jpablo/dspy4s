@@ -53,7 +53,7 @@ class ControllerLaws extends munit.FunSuite:
   ) {
     val task = Controller.task(home)
     assert(!task.contains(Controller.instructions) && task.contains(home.toString), task)
-    val leaf = WorkRuntime.policyOf(Controller.id, Predict(Harness.policySignature(WorkRuntime.instructions)))
+    val leaf = WorkRuntime.policyOf(Controller.id, Predict(Harness.policySignature[WorkTask](WorkRuntime.instructions)))
     assertEquals(leaf.signature.instructions, Some(Controller.instructions))
     assertEquals(Controller.messageSource(Controller.id), Source.Controller)
     assertEquals(Controller.messageSource(id(2)), Source.Child(id(2)))

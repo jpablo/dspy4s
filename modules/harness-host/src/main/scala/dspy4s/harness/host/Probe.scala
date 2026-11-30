@@ -2,7 +2,7 @@ package dspy4s.harness.host
 
 import dspy4s.core.contracts.{DspyError, RuntimeContext}
 import dspy4s.core.runtime.RuntimeEnvironment
-import dspy4s.harness.{Budget, FinishInput, Harness, HarnessEnv, HarnessLimits, PolicyInput, PolicyStep}
+import dspy4s.harness.{Budget, FinishInput, Harness, HarnessEnv, HarnessLimits, PolicyInput, PolicyStep, ProgramTask}
 import dspy4s.harness.{Secrets, SubAnswer, SubQuery, Window}
 import dspy4s.harness.guest.{Access, Data, DataError, DataShape, Mode}
 import dspy4s.harness.kernel.{EffectId, Logged, SessionId}
@@ -51,7 +51,7 @@ final class HarnessProbe(
     home    : Path,
     secrets : Secrets,
     limits  : HarnessLimits,
-    policy  : Predict[PolicyInput, PolicyStep],
+    policy  : Predict[PolicyInput[ProgramTask], PolicyStep],
     subQuery: Predict[SubQuery, SubAnswer]
 ) extends Probe:
 
