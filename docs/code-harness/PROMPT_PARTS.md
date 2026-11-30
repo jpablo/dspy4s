@@ -197,7 +197,9 @@ The numbers are for this proposal. They get final numbers when the work is built
 4. **The adapter.** Done on 2026-11-29: `PolicyAdapter.format` and `withFixed` (4.4), with P6 and P7. `moved` is
    gone, and `PolicyPromptLaws` keeps its code as the reference of P7.
 5. **A live run.** Check the record of a real session in the inspector, and the share of the prompt tokens that the
-   endpoint reuses from its cache.
+   endpoint reuses from its cache. The record is checked on 2026-11-30 (PROMPT_FORMS.md, 7.8, step 4): the inspector
+   shows the parts of the task and of the API reference, and each request has the recorded texts. The cache share is
+   not measured: the endpoint answered with HTTP 429 (no credits).
 
 Steps 2 and 3 go together. Step 4 does not depend on them.
 

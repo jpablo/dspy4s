@@ -507,7 +507,18 @@ object WorkTask:
      and the API tab has the note of the check (P8). A journal with no record keeps the parse of the text.
    - The record of a reference has at most about 18,000 characters, one time for each activation.
 4. A live run: the record of the task and of the reference in the inspector, and the share of the prompt that the
-   endpoint reuses from its cache (PROMPT_PARTS.md, step 5).
+   endpoint reuses from its cache (PROMPT_PARTS.md, step 5). Done in part on 2026-11-30, with the session `b0ebd8b1`
+   of the CLI in script mode (two turns in a folder with `AGENTS.md`, `README.md` and `words.txt`):
+   - The endpoint of the CLI file (`gpt-6.1-terra` at the default URL) answered each request with HTTP 429 (no
+     credits). Each policy call records its fields before its request, so the record could be checked.
+   - The journal has one `PromptRecorded`, at the first call: `task` with 5 labeled parts (`folder`, `shell`,
+     `project`, `project / AGENTS.md`, `project / README.md`) and `apiReference` with 46. The second turn has no new
+     record, because the fields did not change (P5).
+   - The texts of `task` and `apiReference` in the system message of each of the two requests are the recorded texts,
+     byte for byte (P8 and H2).
+   - The inspector of the new build: the Task tab and the API tab say that the request has the text of record #5, and
+     the API tab has the 17 calls of `object api` from the record.
+   - Not done: the share of the prompt that the endpoint reuses from its cache. It needs an endpoint that answers.
 5. Later, each with a live check, because each one changes the text that the model reads:
    - The output `code` as a typed cell: an `OutputType` whose read takes the body of a fence, with a form for
      `Option` (E4). Then `unfenced` and `NoCode` go. The read must accept what the models write. The rule of
@@ -569,7 +580,7 @@ Each law is a property with generated values:
 | | Question | Proposal |
 |---|---|---|
 | O1 | How does the derivation find the `InputType` of a type? | Accepted in round 4 and built in part 3 (7.5): the normal search of givens where the signature is derived, and `withInputForm` or `withOutputForm` for one field. Round 2 proposed the companion object only, through a macro. The rule of 7.2 makes a form a part of the prompt only, so the coherence of a type is not needed. |
-| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`), and part 3 (the derivation, 7.5). Next: the harness on the boundary (7.8, round 5, accepted), step 4, a live run. Steps 1 to 3 are done. Later, when a user needs them: the reflection of GEPA through the view (O5) and the outline sink (O6). |
+| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`), and part 3 (the derivation, 7.5). Next: the cache share of step 4 of 7.8, with an endpoint that answers. Steps 1 to 3 are done, and step 4 is done but for the cache share. Later, when a user needs them: the reflection of GEPA through the view (O5) and the outline sink (O6). |
 | O3 | Does the derivation give a `Render` for a case class with no form, made from the labeled fields? | Not now. JSON stays the default (E6). A derived labeled render can come later as an explicit choice. |
 | O4 | The module | Built in `core` (`dspy4s.core.prompt`): `Doc` and `Render` need only the `Monoid` of the algebra module, and the harness uses them now. `Render.default` needs the text of the chat adapter, so it goes with the boundary. |
 | O5 | What does the reflection of GEPA show for a formed field: the structural JSON of the trace, or the text that the model got? | The text, through the view of the signature of the predictor, because the reflection reasons about the prompt. |
