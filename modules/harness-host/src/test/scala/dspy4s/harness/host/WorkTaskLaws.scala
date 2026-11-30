@@ -254,5 +254,6 @@ class WorkTaskLaws extends munit.FunSuite:
       val input = base.copy(task = task)
       assertEquals(signature.inputShape.decode(signature.inputShape.encode(input)), Right(input), task.toString)
     }
-    assertEquals(signature.view.forms.keySet, Set("task", "apiReference"))
+    // The output `code` has the form of an optional `Code` (docs/signatures/PROMPT_FORMS.md, 7.9).
+    assertEquals(signature.view.forms.keySet, Set("task", "apiReference", "code"))
   }

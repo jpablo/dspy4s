@@ -165,8 +165,19 @@ old = "\"text\" -> cut(text, max)"
 new = "\"text\" -> cut(text, max + text.length)"
 [[mutant.edit]]
 file = "Window.scala"
-old = "\"code\" -> cut(c, max)"
-new = "\"code\" -> cut(c, max + c.length)"
+old = "Code[\"scala\"](cut(c, max))"
+new = "Code[\"scala\"](cut(c, max + c.length))"
+
+[[mutant]]
+name = "Mutant: the history holds the code of a step as a text, not as the value of a Code (7.9, C4)"
+[[mutant.edit]]
+file = "Window.scala"
+old = "\"code\" -> codeValue(Code[\"scala\"](cut(c, max)))"
+new = "\"code\" -> codeValue(Code[\"scala\"](cut(c, max))).pipe(_ => DynamicValues.string(cut(c, max)))"
+[[mutant.edit]]
+file = "Window.scala"
+old = "import scala.annotation.tailrec\n"
+new = "import scala.annotation.tailrec\nimport scala.util.chaining.scalaUtilChainingOps\n"
 
 [[mutant]]
 name = "Mutant: the history has no empty reasoning"
@@ -392,11 +403,18 @@ old = "if run.outcome == CellOutcome.Ok then topLevelNames"
 new = "if false then topLevelNames"
 
 [[mutant]]
-name = "Mutant: a code of null runs"
+name = "Mutant: Acted holds the code of a step in its fence (7.9)"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "Set(\"\", \"null\", \"None\")"
-new = "Set(\"\")"
+old = "val code = step.output.cell"
+new = "val code = step.output.cell.map(c => s\"```scala\\n$c\\n```\")"
+
+[[mutant]]
+name = "Mutant: an empty code is a cell (7.9)"
+[[mutant.edit]]
+file = "Context.scala"
+old = "def cell: Option[String] = code.map(_.text).filter(_.nonEmpty)"
+new = "def cell: Option[String] = code.map(_.text)"
 
 [[mutant]]
 name = "Mutant: the policy sees only the output of a cell"

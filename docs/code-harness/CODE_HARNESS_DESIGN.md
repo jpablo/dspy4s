@@ -2422,14 +2422,20 @@ The proofs of phase 4 added these points, also for the review:
 - `Harness` keeps `Data[I]` and `Data[O]` as values, because a replace of its leaves needs `copy`.
 - The chat adapter keeps the text `null` of an optional string field, as DSPy does. So the harness reads a code of
   `null` or `None` as no code, and the first instructions of the policy tell the model to leave out the field `code`
-  in a step with no code.
+  in a step with no code. Since round 6 of docs/signatures/PROMPT_FORMS.md (7.9), the field is an
+  `Option[Code["scala"]]`, and each null text (empty, `null`, `none` or `n/a`, in any case) is no code.
 - The field `code` holds only Scala code. A model can put the code in one Markdown fence, with ```` ``` ```` and an
-  optional word for the language on the first line, and ```` ``` ```` at the end. A fence does not parse. So
-  `callPolicy` removes one outer fence after it strips the white space around the field, and `Acted` and the history
-  hold the code with no fence. A fence inside the code, for example in a string, stays. A code that is empty after
-  this is no code. A fence that the harness does not find gets the hint of 6. The live sessions of 2026-11-10 gave
-  this rule: the model put each cell in a fence, the window showed the fence of the failed step again, and one habit
-  cost five steps of ten.
+  optional word for the language on the first line, and ```` ``` ```` at the end. A fence does not parse. The live
+  sessions of 2026-11-10 gave this rule: the model put each cell in a fence, the window showed the fence of the failed
+  step again, and one habit cost five steps of ten. Before round 6, `callPolicy` removed one outer fence of any
+  language, and `Acted` and the history held the code with no fence. Since round 6 the field is a `Code["scala"]`
+  (docs/signatures/PROMPT_FORMS.md, 7.9). The prompt asks for one ```` ```scala ```` fence. The read takes the body
+  of the first fence of `scala` in any case, else of the first fence with no language, else the text when it has no
+  fence line. A fence of another language is a read error, so the fallback adapter gets the call. A code with no line
+  of code, for example an empty fence or a lone fence line, is no cell (`PolicyStep.cell`): at a step with no code, the
+  model wrote such a fence in 30% of the replies of an experiment (2026-11-30). `Acted` holds the code with no fence. The history shows the code of each earlier step in its fence, as the prompt asks for it, so the
+  model sees the form of its own replies. A fence inside the code, for example in a string, stays. A fence that the
+  harness does not find gets the hint of 6.
 - A policy call has the adapter of the context in a `PolicyAdapter`. When that adapter cannot parse a reply, the harness
   reads the reply with these rules, before the JSON fallback, so the step costs one model call. A reply with a field
   `code` and no field `text`: the text is the part before the first marker. A reply with no field markers and exactly

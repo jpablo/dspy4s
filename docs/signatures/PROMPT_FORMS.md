@@ -22,11 +22,13 @@ boundary, the record of its parts comes from the view, and each request has the 
 is built (2026-11-29): the API reference is an `ApiText` on the boundary, with a label for each file and each
 definition, and the inspector reads the calls from the record.
 
-Round 6 (7.9, the cell of a policy step) is accepted. Step 1 is built (2026-11-30): the read of `Code` takes a fence
-with no language and the language in any case, and a text with only fence lines is the empty code (`Read.fenceWhere`
-finds the fences as Markdown does). `OutputType.option` and `InputType.option` give the form of `Option`, with their
-givens, and `Read.option` reads a null text as no value. The laws are C1, C2 and Q5 in `FormLawSuite`, and C2 for a
-derived signature in `ShapeFormsSuite`.
+Round 6 (7.9, the cell of a policy step) is done (2026-11-30). Step 1: the read of `Code` takes a fence with no
+language and the language in any case, and a text with only fence lines is the empty code (`Read.fenceWhere` finds the
+fences as Markdown does). `OutputType.option` and `InputType.option` give the form of `Option`, with their givens, and
+`Read.option` reads a null text as no value. The laws are C1, C2 and Q5 in `FormLawSuite`, and C2 for a derived
+signature in `ShapeFormsSuite`. Step 2: the cell of a policy step is an `Option[Code["scala"]]`, an empty code is no
+cell, and the history shows each cell in its fence, with the laws C3 (`CellReadLaws`) and C4 (`HarnessLaws`). The live
+check L1 passes with that rule.
 
 So a signature with a field of a type that has a form, for example `Code["scala"]`, now shows that field with its form.
 A signature with no such field gives the same prompt as before (B1). This file is the running record of the algebra:
@@ -69,7 +71,7 @@ the first three. The other three are separate algebras (section 8).
 | 3 | Found: the boundary of round 2 has a flaw (7.2). The record must stay structural, and the prompt must be a view of the record. |
 | 4 | Accepted (2026-11-29): the record stays structural (7.2), and the view runs in an adapter that wraps the adapter of the call (`ViewAdapter`, 7.4). A signature finds its forms by the normal search of givens where it is derived, and `withForm` can change the form of one field (7.5, O1 revised). |
 | 5 | Accepted (2026-11-29): the task of the policy of the harness goes on the boundary (7.8). The policy input is `PolicyInput[T]` for the kind of the session, the record of the parts comes from `PromptView.docs`, and the first step changes no byte of a request (H1). |
-| 6 | Accepted (2026-11-30): the cell of a policy step is an `Option[Code["scala"]]`, with a form for `Option` in the library (7.9). The live check L1 decides before the commit of the harness change, and a plain cell type is the fallback. |
+| 6 | Accepted (2026-11-30): the cell of a policy step is an `Option[Code["scala"]]`, with a form for `Option` in the library (7.9). The live check L1 decides before the commit of the harness change, and a plain cell type is the fallback. Done (2026-11-30): L1 passes with one more rule, a code field with only fence lines is no code (7.9, Option 1). |
 
 ## 4. `Doc`: the content of a prompt
 
@@ -550,7 +552,7 @@ object WorkTask:
 5. Later, each with a live check, because each one changes the text that the model reads:
    - The output `code` as a typed cell: an `OutputType` whose read takes the body of a fence, with a form for
      `Option` (E4). Then `unfenced` and `NoCode` go. The read must accept what the models write. The rule of
-     `PolicyAdapter.values` comes from the live session of 2026-11-11. The design is 7.9 (round 6, accepted).
+     `PolicyAdapter.values` comes from the live session of 2026-11-11. The design is 7.9 (round 6, done on 2026-11-30).
    - The status and the memory as typed values, through `Projection`. The budget of a strategy then counts the layout
      of their Docs.
 
@@ -566,9 +568,9 @@ object WorkTask:
 
 ### 7.9 The cell of a policy step (round 6)
 
-Status: accepted, 2026-11-30. Step 1 (core) is done, 2026-11-30: the two forms of the fence (C1), the form of `Option`
-(C2), and the empty code for a text with only fence lines. The live check of step 2 found that last form of reply. It
-is the first part of step 5 of 7.8.
+Status: accepted, 2026-11-30. Done, 2026-11-30: step 1 (core) and step 2 (the harness). The first L1 found a new kind
+of reply. An experiment measured it, and the user chose the rule of "Option 1" below. With that
+rule, L1 passes. It is the first part of step 5 of 7.8.
 
 **What the harness has now**
 
@@ -627,6 +629,87 @@ The cases where the read changes (C3):
 | A ```` ```python ```` fence | the body of the fence, as Scala | a read error, so the fallback adapter gets the call |
 | `n/a`, or `NONE` | a code that does not compile | no code |
 | A plain text with one line that starts with ```` ``` ````, and no fence around the text | the text | a read error |
+| A fence whose code has white space at the start of its first line, or empty lines at its two ends | the code with that white space | the code with no white space at its two ends, as the chat adapter gives a code with no fence |
+| A fence whose end ```` ``` ```` is on the last line of the code | the code | a read error |
+| Only fence lines and no line of code, for example a lone ```` ``` ```` or ```` `````` ```` | the text as a code, which does not compile | no code (Option 1 below) |
+
+The law of C3 (`CellReadLaws`, 1,000 cases) found the last two rows. The reads before round 6 stay in the test as
+`OldCellRead`. A model that indents a whole cell in a fence thus gets the first line with no indent. In a cell with
+indented blocks, that can give a compile error.
+
+**The live check L1**
+
+The same three turns as in 7.8, step 4, in the same folder, with the CLI in script mode and the DeepSeek API
+(`deepseek-flash`). The reference is the run of round 5, session `05a26265`.
+
+| Run | Policy calls | Fallback calls | Cells | Steps with no cell | Answers |
+|---|---|---|---|---|---|
+| Round 5 (`05a26265`) | 6 | 0 | 3, plain code with no fence | 3: an empty `code` section | 3 files; 3 lines; `# Live check` |
+| Round 6, 1 (`e05fe951`) | 7 | 0 | 4, each in one ```` ```scala ```` fence | 3: 2 empty sections, 1 with no `code` marker | the same |
+| Round 6, 2 (`51d786f6`) | 6 | 1 | 3, each in one ```` ```scala ```` fence | 3: 1 empty section, 1 reply with no markers, 1 `code` section with only the line ```` ``` ```` | the same |
+
+- Each request has the field list ``2. `code` (Code): ...``, the line `Type description of Code: Source code in
+  scala.`, the note `must be the source code in one ```scala fence, or empty for no value` in the structure and in
+  the reminder, and the code of each earlier step of the turn in its fence (C4).
+- The first request has 3,461 prompt tokens (3,405 in round 5). The share of the cache after the first request is
+  88.1% in run 1 (87.7% in round 5).
+- Run 1 has one more step, because the model checked the end of `words.txt` with a second cell. The form does not
+  cause it.
+- Run 2: at the last step, the `code` section of the reply was only the line ```` ``` ````. It is no null text and no
+  fence that ends, so the read failed, and the fallback adapter gave the step (`"code": ""`). The reads before round 6
+  would run ```` ``` ```` as a cell, which does not compile. But the model did not write a fence before round 6.
+- So L1 fails on run 2 by its letter: one fallback call more than the reference.
+
+**The experiment after L1 (2026-11-30)**
+
+The question: when, and how often, does the model write a code field that is not a code, and is the text about the
+field unclear? The method: send each of the 13 recorded policy requests of the two runs again, 10 times for each of
+three texts. Only the text about the field `code` changes:
+
+- `r5`: the text of round 5: `code` (str), no type description, no note, and the code of the history with no fence.
+- `r6`: the text of round 6, as recorded.
+- `clear`: the text of round 6 with the note `must be the source code in one ```scala fence, or empty with no fence
+  for no value`.
+
+Each reply is classed by the rules of the read of round 6. The 6 first steps of a turn are steps with a cell. The 7
+later steps are mostly steps that answer the person, with no cell.
+
+| Text | First steps (60 replies) | Later steps (70 replies) | A fence with no code |
+|---|---|---|---|
+| `r5` | 46 plain code, 13 in a ```` ```scala ```` fence, 1 with no markers | 39 empty, 29 with no `code` marker, 2 plain code | 0 of 70 |
+| `r6` | 59 in a fence, 1 with no markers | 37 empty, 10 with no marker, 2 in a fence, 12 empty fences, 9 only fence lines | 21 of 70 (30%) |
+| `clear` | 60 in a fence | 43 empty, 12 with no marker, 8 empty fences, 7 only fence lines | 15 of 70 (21%) |
+
+- When: only at a step with no cell. Each step with a cell had a correct fence.
+- How often: 30% of the steps with no cell, at each of the 7 later requests but one (10% to 50% for each request).
+  With the text of round 5: never.
+- The text: the clearer note helps a little, but it does not stop the form. The note, the reminder and the history
+  all show the code in a fence, so at a step with no code the model writes the fence with no code in it.
+- A second defect of the first build: the read gave an empty fence as the empty code, so the harness ran an empty
+  cell and the turn did not end. The generator of C3 had no empty fence. The reads before round 6 took an empty fence
+  as no code.
+
+**Option 1 (the user's choice, 2026-11-30)**
+
+- Core: the read of `Code` takes a text with no line of code, only fence lines and empty lines, as the empty code. F1
+  holds: the render of the empty code is an empty fence, and its read is the empty code.
+- The harness: an empty code is no cell (`PolicyStep.cell`). So an empty fence and a lone fence line end the turn, as
+  an empty field does, with no fallback call. The note stays: the clearer text does not remove the form, and the read
+  now takes it.
+- C3 has the empty fence (no change from before round 6) and the row of only fence lines. `HarnessLaws` has a turn for
+  each of ```` ``` ````, ```` ```scala ```` with ```` ``` ````, and ```` `````` ````.
+
+**The live check L1 with Option 1**
+
+| Run | Policy calls | Fallback calls | Steps with no cell | Answers |
+|---|---|---|---|---|
+| 3 (`88ab9495`) | 8 | 0 | 3: 2 lone ```` ``` ````, 1 empty fence | the same |
+| 4 (`397db78f`) | 6 | 0 | 3: 1 lone ```` ``` ````, 1 empty fence, 1 empty section | the same |
+
+Each fence with no code ended its turn with no cell and no fallback call. So L1 passes: no more fallback calls than
+the reference, and the same answers. Run 3 has two more steps, because the model checked two answers with a second
+cell (as in run 1). The cache share of the first request of runs 3 and 4 is 96%, because the endpoint kept the start
+of the earlier runs.
 
 **The order of the work**
 
@@ -638,7 +721,7 @@ The cases where the read changes (C3):
 
 | | The question | The proposal |
 |---|---|---|
-| R6.1 | `Code["scala"]`, whose note asks for a fence, or a cell type with a plain render and the reads of today, which changes no text that the model reads? | `Code["scala"]`. One type of code in the library, and the reply and the history agree (V6). L1 decides, and the plain cell type is the fallback. |
+| R6.1 | `Code["scala"]`, whose note asks for a fence, or a cell type with a plain render and the reads of today, which changes no text that the model reads? | `Code["scala"]`. One type of code in the library, and the reply and the history agree (V6). L1 decides, and the plain cell type is the fallback. After the first L1 and the experiment, the user kept `Code["scala"]` with Option 1: a code field with only fence lines is no code. |
 | R6.2 | A fence of another language: a read error, or its body? | A read error. The fallback adapter gets the call, and L1 counts such errors. |
 | R6.3 | A step with no cell in the history: no `code` key (the adapter writes `None`), or an empty text? | No key, as now. The read of the reply takes `None` as no value. |
 | R6.4 | The null texts: `LenientValues.NullTexts` or the `NoCode` set of the harness? | `LenientValues.NullTexts`: one rule for each optional field. |
@@ -688,7 +771,7 @@ Each law is a property with generated values:
 | | Question | Proposal |
 |---|---|---|
 | O1 | How does the derivation find the `InputType` of a type? | Accepted in round 4 and built in part 3 (7.5): the normal search of givens where the signature is derived, and `withInputForm` or `withOutputForm` for one field. Round 2 proposed the companion object only, through a macro. The rule of 7.2 makes a form a part of the prompt only, so the coherence of a type is not needed. |
-| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`), and part 3 (the derivation, 7.5). Done: steps 1 to 4 of 7.8 (round 5). Next: the cell of a policy step (7.9, round 6, accepted), with its live check L1. Later: the typed status and memory (7.8, step 5). Later, when a user needs them: the reflection of GEPA through the view (O5) and the outline sink (O6). |
+| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`), and part 3 (the derivation, 7.5). Done: steps 1 to 4 of 7.8 (round 5), and the cell of a policy step (7.9, round 6) with its live check L1. Next: the typed status and memory (7.8, step 5). Later, when a user needs them: the reflection of GEPA through the view (O5) and the outline sink (O6). |
 | O3 | Does the derivation give a `Render` for a case class with no form, made from the labeled fields? | Not now. JSON stays the default (E6). A derived labeled render can come later as an explicit choice. |
 | O4 | The module | Built in `core` (`dspy4s.core.prompt`): `Doc` and `Render` need only the `Monoid` of the algebra module, and the harness uses them now. `Render.default` needs the text of the chat adapter, so it goes with the boundary. |
 | O5 | What does the reflection of GEPA show for a formed field: the structural JSON of the trace, or the text that the model got? | The text, through the view of the signature of the predictor, because the reflection reasons about the prompt. |

@@ -1,6 +1,6 @@
 package dspy4s.harness
 
-import dspy4s.core.contracts.DynamicValues
+import dspy4s.core.contracts.{DynamicValues, History}
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.harness.guest.{Access, Mode, StrategyName}
 import dspy4s.harness.kernel.*
@@ -130,6 +130,20 @@ class HarnessLaws extends FunSuite:
       assertEquals(result, Right(Answer("42")))
       assertEquals(ended(journal), Vector(TurnOutcome.Replied("It is 42.")))
       assertEquals(model.requests.size, 2)
+    }
+  }
+
+  // A model at a step with no code wrote an empty fence or a lone fence line (the experiment of 2026-11-30,
+  // docs/signatures/PROMPT_FORMS.md, 7.9). Such a code field is no code: no empty cell runs, and no fallback call.
+  Vector("```", "```scala\n```", "``````").foreach { empty =>
+    test(s"Harness: a code field with only fence lines is no code, so the reply runs the finisher: $empty") {
+      val model = ScriptLm(policy("It is 42.", Some(empty)), answer("42"))
+      call(model) { (_, result, journal) =>
+        assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+        assertEquals(ended(journal), Vector(TurnOutcome.Replied("It is 42.")))
+        assertEquals(actedCode(journal), Vector(None))
+        assertEquals(model.requests.size, 2)
+      }
     }
   }
 
@@ -489,17 +503,29 @@ class HarnessLaws extends FunSuite:
     }
   }
 
-  test("Harness: the history of the next step shows the code of a fenced step with no fence") {
-    // The window put the fenced code of a failed step in the history, and the model copied it at the next step.
-    val model =
-      ScriptLm(policy("look", Some("```scala\nprintln(\"FAKE-SEEN\")\n```")), policy("done", Some("submit(\"x\")")))
-    call(model) { (_, result, journal) =>
-      assertEquals(result, Right(Answer("x")), journal.mkString("\n"))
+  // C4 (docs/signatures/PROMPT_FORMS.md, 7.9): the history shows the code of each earlier step in one fence, as the
+  // prompt asks for it, also when the reply had no fence. Before round 6 the history showed the code with no fence.
+  Vector(
+    "a fenced code"        -> "```scala\nprintln(\"FAKE-SEEN\")\n```",
+    "a code with no fence" -> "println(\"FAKE-SEEN\")"
+  ).foreach { (name, code) =>
+    test(s"C4 the history of the next step shows the code of $name in one fence, and the trace holds its value") {
+      val model = ScriptLm(policy("look", Some(code)), policy("done", Some("submit(\"x\")")))
+      var trace = Vector.empty[dspy4s.core.contracts.TraceEntry]
+      call(model) { (_, result, journal) =>
+        assertEquals(result, Right(Answer("x")), journal.mkString("\n"))
+        trace = RuntimeEnvironment.current.trace
+      }
       val second = model.requests.lift(1).getOrElse(fail("no second policy call"))
       val text   = second.messages.flatMap(_.text).mkString("\n")
-      assert(text.contains("println(\"FAKE-SEEN\")"), text)
-      // The task of a call shows the preamble in a fence, so the law looks only for the fence of the step.
-      assert(!text.contains("```scala\nprintln"), text)
+      val fenced = "```scala\nprintln(\"FAKE-SEEN\")\n```"
+      assertEquals(text.split(java.util.regex.Pattern.quote(fenced), -1).length - 1, 1, text)
+      assert(!text.contains("```scala\n```scala"), text)
+      // The record of the history of the second call holds the structural value of the code (7.2).
+      val history = trace.filter(_.inputs.fields.exists(_._1 == "history")).lift(1)
+        .flatMap(entry => History.fromInput(entry.inputs, "history")).getOrElse(fail("no second policy trace"))
+      val codes = history.messages.flatMap(DynamicValues.recordGet(_, "code"))
+      assertEquals(codes, Vector(DynamicValues.record("text" -> DynamicValues.string("println(\"FAKE-SEEN\")"))))
     }
   }
 

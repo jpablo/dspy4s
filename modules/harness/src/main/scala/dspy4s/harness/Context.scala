@@ -1,6 +1,7 @@
 package dspy4s.harness
 
 import dspy4s.core.contracts.{DspyError, DynamicValues, History, Reasoning, RuntimeContext}
+import dspy4s.core.prompt.Code
 import dspy4s.harness.guest.StrategyName
 import dspy4s.harness.kernel.{DerivationName, Entry, GuardRule, Logged, Position, SessionState, TurnKind, state}
 import dspy4s.harness.repl.lostNames
@@ -27,11 +28,22 @@ final case class PolicyInput[T](
 
 /** The output of the policy leaf (9): the thought, a text, and the code of a cell, if any. A step with no code answers.
   *
+  * `code` is an `Option[Code["scala"]]` (docs/signatures/PROMPT_FORMS.md, 7.9). So the prompt asks for the code in one
+  * ```` ```scala ```` fence, or for an empty field for no code, and the history shows each code in its fence. The read
+  * of the code takes the body of a fence of `scala` in any case or of a fence with no language, else the text with no
+  * fence line. A null text (empty, `null`, `none` or `n/a`, in any case) is no code.
+  *
   * `reasoning` has the type `Reasoning`, so a model with native reasoning gets no such field in its prompt, and the
   * adapter fills it from the reasoning of the reply. A model with no native reasoning writes the field.
   * `Acted.reasoning` holds either one.
   */
-final case class PolicyStep(reasoning: Reasoning, text: String, code: Option[String]) derives Schema
+final case class PolicyStep(reasoning: Reasoning, text: String, code: Option[Code["scala"]]) derives Schema:
+
+  /** The code of the cell of this step, or none. An empty code is no cell: a model writes an empty fence, or only a
+    * fence line, at a step with no code (docs/signatures/PROMPT_FORMS.md, 7.9). The read of `Code` gives these texts as
+    * the empty code.
+    */
+  def cell: Option[String] = code.map(_.text).filter(_.nonEmpty)
 
 /** What a strategy gives for one step (7): the status section, the last observation, and the earlier steps.
   *

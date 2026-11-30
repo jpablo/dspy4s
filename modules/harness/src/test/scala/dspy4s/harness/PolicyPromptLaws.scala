@@ -88,7 +88,9 @@ class PolicyPromptLaws extends munit.FunSuite:
       "observation" -> dspy4s.core.contracts.DynamicValues.string("FAKE-EARLIER"),
       "reasoning"   -> dspy4s.core.contracts.DynamicValues.string(""),
       "text"        -> dspy4s.core.contracts.DynamicValues.string("FAKE-STEP"),
-      "code"        -> dspy4s.core.contracts.DynamicValues.string("println(1)")
+      "code"        -> dspy4s.core.contracts.DynamicValues.record(
+        "text" -> dspy4s.core.contracts.DynamicValues.string("println(1)")
+      )
     )
     val request = requestOf(input.copy(history = History(Vector(step))))
     assertEquals(
@@ -210,7 +212,9 @@ class PolicyPromptLaws extends munit.FunSuite:
       "observation" -> dspy4s.core.contracts.DynamicValues.string("FAKE-EARLIER"),
       "reasoning"   -> dspy4s.core.contracts.DynamicValues.string(""),
       "text"        -> dspy4s.core.contracts.DynamicValues.string("FAKE-STEP"),
-      "code"        -> dspy4s.core.contracts.DynamicValues.string("println(1)")
+      "code"        -> dspy4s.core.contracts.DynamicValues.record(
+        "text" -> dspy4s.core.contracts.DynamicValues.string("println(1)")
+      )
     )
     for
       task    <- Vector("", "FAKE-TASK", "FAKE TASK\n\nline two  ")
@@ -331,7 +335,7 @@ class PolicyPromptLaws extends munit.FunSuite:
     val changed  = optimize.set(leaf, optimize.get(leaf).copy(instructions = Some("FAKE-NEW")))
     assertEquals(changed.signature.instructions, Some("FAKE-NEW"))
     assertEquals(changed.signature.view, leaf.signature.view)
-    assertEquals(leaf.signature.view.forms.keySet, Set("task", "apiReference"))
+    assertEquals(leaf.signature.view.forms.keySet, Set("task", "apiReference", "code"))
   }
 
   test("ProgramTask: the outline names the head, each input field, the preamble and the line about submit") {
@@ -358,7 +362,7 @@ class PolicyPromptLaws extends munit.FunSuite:
       (leaf.name, leaf.config, leaf.lm, leaf.tools, leaf.decisions),
       (other.name, other.config, other.lm, other.tools, other.decisions)
     )
-    assertEquals(leaf.signature.view.forms.keySet, Set("task", "apiReference"))
+    assertEquals(leaf.signature.view.forms.keySet, Set("task", "apiReference", "code"))
     assertEquals(
       leaf.signature.layout.inputFields.map(_.description),
       other.signature.layout.inputFields.map(_.description)

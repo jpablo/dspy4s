@@ -1,9 +1,11 @@
 package dspy4s.harness
 
-import dspy4s.core.contracts.{DspyError, DynamicValues, History, RuntimeContext}
+import dspy4s.core.contracts.{DspyError, DynamicValues, History, Reflects, RuntimeContext}
+import dspy4s.core.prompt.Code
 import dspy4s.harness.guest.StrategyName
 import dspy4s.harness.kernel.{Entry, Logged, Source, TurnKind, TurnOutcome, state}
-import zio.blocks.schema.DynamicValue
+import dspy4s.signatures.Shape
+import zio.blocks.schema.{DynamicValue, Schema}
 
 import scala.annotation.tailrec
 
@@ -272,13 +274,23 @@ object Window extends ContextStrategy:
     }
 
   /** The message of a step: the text `observation` that the model saw before the step (`seen`), and the text and the
-    * code of the step, each cut to `max` characters. The window keeps no thought, so `reasoning` is empty. With no such
-    * key, the adapter shows the text `None` for the field, and a model can copy it (9).
+    * code of the step, each cut to `max` characters. The window keeps no thought, so `reasoning` is empty. The code is
+    * the structural value of a `Code["scala"]`, as the record of a `PolicyStep` holds it, so the view of the policy
+    * shows it in its fence (docs/signatures/PROMPT_FORMS.md, 7.9, C4). A step with no code has no `code` key. With no
+    * such key, the adapter shows the text `None` for the field, and the read of a reply takes `None` as no code.
     */
   private def message(observation: String, text: String, code: Option[String], max: Int): DynamicValue.Record =
-    val fields = Vector("observation" -> observation, "reasoning" -> "", "text" -> cut(text, max)) ++
-      code.map(c => "code" -> cut(c, max))
-    DynamicValues.record(fields.map((key, value) => key -> DynamicValues.string(value))*)
+    val texts = Vector("observation" -> observation, "reasoning" -> "", "text" -> cut(text, max))
+    DynamicValues.record(
+      texts.map((key, value) => key -> DynamicValues.string(value)) ++
+        code.map(c => "code" -> codeValue(Code["scala"](cut(c, max))))*
+    )
+
+  /** The structural value of the code of a step: its wire form, as the record of a `PolicyStep` holds it. */
+  private def codeValue(code: Code["scala"]): DynamicValue = Reflects.wireOf(code)(using CodeSchema)
+
+  /** The canonical schema of a code, as the derivation of the policy signature makes it. */
+  private val CodeSchema: Schema[Code["scala"]] = Shape.canonicalSchema[Code["scala"]]
 
   /** The newest messages whose characters (`size`) fit `room`, in their order. The first message that does not fit ends
     * the list, so the oldest messages go first.

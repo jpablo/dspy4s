@@ -23,18 +23,18 @@ import zio.blocks.schema.json.Json
   *     never render the task themselves. A spent budget fails the call with a plain error, so the turn ends `Failed`
   *     (8.2). The status says when a step is the last one, and the code of a step that must answer does not run. The
   *     call has the adapter of the context in a `PolicyAdapter`, so a reply with no text field gets a step from the
-  *     rules of `PolicyAdapter.values`, with no second model call. A code in one outer ``` fence is the code in the
-  *     fence (`unfenced`), so `Acted` and the history hold no fence. A code that is empty, `null` or `None` is no code,
-  *     because the chat adapter keeps the text of an empty field (9). The error of a reply that did not parse has the
-  *     start of the reply (`failure`). The trace of the call goes to the `RuntimeContext`, so an optimizer sees it. The
-  *     call of `policy` runs through `runner`, so a work session can cut it (10.3). After the update, `zooms` gets the
-  *     reader `strategy.zoom` of the new derived data, so `zoom` of a cell reads it (7.1). After the projection,
-  *     `progress` gets its size and the budget, so a client shows them (10.6). With `drafts`, the call streams: each
-  *     model call of the policy writes its draft there while it runs, and the draft goes away at the end of the call
-  *     (CLI_SCREEN.md, 13). The stream is a preview, so the step is the same as with no `drafts`. Each call has the
-  *     options of the model of the session in the state of the journal, so a `ModelChanged` of this activation applies
-  *     to the next call (CLI_SCREEN.md, 14.4). At the end of the call, `progress` gets the prompt and completion tokens
-  *     of its last model call, when the reply had a usage.
+  *     rules of `PolicyAdapter.values`, with no second model call. The code of a step is a `Code["scala"]`
+  *     (docs/signatures/PROMPT_FORMS.md, 7.9): its read takes the body of a fence, and a null text is no code. An empty
+  *     code, for example an empty fence, is no cell (`PolicyStep.cell`). So `Acted` holds the code with no fence. The
+  *     error of a reply that did not parse has the start of the reply (`failure`). The trace of the call goes to the
+  *     `RuntimeContext`, so an optimizer sees it. The call of `policy` runs through `runner`, so a work session can cut
+  *     it (10.3). After the update, `zooms` gets the reader `strategy.zoom` of the new derived data, so `zoom` of a
+  *     cell reads it (7.1). After the projection, `progress` gets its size and the budget, so a client shows them
+  *     (10.6). With `drafts`, the call streams: each model call of the policy writes its draft there while it runs, and
+  *     the draft goes away at the end of the call (CLI_SCREEN.md, 13). The stream is a preview, so the step is the same
+  *     as with no `drafts`. Each call has the options of the model of the session in the state of the journal, so a
+  *     `ModelChanged` of this activation applies to the next call (CLI_SCREEN.md, 14.4). At the end of the call,
+  *     `progress` gets the prompt and completion tokens of its last model call, when the reply had a usage.
   *   - `runCell` starts the calls of the cell in `recorder`, takes the snapshot of the store, and runs the code in the
   *     current REPL. The writes of the store go into the result only when the cell completes. The output in the journal
   *     is `CellRun.text`, the text that the MCP server also shows (6): the hints of a compile error, and a note of a
@@ -135,7 +135,7 @@ final class HarnessEffects[T](
     val call    = () => UsageScope.track(tokens)(policy(input, options)(using context)).left.map(HarnessEffects.failure)
     try
       budget().spend().flatMap(_ => runner.run(call)).map { step =>
-        val code = step.output.code.map(HarnessEffects.unfenced).filterNot(c => HarnessEffects.NoCode.contains(c.strip))
+        val code = step.output.cell
         // The code of the last step of a chat does not run (4.3).
         PolicyReply(step.output.reasoning, step.output.text, if mustAnswer then None else code)
       }
@@ -223,9 +223,6 @@ object HarnessEffects:
   private def lastUsage(tokens: UsageTracker): Option[LmUsage] =
     tokens.usageData.values.flatMap(_.lastOption).lastOption
 
-  /** The texts of a code field that hold no code. The chat adapter keeps the text `null`, as DSPy does (9). */
-  private val NoCode: Set[String] = Set("", "null", "None")
-
   /** The most characters of the start of a reply in the error of a policy call. */
   private val ReplyStart = 200
 
@@ -242,22 +239,6 @@ object HarnessEffects:
         val shown = if start.length <= ReplyStart then start else s"${textPrefix(start, ReplyStart)} [cut]"
         s"${message.stripSuffix(".")}. The start of the reply: $shown"
       case other => other.message
-
-  /** The code of a code field (9). A model can put the code in one Markdown fence: a first line of ``` with an optional
-    * word for the language, and ``` at the end. A fence does not parse, so the code is the text between the first line
-    * and the last ```. The white space around the field does not count. Only the outer fence goes, so a fence inside
-    * the code, for example in a string, stays. A text with no outer fence stays as it is. A Scala code cannot start
-    * with ```, so the rule changes no code that parses. The live sessions of 2026-11-10 gave this rule.
-    */
-  private def unfenced(field: String): String =
-    field.strip match
-      case Fence(code) => code
-      case _           => field
-
-  /** One outer fence around a whole text: ``` and an optional word for the language on the first line, and ``` at the
-    * end, on a line of its own or after the last line of the code. The group is the code between the two.
-    */
-  private val Fence = """(?s)```[\w+-]*[ \t]*\r?\n(.*?)\r?\n?```""".r
 
   /** The text of a cell, cut to `max` characters (6). The hints of a compile error are at the end of the text, so each
     * hint that the cut removed comes after the cut text.
