@@ -390,7 +390,7 @@ val fix = Predict(Signature.derived[Ask, Answer]("fix"))
 
 ### 7.8 The harness on the boundary (round 5)
 
-Status: accepted, 2026-11-29. Steps 1 to 3 are built.
+Status: accepted, 2026-11-29. Steps 1 to 4 are done (2026-11-30).
 
 The policy of the harness is the first real user of the boundary. Today each input field of `PolicyInput` but
 `history` is a `String`:
@@ -518,7 +518,24 @@ object WorkTask:
      byte for byte (P8 and H2).
    - The inspector of the new build: the Task tab and the API tab say that the request has the text of record #5, and
      the API tab has the 17 calls of `object api` from the record.
-   - Not done: the share of the prompt that the endpoint reuses from its cache. It needs an endpoint that answers.
+   - The cache share, on 2026-11-30 with the DeepSeek API (`deepseek-flash` at `https://api.deepseek.com`, the CLI
+     file `.env.deepseek`), session `05a26265`, three turns of two steps each. Each of the six policy requests has
+     the recorded texts of `task` and `apiReference`, and the journal has one record. The share of the prompt that
+     the endpoint reused (`prompt_cache_hit_tokens` / `prompt_tokens`):
+
+     | Turn | Step | Prompt tokens | From the cache | Share |
+     |---|---|---|---|---|
+     | 1 | 1 | 3,405 | 0 | 0% |
+     | 1 | 2 | 3,785 | 3,072 | 81.2% |
+     | 2 | 1 | 3,596 | 3,072 | 85.4% |
+     | 2 | 2 | 3,743 | 3,328 | 88.9% |
+     | 3 | 1 | 3,695 | 3,328 | 90.1% |
+     | 3 | 2 | 3,856 | 3,584 | 92.9% |
+
+     So 16,384 of the 22,080 prompt tokens came from the cache (74.2%), and 87.7% after the first request. The first
+     step of a new turn also reuses the start of the system message, because the instructions, the task and the API
+     reference come before the memory, which changes at each turn. A measured request of 2026-11-12 reused 256 of
+     3,245 tokens. The endpoint keeps a cached prefix in units of 256 tokens.
 5. Later, each with a live check, because each one changes the text that the model reads:
    - The output `code` as a typed cell: an `OutputType` whose read takes the body of a fence, with a form for
      `Option` (E4). Then `unfenced` and `NoCode` go. The read must accept what the models write. The rule of
@@ -580,7 +597,7 @@ Each law is a property with generated values:
 | | Question | Proposal |
 |---|---|---|
 | O1 | How does the derivation find the `InputType` of a type? | Accepted in round 4 and built in part 3 (7.5): the normal search of givens where the signature is derived, and `withInputForm` or `withOutputForm` for one field. Round 2 proposed the companion object only, through a macro. The rule of 7.2 makes a form a part of the prompt only, so the coherence of a type is not needed. |
-| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`), and part 3 (the derivation, 7.5). Next: the cache share of step 4 of 7.8, with an endpoint that answers. Steps 1 to 3 are done, and step 4 is done but for the cache share. Later, when a user needs them: the reflection of GEPA through the view (O5) and the outline sink (O6). |
+| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`), and part 3 (the derivation, 7.5). Done: steps 1 to 4 of 7.8 (round 5). Next, each with a live check: the typed output `code` and the typed status and memory (7.8, step 5). Later, when a user needs them: the reflection of GEPA through the view (O5) and the outline sink (O6). |
 | O3 | Does the derivation give a `Render` for a case class with no form, made from the labeled fields? | Not now. JSON stays the default (E6). A derived labeled render can come later as an explicit choice. |
 | O4 | The module | Built in `core` (`dspy4s.core.prompt`): `Doc` and `Render` need only the `Monoid` of the algebra module, and the harness uses them now. `Render.default` needs the text of the chat adapter, so it goes with the boundary. |
 | O5 | What does the reflection of GEPA show for a formed field: the structural JSON of the trace, or the text that the model got? | The text, through the view of the signature of the predictor, because the reflection reasons about the prompt. |
