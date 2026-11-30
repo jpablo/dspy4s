@@ -42,7 +42,7 @@ class GoalLeafLaws extends FunSuite:
     val zooms = ZoomSource()
     HarnessEffects(
       _ => "FAKE-TASK",
-      Harness.apiReference(none),
+      ApiText.of(none),
       Predict(
         Signature.derived[PolicyInput[String], PolicyStep]("policy", Harness.policyInstructions),
         name = Some("policy")

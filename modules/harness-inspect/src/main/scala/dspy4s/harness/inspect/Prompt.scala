@@ -89,6 +89,13 @@ final case class PromptMark(
   /** The names of the parts that changed: none for the first prompt. */
   def changes: Vector[String] = before.fold(Vector.empty)((_, earlier) => prompt.changes(earlier))
 
+  /** The calls of the API reference: from the labeled parts of its record, when the record has them
+    * (docs/signatures/PROMPT_FORMS.md, 7.8, step 3), else from the text of the request (`Prompt.calls`), as for a
+    * journal from before the record of the reference.
+    */
+  def calls: Vector[ApiCall] =
+    record.flatMap(_.field("apiReference")).filter(_.parts.nonEmpty).fold(prompt.calls)(Prompt.recordedCalls)
+
   /** The labeled parts of the field `name` that differ between `recordBefore` and `record`, each as its labels joined
     * with ` / `, in the order of the text. None when one of the two records has no parts for the field.
     */
@@ -169,6 +176,14 @@ object Prompt:
         (Some(x -> prompt), if fresh then out :+ ((x, prompt, last)) else out)
       }
     }._2
+
+  /** The calls of the recorded API reference `field`: one for each labeled part of a definition in `object api`, in the
+    * order of the text, with the name of its label. The text of the part has the comment and the code of the call, so
+    * its signature and its comment come from the rules of `calls`.
+    */
+  def recordedCalls(field: PromptField): Vector[ApiCall] =
+    field.texts.collect { case (path, text) if path.size == 3 && path(1) == "api" => path.last -> text }
+      .flatMap((name, text) => calls(s"object api:\n$text").find(_.name == name))
 
   /** The calls of the API reference `source` (5.8): each `def` of its `object api`, with its signature up to the `=` of
     * its body and the comment right above it. A source with no `object api` has no calls.

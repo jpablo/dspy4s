@@ -56,7 +56,7 @@ import zio.blocks.schema.json.Json
   */
 final class HarnessEffects[T](
     task     : Vector[Logged] => T,
-    reference: String,
+    reference: ApiText,
     policy   : Predict[PolicyInput[T], PolicyStep],
     strategy : ContextStrategy,
     journal  : Journal,

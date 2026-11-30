@@ -1762,3 +1762,26 @@ name = "Mutant: record: the changed parts leave out a part that only the earlier
 file = "Prompt.scala"
 old = "(now.texts.map(_._1) ++ earlier.texts.map(_._1)).distinct"
 new = "(now.texts.map(_._1) ++ earlier.texts.map(_._1).take(0)).distinct"
+
+# ── The calls from the record of the API reference (docs/signatures/PROMPT_FORMS.md, 7.8, step 3) ──
+
+[[mutant]]
+name = "Mutant: the calls come from the text of the request, also with a record of the reference"
+[[mutant.edit]]
+file = "Prompt.scala"
+old = ".fold(prompt.calls)(Prompt.recordedCalls)"
+new = ".fold(prompt.calls)(_ => prompt.calls)"
+
+[[mutant]]
+name = "Mutant: the calls of a record come from each labeled part, not from object api"
+[[mutant.edit]]
+file = "Prompt.scala"
+old = "case (path, text) if path.size == 3 && path(1) == \"api\" => path.last -> text"
+new = "case (path, text) if path.size >= 2 => path.last -> text"
+
+[[mutant]]
+name = "Mutant: the API tab has no note about the record of the reference"
+[[mutant.edit]]
+file = "PromptView.scala"
+old = "${check(value, recorded, \"API reference\")}$list"
+new = "${recorded.fold(\"\")(_ => \"\")}$list"

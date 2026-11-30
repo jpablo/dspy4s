@@ -13,11 +13,12 @@ import scala.annotation.unused
   * place of the work, as a value of the type `T` of the kind of the session (docs/signatures/PROMPT_FORMS.md, 7.8):
   * `ProgramTask` for a program call, and `WorkTask` of harness-host for a work session. The form of `T` gives the text
   * of the task in the prompt, and a trace keeps its structure. A `String` task has no form, so it shows as it is.
-  * `apiReference` is the API reference (5.1): an input field, so an optimizer cannot change it.
+  * `apiReference` is the API reference (5.1): an input field, so an optimizer cannot change it. It is an `ApiText`, so
+  * its record has a part for each call (7.8, step 3).
   */
 final case class PolicyInput[T](
     task        : T,
-    apiReference: String,
+    apiReference: ApiText,
     memory      : String,
     status      : String,
     observation : String,

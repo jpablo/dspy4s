@@ -13,13 +13,31 @@ import Models.*
   * request (2026-11-12) gave the rules: the fields had no description, and the large fields came after the history, so
   * the endpoint could reuse only 256 tokens of its cache at each later step.
   */
+/** The policy input before round 5 (2026-11-29), with no change: its task and its API reference are texts. The
+  * reference of H1 for the API reference (docs/signatures/PROMPT_FORMS.md, 7.8, step 3).
+  */
+final case class InputBefore(
+    task        : String,
+    apiReference: String,
+    memory      : String,
+    status      : String,
+    observation : String,
+    history     : History
+)
+
 class PolicyPromptLaws extends munit.FunSuite:
 
   override def beforeEach(context: BeforeEach): Unit = RuntimeEnvironment.resetForTests()
   override def afterEach(context : AfterEach): Unit  = RuntimeEnvironment.resetForTests()
 
-  private val input =
-    PolicyInput("FAKE-TASK", "FAKE-API", "FAKE-MEMORY", "FAKE-STATUS", "FAKE-OBSERVATION", History.empty)
+  private val input = PolicyInput(
+    "FAKE-TASK",
+    ApiText("FAKE-API", Vector.empty),
+    "FAKE-MEMORY",
+    "FAKE-STATUS",
+    "FAKE-OBSERVATION",
+    History.empty
+  )
 
   /** The fixed fields of `input`, in the marker form. */
   private val fixed =
@@ -196,7 +214,7 @@ class PolicyPromptLaws extends munit.FunSuite:
     )
     for
       task    <- Vector("", "FAKE-TASK", "FAKE TASK\n\nline two  ")
-      api     <- Vector("", "FAKE-API")
+      api     <- Vector("", "FAKE-API").map(ApiText(_, Vector.empty))
       memory  <- Vector("", "FAKE-MEMORY", "FAKE-MEMORY  ", "FAKE-MEMORY\n\n", " ")
       history <- Vector(History.empty, History(Vector(step)))
     yield PolicyInput(task, api, memory, "FAKE-STATUS", "FAKE-OBSERVATION", history)
@@ -208,7 +226,8 @@ class PolicyPromptLaws extends munit.FunSuite:
     inputs.foreach { in =>
       val messages = messagesOf(in, PolicyAdapter(_))
       val system   = messages.collectFirst { case (MessageRole.System, Some(text)) => text }.getOrElse(fail("no system"))
-      val shown    = Vector("task" -> in.task, "apiReference" -> in.apiReference, "memory" -> in.memory)
+      val api      = ApiText.render.render(in.apiReference).layout
+      val shown    = Vector("task" -> in.task, "apiReference" -> api, "memory" -> in.memory)
         .filter(_._2.nonEmpty)
       if shown.isEmpty then assert(!system.contains(PolicyAdapter.FixedHeader), system)
       else
@@ -312,7 +331,7 @@ class PolicyPromptLaws extends munit.FunSuite:
     val changed  = optimize.set(leaf, optimize.get(leaf).copy(instructions = Some("FAKE-NEW")))
     assertEquals(changed.signature.instructions, Some("FAKE-NEW"))
     assertEquals(changed.signature.view, leaf.signature.view)
-    assertEquals(leaf.signature.view.forms.keySet, Set("task"))
+    assertEquals(leaf.signature.view.forms.keySet, Set("task", "apiReference"))
   }
 
   test("ProgramTask: the outline names the head, each input field, the preamble and the line about submit") {
@@ -339,9 +358,82 @@ class PolicyPromptLaws extends munit.FunSuite:
       (leaf.name, leaf.config, leaf.lm, leaf.tools, leaf.decisions),
       (other.name, other.config, other.lm, other.tools, other.decisions)
     )
-    assertEquals(leaf.signature.view.forms.keySet, Set("task"))
+    assertEquals(leaf.signature.view.forms.keySet, Set("task", "apiReference"))
     assertEquals(
       leaf.signature.layout.inputFields.map(_.description),
       other.signature.layout.inputFields.map(_.description)
     )
+  }
+
+  // ── Round 5, step 3: the API reference on the boundary (docs/signatures/PROMPT_FORMS.md, 7.8) ──
+
+  private def levels = dspy4s.harness.guest.Access.values.toVector
+
+  /** Each mode: seven capabilities with three levels. */
+  private def modes: Vector[dspy4s.harness.guest.Mode] =
+    for
+      files    <- levels
+      shell    <- levels
+      network  <- levels
+      llm      <- levels
+      sessions <- levels
+      children <- levels
+      store    <- levels
+    yield dspy4s.harness.guest.Mode(files, shell, network, llm, sessions, children, store)
+
+  test("H1 the text of the typed API reference is the header and the text of the filter, for each mode") {
+    // ApiReferenceLaws checks that the text of the filter is the text before round 5 for each mode.
+    modes.foreach(mode =>
+      assertEquals(
+        ApiText.render.render(ApiText.of(mode)).layout,
+        s"${ApiText.Header}\n\n${dspy4s.harness.repl.ApiReference(mode)}",
+        mode.toString
+      )
+    )
+    assertEquals(modes.size, 2_187)
+  }
+
+  test("H1 a typed API reference gives the bytes of the request of the policy input before round 5") {
+    val typed  = Predict(Harness.policySignature[String](Harness.policyInstructions), name = Some("policy"))
+    val before = Predict(
+      Harness.withPolicyFields(dspy4s.signatures.Signature.derived[InputBefore, PolicyStep](
+        "policy",
+        Harness.policyInstructions
+      )),
+      name = Some("policy")
+    )
+    val shown = dspy4s.harness.guest.Mode
+    Vector(shown.full, shown.local, shown.readOnly, shown.controller, shown.closed, HarnessEnv.taskMode).foreach {
+      mode =>
+        val api   = ApiText.of(mode)
+        val now   = requestWith(typed, input.copy(apiReference = api))
+        val model = ScriptLm(policy("FAKE-DONE", None))
+        withModel(model) {
+          before(InputBefore(
+            "FAKE-TASK",
+            Harness.apiReference(mode),
+            "FAKE-MEMORY",
+            "FAKE-STATUS",
+            "FAKE-OBSERVATION",
+            History.empty
+          ))(using
+            PolicyAdapter.around(summon[RuntimeContext])
+          ).fold(e => fail(e.message), identity): Unit
+        }
+        assertEquals(now, model.requests.headOption.getOrElse(fail("no request")), mode.toString)
+    }
+  }
+
+  test("ApiText: the outline has a label for each file and each call, and each span covers the text of its call") {
+    val doc   = ApiText.render.render(ApiText.of(dspy4s.harness.guest.Mode.full))
+    val paths = doc.outline.map(_.path)
+    assert(paths.contains(Vector("Guest.scala")) && paths.contains(Vector("SessionTypes.scala")), paths.toString)
+    val calls = doc.outline.filter(span => span.path.size == 3 && span.path.take(2) == Vector("Guest.scala", "api"))
+    assert(calls.size >= 20, calls.map(_.path).toString)
+    calls.foreach { span =>
+      val text = doc.layout.substring(span.start, span.end)
+      val name = span.path.last
+      assert(raw"\bdef\s+$name\b".r.findFirstIn(text).isDefined, s"$name: $text")
+      assert(!text.startsWith("\n") && !text.endsWith("\n"), s"$name: $text")
+    }
   }

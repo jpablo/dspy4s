@@ -3,7 +3,7 @@ package dspy4s.harness.inspect
 import dspy4s.core.contracts.{DspyError, DynamicValues, History, LmTransportError, RuntimeContext}
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.core.prompt.Doc
-import dspy4s.harness.{Harness, HarnessEffects, HarnessEnv, Models, PolicyAdapter, PolicyInput}
+import dspy4s.harness.{ApiText, Harness, HarnessEffects, HarnessEnv, Models, PolicyAdapter, PolicyInput}
 import dspy4s.harness.host.HostSupport.withRoot
 import dspy4s.harness.host.{ExchangeFile, SessionFile}
 import dspy4s.harness.kernel.*
@@ -30,8 +30,14 @@ class PromptLaws extends munit.FunSuite:
 
   private val api = Harness.apiReference(HarnessEnv.taskMode)
 
-  private val input =
-    PolicyInput("FAKE-TASK\nFAKE-TASK-LINE-2", api, "FAKE-MEMORY", "FAKE-STATUS", "FAKE-OBSERVATION", History.empty)
+  private val input = PolicyInput(
+    "FAKE-TASK\nFAKE-TASK-LINE-2",
+    ApiText.of(HarnessEnv.taskMode),
+    "FAKE-MEMORY",
+    "FAKE-STATUS",
+    "FAKE-OBSERVATION",
+    History.empty
+  )
 
   /** A transport that keeps the body of each request, and gives a reply of the policy with no code. */
   private final class Kept extends HttpTransport:
@@ -431,6 +437,47 @@ class PromptLaws extends munit.FunSuite:
       none.contains("""<div class="md ptask" data-form-view="markdown">"""))
     val plain = view(Some(PromptRecord(5L, Vector(recorded.copy(parts = Vector.empty)))))
     assert(plain.contains("with no labeled parts") && !plain.contains("data-form=\"parts\""), plain)
+  }
+
+  // ── The calls from the record of the API reference (docs/signatures/PROMPT_FORMS.md, 7.8, step 3) ──
+
+  /** The record of the API reference of `input`, as the effects of a policy call make it. */
+  private def recordedApi: PromptField =
+    HarnessEffects.field("apiReference", ApiText.render.render(ApiText.of(HarnessEnv.taskMode)))
+
+  /** The view of the API tab in the HTML of a prompt. */
+  private def apiView(html: String): String =
+    """(?s)<div class="pview" data-pview="field-apiReference" hidden>(.*?)</div><div class="pview" """.r
+      .findFirstMatchIn(html).map(_.group(1)).getOrElse(fail(s"no API view in ${html.take(600)}"))
+
+  test(
+    "Prompt: the calls from the record of the API reference are the calls of its text, and a note names the record"
+  ) {
+    val prompt = promptOf(bodyOf(input))
+    assertEquals(recordedApi.text, api)
+    val mark = PromptMark(exchange("x1", 3L, ""), prompt, None, None, Some(PromptRecord(5L, Vector(recordedApi))))
+    assertEquals(mark.calls, prompt.calls)
+    assert(mark.calls.nonEmpty, mark.calls.toString)
+    assertEquals(Prompt.recordedCalls(recordedApi), Prompt.calls(api))
+    val view = apiView(PromptView.html(SessionId("fake-session-1"), mark))
+    assert(view.contains("The API reference of the request is the text of the record #5, with "), view)
+    val none =
+      apiView(PromptView.html(SessionId("fake-session-1"), PromptMark(exchange("x1", 3L, ""), prompt, None, None)))
+    assert(none.contains("The journal has no record of the parts of this API reference."), none)
+  }
+
+  test("Prompt: a record with no calls of object api gives no calls, and a record with no parts keeps the parse") {
+    val prompt = promptOf(bodyOf(input))
+    val other  = recordedApi.copy(parts = recordedApi.parts.filterNot(_.path.contains("api")))
+    assertEquals(
+      PromptMark(exchange("x1", 3L, ""), prompt, None, None, Some(PromptRecord(5L, Vector(other)))).calls,
+      Vector.empty
+    )
+    val plain = recordedApi.copy(parts = Vector.empty)
+    assertEquals(
+      PromptMark(exchange("x1", 3L, ""), prompt, None, None, Some(PromptRecord(5L, Vector(plain)))).calls,
+      prompt.calls
+    )
   }
 
   test("Prompt L36: the Changes tab names the labeled parts of the task that changed") {

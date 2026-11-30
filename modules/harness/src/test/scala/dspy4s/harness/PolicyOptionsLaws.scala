@@ -62,7 +62,7 @@ class PolicyOptionsLaws extends munit.FunSuite:
     withModel(model) {
       val effects = HarnessEffects(
         _ => "FAKE-TASK",
-        Harness.apiReference(none),
+        ApiText.of(none),
         Predict(leaf, name = Some("policy")),
         Window,
         journal,

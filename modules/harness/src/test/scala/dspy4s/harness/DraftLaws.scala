@@ -27,8 +27,9 @@ class DraftLaws extends ScalaCheckSuite:
   override def afterEach(context : AfterEach): Unit  = RuntimeEnvironment.resetForTests()
 
   private val leaf  = Signature.derived[PolicyInput[String], PolicyStep]("policy", Harness.policyInstructions)
-  private val input = PolicyInput("FAKE-TASK", "FAKE-API", "", "FAKE-STATUS", "FAKE-OBSERVATION", History.empty)
-  private val none  = Mode(Access.None, Access.None, Access.None, Access.None, Access.None, Access.None, Access.None)
+  private val input =
+    PolicyInput("FAKE-TASK", ApiText("FAKE-API", Vector.empty), "", "FAKE-STATUS", "FAKE-OBSERVATION", History.empty)
+  private val none = Mode(Access.None, Access.None, Access.None, Access.None, Access.None, Access.None, Access.None)
 
   /** The step that the policy parses from the reply of `model`: the oracle of `Draft.text`. */
   private def stepOf(model: LanguageModel): PolicyStep =
@@ -181,7 +182,7 @@ class DraftLaws extends ScalaCheckSuite:
     withModel(model) {
       val effects = HarnessEffects(
         _ => "FAKE-TASK",
-        Harness.apiReference(none),
+        ApiText.of(none),
         Predict(leaf, name = Some("policy")),
         Window,
         journal,

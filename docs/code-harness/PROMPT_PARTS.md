@@ -13,6 +13,8 @@ What is built:
 - 2026-11-29: the task of the policy is a typed value on the boundary of dspy4s (PROMPT_FORMS.md, 7.8, round 5,
   steps 1 and 2). The task of a program call has parts too (`ProgramTask`), and the record comes from the view of the
   policy signature.
+- 2026-11-29: the API reference is a typed value on the boundary too (`ApiText`, step 3), with a label for each file
+  and each definition. The inspector reads the calls from the record.
 
 Section 2 gives what the harness has now. Section 4 gives the design: typed parts, one render, a record of the parts,
 a fixed place for the fixed fields, and an inspector that reads the record. Section 6 gives the order of the work, and
@@ -115,7 +117,8 @@ case PromptRecorded(fields: Vector[PromptField])
 - `text` is the text of the field as the policy input has it, and each part is a span of the `Doc` of the field: a
   range of `text` and its labels. The types are in the kernel, so the journal does not depend on `Doc`.
 - The first version records one field: `task`. A field with no parts, for example the task of a program call, is
-  recorded too, so the inspector can check each call.
+  recorded too, so the inspector can check each call. Since round 5 of PROMPT_FORMS.md (7.8), the record holds each
+  formed field of the policy input: `task` and `apiReference`, each with its labeled parts.
 - `HarnessEffects` commits the entry at the first policy call of each activation, and again before a call whose
   recorded fields differ from the last record of the activation. It comes in the step, after the `StepStarted`, with
   the `DerivedRead` entries, and before the `Acted`. The grammar of a step becomes
@@ -204,8 +207,8 @@ Steps 2 and 3 go together. Step 4 does not depend on them.
 |---|---|---|
 | C1 | Where does the record go: an entry of the journal, or a file next to the exchange file? | The journal. The inspector reads it already, it has the mask, and `DerivedRead` is an entry that the fold ignores too. |
 | C2 | Does the record hold the view of the memory? | Not in the first version. Later, record the keys of the lines of the view, not their text. |
-| C3 | Do the text parsers of the inspector stay for old sessions? | Yes, for a session with no record. The record covers only the task now, so the parse of the instructions and of the API reference stays in each case. |
+| C3 | Do the text parsers of the inspector stay for old sessions? | Yes, for a session with no record. The record covers the task and, since round 5 (PROMPT_FORMS.md, 7.8, step 3), the API reference: the calls come from its labeled parts. The parse of the instructions stays in each case, and the parse of the reference stays for a journal with no record of it. |
 | C4 | Does the record hold the typed parts (`WorkTask` as JSON) or the text with its spans? | The text with its spans. The kernel does not depend on the types of the host, the mask works on texts, and the inspector shows texts. The typed parts can come later if a view needs a value that the text does not show. |
 | C5 | Does dspy4s get a text form for a typed field? | Built: PROMPT_FORMS.md, 7.2 to 7.7 (round 4, parts 1 to 3). Round 5 (PROMPT_FORMS.md, 7.8, accepted on 2026-11-29) puts the task of the policy on the boundary. |
 | C6 | Does the task become more input fields, for example `rules` and `project`? | Later, with a live check. It changes the text that the model reads. |
-| C7 | Which field gets parts next? | Done: the program task, with the task of a work session (PROMPT_FORMS.md, 7.8, step 2). Next: the API reference (its calls, step 3), and later the status. |
+| C7 | Which field gets parts next? | Done: the program task, with the task of a work session (PROMPT_FORMS.md, 7.8, step 2), and the API reference with its calls (step 3). Later: the status. |

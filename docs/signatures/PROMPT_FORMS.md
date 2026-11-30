@@ -18,7 +18,9 @@ far, in `dspy4s.core.prompt`:
 Round 5 (7.8, the harness on the boundary) is accepted. Step 1 is built (2026-11-29): `PromptView.docs`, with
 `show` as the layout of its Docs, and `InputType.text`, with the laws V9, V9b and V10 in `FormLawSuite` and
 `ViewAdapterSuite`. Step 2 is built (2026-11-29): the task of the policy is a `ProgramTask` or a `WorkTask` on the
-boundary, the record of its parts comes from the view, and each request has the same bytes as before (H1).
+boundary, the record of its parts comes from the view, and each request has the same bytes as before (H1). Step 3
+is built (2026-11-29): the API reference is an `ApiText` on the boundary, with a label for each file and each
+definition, and the inspector reads the calls from the record.
 
 So a signature with a field of a type that has a form, for example `Code["scala"]`, now shows that field with its form.
 A signature with no such field gives the same prompt as before (B1). This file is the running record of the algebra:
@@ -388,7 +390,7 @@ val fix = Predict(Signature.derived[Ask, Answer]("fix"))
 
 ### 7.8 The harness on the boundary (round 5)
 
-Status: accepted, 2026-11-29. Steps 1 and 2 are built.
+Status: accepted, 2026-11-29. Steps 1 to 3 are built.
 
 The policy of the harness is the first real user of the boundary. Today each input field of `PolicyInput` but
 `history` is a `String`:
@@ -490,7 +492,20 @@ object WorkTask:
      in the harness module and 1 in the host.
 3. The API reference as its calls (C7 of PROMPT_PARTS.md): a typed `Reference` with one label for each definition,
    recorded as a second field. The inspector shows the calls from the record, and the parse of the text stays for an
-   old journal (C3). The MCP server gives the same text as now.
+   old journal (C3). The MCP server gives the same text as now. Done on 2026-11-29:
+   - harness-repl does not depend on core, so the module has the tree only: `ApiReference.parts(mode)` gives the kept
+     files, each with its items (a definition with its name, its comments, its code, its body and its end, or a blank
+     line). `ApiReference(mode)`, the text of the MCP server, is the text of these items.
+   - The harness has the typed value `ApiText` (the header and the files), its render with a label for each file and
+     each named definition (for example `Guest.scala` / `api` / `read`), and its form `InputType.text`. The policy
+     input holds it, so the record of a policy call has two fields: `task` and `apiReference`.
+   - The laws: the text of the items is the text of the filter before round 5 for each of the 2,187 modes
+     (`ApiReferenceLaws`, with a copy of the old filter in `OldApiReference`); the text of an `ApiText` is the header
+     and that text; a request with an `ApiText` has the bytes of the request of the policy input before round 5
+     (`InputBefore` in `PolicyPromptLaws`); each call of `object api` has a label whose span covers its text.
+   - The inspector: `PromptMark.calls` comes from the labeled parts of the record of the reference, when it has them,
+     and the API tab has the note of the check (P8). A journal with no record keeps the parse of the text.
+   - The record of a reference has at most about 18,000 characters, one time for each activation.
 4. A live run: the record of the task and of the reference in the inspector, and the share of the prompt that the
    endpoint reuses from its cache (PROMPT_PARTS.md, step 5).
 5. Later, each with a live check, because each one changes the text that the model reads:
@@ -554,7 +569,7 @@ Each law is a property with generated values:
 | | Question | Proposal |
 |---|---|---|
 | O1 | How does the derivation find the `InputType` of a type? | Accepted in round 4 and built in part 3 (7.5): the normal search of givens where the signature is derived, and `withInputForm` or `withOutputForm` for one field. Round 2 proposed the companion object only, through a macro. The rule of 7.2 makes a form a part of the prompt only, so the coherence of a type is not needed. |
-| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`), and part 3 (the derivation, 7.5). Next: the harness on the boundary (7.8, round 5, accepted), step 3. Steps 1 and 2 are done. Later, when a user needs them: the reflection of GEPA through the view (O5) and the outline sink (O6). |
+| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`), and part 3 (the derivation, 7.5). Next: the harness on the boundary (7.8, round 5, accepted), step 4, a live run. Steps 1 to 3 are done. Later, when a user needs them: the reflection of GEPA through the view (O5) and the outline sink (O6). |
 | O3 | Does the derivation give a `Render` for a case class with no form, made from the labeled fields? | Not now. JSON stays the default (E6). A derived labeled render can come later as an explicit choice. |
 | O4 | The module | Built in `core` (`dspy4s.core.prompt`): `Doc` and `Render` need only the `Monoid` of the algebra module, and the harness uses them now. `Render.default` needs the text of the chat adapter, so it goes with the boundary. |
 | O5 | What does the reflection of GEPA show for a formed field: the structural JSON of the trace, or the text that the model got? | The text, through the view of the signature of the predictor, because the reflection reasons about the prompt. |

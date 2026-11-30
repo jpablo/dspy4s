@@ -17,7 +17,7 @@ object PromptView:
   /** The row and the box of `mark`. */
   def html(session: SessionId, mark: PromptMark): String =
     val prompt  = mark.prompt
-    val calls   = prompt.calls
+    val calls   = mark.calls
     val changed = mark.before.isDefined
     val size    = prompt.instructions.length + prompt.fields.map(_._2.length).sum
     val facts   = Vector(
@@ -101,21 +101,22 @@ object PromptView:
               c.doc
             )}</p></details>"""
       }.mkString("""<div class="calls">""", "", "</div>")
+      val recorded = record.flatMap(r => r.field(name).map(r.seq -> _))
       s"""<p class="note">${escape(Story.plural(calls.size, "call"))} of <code>object api</code>. """ +
-        s"""The field apiReference: ${escape(size(value))}.</p>$list""" +
+        s"""The field apiReference: ${escape(size(value))}.</p>${check(value, recorded, "API reference")}$list""" +
         s"""<details class="source"><summary>The Scala source</summary>$text</details>"""
 
   /** The note that compares the recorded text of the task with the task of the request (P8 of
     * docs/code-harness/PROMPT_PARTS.md): a plain note when they are equal, and a warning when they differ.
     */
-  private def check(value: String, recorded: Option[(Long, PromptField)]): String =
+  private def check(value: String, recorded: Option[(Long, PromptField)], what: String = "task"): String =
     recorded match
-      case None                              => """<p class="note">The journal has no record of the parts of this task.</p>"""
+      case None                              => s"""<p class="note">The journal has no record of the parts of this $what.</p>"""
       case Some((seq, f)) if f.text == value =>
         val parts = if f.parts.isEmpty then "no labeled parts" else Story.plural(f.parts.size.toLong, "labeled part")
-        s"""<p class="note">The task of the request is the text of the record #$seq, with ${escape(parts)}.</p>"""
+        s"""<p class="note">The $what of the request is the text of the record #$seq, with ${escape(parts)}.</p>"""
       case Some((seq, _)) =>
-        s"""<p class="note warn">The task of the request differs from the text of the record #$seq.</p>"""
+        s"""<p class="note warn">The $what of the request differs from the text of the record #$seq.</p>"""
 
   /** Each labeled part of `f`, in the order of the text, with its labels, its size, and its text behind a click. A part
     * in another part has one more step of indent.

@@ -1329,3 +1329,33 @@ name = "Mutant: the policy of a program call loses the instructions of the other
 file = "Harness.scala"
 old = "policySignature[ProgramTask](policy.signature.instructions.getOrElse(\"\"))"
 new = "policySignature[ProgramTask](\"\")"
+
+# ── The API reference on the boundary (docs/signatures/PROMPT_FORMS.md, 7.8, step 3) ──
+
+[[mutant]]
+name = "Mutant: a blank line between two definitions of the reference is a line end"
+[[mutant.edit]]
+file = "ApiText.scala"
+old = "(Doc.join(if blank then Doc.Blank else Doc.Line)(done, definition(defined)), false)"
+new = "(Doc.join(if blank && !blank then Doc.Blank else Doc.Line)(done, definition(defined)), false)"
+
+[[mutant]]
+name = "Mutant: a body of the reference that starts with a blank line has no blank line after its head"
+[[mutant.edit]]
+file = "ApiText.scala"
+old = "(kept.headOption.contains(ApiReference.Item.Blank), doc)"
+new = "(kept.isEmpty && kept.headOption.contains(ApiReference.Item.Blank), doc)"
+
+[[mutant]]
+name = "Mutant: a definition of the reference has no label"
+[[mutant.edit]]
+file = "ApiText.scala"
+old = "defined.name.fold(whole)(whole.label)"
+new = "defined.name.fold(whole)(_ => whole)"
+
+[[mutant]]
+name = "Mutant: a file of the reference has no label"
+[[mutant.edit]]
+file = "ApiText.scala"
+old = "items(file.items)._2.label(file.name)"
+new = "items(file.items)._2.label(file.name).label(\"files\")"

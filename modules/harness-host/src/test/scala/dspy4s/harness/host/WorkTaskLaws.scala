@@ -2,7 +2,7 @@ package dspy4s.harness.host
 
 import dspy4s.core.contracts.{History, RuntimeContext}
 import dspy4s.core.prompt.Doc
-import dspy4s.harness.{Harness, HarnessLimits, PolicyAdapter, PolicyInput, PolicyStep, ProjectFiles}
+import dspy4s.harness.{ApiText, Harness, HarnessLimits, PolicyAdapter, PolicyInput, PolicyStep, ProjectFiles}
 import dspy4s.harness.ScriptLm
 import dspy4s.harness.Models.{policy, withModel}
 import dspy4s.lm.contracts.LmRequest
@@ -223,7 +223,7 @@ class WorkTaskLaws extends munit.FunSuite:
     yield WorkRuntime.taskParts(session, config, scope, shell, project, owes, looping)
 
   private def base: PolicyInput[String] =
-    PolicyInput("", "FAKE-API", "FAKE-MEMORY", "FAKE-STATUS", "FAKE-OBSERVATION", History.empty)
+    PolicyInput("", ApiText("FAKE-API", Vector.empty), "FAKE-MEMORY", "FAKE-STATUS", "FAKE-OBSERVATION", History.empty)
 
   /** The request of one call of `leaf` with `input`, through the adapter of a call to the policy. */
   private def requestWith[T](leaf: Predict[PolicyInput[T], PolicyStep], input: PolicyInput[T]): LmRequest =
@@ -254,5 +254,5 @@ class WorkTaskLaws extends munit.FunSuite:
       val input = base.copy(task = task)
       assertEquals(signature.inputShape.decode(signature.inputShape.encode(input)), Right(input), task.toString)
     }
-    assertEquals(signature.view.forms.keySet, Set("task"))
+    assertEquals(signature.view.forms.keySet, Set("task", "apiReference"))
   }

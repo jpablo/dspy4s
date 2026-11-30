@@ -238,7 +238,7 @@ final class WorkRuntime(
               owes = owner.exists(source => dspy4s.harness.kernel.owes(source, log)),
               looping = journal.state.loop.isDefined
             ),
-          Harness.apiReference(config.mode),
+          ApiText.of(config.mode),
           WorkRuntime.policyOf(session, policy),
           strategy,
           journal,

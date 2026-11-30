@@ -162,7 +162,7 @@ with these tabs:
 |---|---|
 | `Instructions` | the objective, a table of the input and output fields, and the order of the markers. Click `Raw` to see the text, with the marker lines such as `[[ ## task ## ]]` in color. |
 | `Task` | the field `task` as Markdown. Click `Raw` to see the exact text, and `Markdown` to go back. When the journal records the parts of the task, the tab opens on `Parts`: each part of the task (the folder, the shell rules, each file of the project, the goal), with its text behind a click. A note says whether the recorded text is the task of the request. |
-| `API (N)` | each call of `object api`, with its first sentence. Click a call for its signature and its comment. The Scala source is folded. The signatures and the source have the colors of Scala. |
+| `API (N)` | each call of `object api`, with its first sentence. Click a call for its signature and its comment. The Scala source is folded. The signatures and the source have the colors of Scala. A note says whether the journal has a record of the reference, and whether the request has its text. |
 | `Settings` | the exchange of the request, the URL, each option, the place of the fixed fields, the size of each part, and the configuration of the last `Activated`, with its preamble in the colors of Scala |
 | `Changes` | only for a prompt that changed: the line diff of each part that changed. When the two calls have a record, it also names the parts of the task that changed, for example `goal / rule`. The box opens on this tab. |
 

@@ -625,7 +625,7 @@ class HarnessLaws extends FunSuite:
     withModel(ScriptLm(policy("FAKE-DONE", None))) {
       val effects = HarnessEffects(
         _ => "FAKE-TASK",
-        Harness.apiReference(none),
+        ApiText.of(none),
         Predict(leaf, name = Some("policy")),
         Window,
         journal,
@@ -671,7 +671,7 @@ class HarnessLaws extends FunSuite:
     withModel(ScriptLm(policy("look", Some("println(1)")), policy("FAKE-ONE", None), policy("FAKE-TWO", None))) {
       val effects = HarnessEffects(
         _ => "FAKE-TASK",
-        Harness.apiReference(none),
+        ApiText.of(none),
         Predict(leaf, name = Some("policy")),
         counting,
         journal,
@@ -729,7 +729,7 @@ class HarnessLaws extends FunSuite:
     def effects(using dspy4s.core.contracts.RuntimeContext) =
       HarnessEffects(
         _ => current.get,
-        Harness.apiReference(none),
+        ApiText.of(none),
         Predict(leaf, name = Some("policy")),
         Window,
         journal,
@@ -753,11 +753,16 @@ class HarnessLaws extends FunSuite:
         journal.commit(Entry.StepStarted(0)): Unit
         assert(one.callPolicy(mustAnswer = false).isRight)
         val parts = Vector(PromptPart(0, 11, Vector("folder")), PromptPart(13, 23, Vector("shell")))
-        assertEquals(records, Vector(Vector(PromptField("task", "FAKE-FOLDER\n\nFAKE-SHELL", parts))))
-        // H2: the request has the recorded text of the task in the system message.
+        assertEquals(records.map(_.map(_.name)), Vector(Vector("task", "apiReference")))
+        assertEquals(records.map(_.head), Vector(PromptField("task", "FAKE-FOLDER\n\nFAKE-SHELL", parts)))
+        // H2: the request has the recorded text of each recorded field in the system message.
         val system = model.requests.head.messages.find(_.role == dspy4s.lm.contracts.MessageRole.System)
           .flatMap(_.text).getOrElse("")
         assert(system.contains("[[ ## task ## ]]\nFAKE-FOLDER\n\nFAKE-SHELL\n"), system)
+        val api = records.head(1)
+        assertEquals(api.text, Harness.apiReference(none))
+        assert(system.contains(s"[[ ## apiReference ## ]]\n${api.text}"), system)
+        assert(api.parts.exists(_.path == Vector("Guest.scala", "api")), api.parts.map(_.path).toString)
         // The same task at the next step gives no record.
         step(1)
         assert(one.callPolicy(mustAnswer = false).isRight)

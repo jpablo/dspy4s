@@ -102,3 +102,31 @@ class ApiReferenceLaws extends munit.FunSuite:
       }
     }
   }
+
+  // ── The typed reference (docs/signatures/PROMPT_FORMS.md, 7.8, step 3) ──
+
+  test("ApiReference: the text of the kept items is the text of the filter before round 5, for each mode") {
+    modes.foreach(mode => assertEquals(ApiReference(mode), OldApiReference(mode), mode.toString))
+    assertEquals(modes.size, 2_187)
+  }
+
+  test("ApiReference: each kept definition of object api has the name of its call") {
+    val api = ApiReference.parts(Mode.full).flatMap(_.items).collectFirst {
+      case ApiReference.Item.Definition(Some("api"), _, _, body, _) => body
+    }.getOrElse(fail("no object api"))
+    val named = api.collect { case ApiReference.Item.Definition(Some(name), _, _, _, _) => name }
+    val text  = ApiReference.lines(api).mkString("\n")
+    assertEquals(named.toSet, names(text))
+    assert(named.contains("read") && named.contains("rlm"), named.toString)
+  }
+
+  test("ApiReference: the kept items have no blank line at the end of a body and no two blank lines together") {
+    def valid(items: Vector[ApiReference.Item]): Boolean =
+      !items.lastOption.contains(ApiReference.Item.Blank) &&
+        items.zip(items.drop(1)).forall((a, b) => !(a == ApiReference.Item.Blank && b == ApiReference.Item.Blank)) &&
+        items.forall {
+          case ApiReference.Item.Definition(_, _, _, body, _) => valid(body)
+          case ApiReference.Item.Blank                        => true
+        }
+    modes.foreach(mode => assert(ApiReference.parts(mode).forall(file => valid(file.items)), mode.toString))
+  }

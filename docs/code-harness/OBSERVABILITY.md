@@ -668,7 +668,9 @@ exchange. A click on the row opens a box with these tabs:
   warning when they differ. A journal from before the record has a note that it has no record.
 - `API (N)`: the calls of `object api` in the API reference. Each call has its first sentence, and a click shows its
   signature up to the `=` of its body and its whole comment. The Scala source is behind a click. The signatures and
-  the source have the colors of Scala source (5.3).
+  the source have the colors of Scala source (5.3). With a `PromptRecorded` of the reference, the calls come from its
+  labeled parts, and a note compares the recorded text with the request, as for the task (PROMPT_FORMS.md, 7.8,
+  step 3). A journal with no record of the reference keeps the parse of the text.
 - `Settings`: the reason, the time, the call, the URL, each option, the place of the fixed fields, and the size of
   each part. Then the card of the last `Activated` at or before the call, as the Entries view shows it.
   `SessionFile.lastOfKind` finds that row: the read goes back from the call, and it decodes only the rows whose text

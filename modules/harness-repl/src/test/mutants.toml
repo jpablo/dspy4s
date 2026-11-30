@@ -1,0 +1,32 @@
+# The mutants of the typed tree of the API reference (docs/signatures/PROMPT_FORMS.md, 7.8, step 3). Each mutant breaks
+# the text of the kept items, the names of the definitions, or the rule of the blank lines, and the laws of
+# ApiReferenceLaws must kill it.
+#
+# `python3 scripts/mutants/mutants.py modules/harness-repl/src/test/mutants.toml` applies each mutant alone, runs the
+# suites of `tests`, and restores the code. At least one law must fail for each mutant.
+
+module = "harness-repl"
+project = "harnessRepl"
+sources = "modules/harness-repl/src/main/scala/dspy4s/harness/repl"
+tests = "dspy4s.harness.repl.ApiReferenceLaws"
+
+[[mutant]]
+name = "Mutant: a blank line of the kept items has no line in the text"
+[[mutant.edit]]
+file = "ApiReference.scala"
+old = "=> Vector(\"\")"
+new = "=> Vector.empty"
+
+[[mutant]]
+name = "Mutant: a def has no name"
+[[mutant.edit]]
+file = "ApiReference.scala"
+old = "raw\"\\b(?:def|trait|object|class|enum|type|val|var|given)\\s+([\\w$$]+)\".r"
+new = "raw\"\\b(?:trait|object|class|enum|type|val|var|given)\\s+([\\w$$]+)\".r"
+
+[[mutant]]
+name = "Mutant: a body that does not start with a blank line gets one before its first kept definition"
+[[mutant.edit]]
+file = "ApiReference.scala"
+old = "val blank = if gap && (out.nonEmpty || leading) then Vector(Item.Blank) else Vector.empty"
+new = "val blank = if gap && (out.nonEmpty || leading || out.isEmpty) then Vector(Item.Blank) else Vector.empty"

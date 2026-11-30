@@ -5,7 +5,7 @@ import dspy4s.core.contracts.SignatureLayout
 import dspy4s.core.data.RawPrediction
 import dspy4s.harness.guest.{Access, Data, DataShape, Mode, Scope, preamble}
 import dspy4s.harness.kernel.*
-import dspy4s.harness.repl.{ApiReference, Bindings, ScalaRepl}
+import dspy4s.harness.repl.{Bindings, ScalaRepl}
 import dspy4s.harness.sandbox.{Layout, Profiles, SandboxedShell}
 import dspy4s.lm.contracts.LanguageModel
 import dspy4s.programs.contracts.{Module, ModuleLifecycle, Prediction, ProgramCall}
@@ -172,7 +172,7 @@ final case class Harness[I, O](
         )
       val effects = HarnessEffects(
         _ => task,
-        Harness.apiReference(config.mode),
+        ApiText.of(config.mode),
         policy,
         strategyAt(depth),
         journal,
@@ -444,12 +444,10 @@ object Harness extends HarnessGivens:
         delete(created)
         throw e
 
-  /** The API reference (5.1) for a cell of `mode`: a header, and the parts of the source text of the guest API that
-    * compile in `mode` (`ApiReference`).
+  /** The text of the API reference (5.1) for a cell of `mode`: a header, and the parts of the source text of the guest
+    * API that compile in `mode` (`ApiReference`). The policy input holds it as a typed `ApiText` (`ApiText.of`).
     */
-  def apiReference(mode: Mode): String =
-    "// The guest API. A cell is Scala 3 with capture checking and safe mode.\n" +
-      "// The reference shows only the calls that the mode of this session gives.\n\n" + ApiReference(mode)
+  def apiReference(mode: Mode): String = ApiText.render.render(ApiText.of(mode)).layout
 
   /** The instructions of a signature: the head of the task of a call. */
   private[harness] def instructions(signature: Signature[?, ?]): String =

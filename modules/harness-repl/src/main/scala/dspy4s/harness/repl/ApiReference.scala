@@ -38,9 +38,43 @@ object ApiReference:
   private val owners: Map[String, String] = Map("SessionTypes.scala" -> "Sessions")
 
   /** The parts of the source files that compile in a cell of `mode`, with a blank line between two files. */
-  def apply(mode: Mode): String =
-    val kept = files.zip(sources).collect { case (name, source) if givesFile(name, mode) => keep(source, mode) }
-    kept.mkString("\n\n")
+  def apply(mode: Mode): String = parts(mode).map(file => lines(file.items).mkString("\n")).mkString("\n\n")
+
+  /** The kept parts of one source file of the reference: its name and its items (docs/signatures/PROMPT_FORMS.md, 7.8,
+    * step 3).
+    */
+  final case class File(name: String, items: Vector[Item]) derives CanEqual
+
+  /** A kept item of a body: a definition, or one blank line between two definitions. The kept items have no blank line
+    * at their end and no two blank lines together. A blank line comes first only in a body that starts with one.
+    */
+  enum Item derives CanEqual:
+    case Blank
+
+    /** A definition: its name (none for a definition with no name, for example `package` or `extension`), the comment
+      * lines before it, its code, and for a definition with a body, the kept items of the body and the lines after it.
+      * For a definition with a body, `code` is its head line.
+      */
+    case Definition(
+        name    : Option[String],
+        comments: Vector[String],
+        code    : Vector[String],
+        body    : Vector[Item],
+        end     : Vector[String]
+    )
+
+  /** The kept files of the reference of `mode`, in the order of `files`. */
+  def parts(mode: Mode): Vector[File] =
+    files.zip(sources).collect { case (name, source) if givesFile(name, mode) => File(name, items(source, mode)) }
+
+  /** The lines of the kept items `items`: each blank line, and the comments, the code, the body and the end of each
+    * definition.
+    */
+  def lines(items: Vector[Item]): Vector[String] =
+    items.flatMap {
+      case Item.Blank                                          => Vector("")
+      case Item.Definition(_, comments, code, inner, endLines) => comments ++ code ++ lines(inner) ++ endLines
+    }
 
   /** True when `mode` gives the capability of the file `name`, or the file belongs to no capability. A file of an
     * unknown capability goes in each mode.
@@ -49,7 +83,10 @@ object ApiReference:
     owners.get(name).forall(owner => Capability.named(owner).exists(_.givenIn(mode, full = false)))
 
   /** The parts of the source text `source` that compile in a cell of `mode`. */
-  def keep(source: String, mode: Mode): String = body(source.linesIterator.toVector, None, mode).mkString("\n")
+  def keep(source: String, mode: Mode): String = lines(items(source, mode)).mkString("\n")
+
+  /** The kept items of the source text `source` for a cell of `mode`. */
+  def items(source: String, mode: Mode): Vector[Item] = body(source.linesIterator.toVector, None, mode)
 
   /** The source text of each file, or a comment for a file that is not in this build. */
   private lazy val sources: Vector[String] = files.map { name =>
@@ -65,35 +102,48 @@ object ApiReference:
     case Definition(comments: Vector[String], code: Vector[String])
     case Gap
 
-  /** The lines of the body `lines` that compile in a cell of `mode`. `owner` is the capability of the trait of the
-    * body. A blank line stays between two definitions that stay, when the text had one between them.
+  /** The kept items of the body `lines` for a cell of `mode`. `owner` is the capability of the trait of the body. A
+    * blank line stays between two definitions that stay, when the text had one between them.
     */
-  private def body(lines: Vector[String], owner: Option[Capability], mode: Mode): Vector[String] =
+  private def body(lines: Vector[String], owner: Option[Capability], mode: Mode): Vector[Item] =
     val all     = pieces(lines)
     val leading = all.headOption.exists { case Piece.Gap => true; case _ => false }
-    val kept    = all.flatMap {
-      case Piece.Definition(comments, code) => definition(code, owner, mode).map(Piece.Definition(comments, _))
-      case Piece.Gap                        => Some(Piece.Gap)
+    // A gap of the text is `Blank` here, and the fold below keeps it only between two kept definitions.
+    val kept = all.flatMap {
+      case Piece.Definition(comments, code) => definition(comments, code, owner, mode)
+      case Piece.Gap                        => Some(Item.Blank)
     }
-    kept.foldLeft((Vector.empty[String], false)) {
-      case ((out, _), Piece.Gap)                          => (out, true)
-      case ((out, gap), Piece.Definition(comments, code)) =>
-        val blank = if gap && (out.nonEmpty || leading) then Vector("") else Vector.empty
-        (out ++ blank ++ comments ++ code, false)
+    kept.foldLeft((Vector.empty[Item], false)) {
+      case ((out, _), Item.Blank)                 => (out, true)
+      case ((out, gap), defined: Item.Definition) =>
+        val blank = if gap && (out.nonEmpty || leading) then Vector(Item.Blank) else Vector.empty
+        (out ++ blank :+ defined, false)
     }._1
 
-  /** The code of a definition with its body filtered, or `None` when the mode does not give what it needs. */
-  private def definition(code: Vector[String], owner: Option[Capability], mode: Mode): Option[Vector[String]] =
-    code.headOption.fold(Option(code)) { head =>
+  /** The definition with the comments `comments` and the code `code`, with its body filtered, or `None` when the mode
+    * does not give what it needs.
+    */
+  private def definition(
+      comments: Vector[String],
+      code    : Vector[String],
+      owner   : Option[Capability],
+      mode    : Mode
+  ): Option[Item.Definition] =
+    code.headOption.fold(Option(new Item.Definition(None, comments, code, Vector.empty, Vector.empty))) { head =>
       val capability = traitName(head).flatMap(Capability.named)
       val needs      = capability.map(_ -> false).toVector ++ defNeeds(code, owner)
       Option.when(needs.forall((c, full) => c.givenIn(mode, full))) {
-        if !head.trim.endsWith(":") then code
+        if !head.trim.endsWith(":") then new Item.Definition(nameOf(head), comments, code, Vector.empty, Vector.empty)
         else
           val (inner, after) = code.tail.span(line => line.trim.isEmpty || indentOf(line) > indentOf(head))
-          head +: (body(inner, capability, mode) ++ after)
+          new Item.Definition(nameOf(head), comments, Vector(head), body(inner, capability, mode), after)
       }
     }
+
+  /** The name of the definition with the head line `head`: the name after its keyword, for example `read` for
+    * `def read(path: String): String`, or none for a head with no such keyword.
+    */
+  private def nameOf(head: String): Option[String] = NamedHead.findFirstMatchIn(head).map(_.group(1))
 
   /** The capabilities that a `def` needs, each with true for `C^`: those of its `using` clauses, and `C^` of `owner`
     * for an `update def`. Another definition needs none.
@@ -173,6 +223,7 @@ object ApiReference:
 
   private def traitName(head: String): Option[String] = TraitHead.findFirstMatchIn(head).map(_.group(1))
 
+  private val NamedHead   = raw"\b(?:def|trait|object|class|enum|type|val|var|given)\s+([\w$$]+)".r
   private val DefHead     = raw"(?:@\S+\s+|[\w\[\]]+\s+)*def\s".r
   private val TraitHead   = raw"\btrait\s+(\w+)".r
   private val UpdateDef   = raw"\bupdate\s+def\b".r
