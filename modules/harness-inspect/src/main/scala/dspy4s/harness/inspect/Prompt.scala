@@ -2,6 +2,7 @@ package dspy4s.harness.inspect
 
 import dspy4s.harness.PolicyAdapter
 import dspy4s.harness.host.SessionFile.Row
+import dspy4s.harness.kernel.PromptField
 import zio.blocks.schema.json.Json
 
 import scala.annotation.tailrec
@@ -63,19 +64,43 @@ final case class Prompt(
     part(name) != before.part(name)
   )
 
+/** The last `PromptRecorded` of a journal at or before a policy call (docs/code-harness/PROMPT_PARTS.md, 4.5): its
+  * `seq`, and the recorded fields with their text and their labeled parts.
+  */
+final case class PromptRecord(seq: Long, fields: Vector[PromptField]):
+
+  /** The recorded field `name`, or none. */
+  def field(name: String): Option[PromptField] = fields.find(_.name == name)
+
 /** A policy call with a new prompt (5.8): the first policy call of the page, or a call whose prompt differs from the
   * prompt of the policy call before it. `before` is that earlier call with its prompt. `activation` is the last
-  * `Activated` of the journal at or before the call.
+  * `Activated` of the journal at or before the call. `record` is the last `PromptRecorded` at or before the call, and
+  * `recordBefore` the last one at or before the earlier call.
   */
 final case class PromptMark(
-    call      : Exchange,
-    prompt    : Prompt,
-    before    : Option[(Exchange, Prompt)],
-    activation: Option[Row]
+    call        : Exchange,
+    prompt      : Prompt,
+    before      : Option[(Exchange, Prompt)],
+    activation  : Option[Row],
+    record      : Option[PromptRecord] = None,
+    recordBefore: Option[PromptRecord] = None
 ):
 
   /** The names of the parts that changed: none for the first prompt. */
   def changes: Vector[String] = before.fold(Vector.empty)((_, earlier) => prompt.changes(earlier))
+
+  /** The labeled parts of the field `name` that differ between `recordBefore` and `record`, each as its labels joined
+    * with ` / `, in the order of the text. None when one of the two records has no parts for the field.
+    */
+  def changedParts(name: String): Option[Vector[String]] =
+    for
+      now     <- record.flatMap(_.field(name)).filter(_.parts.nonEmpty)
+      earlier <- recordBefore.flatMap(_.field(name)).filter(_.parts.nonEmpty)
+    yield
+      val a = now.texts.groupMap(_._1)(_._2)
+      val b = earlier.texts.groupMap(_._1)(_._2)
+      (now.texts.map(_._1) ++ earlier.texts.map(_._1)).distinct.filter(path => a.get(path) != b.get(path))
+        .map(_.mkString(" / "))
 
 object Prompt:
 

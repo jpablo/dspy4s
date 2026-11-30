@@ -899,8 +899,8 @@ new = '''data-form-view="raw">${escape(value)}</pre>'''
 name = "Mutant: prompt: the task shows its raw text in place of its Markdown"
 [[mutant.edit]]
 file = "PromptView.scala"
-old = '''data-form-view="markdown">${Markdown.html(value)}</div>'''
-new = '''data-form-view="markdown">${escape(value)}</div>'''
+old = '''data-form-view="markdown"$hidden>${Markdown.html(value)}</div>'''
+new = '''data-form-view="markdown"$hidden>${escape(value)}</div>'''
 
 [[mutant]]
 name = "Mutant: prompt: the raw text of the task is not escaped"
@@ -1332,8 +1332,8 @@ new = '''              case Json.Null => " null"'''
 name = "Mutant: notes: the chat shows a record of the harness"
 [[mutant.edit]]
 file = "Story.scala"
-old = '''            Entry.ScopeRecorded(_, _) | Entry.DerivedRead(_, _) | Entry.Input(_, _, _) | Entry.TurnStarted |'''
-new = '''            Entry.DerivedRead(_, _) | Entry.Input(_, _, _) | Entry.TurnStarted |'''
+old = '''            Entry.ScopeRecorded(_, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _) |'''
+new = '''            Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _) |'''
 
 [[mutant]]
 name = "Mutant: notes: a row that does not decode is not a bad row"
@@ -1732,3 +1732,33 @@ name = "Mutant: turns: the follow does not put in the new band"
 file = "Html.scala"
 old = "old.replaceWith(fresh);"
 new = "old.after(fresh);"
+
+# ── The record of the parts of the task (L36, docs/code-harness/PROMPT_PARTS.md, 4.5) ──
+
+[[mutant]]
+name = "Mutant: record: the Task tab does not read the record"
+[[mutant.edit]]
+file = "PromptView.scala"
+old = "field(name, value, calls, mark.record)"
+new = "field(name, value, calls, mark.record.filter(_ => false))"
+
+[[mutant]]
+name = "Mutant: record: the check says that a different text is the text of the record"
+[[mutant.edit]]
+file = "PromptView.scala"
+old = "case Some((seq, f)) if f.text == value =>"
+new = "case Some((seq, f)) if f.text == value || value.nonEmpty =>"
+
+[[mutant]]
+name = "Mutant: record: the store finds a record only at the first entry"
+[[mutant.edit]]
+file = "Store.scala"
+old = "_.lastOfKind(\"PromptRecorded\", upTo)"
+new = "_.lastOfKind(\"PromptRecorded\", upTo.min(0L))"
+
+[[mutant]]
+name = "Mutant: record: the changed parts leave out a part that only the earlier record has"
+[[mutant.edit]]
+file = "Prompt.scala"
+old = "(now.texts.map(_._1) ++ earlier.texts.map(_._1)).distinct"
+new = "(now.texts.map(_._1) ++ earlier.texts.map(_._1).take(0)).distinct"

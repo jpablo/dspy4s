@@ -1163,6 +1163,10 @@ class WorkLaws extends munit.FunSuite:
   // ── The prompt and the folder (the live sessions of 2026-11-10) ──
 
   /** The text of the policy call `n` of `model`. A summary request of the memory tree is not a policy call. */
+  /** The recorded fields `task` of the journal of `handle`, in their order. */
+  private def recordedTasks(handle: SessionHandle): Vector[PromptField] =
+    entries(handle).collect { case Entry.PromptRecorded(fields) => fields.filter(_.name == "task") }.flatten
+
   private def promptOf(model: RequestLm, n: Int): String =
     model.requests.asScala.toVector.map(_.messages.flatMap(_.text).mkString("\n")).filterNot(isSummary).lift(n)
       .getOrElse(fail(s"no policy call $n"))
@@ -1257,6 +1261,16 @@ class WorkLaws extends munit.FunSuite:
           Files.writeString(readme, "FAKE-README-NEW"): Unit
           assertEquals(handle.send(message("m2")), Right(()))
           assert(eventually(60)(outcomes(handle).size == 2), entries(handle).toString)
+          // The journal records the task with its parts one time for the activation, as the first policy call sent it
+          // (docs/code-harness/PROMPT_PARTS.md, 4.3).
+          val records = recordedTasks(handle)
+          assertEquals(records.size, 1, entries(handle).toString)
+          val task = records.head
+          assert(promptOf(first, 0).contains(task.text), task.text)
+          val parts = task.texts.toMap
+          assertEquals(parts(Vector("folder")), s"The folder of the session: ${place.root}.")
+          assert(parts(Vector("project", "AGENTS.md")).contains("FAKE-AGENTS-RULE"), parts.toString)
+          assert(parts(Vector("project", "README.md")).contains("FAKE-README-OLD"), parts.toString)
         }
         Vector(promptOf(first, 0), promptOf(first, 1)).foreach { text =>
           assert(text.contains("FAKE-AGENTS-RULE") && text.contains("FAKE-README-OLD"), text)
@@ -1266,6 +1280,11 @@ class WorkLaws extends munit.FunSuite:
           val handle = opened(host, id(1), None)
           assertEquals(handle.send(message("m3")), Right(()))
           assert(eventually(60)(outcomes(handle).size == 3), entries(handle).toString)
+          // A new activation records the task again, with the new README.
+          val records = recordedTasks(handle)
+          assertEquals(records.size, 2, entries(handle).toString)
+          val readme = records.last.texts.toMap.get(Vector("project", "README.md"))
+          assert(readme.exists(_.contains("FAKE-README-NEW")), readme.toString)
         }
         assert(promptOf(again, 0).contains("FAKE-README-NEW"), promptOf(again, 0))
       }

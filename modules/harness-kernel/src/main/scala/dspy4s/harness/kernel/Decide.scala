@@ -210,8 +210,9 @@ private def allowed(s: SessionState, entry: Entry): Boolean =
       (s.position match
         case Position.InPolicy(_) => true
         case _                    => false)
-    // The read of the derived data of a step comes before its `Acted` (7.2, choice 3).
-    case Entry.DerivedRead(_, _) => !s.stopping &&
+    // The read of the derived data of a step and the record of its prompt come before its `Acted` (7.2, choice 3, and
+    // docs/code-harness/PROMPT_PARTS.md, 4.3).
+    case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => !s.stopping &&
       (s.position match
         case Position.InPolicy(_) => true
         case _                    => false)

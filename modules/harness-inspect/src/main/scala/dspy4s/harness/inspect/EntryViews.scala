@@ -1,7 +1,7 @@
 package dspy4s.harness.inspect
 
 import dspy4s.harness.host.{SessionFile, jobName, jobStatusOf, jobStatusWords}
-import dspy4s.harness.kernel.{DerivationName, EffectResult, Entry, Logged, SessionId, Source, Taint}
+import dspy4s.harness.kernel.{DerivationName, EffectResult, Entry, Logged, PromptField, SessionId, Source, Taint}
 import dspy4s.harness.kernel.{EffectId, ModelChoice, limitLines, modeWords, sandboxLines}
 import zio.blocks.schema.json.Json
 
@@ -44,7 +44,7 @@ object EntryViews:
           Entry.ScopeRecorded(_, _) | Entry.ModelChanged(_) | Entry.JobEnded(_, _) | Entry.GoalChanged(_) |
           Entry.GoalLoopStarted(_) | Entry.GoalChecked(_) | Entry.GoalLoopEnded(_) => 1
       case Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | Entry.EffectDone(_, _) | Entry.Observed(_, _, _) |
-          Entry.DerivedRead(_, _) => 2
+          Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => 2
 
   /** The card of an entry. The `match` covers each case of `Entry`, so a new case does not compile until it has a card.
     */
@@ -115,6 +115,7 @@ object EntryViews:
       case Entry.GoalLoopEnded(why)             => paragraph(why.report)
       case Entry.DerivedRead(derivation, build) =>
         paragraph(s"The step reads ${readWords(derivation)} up to the build number $build.")
+      case Entry.PromptRecorded(fields) => fields.map(recordCard).mkString
 
   /** The head of the lines of the Entries view (5.2, L34): the name of each column. */
   val Head: String =
@@ -225,6 +226,7 @@ object EntryViews:
       case Entry.GoalChecked(check)             => text(s"${if check.met then "met" else "not met"} · ${check.reason}")
       case Entry.GoalLoopEnded(why)             => text(why.report)
       case Entry.DerivedRead(derivation, build) => text(s"${readWords(derivation)}, build $build")
+      case Entry.PromptRecorded(fields)         => text(fields.map(recordWords).mkString("; "))
 
   /** The words of a call on its line, before the text that the line cuts. */
   private def call(id: EffectId): String = escape(s"call ${id.cell}.${id.n} · ")
@@ -285,6 +287,20 @@ object EntryViews:
   private def paragraph(text: String): String = s"<p>${escape(text)}</p>"
 
   /** The words of the derived data of a `DerivedRead` (7.2, choice 3). */
+  /** The words of a recorded field on its line: its name, its parts and its size (docs/code-harness/PROMPT_PARTS.md).
+    */
+  private def recordWords(field: PromptField): String =
+    s"${field.name} · ${Story.plural(field.parts.size.toLong, "part")} · " +
+      Story.plural(field.text.length.toLong, "character")
+
+  /** The card of a recorded field: its words, and each part with its labels and its size. */
+  private def recordCard(field: PromptField): String =
+    val parts = field.texts.map { (path, text) =>
+      s"<li><code>${escape(path.mkString(" / "))}</code> · ${escape(Story.plural(text.length.toLong, "character"))}</li>"
+    }
+    paragraph(s"The policy call sends the field ${recordWords(field)}.") +
+      (if parts.isEmpty then "" else parts.mkString("<ul>", "", "</ul>"))
+
   private def readWords(derivation: DerivationName): String =
     derivation match
       case DerivationName.Memory => "the lines of the memory"

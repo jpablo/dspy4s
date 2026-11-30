@@ -1,11 +1,16 @@
 # The parts of the policy prompt: a proposal
 
-Status: draft, 2026-11-28. No review yet. Update of 2026-11-29: the parts of the task of a work session are built as
-`WorkTask` (harness-host), with the `Doc` and `Render` of docs/signatures/PROMPT_FORMS.md in place of the
-`PromptRender` of 4.2. The text is the same as before, for each kind of task (`WorkTaskLaws`). The record (4.3), the
-adapter (4.4) and the inspector (4.5) are not built. The user asked for it after the prompt view of
-the inspector (OBSERVABILITY.md, 5.8) showed that the prompt has a structure, but the code keeps that structure only
-up to the moment that it makes the text.
+Status: draft, 2026-11-28, revised on 2026-11-29. No review yet. The user asked for it after the prompt view of the
+inspector (OBSERVABILITY.md, 5.8) showed that the prompt has a structure, but the code kept that structure only up to
+the moment that it made the text.
+
+What is built:
+
+- The typed parts of the task of a work session (`WorkTask`, harness-host), with the `Doc` and `Render` of
+  docs/signatures/PROMPT_FORMS.md (commit 0a853998). The text is the same as before for each kind of task.
+- 2026-11-29: the record of the parts (4.3) and the inspector view of the record (4.5).
+
+The fixed place of the fixed fields (4.4) is not built.
 
 Section 2 gives what the harness has now. Section 4 gives the design: typed parts, one render, a record of the parts,
 a fixed place for the fixed fields, and an inspector that reads the record. Section 6 gives the order of the work, and
@@ -64,103 +69,62 @@ The data of the parts is already in the code, as values:
 
 ### 4.1 The typed parts
 
-Each field gets a type for its parts. The names are proposals.
+The parts are values of Scala types, and a `Render` of each type gives a `Doc`: the text and its labeled spans
+(PROMPT_FORMS.md, 4 and 5). The first field with parts is the task of a work session:
 
 ```scala
-/** The task of a policy call. */
-enum TaskParts derives Schema:
-  /** A chat turn of a work session (`WorkRuntime.chatTask` and `taskOf`). */
-  case Work(
-      folder  : String,
-      approval: Boolean,
-      shell   : ShellRules,
-      project : Vector[ProjectFiles.Part],
-      goal    : Option[GoalParts]
-  )
-  /** The controller (`Controller.task`). */
-  case Controller(home: String)
-  /** A program call or a child (`Harness.task`). */
-  case Program(head: String, inputs: Vector[(String, String)], preamble: Option[String])
+enum WorkTask:
+  case Control(home: Path)
+  case Chat(folder: Path, asks: Boolean, shell: String, project: Vector[ProjectFiles.Part], goal: Option[Goal])
 
-/** The goal of a session and the rule of its owner (`taskOf`). */
-final case class GoalParts(goal: String, owner: OwnerRule, looping: Boolean) derives Schema
-
-/** What the owner of a session waits for: no report, a report at each turn, a report after the loop, or no report
-  * now because the debt is closed.
-  */
-enum OwnerRule derives Schema:
-  case NoReport, EachTurn, AfterLoop, NotNow
-
-/** The words of the shell, one sentence for each rule of `Profiles.words`. */
-final case class ShellRules(sentences: Vector[String]) derives Schema
-
-/** The API reference: the header, and each definition that the mode keeps, in the order of the source. */
-final case class ApiParts(header: String, files: Vector[ApiFile]) derives Schema
-final case class ApiFile(name: String, definitions: Vector[ApiDefinition]) derives Schema
-final case class ApiDefinition(name: String, signature: String, comment: String, source: String) derives Schema
-
-/** A field of the signature as the system message shows it: its name, its type name and its description. */
-final case class FieldPart(name: String, typeName: String, description: String) derives Schema
-
-/** The parts of a policy prompt that stay the same in a turn. */
-final case class PromptParts(
-    instructions: String,
-    inputs      : Vector[FieldPart],
-    outputs     : Vector[FieldPart],
-    task        : TaskParts,
-    api         : ApiParts
-) derives Schema
+final case class Goal(text: String, rule: GoalRule)
+enum GoalRule:
+  case Plain, Loop, EachTurn, NotNow, AfterLoop
 ```
 
-- `SignatureLayout` has no `Schema`, so the record keeps only what the system message shows of each field. That is
-  what the inspector shows now (`FieldText`).
-- `ProjectFiles.Part` gets a `Schema`.
-- `ShellRules` keeps the sentences, not the data of the profile. The inspector shows a list of the rules, and a change
-  of one rule shows as one changed line. A type for each kind of rule is a choice (7, C4).
-- `ApiReference` already finds the start and the end of each definition. It can give the definitions as data, so the
-  inspector does not parse the Scala text again. The code of `Prompt.calls` moves to `ApiReference`.
-- `Status`, `View` and `History` are typed now, and they stay as they are.
+`WorkTask.render` gives the labels `folder`, `approval`, `shell`, `project` (with one label for each file, for
+example `AGENTS.md`), `goal`, `goal/text` and `goal/rule`, and for the controller `home`, `approval` and `commands`.
+`ProjectFiles.render` labels the block of each file. An empty part leaves no label and no blank line.
+
+The task of a program call (`Harness.task`), the API reference, the status and the memory view are still plain texts.
+Each one can get its own type later, in the same way (7, C7).
 
 ### 4.2 One render
 
-`PromptRender` makes `PolicyInput` from the parts and the projection of the step:
-
-```scala
-object PromptRender:
-  def task(parts: TaskParts): String
-  def api(parts: ApiParts): String
-  def input(prompt: PromptParts, projection: Projection): PolicyInput
-```
-
-- The render is pure. The same parts give the same text, so the prompt cache keeps the start of the request (P2).
-- The first version gives the same bytes as the builders of today for each kind of task (P1). The old builders stay
-  until the law passes for each kind. Then they go.
-- The memory text, the status, the observation and the history come from the projection of the strategy, as now.
-- `HarnessEffects` takes a `Vector[Logged] => TaskParts` in place of `task`, and `ApiParts` in place of `reference`.
-  It adds the instructions and the fields of its policy signature to make `PromptParts`, and it calls
-  `PromptRender.input` before the policy call.
+`HarnessEffects` takes the task as a function from the journal to a `Doc`, not to a `String`. The text of the policy
+input is the layout of that `Doc`. A program call gives `Doc.text` of its task, with no label. A work session gives
+`WorkTask.render` of `WorkRuntime.taskParts`. `WorkTaskLaws` keeps the builders of the text before the parts, and it
+checks that the text is the same for each of 768 combinations of the inputs (P1).
 
 ### 4.3 The record of the parts
 
-A new entry of the journal holds the prompt parts:
+A new entry of the journal holds the recorded fields of a policy call:
 
 ```scala
-case PromptRecorded(parts: PromptParts)
+final case class PromptPart(start: Int, end: Int, path: Vector[String])
+final case class PromptField(name: String, text: String, parts: Vector[PromptPart])
+
+case PromptRecorded(fields: Vector[PromptField])
 ```
 
-- `HarnessEffects` commits it before the first policy call of an activation, and again before a call whose parts
-  differ from the last record. In the live sessions of 2026-11-22, the task changed between turns, for example the
-  rule of the owner. Within a turn, the parts do not change.
+- `text` is the text of the field as the policy input has it, and each part is a span of the `Doc` of the field: a
+  range of `text` and its labels. The types are in the kernel, so the journal does not depend on `Doc`.
+- The first version records one field: `task`. A field with no parts, for example the task of a program call, is
+  recorded too, so the inspector can check each call.
+- `HarnessEffects` commits the entry at the first policy call of each activation, and again before a call whose
+  recorded fields differ from the last record of the activation. It comes in the step, after the `StepStarted`, with
+  the `DerivedRead` entries, and before the `Acted`. The grammar of a step becomes
+  `Step ::= StepStarted (DerivedRead | PromptRecorded)* [ Acted [ Cell ] ]`.
 - The fold of the state ignores the entry, as it ignores `DerivedRead` (P4).
-- The entry goes through the mask of the journal, as each entry does (P9). The files of the project come through the
-  file calls, so the rules of `read` already apply to them.
-- The size: the files of the project have at most 8,000 characters each (`ProjectFiles.MaxChars`). In session
-  6921bb78, the instructions and the fixed fields of the session had 17,926 characters in all. The entry comes one
-  time for each change. The exchange file already holds the whole body at each request, so the entry adds little.
-- The memory view changes at each turn, and it can have 109,000 characters. The first version does not record it. A
-  `DerivedRead` already names the build that the turn read (7, C2).
-- The status, the observation and the history come from entries that the journal has now: `StepStarted`, `Observed`,
-  `Acted` and the state of the store.
+- The mask of the journal (5.6) can change the length of the text, and then the spans would point at the wrong
+  characters. So the mask cuts the text at each start and each end of a part, masks each piece, and moves each start
+  and each end by the new lengths. A secret value never crosses the edge of a part in practice: the parts are the
+  folder line, the shell rules and whole files. When the pieces do not give the mask of the whole text, the entry
+  keeps the mask of the whole text and no part (P9).
+- The size: the files of the project have at most 8,000 characters each (`ProjectFiles.MaxChars`), and the entry comes
+  one time for each change. The exchange file already holds the whole body at each request.
+- The memory view changes at each turn, and it can have 109,000 characters. It is not recorded (7, C2). A
+  `DerivedRead` already names the build that the turn read.
 
 ### 4.4 A fixed place for the fixed fields
 
@@ -185,15 +149,19 @@ the status, the observation and the output reminder.
 
 ### 4.5 The inspector reads the record
 
-- `Item.NewPrompt` comes from `PromptRecorded`, not from a compare of the bodies (`Prompt.starts`).
-- The `Instructions` tab reads the layout and the instructions of the record. The `Task` tab shows the parts of the
-  task: the folder, the shell rules as a list, each file of the project, and the goal. The `API` tab reads the
-  definitions of the record.
-- The `Changes` tab compares two records part by part. So it can say, for example, "the rule of the owner changed" or
-  "AGENTS.md changed", and not only show a line diff of the whole task.
-- A new check: the inspector renders the record and compares the text with the text in the request body. A difference
-  shows as a note on the prompt item. So a bug in the render or in the adapter shows in the inspector (P8).
-- An old session has no record. The choice C3 decides if the parsers stay for it.
+- The prompt item of a policy call (`PromptMark`) gets the last `PromptRecorded` of the journal at or before the call
+  (`SessionFile.lastOfKind`), as it gets the last `Activated`.
+- The `Task` tab opens on a new view, `Parts`: one row for each part, in the order of the text, with its labels, its
+  size, and its text behind a click. A nested part, for example a file of the project, is under its part. The
+  `Markdown` and `Raw` views stay.
+- A check: the tab compares the recorded text with the task in the request. When they are equal, a note names the
+  record. When they differ, a warning says so. A difference shows a bug in the record or in the adapter.
+- The `Changes` tab names the parts of the task that changed, when the two calls have a record. For example: "The
+  parts that changed: goal / rule". The line diff stays under it.
+- The Entries view has a line for each `PromptRecorded`, with the fields, the count of their parts and their sizes.
+  The chat and the trajectory show no row for it, as for `DerivedRead`.
+- A journal from before the record has no `PromptRecorded`. Its `Task` tab stays as before, with a note that the
+  journal has no record of the parts (7, C3).
 
 ## 5. The laws
 
@@ -201,26 +169,28 @@ The numbers are for this proposal. They get final numbers when the work is built
 
 | Law | Statement |
 |---|---|
-| P1 | For each kind of task (work, controller, owned with and without a goal loop, a debt that is open or closed, program, child), `PromptRender` gives the same text as the builders of today. The same holds for the API reference in each mode. |
+| P1 | For each kind of task, the text of `WorkTask.render` is the text of the builders before the parts. Built: `WorkTaskLaws`. |
 | P2 | The render is pure: two calls with equal parts give equal text. |
-| P3 | `PromptRecorded` has a round trip through its `Schema`. |
-| P4 | A journal with and without `PromptRecorded` entries folds to the same state. |
-| P5 | An activation records the parts before its first policy call, and it records them again only when they change. |
+| P3 | `PromptRecorded` has a round trip through the codec of the journal. |
+| P4 | A journal with and without `PromptRecorded` entries folds to the same state. The entry is valid only during a policy call. |
+| P5 | An activation records the fields at its first policy call, and again only when they change. |
 | P6 | Each policy request with a fixed field that is not empty has the fixed fields at the end of the system message, after `FixedHeader`. No other message has the marker of a fixed field. |
 | P7 | For each request where `moved` matched, the new adapter gives the same messages. |
-| P8 | The text that the inspector renders from a record is the text of the fields in the request. A changed byte gives a note. |
-| P9 | A secret in a part gives the mask in the entry, as in each other entry. |
+| P8 | The recorded text of the task is the text of the field `task` in the request. The inspector shows a warning for a difference. |
+| P9 | The mask of a `PromptRecorded` masks the text and each part, and each part still covers the same piece of the text. A secret that crosses the edge of a part gives the mask of the whole text and no part. |
 
 ## 6. The order of the work
 
-1. **The parts and the render.** Add the types and `PromptRender`, with P1 and P2 against the builders of today. The
-   prompt does not change. Then remove the old builders.
-2. **The record.** Add `PromptRecorded`, its commit in `HarnessEffects`, P3 to P5 and P9.
-3. **The adapter.** Change `PolicyAdapter.format` (4.4), with P6 and P7. Remove `moved`.
-4. **The inspector.** Read the record for the prompt item and its tabs, with P8. Then decide C3.
-5. **A live run.** Check that the endpoint reuses the same share of the prompt tokens from its cache as before.
+1. **The parts and the render.** Done on 2026-11-29 (0a853998), for the task of a work session.
+2. **The record.** Done on 2026-11-29: `PromptRecorded`, its commit in `HarnessEffects`, its mask, and P4, P5 and P9
+   (`DecideLaws`, `HarnessLaws`, `SecretLaws`, `WorkLaws`). P3 is the codec of the journal, which each entry has.
+3. **The inspector.** Done on 2026-11-29: the `Parts` view, the check, the changed parts and the line of the Entries
+   view, with P8 (law L36 of OBSERVABILITY.md, `PromptLaws`).
+4. **The adapter.** Change `PolicyAdapter.format` (4.4), with P6 and P7. Remove `moved`.
+5. **A live run.** Check the record of a real session in the inspector, and the share of the prompt tokens that the
+   endpoint reuses from its cache.
 
-Steps 1 and 3 do not depend on each other. Step 2 needs step 1, and step 4 needs step 2.
+Steps 2 and 3 go together. Step 4 does not depend on them.
 
 ## 7. The choices
 
@@ -228,7 +198,8 @@ Steps 1 and 3 do not depend on each other. Step 2 needs step 1, and step 4 needs
 |---|---|---|
 | C1 | Where does the record go: an entry of the journal, or a file next to the exchange file? | The journal. The inspector reads it already, it has the mask, and `DerivedRead` is an entry that the fold ignores too. |
 | C2 | Does the record hold the view of the memory? | Not in the first version. Later, record the keys of the lines of the view, not their text. |
-| C3 | Do the text parsers of the inspector stay for old sessions? | Keep them for a session with no record, and remove them after the old sessions are not needed. The public API can change (no users), but the old session files are on the disk of the user. |
-| C4 | Do the shell rules get a type for each kind of rule? | Not now. A sentence for each rule is enough for the view and the diff. |
-| C5 | Does dspy4s get a text form for a typed field, as the `format` method of a custom type in DSPy? Then `PolicyInput` can hold `TaskParts`, and the adapter makes the text. | Later. It changes the adapters of dspy4s, and the harness gets the same result with the render of 4.2. |
-| C6 | Does the task become more input fields, for example `rules` and `project`? | Later, with a live check. It changes the text that the model reads, so it is a change of the prompt, not of the code. |
+| C3 | Do the text parsers of the inspector stay for old sessions? | Yes, for a session with no record. The record covers only the task now, so the parse of the instructions and of the API reference stays in each case. |
+| C4 | Does the record hold the typed parts (`WorkTask` as JSON) or the text with its spans? | The text with its spans. The kernel does not depend on the types of the host, the mask works on texts, and the inspector shows texts. The typed parts can come later if a view needs a value that the text does not show. |
+| C5 | Does dspy4s get a text form for a typed field? | See PROMPT_FORMS.md, 7.3. |
+| C6 | Does the task become more input fields, for example `rules` and `project`? | Later, with a live check. It changes the text that the model reads. |
+| C7 | Which field gets parts next? | The API reference (its calls), then the status and the program task. |

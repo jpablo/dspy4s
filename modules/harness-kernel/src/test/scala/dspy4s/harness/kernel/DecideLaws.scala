@@ -77,6 +77,23 @@ class DecideLaws extends ScalaCheckSuite:
     }
   }
 
+  test("Decide table: a PromptRecorded is valid only during a policy call, and it changes no part of the state") {
+    // The policy call of a step records its fields (docs/code-harness/PROMPT_PARTS.md, 4.3).
+    val field    = PromptField("task", "The folder.\n\nFAKE-SHELL", Vector(PromptPart(0, 11, Vector("folder"))))
+    val recorded = Entry.PromptRecorded(Vector(field))
+    val inPolicy = commit(inTurn, Vector(Entry.StepStarted(0)))
+    assertEquals(decide(Command.Commit(Vector(recorded)), inPolicy), Right(Vector(recorded)))
+    assertEquals(commit(inPolicy, Vector(recorded)), inPolicy.copy(nextSeq = inPolicy.nextSeq + 1))
+    val both = Vector(Entry.DerivedRead(DerivationName.Memory, 7L), recorded)
+    assertEquals(decide(Command.Commit(both), inPolicy), Right(both))
+    Vector(inTurn, inCell, afterTurn, releasing).foreach { s =>
+      assertEquals(decide(Command.Commit(Vector(recorded)), s), Left(Rejection.OutOfOrder(recorded)))
+    }
+    assertEquals(field.texts, Vector(Vector("folder") -> "The folder."))
+    // A part that does not fit in the text is left out.
+    assertEquals(field.copy(text = "The").texts, Vector.empty)
+  }
+
   test("Decide table: a Commit of an EffectStarted with the id of an open effect is refused") {
     // A second intent with one id would replace the first, and the first would get no outcome of its own.
     val started = Entry.EffectStarted(EffectId(cell, 0), "read", args)

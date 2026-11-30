@@ -189,7 +189,7 @@ enum LoopEnd derives Schema, CanEqual:
 /** The entries of a journal (4.1). The entries of one turn form a small language:
   * {{{
   * Turn ::= TurnStarted Step* TurnEnded
-  * Step ::= StepStarted DerivedRead* [ Acted [ Cell ] ]
+  * Step ::= StepStarted ( DerivedRead | PromptRecorded )* [ Acted [ Cell ] ]
   * Cell ::= ( EffectStarted | EffectDone )* Observed
   * }}}
   * `Input`, `StopRequested`, `JobsStopRequested`, `JobEnded`, `Granted`, `ScopeRecorded`, `ModelChanged` and the
@@ -280,6 +280,31 @@ enum Entry derives Schema, CanEqual:
     * ignores it. This case is the last one, so the earlier cases keep their places.
     */
   case DerivedRead(derivation: DerivationName, build: Long)
+
+  /** The recorded input fields of the policy call of a step (docs/code-harness/PROMPT_PARTS.md, 4.3): the text of each
+    * field and its labeled parts. The harness records the fields at the first policy call of an activation, and again
+    * when they change. It comes after the `StepStarted` and before the `Acted` of the step, as a `DerivedRead`, and the
+    * fold ignores it. This case is the last one, so the earlier cases keep their places.
+    */
+  case PromptRecorded(fields: Vector[PromptField])
+
+/** A labeled part of a recorded field (docs/code-harness/PROMPT_PARTS.md, 4.3): the characters from `start` up to `end`
+  * of the text of the field, and its labels, from the outermost one to the innermost one. It is a span of the `Doc` of
+  * the field (docs/signatures/PROMPT_FORMS.md, 4).
+  */
+final case class PromptPart(start: Int, end: Int, path: Vector[String]) derives Schema, CanEqual
+
+/** An input field of the policy as a policy call sends it: its name, its text, and its labeled parts. A field with no
+  * labels has no parts.
+  */
+final case class PromptField(name: String, text: String, parts: Vector[PromptPart]) derives Schema, CanEqual:
+
+  /** The text of each part, with its labels. A part that does not fit in the text, for example in a damaged journal, is
+    * left out, so a reader of the journal does not fail.
+    */
+  def texts: Vector[(Vector[String], String)] =
+    parts.filter(p => 0 <= p.start && p.start <= p.end && p.end <= text.length)
+      .map(p => p.path -> text.substring(p.start, p.end))
 
 /** A derivation of the journal (CODE_HARNESS_DESIGN.md, 7.2): a fold that makes derived data, with a store of its own.
   * The memory tree is the first one.

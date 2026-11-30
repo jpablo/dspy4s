@@ -492,12 +492,28 @@ new = "        Right(if starts && false then Vector(granted, Entry.TurnStarted) 
 name = "Mutant: a DerivedRead is valid with no open policy call"
 [[mutant.edit]]
 file = "Decide.scala"
-old = "    case Entry.DerivedRead(_, _) => !s.stopping &&"
-new = "    case Entry.DerivedRead(_, _) => !s.closed ||"
+old = "    case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => !s.stopping &&"
+new = "    case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => !s.closed ||"
 
 [[mutant]]
 name = "Mutant: the fold of a DerivedRead changes the state"
 [[mutant.edit]]
 file = "SessionState.scala"
-old = "    case Entry.DerivedRead(_, _) => base"
-new = "    case Entry.DerivedRead(_, _) => base.copy(stopping = true)"
+old = "    case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => base"
+new = "    case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => base.copy(stopping = true)"
+
+# ── The record of the prompt of a step (docs/code-harness/PROMPT_PARTS.md, 4.3) ──
+
+[[mutant]]
+name = "Mutant: a PromptRecorded is not valid in a policy call"
+[[mutant.edit]]
+file = "Decide.scala"
+old = "    case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => !s.stopping &&"
+new = "    case Entry.DerivedRead(_, _) => !s.stopping &&"
+
+[[mutant]]
+name = "Mutant: the texts of a recorded field keep a part that does not fit in the text"
+[[mutant.edit]]
+file = "Entry.scala"
+old = "parts.filter(p => 0 <= p.start && p.start <= p.end && p.end <= text.length)"
+new = "parts.filter(p => 0 <= p.start && p.start <= p.end).map(p => p.copy(end = p.end.min(text.length + 1)))"

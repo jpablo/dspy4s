@@ -362,6 +362,10 @@ class InspectorLaws extends ScalaCheckSuite:
     assertEquals(sum(Entry.ScopeRecorded("6e4d30c4f9cc0b93fd", false)), "git head 6e4d30c4f9cc · with changes")
     assertEquals(sum(Entry.DerivedRead(DerivationName.Memory, 6L)), "the lines of the memory, build 6")
     assertEquals(
+      sum(Entry.PromptRecorded(Vector(PromptField("task", "a <b>", Vector(PromptPart(0, 5, Vector("all"))))))),
+      "task · 1 part · 5 characters"
+    )
+    assertEquals(
       sum(Entry.Acted("", "Read **the** file.\nThen stop.", Some("val n = 1\nval m = 2"))),
       Markdown.inline("Read **the** file.") + " (2 lines)" + """ <span class="note">· 2 lines of code</span>"""
     )
@@ -998,6 +1002,9 @@ object InspectorLaws:
         Gen.oneOf(LoopEnd.Limit, LoopEnd.Off, LoopEnd.Stopped, LoopEnd.Restarted)
       ).map(Entry.GoalLoopEnded(_)),
       Gen.choose(0L, 1_000_000L).map(Entry.DerivedRead(DerivationName.Memory, _)),
+      text.map(t =>
+        Entry.PromptRecorded(Vector(PromptField("task", t, Vector(PromptPart(0, t.length, Vector("all"))))))
+      ),
       text.map(t => Entry.Releasing(Vector(ReleaseItem.Keep(t, "fake")))),
       text.map(t => Entry.Released(ReleaseStep(ReleaseItem.Keep(t, "fake"), ReleaseResult.Failed(t)))),
       Gen.oneOf(

@@ -3,7 +3,7 @@ package dspy4s.harness
 import dspy4s.harness.kernel.{
   ArgMatch, CellOutcome, EffectResult, Entry, GuardRule, ReleaseItem, ReleaseResult, ReleaseStep
 }
-import dspy4s.harness.kernel.{LoopEnd, SessionOutcome}
+import dspy4s.harness.kernel.{LoopEnd, PromptField, PromptPart, SessionOutcome}
 import dspy4s.harness.kernel.TurnOutcome
 import dspy4s.harness.sandbox.Environment
 import zio.blocks.schema.json.Json
@@ -66,7 +66,24 @@ final case class Secrets(values: Map[String, String]) derives CanEqual:
           Entry.GoalChecked(c.copy(reason = maskText(c.reason), blocker = maskText(c.blocker)))
         case Entry.GoalLoopEnded(why) => Entry.GoalLoopEnded(loopEnd(why))
         // A derivation and a build number hold no text.
-        case Entry.DerivedRead(_, _) => entry
+        case Entry.DerivedRead(_, _)      => entry
+        case Entry.PromptRecorded(fields) => Entry.PromptRecorded(fields.map(promptField))
+
+  /** A recorded field with its text masked (docs/code-harness/PROMPT_PARTS.md, 4.3). A mask can change the length of
+    * the text, so the mask cuts the text at each start and each end of a part, masks each piece, and moves each start
+    * and each end by the lengths of the masked pieces. When the masked pieces do not give the mask of the whole text, a
+    * secret crosses the edge of a part, and the field keeps the mask of the whole text and no part.
+    */
+  private def promptField(field: PromptField): PromptField =
+    val whole = maskText(field.text)
+    if whole == field.text then field
+    else
+      val cuts   = (0 +: field.parts.flatMap(p => Vector(p.start, p.end)) :+ field.text.length).distinct.sorted
+      val pieces = cuts.zip(cuts.drop(1)).map((a, b) => maskText(field.text.substring(a, b)))
+      if pieces.mkString != whole then PromptField(field.name, whole, Vector.empty)
+      else
+        val moved = cuts.zip(pieces.scanLeft(0)(_ + _.length)).toMap
+        PromptField(field.name, whole, field.parts.map(p => PromptPart(moved(p.start), moved(p.end), p.path)))
 
   /** A step of a release with each text masked: the paths, the names, the commit and the error (8.7). */
   private def released(step: ReleaseStep): ReleaseStep =

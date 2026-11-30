@@ -1227,3 +1227,33 @@ name = "Mutant: the close of the builder does not stop its calls"
 file = "Builder.scala"
 old = "    stopCalls()\n"
 new = "    if label.isEmpty then stopCalls()\n"
+
+# ── The record of the prompt of a step (docs/code-harness/PROMPT_PARTS.md, 4.3) ──
+
+[[mutant]]
+name = "Mutant: the effects record the fields at each policy call"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "if !recorded.contains(fields) then"
+new = "if recorded.isEmpty || recorded.nonEmpty then"
+
+[[mutant]]
+name = "Mutant: the record of a field has no parts"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "PromptField(name, doc.layout, doc.outline.map(s => PromptPart(s.start, s.end, s.path)))"
+new = "PromptField(name, doc.layout, doc.outline.take(0).map(s => PromptPart(s.start, s.end, s.path)))"
+
+[[mutant]]
+name = "Mutant: the mask of a recorded field keeps the old places of the parts"
+[[mutant.edit]]
+file = "Secrets.scala"
+old = "PromptField(field.name, whole, field.parts.map(p => PromptPart(moved(p.start), moved(p.end), p.path)))"
+new = "PromptField(field.name, whole, field.parts.map(p => PromptPart(p.start, p.end, p.path ++ moved.keys.take(0).map(_.toString))))"
+
+[[mutant]]
+name = "Mutant: a secret that crosses the edge of a part keeps the parts"
+[[mutant.edit]]
+file = "Secrets.scala"
+old = "if pieces.mkString != whole then PromptField(field.name, whole, Vector.empty)"
+new = "if pieces.mkString != whole then PromptField(field.name, whole, field.parts)"

@@ -89,6 +89,40 @@ class SecretLaws extends ScalaCheckSuite:
     assertEquals(known.mask(Entry.GoalLoopStarted(5)), Entry.GoalLoopStarted(5))
   }
 
+  property("Secret: the mask of a recorded field masks its text, and each part covers the masked text of the part") {
+    // A mask changes the length of the text, so the parts move (docs/code-harness/PROMPT_PARTS.md, 4.3, P9).
+    import dspy4s.core.prompt.Doc
+    val genField =
+      for
+        known <- secrets
+        texts <- Gen.choose(1, 3).flatMap(n => Gen.listOfN(n, texts(known)))
+      yield
+        val doc = Doc.join(Doc.Blank)(texts.zipWithIndex.map((t, i) => Doc.text(t).label(s"p$i"))*)
+        (known, HarnessEffects.field("task", doc.label("all")))
+    forAllNoShrink(genField) { (known, field) =>
+      known.mask(Entry.PromptRecorded(Vector(field))) match
+        case Entry.PromptRecorded(Vector(masked)) => masked.text == known.maskText(field.text) &&
+          masked.parts.size == field.parts.size &&
+          masked.texts == field.texts.map((path, text) => path -> known.maskText(text))
+        case other => fail(s"not a record: $other")
+    }
+  }
+
+  test("Secret: a secret that crosses the edge of a part gives the mask of the whole text and no part") {
+    val v     = "fake-secret-value-5"
+    val known = Secrets(Map("FAKE_KEY" -> v))
+    val text  = s"start $v end"
+    val field =
+      PromptField("task", text, Vector(PromptPart(0, 10, Vector("a")), PromptPart(10, text.length, Vector("b"))))
+    val masked = known.mask(Entry.PromptRecorded(Vector(field)))
+    assertEquals(masked, Entry.PromptRecorded(Vector(PromptField("task", "start «secret:FAKE_KEY» end", Vector.empty))))
+    // A field with no secret stays as it is.
+    assertEquals(
+      Secrets(Map("FAKE_KEY" -> "other-fake-value")).mask(Entry.PromptRecorded(Vector(field))).toString,
+      Entry.PromptRecorded(Vector(field)).toString
+    )
+  }
+
   test("Secret: the mask reaches the options of the model of a ModelChanged, as of an Activated") {
     // A person changes the options of the model during a session (CLI_SCREEN.md, 14.4).
     val v     = "fake-secret-value-3"

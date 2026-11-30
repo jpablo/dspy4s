@@ -280,6 +280,6 @@ Each law is a property with generated values:
 | | Question | Proposal |
 |---|---|---|
 | O1 | How does the derivation find the `InputType` of a type? | Only in the companion object of the type, through a macro, as `Shape.canonicalSchema` ignores ambient schemas. So a type has one prompt form. A second form needs a second type (E7), for example `opaque type FileNames = Vector[ProjectFile]`. |
-| O2 | The order of the work | Done for `Doc` and `Render` (round 3). Next: the record of the outlines in the harness, then the boundary (7.3) with `InputType`, then `Read`, `Form` and `OutputType`, with `Code` as the first type. |
+| O2 | The order of the work | Done for `Doc` and `Render` (round 3), and for the record of the outlines in the harness (`PromptRecorded`, 2026-11-29). Next: the boundary (7.3) with `InputType`, then `Read`, `Form` and `OutputType`, with `Code` as the first type. |
 | O3 | Does the derivation give a `Render` for a case class with no form, made from the labeled fields? | Not now. JSON stays the default (E6). A derived labeled render can come later as an explicit choice. |
 | O4 | The module | Built in `core` (`dspy4s.core.prompt`): `Doc` and `Render` need only the `Monoid` of the algebra module, and the harness uses them now. `Render.default` needs the text of the chat adapter, so it goes with the boundary. |

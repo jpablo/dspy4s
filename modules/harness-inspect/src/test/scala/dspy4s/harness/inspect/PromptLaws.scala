@@ -2,7 +2,8 @@ package dspy4s.harness.inspect
 
 import dspy4s.core.contracts.{DspyError, DynamicValues, History, LmTransportError, RuntimeContext}
 import dspy4s.core.runtime.RuntimeEnvironment
-import dspy4s.harness.{Harness, HarnessEnv, Models, PolicyAdapter, PolicyInput}
+import dspy4s.core.prompt.Doc
+import dspy4s.harness.{Harness, HarnessEffects, HarnessEnv, Models, PolicyAdapter, PolicyInput}
 import dspy4s.harness.host.HostSupport.withRoot
 import dspy4s.harness.host.{ExchangeFile, SessionFile}
 import dspy4s.harness.kernel.*
@@ -375,6 +376,113 @@ class PromptLaws extends munit.FunSuite:
     assert(html.contains("""href="/s/fake-session-1/x/x4?against=x2""""), html)
     // The text names the earlier call by its number, as its HTTP row does (L29).
     assert(html.contains("""Against the prompt of <a href="/s/fake-session-1/x/x2">exchange 1</a>."""), html)
+  }
+
+  // ── The record of the parts (L36) ──
+
+  /** A record of the task of `input`, with three labeled parts. */
+  private def recorded: PromptField =
+    HarnessEffects.field(
+      "task",
+      Doc.text("FAKE-TASK").label("folder") +/
+        Doc.join("")(Doc.text("FAKE-TASK-"), Doc.text("LINE-2").label("line")).label("shell")
+    )
+
+  /** The view of the Task tab in the HTML of a prompt. */
+  private def taskView(html: String): String =
+    """(?s)<div class="pview" data-pview="field-task" hidden>(.*?)</div><div class="pview" """.r
+      .findFirstMatchIn(html).map(_.group(1)).getOrElse(fail(s"no task view in ${html.take(600)}"))
+
+  test("Prompt L36: with a record of its parts, the Task tab opens on the parts, and a note names the record") {
+    // The inspector reads the parts of the task from the journal (docs/code-harness/PROMPT_PARTS.md, 4.5).
+    val prompt = promptOf(bodyOf(input))
+    assertEquals(recorded.text, input.task)
+    val mark = PromptMark(exchange("x1", 3L, ""), prompt, None, None, Some(PromptRecord(5L, Vector(recorded))))
+    val view = taskView(PromptView.html(SessionId("fake-session-1"), mark))
+    assert(
+      view.contains(
+        """<button data-form="parts" class="on">Parts</button><button data-form="markdown">Markdown</button>""" +
+          """<button data-form="raw">Raw</button>"""
+      ),
+      view
+    )
+    assert(view.contains("The task of the request is the text of the record #5, with 3 labeled parts."), view)
+    assert(view.contains("""<details class="ppart" style="--depth:0"><summary><code>folder</code>"""), view)
+    assert(view.contains("""<details class="ppart" style="--depth:1"><summary><code>shell / line</code>"""), view)
+    assert(view.contains("""<pre class="ptext">LINE-2</pre>"""), view)
+    assert(view.contains("""<div class="md ptask" data-form-view="markdown" hidden>"""), view)
+  }
+
+  test("Prompt L36: a record with another text gives a warning, and no record or no parts keep the Markdown view") {
+    val prompt                                     = promptOf(bodyOf(input))
+    def view(record: Option[PromptRecord]): String =
+      taskView(PromptView.html(
+        SessionId("fake-session-1"),
+        PromptMark(exchange("x1", 3L, ""), prompt, None, None, record)
+      ))
+    val other = view(Some(PromptRecord(5L, Vector(recorded.copy(text = "FAKE-OTHER")))))
+    assert(
+      other.contains("""<p class="note warn">The task of the request differs from the text of the record #5.</p>"""),
+      other
+    )
+    val none = view(None)
+    assert(none.contains("The journal has no record of the parts of this task."), none)
+    assert(!none.contains("data-form=\"parts\"") &&
+      none.contains("""<div class="md ptask" data-form-view="markdown">"""))
+    val plain = view(Some(PromptRecord(5L, Vector(recorded.copy(parts = Vector.empty)))))
+    assert(plain.contains("with no labeled parts") && !plain.contains("data-form=\"parts\""), plain)
+  }
+
+  test("Prompt L36: the Changes tab names the labeled parts of the task that changed") {
+    val before = promptOf(bodyOf(input))
+    val now    =
+      HarnessEffects.field("task", Doc.text("FAKE-TASK").label("folder") +/ Doc.text("FAKE-NEW-LINE").label("shell"))
+    val after = promptOf(bodyOf(input.copy(task = now.text)))
+    val mark  = PromptMark(
+      exchange("x4", 15L, ""),
+      after,
+      Some((exchange("x2", 8L, ""), before)),
+      None,
+      Some(PromptRecord(9L, Vector(now))),
+      Some(PromptRecord(5L, Vector(recorded)))
+    )
+    assertEquals(mark.changedParts("task"), Some(Vector("shell", "shell / line")))
+    val html = PromptView.html(SessionId("fake-session-1"), mark)
+    assert(html.contains("""<p class="note">The parts that changed: shell, shell / line.</p>"""), html)
+    // With no record of the earlier call, the tab names no part.
+    assertEquals(mark.copy(recordBefore = None).changedParts("task"), None)
+  }
+
+  test("Prompt L36: the store finds the last record at or before a call, and the page shows it and its line") {
+    withRoot { root =>
+      val session = SessionId("fake-session-1")
+      // The record comes after the StepStarted of the first step, at seq 4.
+      val entries = InspectorLaws.turn.patch(4, Vector(Entry.PromptRecorded(Vector(recorded))), 0)
+      InspectorLaws.journal(root, session, entries): Unit
+      val store = Store(root)
+      assertEquals(store.record(session, 3L), None)
+      assertEquals(store.record(session, 4L), Some(PromptRecord(4L, Vector(recorded))))
+      assertEquals(store.record(session, 20L).map(_.seq), Some(4L))
+      Files.createDirectories(SessionFile.folderOf(root))
+      Files.writeString(
+        ExchangeFile.pathOf(root, session),
+        exchange("x1", 4L, bodyOf(input)).request.print + "\n",
+        UTF_8
+      )
+      val inspector = Inspector.start(root, 0).fold(e => fail(e), identity)
+      try
+        val client = HttpClient.newHttpClient()
+        val page   = client.send(
+          HttpRequest.newBuilder(URI.create(inspector.url + s"s/${session.value}")).GET().build(),
+          BodyHandlers.ofString()
+        ).body()
+        assert(page.contains("""<code>shell / line</code>"""), page)
+        assert(page.contains("The task of the request is the text of the record #4"), page)
+        // The Entries view has a line for the record, and the trajectory has no row for it.
+        assert(page.contains("task · 3 parts · 26 characters"), page)
+        assert(!page.contains("NOTE</span><div class=\"sum\">PromptRecorded"), page)
+      finally inspector.close()
+    }
   }
 
   // ── The page ──

@@ -3,6 +3,7 @@ package dspy4s.harness
 import dspy4s.core.contracts.{ConfigurationError, DspyError, FieldSpec, ParseError, RuntimeContext, RuntimeError}
 import dspy4s.core.contracts.SignatureLayout
 import dspy4s.core.data.RawPrediction
+import dspy4s.core.prompt.Doc
 import dspy4s.harness.guest.{Access, Data, DataShape, Mode, Scope, preamble}
 import dspy4s.harness.kernel.*
 import dspy4s.harness.repl.{ApiReference, Bindings, ScalaRepl}
@@ -170,7 +171,7 @@ final case class Harness[I, O](
           limits.callsPerCell
         )
       val effects = HarnessEffects(
-        _ => task,
+        _ => Doc.text(task),
         Harness.apiReference(config.mode),
         policy,
         strategyAt(depth),

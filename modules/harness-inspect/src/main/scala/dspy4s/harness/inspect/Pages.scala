@@ -119,13 +119,14 @@ object Pages:
 
   /** The policy calls of `shown` with an `after` from `from` on that have a new prompt (5.8), by their ids. The
     * comparison starts at the first policy call of `shown`, so the first call of the page has a new prompt. Each one
-    * has the last `Activated` at or before it.
+    * has the last `Activated` and the last `PromptRecorded` at or before it.
     */
   private def promptsOf(store: Store, session: SessionId, shown: Vector[Exchange], from: Long)
       : Map[String, PromptMark] =
     val (earlier, later) = shown.filter(Prompt.policy).sortBy(_.after).partition(_.after < from)
     Prompt.starts(later, earlier.lastOption).map { (x, prompt, before) =>
-      x.id -> PromptMark(x, prompt, before, store.activation(session, x.after))
+      val earlier = before.flatMap((b, _) => store.record(session, b.after))
+      x.id -> PromptMark(x, prompt, before, store.activation(session, x.after), store.record(session, x.after), earlier)
     }.toMap
 
   /** The page of a probe: its journal, with no exchanges. The exchanges of a probe are in the file of its caller. */

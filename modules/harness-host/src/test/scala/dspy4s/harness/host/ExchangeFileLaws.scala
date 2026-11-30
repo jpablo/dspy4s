@@ -172,18 +172,28 @@ class ExchangeFileLaws extends ScalaCheckSuite:
       assertEquals(lines.filter(text(_, "kind").contains("reply")).map(text(_, "id")), requests.map(text(_, "id")))
       assertEquals(requests.size, endpoint.calls.get)
       assert(requests.forall(text(_, "session").contains(id(1).value)), requests.map(_.print).toString)
-      // The first step of a turn commits a DerivedRead after its StepStarted (7.2, choice 3), so the policy call of
-      // that step starts after the DerivedRead.
-      val log   = handle.read(-1)
-      val steps = log.zip(log.drop(1).map(Some(_)) :+ None).collect {
-        case (Logged(seq, _, Entry.StepStarted(_)), next) =>
-          next.collect { case Logged(read, _, Entry.DerivedRead(_, _)) => read }.getOrElse(seq)
+      // The first step of a turn commits a DerivedRead after its StepStarted (7.2, choice 3), and the first policy
+      // call of an activation commits a PromptRecorded (docs/code-harness/PROMPT_PARTS.md, 4.3). So the policy call of
+      // a step starts after the last of these records.
+      val log                             = handle.read(-1)
+      def isRecord(entry: Entry): Boolean =
+        entry match
+          case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => true
+          case _                                                 => false
+      val steps = log.zipWithIndex.collect { case (Logged(seq, _, Entry.StepStarted(_)), i) =>
+        log.drop(i + 1).takeWhile(l => isRecord(l.entry)).lastOption.fold(seq)(_.seq)
       }
       assert(
         log.exists(_.entry match
           case Entry.DerivedRead(_, _) => true
           case _                       => false),
         "the session has no DerivedRead"
+      )
+      assert(
+        log.exists(_.entry match
+          case Entry.PromptRecorded(_) => true
+          case _                       => false),
+        "the session has no PromptRecorded"
       )
       val asked   = requests.filter(text(_, "predictor").contains("policy"))
       val summary = requests.filter(r => isSummary(promptOf(text(r, "body").getOrElse(""))))

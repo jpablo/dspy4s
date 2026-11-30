@@ -33,7 +33,8 @@ enum Part:
   /** Another model call, for example of `llmQuery` or of the finisher. */
   case Llm(call: Exchange)
 
-  /** Each other entry, for example `StopRequested`. A `DerivedRead` has no row in the views. */
+  /** Each other entry, for example `StopRequested`. A `DerivedRead` and a `PromptRecorded` have no row in the views.
+    */
   case Note(row: Row)
 
   /** The rows of the journal in this part. An `Acted` with code is in its `Model` and in its `Cell`. */
@@ -439,7 +440,8 @@ object Story:
   private[inspect] def event(row: Row): Option[(String, String)] =
     row.logged.toOption.map(_.entry) match
       case Some(
-            Entry.ScopeRecorded(_, _) | Entry.DerivedRead(_, _) | Entry.Input(_, _, _) | Entry.TurnStarted |
+            Entry.ScopeRecorded(_, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _) |
+            Entry.TurnStarted |
             Entry.StepStarted(_) | Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | Entry.EffectDone(_, _) |
             Entry.Observed(_, _, _) | Entry.TurnEnded(_)
           ) => None
@@ -488,6 +490,7 @@ object Story:
           case Entry.Observed(_, outcome, _) => Some(("Cell output", s"$minute · ${first(outcome.words)}"))
           case Entry.TurnEnded(outcome)      => Some(("Turn ended", s"$minute · ${first(outcome.report)}"))
           case Entry.DerivedRead(_, _)       => None
+          case Entry.PromptRecorded(_)       => None
 
   /** The words of the outcome of a cell. */
   private def outcomeWords(outcome: CellOutcome): String =

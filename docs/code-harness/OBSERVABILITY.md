@@ -659,6 +659,12 @@ exchange. A click on the row opens a box with these tabs:
 - `Task`: the task as Markdown (2026-11-22), so its headings, lists and code blocks show as in a reply, and a Scala
   fence has the colors of Scala. A `Raw` button shows the exact text, and the `Markdown` button shows the Markdown
   again.
+  With a record of its parts (2026-11-29, docs/code-harness/PROMPT_PARTS.md, 4.5), the tab opens on a third view,
+  `Parts`: one row for each labeled part of the task, in the order of the text, with its labels, its size and its text
+  behind a click. A part in another part, for example a file of the project, has one more step of indent. The page finds
+  the last `PromptRecorded` of the journal at or before the call (`Store.record`, through `SessionFile.lastOfKind`). A
+  note compares the recorded text with the task of the request: it names the record when they are equal, and it is a
+  warning when they differ. A journal from before the record has a note that it has no record.
 - `API (N)`: the calls of `object api` in the API reference. Each call has its first sentence, and a click shows its
   signature up to the `=` of its body and its whole comment. The Scala source is behind a click. The signatures and
   the source have the colors of Scala source (5.3).
@@ -840,6 +846,13 @@ The inspector:
   line of an exchange has the link and the words of the `HTTP` row of the trajectory, and no raw path. The page has
   the head of the columns. The follow gives the gap of its first line from the row before. The address `#e{seq}`
   opens its line, and `Expand all` opens each line.
+- **L36. The record of the parts of the task.** The `Task` tab of a prompt with a record of its parts opens on the
+  `Parts` view, with one row for each part and its labels, and the indent of a part in another part. Its note names
+  the record when the recorded text is the task of the request, and it is a warning when they differ. With no record,
+  or with a record that has no parts, the tab opens on the Markdown, as before. The `Changes` tab names the labeled
+  parts that changed when the two calls have a record. The store finds the last `PromptRecorded` at or before a call.
+  The Entries view has a line for each record with the name, the count of the parts and the size of each field, and
+  the chat and the trajectory have no row for it.
 - **L35. The turns of the Entries view.** The line of a `TurnStarted` with its turn has the mark of the end, the first
   line of the message, and the numbers of the trajectory. A turn with no `TurnEnded` has the class `running` and the
   mark `…`, and a turn that failed has `✗`. With no turn, the line has no summary. The page has the controls of the

@@ -328,9 +328,9 @@ class StoryLaws extends ScalaCheckSuite:
       val html = Story.html(SessionId("fake-session-1"), Story.of(rows, Vector.empty), Start)
       e match
         // An Input alone is a message, and a TurnStarted alone is a turn, so they have no NOTE row.
-        case Entry.Input(_, _, _) | Entry.TurnStarted => ()
-        case Entry.DerivedRead(_, _)                  => assert(!html.contains("k-note"), html)
-        case _                                        =>
+        case Entry.Input(_, _, _) | Entry.TurnStarted          => ()
+        case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => assert(!html.contains("k-note"), html)
+        case _                                                 =>
           val (title, facts) = Story.words(rows.head).getOrElse(fail(s"no words for $e"))
           val card           = rows.head.logged.fold(error => fail(error), EntryViews.card)
           assert(

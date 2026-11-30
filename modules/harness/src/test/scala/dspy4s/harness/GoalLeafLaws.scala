@@ -41,7 +41,7 @@ class GoalLeafLaws extends FunSuite:
   private def effectsOf(journal: MemoryJournal, leaf: Boolean)(using RuntimeContext): HarnessEffects =
     val zooms = ZoomSource()
     HarnessEffects(
-      _ => "FAKE-TASK",
+      _ => dspy4s.core.prompt.Doc.text("FAKE-TASK"),
       Harness.apiReference(none),
       Predict(Signature.derived[PolicyInput, PolicyStep]("policy", Harness.policyInstructions), name = Some("policy")),
       Window,

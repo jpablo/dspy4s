@@ -300,6 +300,9 @@ details.prompt>summary{cursor:pointer}
 .forms{margin-left:6px}.forms button{font-size:11px;padding:0 6px}
 .ptask{background:var(--code);border-radius:6px;padding:8px 12px;max-height:36em;overflow:auto}
 .ptask :not(pre)>code{background:var(--card)}
+.pparts .ppart{margin:2px 0 2px calc(var(--depth,0)*18px);border-bottom:1px solid var(--line);padding:3px 0}
+.pparts .ppart>summary{cursor:pointer}.pparts .ppart .about{color:var(--muted);font-size:12px;margin-left:6px}
+.pparts .ppart>pre.ptext{margin:4px 0}.note.warn{color:var(--warn)}
 .fields{border-collapse:collapse;font-size:12.5px;margin:2px 0 8px;width:100%}
 .fields td{border-top:1px solid var(--line);padding:4px 10px 4px 0;vertical-align:top}
 .fields td:first-child{white-space:nowrap}.fields td p{margin:0}

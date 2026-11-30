@@ -229,14 +229,16 @@ final class WorkRuntime(
           case _                => None
         val effects = HarnessEffects(
           log =>
-            WorkRuntime.taskOf(
-              session,
-              journal.state.config,
-              scope,
-              words,
-              project,
-              owes = owner.exists(source => dspy4s.harness.kernel.owes(source, log)),
-              looping = journal.state.loop.isDefined
+            WorkTask.render.render(
+              WorkRuntime.taskParts(
+                session,
+                journal.state.config,
+                scope,
+                words,
+                project,
+                owes = owner.exists(source => dspy4s.harness.kernel.owes(source, log)),
+                looping = journal.state.loop.isDefined
+              )
             ),
           Harness.apiReference(config.mode),
           WorkRuntime.policyOf(session, policy),

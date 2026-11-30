@@ -1735,6 +1735,10 @@ new words:
      `n`, so a replay of a `DerivedRead` reads the same lines.
    - A policy exchange of the first step of a turn starts after the `DerivedRead`, so its `after` is the seq of the
      `DerivedRead` (law L7 of [OBSERVABILITY.md](OBSERVABILITY.md)). The inspector shows the read as a part of the step.
+   - A step can also hold a `PromptRecorded` before its `Acted` (2026-11-29, [PROMPT_PARTS.md](PROMPT_PARTS.md), 4.3):
+     the text and the labeled parts of the task of its policy call. The effects commit it at the first policy call of
+     an activation, and again when the task changes. The fold ignores it, and the kernel accepts it only during a
+     policy call, as a `DerivedRead`. Then the `after` of the policy exchange is the seq of the last of these records.
 4. **The policy call comes first.** The summary calls and the policy calls go to the same endpoint. The builder runs at
    most `HarnessLimits.batch` leaf calls at the same time. It starts no new leaf call while a policy call of its session
    waits for its reply, and the calls that already run go on to their end.

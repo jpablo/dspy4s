@@ -1,7 +1,7 @@
 package dspy4s.harness.inspect
 
 import dspy4s.harness.host.{Catalog, CatalogRow, ExchangeFile, SessionFile, catalogRow}
-import dspy4s.harness.kernel.SessionId
+import dspy4s.harness.kernel.{Entry, Logged, SessionId}
 
 import java.nio.file.{Files, Path}
 import scala.jdk.CollectionConverters.*
@@ -73,6 +73,15 @@ final class Store(val root: Path):
     */
   def activation(session: SessionId, upTo: Long): Option[SessionFile.Row] =
     opened(SessionFile.pathOf(root, session), session)(_.lastOfKind("Activated", upTo)).toOption.flatten
+
+  /** The last `PromptRecorded` of the journal of `session` with a `seq` up to `upTo`, or none
+    * (docs/code-harness/PROMPT_PARTS.md, 4.5). The read does not decode the rows between them.
+    */
+  def record(session: SessionId, upTo: Long): Option[PromptRecord] =
+    opened(SessionFile.pathOf(root, session), session)(_.lastOfKind("PromptRecorded", upTo)).toOption.flatten
+      .flatMap(row =>
+        row.logged.toOption.collect { case Logged(seq, _, Entry.PromptRecorded(fields)) => PromptRecord(seq, fields) }
+      )
 
   /** The exchanges of `session` and the size of its exchange file. */
   def exchanges(session: SessionId): (Vector[Exchange], Long) = Exchanges.read(ExchangeFile.pathOf(root, session))

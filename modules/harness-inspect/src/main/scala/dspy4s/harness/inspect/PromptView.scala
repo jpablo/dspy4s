@@ -1,6 +1,6 @@
 package dspy4s.harness.inspect
 
-import dspy4s.harness.kernel.SessionId
+import dspy4s.harness.kernel.{PromptField, SessionId}
 
 import Html.escape
 
@@ -31,8 +31,9 @@ object PromptView:
     val head = s"""<summary class="r k-system"><span class="kind">SYSTEM</span><div class="sum">$title · """ +
       s"""${escape(facts)}</div>""" +
       """<span class="n"></span>""" * 4 + "</summary>"
-    val fields = prompt.fields.map((name, value) => (s"field-$name", label(name, calls), field(name, value, calls)))
-    val tabs   = (("instructions", "Instructions", instructions(prompt.instructions)) +: fields) ++
+    val fields =
+      prompt.fields.map((name, value) => (s"field-$name", label(name, calls), field(name, value, calls, mark.record)))
+    val tabs = (("instructions", "Instructions", instructions(prompt.instructions)) +: fields) ++
       Vector(("settings", "Settings", settings(session, mark))) ++
       Option.when(changed)(("changes", "Changes", changes(session, mark)))
     val first   = if changed then "changes" else "instructions"
@@ -72,18 +73,24 @@ object PromptView:
           s"""<div class="pinstr" data-form-view="parts">${Instructions.html(parts)}</div>""" +
           s"""<pre class="ptext" data-form-view="raw" hidden>${marked(text)}</pre>"""
 
-  /** The view of a fixed field. The task shows its Markdown, with a button for its raw text. The API reference shows
-    * its calls first, each with its signature and its comment behind a click, and then its Scala source behind a click.
-    * The source and the signatures have the colors of Scala (L26).
+  /** The view of a fixed field. The task shows its Markdown, with a button for its raw text. With a record of its parts
+    * (docs/code-harness/PROMPT_PARTS.md, 4.5), it opens on the parts, and a note compares the record with the request.
+    * The API reference shows its calls first, each with its signature and its comment behind a click, and then its
+    * Scala source behind a click. The source and the signatures have the colors of Scala (L26).
     */
-  private def field(name: String, value: String, calls: Vector[ApiCall]): String =
+  private def field(name: String, value: String, calls: Vector[ApiCall], record: Option[PromptRecord]): String =
     val shown = if name == "apiReference" then Highlight.sourceHtml(value) else escape(value)
     val text  = s"""<pre class="ptext">$shown</pre>"""
     if name == "task" then
       // The task is Markdown, so the tab shows it as Markdown, and a button shows its raw text.
-      val forms = Html.forms("markdown" -> "Markdown", "raw" -> "Raw")
-      s"""<p class="note">The field task: ${escape(size(value))}. $forms</p>""" +
-        s"""<div class="md ptask" data-form-view="markdown">${Markdown.html(value)}</div>""" +
+      val recorded  = record.flatMap(r => r.field(name).map(r.seq -> _))
+      val withParts = recorded.filter((_, f) => f.parts.nonEmpty)
+      val forms     = Html.forms(withParts.map(_ => "parts" -> "Parts").toVector ++
+        Vector("markdown" -> "Markdown", "raw" -> "Raw")*)
+      val hidden = if withParts.isDefined then " hidden" else ""
+      s"""<p class="note">The field task: ${escape(size(value))}. $forms</p>${check(value, recorded)}""" +
+        withParts.fold("")((_, f) => s"""<div class="pparts" data-form-view="parts">${parts(f)}</div>""") +
+        s"""<div class="md ptask" data-form-view="markdown"$hidden>${Markdown.html(value)}</div>""" +
         s"""<pre class="ptext" data-form-view="raw" hidden>${escape(value)}</pre>"""
     else if name != "apiReference" || calls.isEmpty then
       s"""<p class="note">The field ${escape(name)}: ${escape(size(value))}.</p>$text"""
@@ -97,6 +104,31 @@ object PromptView:
       s"""<p class="note">${escape(Story.plural(calls.size, "call"))} of <code>object api</code>. """ +
         s"""The field apiReference: ${escape(size(value))}.</p>$list""" +
         s"""<details class="source"><summary>The Scala source</summary>$text</details>"""
+
+  /** The note that compares the recorded text of the task with the task of the request (P8 of
+    * docs/code-harness/PROMPT_PARTS.md): a plain note when they are equal, and a warning when they differ.
+    */
+  private def check(value: String, recorded: Option[(Long, PromptField)]): String =
+    recorded match
+      case None                              => """<p class="note">The journal has no record of the parts of this task.</p>"""
+      case Some((seq, f)) if f.text == value =>
+        val parts = if f.parts.isEmpty then "no labeled parts" else Story.plural(f.parts.size.toLong, "labeled part")
+        s"""<p class="note">The task of the request is the text of the record #$seq, with ${escape(parts)}.</p>"""
+      case Some((seq, _)) =>
+        s"""<p class="note warn">The task of the request differs from the text of the record #$seq.</p>"""
+
+  /** Each labeled part of `f`, in the order of the text, with its labels, its size, and its text behind a click. A part
+    * in another part has one more step of indent.
+    */
+  private def parts(f: PromptField): String =
+    f.texts.map { (path, text) =>
+      s"""<details class="ppart" style="--depth:${path.size - 1}"><summary><code>${escape(
+          path.mkString(" / ")
+        )}</code> """ +
+        s"""<span class="about">${escape(size(text))}</span></summary><pre class="ptext">${escape(
+            text
+          )}</pre></details>"""
+    }.mkString
 
   /** The facts of the request, and the last `Activated` at or before the call, as its card in the entries view. */
   private def settings(session: SessionId, mark: PromptMark): String =
@@ -135,7 +167,11 @@ object PromptView:
       head + mark.changes.map { name =>
         val lines = (p: Prompt) => p.part(name).fold(Vector.empty[String])(_.linesIterator.toVector)
         val hunks = LineDiff.hunks(LineDiff.diff(lines(before), lines(mark.prompt)))
-        s"<h3>${escape(name)}</h3>" +
+        val parts = mark.changedParts(name).fold("") { changed =>
+          if changed.isEmpty then """<p class="note">No labeled part changed.</p>"""
+          else s"""<p class="note">The parts that changed: ${escape(changed.mkString(", "))}.</p>"""
+        }
+        s"<h3>${escape(name)}</h3>" + parts +
           (if hunks.isEmpty then """<p class="note">Only the white space at the end changed.</p>"""
            else hunks.map(ExchangePage.hunk).mkString)
       }.mkString

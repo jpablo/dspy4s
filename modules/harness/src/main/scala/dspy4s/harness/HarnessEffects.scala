@@ -2,7 +2,8 @@ package dspy4s.harness
 
 import dspy4s.core.contracts.{DspyError, DynamicValues, LmUsage, ParseError, RuntimeContext}
 import dspy4s.core.runtime.{UsageScope, UsageTracker}
-import dspy4s.harness.kernel.{CellOutcome, Command, Entry, GoalCheck, Logged, Position, Source}
+import dspy4s.core.prompt.Doc
+import dspy4s.harness.kernel.{CellOutcome, Command, Entry, GoalCheck, Logged, Position, PromptField, PromptPart, Source}
 import dspy4s.harness.repl.{CellRun, ScalaRepl, lostNames, topLevelNames}
 import dspy4s.programs.strategies.Predict
 import zio.blocks.schema.DynamicValue
@@ -13,22 +14,24 @@ import zio.blocks.schema.json.Json
   *   - `callPolicy` updates the derived data of `strategy` at the first call of each turn (`derivedFor`, 7.2, choices 2
   *     and 3), projects the log of `journal` into the budget of `limits`, spends one call of the budget that `budget`
   *     gives (the budget of the program call, or of the turn of a work session), and calls `policy` with the task and
-  *     the API reference. The task is `task` of the same log, so the task of a work session can change with the debt of
-  *     a report (8.6). A spent budget fails the call with a plain error, so the turn ends `Failed` (8.2). The status
-  *     says when a step is the last one, and the code of a step that must answer does not run. The call has the adapter
-  *     of the context in a `PolicyAdapter`, so a reply with no text field gets a step from the rules of
-  *     `PolicyAdapter.values`, with no second model call. A code in one outer ``` fence is the code in the fence
-  *     (`unfenced`), so `Acted` and the history hold no fence. A code that is empty, `null` or `None` is no code,
-  *     because the chat adapter keeps the text of an empty field (9). The error of a reply that did not parse has the
-  *     start of the reply (`failure`). The trace of the call goes to the `RuntimeContext`, so an optimizer sees it. The
-  *     call of `policy` runs through `runner`, so a work session can cut it (10.3). After the update, `zooms` gets the
-  *     reader `strategy.zoom` of the new derived data, so `zoom` of a cell reads it (7.1). After the projection,
-  *     `progress` gets its size and the budget, so a client shows them (10.6). With `drafts`, the call streams: each
-  *     model call of the policy writes its draft there while it runs, and the draft goes away at the end of the call
-  *     (CLI_SCREEN.md, 13). The stream is a preview, so the step is the same as with no `drafts`. Each call has the
-  *     options of the model of the session in the state of the journal, so a `ModelChanged` of this activation applies
-  *     to the next call (CLI_SCREEN.md, 14.4). At the end of the call, `progress` gets the prompt and completion tokens
-  *     of its last model call, when the reply had a usage.
+  *     the API reference. The task is the layout of `task` of the same log, so the task of a work session can change
+  *     with the debt of a report (8.6). The first call of the effects, and each call whose recorded fields differ from
+  *     the last record, commits a `PromptRecorded` with the text and the labeled parts of the task first
+  *     (docs/code-harness/PROMPT_PARTS.md, 4.3). A spent budget fails the call with a plain error, so the turn ends
+  *     `Failed` (8.2). The status says when a step is the last one, and the code of a step that must answer does not
+  *     run. The call has the adapter of the context in a `PolicyAdapter`, so a reply with no text field gets a step
+  *     from the rules of `PolicyAdapter.values`, with no second model call. A code in one outer ``` fence is the code
+  *     in the fence (`unfenced`), so `Acted` and the history hold no fence. A code that is empty, `null` or `None` is
+  *     no code, because the chat adapter keeps the text of an empty field (9). The error of a reply that did not parse
+  *     has the start of the reply (`failure`). The trace of the call goes to the `RuntimeContext`, so an optimizer sees
+  *     it. The call of `policy` runs through `runner`, so a work session can cut it (10.3). After the update, `zooms`
+  *     gets the reader `strategy.zoom` of the new derived data, so `zoom` of a cell reads it (7.1). After the
+  *     projection, `progress` gets its size and the budget, so a client shows them (10.6). With `drafts`, the call
+  *     streams: each model call of the policy writes its draft there while it runs, and the draft goes away at the end
+  *     of the call (CLI_SCREEN.md, 13). The stream is a preview, so the step is the same as with no `drafts`. Each call
+  *     has the options of the model of the session in the state of the journal, so a `ModelChanged` of this activation
+  *     applies to the next call (CLI_SCREEN.md, 14.4). At the end of the call, `progress` gets the prompt and
+  *     completion tokens of its last model call, when the reply had a usage.
   *   - `runCell` starts the calls of the cell in `recorder`, takes the snapshot of the store, and runs the code in the
   *     current REPL. The writes of the store go into the result only when the cell completes. The output in the journal
   *     is `CellRun.text`, the text that the MCP server also shows (6): the hints of a compile error, and a note of a
@@ -49,7 +52,7 @@ import zio.blocks.schema.json.Json
   * new REPL cannot start, its exception goes on to the caller.
   */
 final class HarnessEffects(
-    task     : Vector[Logged] => String,
+    task     : Vector[Logged] => Doc,
     reference: String,
     policy   : Predict[PolicyInput, PolicyStep],
     strategy : ContextStrategy,
@@ -70,6 +73,17 @@ final class HarnessEffects(
 
   private var derived: strategy.D = strategy.empty
   private var repl: ScalaRepl     = newRepl()
+
+  /** The fields of the last `PromptRecorded` that these effects committed, or none before the first one. */
+  private var recorded: Option[Vector[PromptField]] = None
+
+  /** Commits a `PromptRecorded` with `fields` when they differ from the last record of these effects
+    * (docs/code-harness/PROMPT_PARTS.md, 4.3). New effects start each activation, so its first policy call records
+    * them. A refused commit, for example after a stop, leaves the last record as it is.
+    */
+  private def record(fields: Vector[PromptField]): Unit =
+    if !recorded.contains(fields) then
+      journal.commit(Entry.PromptRecorded(fields)).foreach(_ => recorded = Some(fields))
 
   /** The context of a policy call: the context of the effects, with the adapter in a `PolicyAdapter` (9). */
   private val policyContext: RuntimeContext = PolicyAdapter.around(summon[RuntimeContext])
@@ -101,7 +115,9 @@ final class HarnessEffects(
     derivedFor(log).flatMap { data =>
       val view = strategy.project(log, data, limits.budget)
       progress.projected(view.size, strategy.maxSize(limits.budget))
-      val input   = PolicyInput(task(log), reference, view.memory, view.status, view.observation, view.history)
+      val asked = task(log)
+      record(Vector(HarnessEffects.field("task", asked)))
+      val input   = PolicyInput(asked.layout, reference, view.memory, view.status, view.observation, view.history)
       val number  = drafts.map(d => d -> d.begin())
       val context = number.fold(policyContext)((d, n) => PolicyStream.around(policyContext, d, n))
       // The model of the session now: a `ModelChanged` of this activation changes the next call (CLI_SCREEN.md, 14).
@@ -172,6 +188,12 @@ final class HarnessEffects(
     HarnessEffects.restartNote(reason, earlier ++ defined, run.outcome)
 
 object HarnessEffects:
+
+  /** The recorded form of the input field `name` with the document `doc`: its text, and a part for each span of the
+    * outline (docs/code-harness/PROMPT_PARTS.md, 4.3).
+    */
+  def field(name: String, doc: Doc): PromptField =
+    PromptField(name, doc.layout, doc.outline.map(s => PromptPart(s.start, s.end, s.path)))
 
   /** The option bag of the provider of `options`, the options of the model of a session: the options of each request of
     * a call to the policy, for example `reasoning_effort` (CLI_SCREEN.md, 14.4).

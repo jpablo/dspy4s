@@ -180,7 +180,7 @@ class DraftLaws extends ScalaCheckSuite:
     val zooms = ZoomSource()
     withModel(model) {
       val effects = HarnessEffects(
-        _ => "FAKE-TASK",
+        _ => dspy4s.core.prompt.Doc.text("FAKE-TASK"),
         Harness.apiReference(none),
         Predict(leaf, name = Some("policy")),
         Window,
