@@ -56,8 +56,6 @@ import dspy4s.signatures.{InputField, OutputField, Spec, Signature}
 enum Emotion:
   case sadness, joy, love
 
-object Emotion extends dspy4s.signatures.FieldCodec.FlatEnum[Emotion]
-
 trait EmotionSpec extends Spec:
   def sentence:  InputField[String]
   def sentiment: OutputField[Emotion]
@@ -73,8 +71,9 @@ End-to-end I/O uses Scala named tuples:
 `Predict(sig).apply((sentence = "..."))` accepts a named-tuple input,
 and `tp.output.sentiment` has type `Emotion`. Compile-time
 validation catches methods not wrapped in the marker types, methods
-with parameters, missing `FieldCodec[X]`, duplicate field names,
-concrete methods, and empty spec traits.
+with parameters, a field type with no structural schema (for example
+an `Array`), duplicate field names, concrete methods, and empty spec
+traits.
 
 A spec trait can extend another spec trait. The fields of the parent
 come first, then the fields of the subtrait, each in source order.
@@ -147,9 +146,9 @@ See [`modules/examples/.../signatures/FunctionExample.scala`](../../modules/exam
 
 ### 3. Case classes — `Signature.derived[I, O]`
 
-Two case classes describe inputs and outputs; `zio.blocks.schema.Schema`-backed
-derivation produces the runtime metadata and performs product
-encoding/decoding. This is useful when you already have domain case
+Two case classes describe inputs and outputs. The derivation of a
+zio-blocks `Schema` gives the runtime metadata and the encode and the
+decode of each product. This is useful when you already have domain case
 classes, want case-class `copy` / pattern matching, or prefer named
 product types over named tuples.
 
@@ -166,11 +165,11 @@ End-to-end I/O: `Predict(sig).apply(EmotionInput("..."))`
 returns `Either[DspyError, Prediction[EmotionOutput]]`, and
 `tp.output.sentiment` has type `Emotion`.
 
-Requires `Schema[I]` and `Schema[O]` in scope. zio-blocks
-**auto-derives** `Schema[Product]` for case classes whose fields
-already have a `Schema` (primitives, `FieldCodec.FlatEnum`-companion
-enums, standard collections). `derives Schema` on the case class is
-the one-line way to make that derivation explicit.
+The derivation needs no `Schema` in scope. It derives the structure of
+each type, and it ignores a given `Schema` of a type
+(`Shape.canonicalSchema`), so a type has one meaning at the boundary.
+`derives Schema` on a case class does no harm, and other code (for
+example the builder below) can need it.
 
 See [`modules/examples/.../signatures/CaseClassExample.scala`](../../modules/examples/src/main/scala/dspy4s/examples/signatures/CaseClassExample.scala).
 
@@ -195,34 +194,40 @@ val layout: SignatureLayout =
 
 Returns a plain `SignatureLayout` (the runtime, erased contract) — not
 a `Signature[I, O]`. Pass it to `DynamicPredict` when you need
-to run it. Per-field types come from the `FieldCodec[T]` typeclass,
-so enum metadata (allowed cases, display name) flows through
-automatically.
+to run it. Each `.input[T]` and `.output[T]` call needs a given
+`Schema[T]`. The field spec comes from that schema: the wire type, the
+enum values, and the optional flag. So an enum field needs
+`enum Emotion derives Schema` here.
 
 See [`modules/examples/.../signatures/BuilderExample.scala`](../../modules/examples/src/main/scala/dspy4s/examples/signatures/BuilderExample.scala).
 
 ### 5. String DSL — `Signature.fromString("inputs -> outputs")`
 
-The DSPy-style string DSL, lifted into the wrapper. I/O types
-stay as `Map[String, Any]` because the DSL has no static schema, but
-the resulting signature still flows through `Predict[I, O]` and the
-`Prediction[O]` pipeline.
+The DSPy-style string DSL. The string must be a literal: a macro
+parses it at compile time, and the inputs and the outputs are named
+tuples. A field with no type is a `String`. The types `int`, `float`
+and `bool` are `Int`, `Double` and `Boolean`. An input can have the type
+`History`. `Optional[str]` (or `str | None`) is an `Option` field, and
+`Literal['a', 'b']` is a `String` field with these enum values. An
+invalid string is a compile error.
 
 ```scala
-val sig = Signature.fromString("question -> answer").toOption.get
+val sig = Signature.fromString("question -> answer: bool")
+// Signature[(question: String), (answer: Boolean)]
 
-Predict(sig).apply(Map("question" -> "Capital of France?"))
-  .map(_.output("answer"))   // Any — no static type
+Predict(sig).apply((question = "Is Paris in France?"))
+  .map(_.output.answer)   // type: Boolean
 ```
 
-Use when prototyping, when the signature shape is loaded from
-configuration, or when all fields are strings. Reach for one of the
-compile-time surfaces above the moment you want non-string outputs
-or enum-constrained values.
+Use it for a short signature with primitive fields. For a richer
+type, for example an enum or a case class, use one of the surfaces
+above.
 
-Underneath, `SignatureLayout.parse(dsl, instructions = "")` is the
-lower-level entry point if you want the raw layout without the `Signature[I, O]`
-wrapper.
+For a string that you know only at run time, use
+`Signature.fromStringDynamic(dsl)`. It gives
+`Either[DspyError, Signature[DynamicValue.Record, DynamicValue.Record]]`,
+so the inputs and the outputs are records with no static types.
+`SignatureLayout.parse(dsl, instructions = "")` gives the layout only.
 
 ### 6. Layout escape hatch — `SignatureLayout.create / parse`
 
@@ -242,7 +247,8 @@ contract.
 | Method / function | Compact local signatures; scalar or named-tuple outputs | ✅ |
 | Case classes | Existing domain models; case-class `copy` / pattern matching | ✅ |
 | Builder | Dynamic / config-driven shapes; tests | ❌ (returns `SignatureLayout`) |
-| String DSL (`fromString`) | Runtime-defined signatures; all-string fields | ❌ (`Map` I/O) |
+| String DSL (`fromString`) | Short signatures with primitive fields | ✅ |
+| `fromStringDynamic` | A signature from a runtime string | ❌ (record I/O) |
 | `SignatureLayout` direct | Interop with the erased runtime | ❌ |
 
 The trait-spec API is the **recommended default**. The others exist
@@ -270,17 +276,25 @@ underlying `SignatureLayout` that adapters use for prompt formatting.
 
 ## Supported field types
 
-The `FieldCodec` typeclass covers the MVP type vocabulary:
+A signature derives the structure of each field type, and it ignores a
+given `Schema` (`Shape.canonicalSchema`). So a field can have each type
+that zio-blocks can derive with no help: a primitive, a Scala enum, a
+sealed trait, a case class, a tuple, a named tuple, a standard
+collection (`List`, `Seq`, `Vector`, `Set`, `Map`), an `Option`, and a
+`Maybe` of a primitive. An `Array` cannot be a field type.
 
-| Type | Pass-through accepts | String coercion accepts |
+The decode of a reply is lenient for the primitives
+(`LenientValues`):
+
+| Type | Accepts | Text that it reads |
 |---|---|---|
-| `String` | `String` | Boolean / numeric primitives (`.toString`) |
+| `String` | a text | each text |
 | `Int` | a whole number of each numeric type in `Int` range | number strings with a whole value like `"42"`, `"3.0"`, `"1e3"`, `"1_000"`, and `"$1,200"` |
 | `Double` | each numeric type | number strings like `"1.5"`, `".5"`, `"1e3"`, `"$2,399.50"`, `"inf"`, and `"nan"` |
 | `Boolean` | `Boolean`; the numbers 1 and 0 | `"true"` / `"yes"` / `"on"` / `"t"` / `"y"` / `"1"` and `"false"` / `"no"` / `"off"` / `"f"` / `"n"` / `"0"` (case-insensitive, trimmed) |
-| Scala enum (`FieldCodec.FlatEnum`) | already-decoded enum value | flat case name like `"joy"` |
-| Standard containers, e.g. `List[A]`, `Seq[A]`, `Vector[A]`, `Set[A]`, `Map[K, V]`, `Option[A]` | adapter-like `Map` / `Seq` / primitive tree, when nested types have `FieldCodec`s | clear primitive strings inside nested values |
-| Product with `zio.blocks.schema.Schema[A]` | adapter-like `Map` / `Seq` / primitive tree | clear primitive strings inside the product |
+| Scala enum | the enum value | the case name, for example `"joy"` |
+| A standard collection or an `Option` | a sequence, a map, a record, or a null | the rules above for each element |
+| A case class or a sealed trait | a record | the rules above for each field |
 
 Notably **not** auto-coerced:
 
@@ -290,24 +304,16 @@ Notably **not** auto-coerced:
 
 [PORT_DIFFERENCES.md](../port/PORT_DIFFERENCES.md) (section 17) compares this rule with upstream.
 
-Supported for structured fields:
+A nested case class, a collection and an option are valid inside a
+field type too. A Scala enum needs no companion and no `Schema`.
 
-- Trait specs, method signatures, and case-class signatures can all use
-  product fields with a `zio.blocks.schema.Schema[A]` in scope.
-- Nested lists, maps, options, and other `zio-blocks-schema`-supported
-  members are supported inside those product fields.
-- Use `FieldCodec.FlatEnum[A]` for enum companions when the enum appears in
-  a schema-backed product. It supplies both the field decoder and the flat
-  Kyo schema.
+A signature does not use a custom `Schema` of a type, so the structure
+of a value on the wire is always the structure of its type. To change
+the text of a value in the prompt, give its type a prompt form (the
+next section).
 
-Deferred to a later phase:
-
-- Literal-union types (`"sadness" | "joy" | "love"`) — use Scala enums
-  for now
-- Custom domain codecs beyond what `FieldCodec` covers
-
-To support a custom type, write a `FieldCodec[YourType]` instance
-and import it into scope.
+Not supported now: a union of literal types
+(`"sadness" | "joy" | "love"`). Use a Scala enum.
 
 ---
 
@@ -343,63 +349,38 @@ The design and the laws are in [PROMPT_FORMS.md](PROMPT_FORMS.md).
 
 ## Enum support and the wire-format note
 
-For DSPy-style flat enum fields, define the enum normally and make its
-companion extend `FieldCodec.FlatEnum`:
+For DSPy-style flat enum fields, define the enum normally. A signature
+needs no companion and no `Schema` for it:
 
 ```scala
 enum Sentiment:
   case sadness, joy, love, anger, fear, surprise
-
-object Sentiment extends FieldCodec.FlatEnum[Sentiment]
 ```
 
-The decoder accepts either an already-decoded `Sentiment` value or a
-flat string carrying the case name (`"joy"`). The encoder produces the
-case name string. Adapters render enum fields with the allowed cases
-visible to the LM via `FieldSpec.metadata`:
+The field spec of an enum field has a text type and the case names as
+its enum values (`FieldSpec.enumValues`). Each adapter names the
+allowed values in the prompt (`PromptText.outputNote`).
+
+The same enum works inside a nested product:
 
 ```scala
-fieldSpec.metadata.get(FieldMetadata.EnumCases)
-// Some("sadness,joy,love,anger,fear,surprise")
-fieldSpec.metadata.get(FieldMetadata.EnumName)
-// Some("Sentiment")
-```
-
-Adapters that don't understand these well-known keys (defined in
-`dspy4s.core.contracts.FieldMetadata`) ignore them harmlessly.
-
-This one-line companion also provides `zio.blocks.schema.Schema[Sentiment]`,
-so the same enum works inside nested schema-backed products:
-
-```scala
-import zio.blocks.schema.Schema
-
-case class Citation(title: String, score: Double) derives Schema
-case class Classification(sentiment: Sentiment, citations: List[Citation]) derives Schema
+case class Citation(title: String, score: Double)
+case class Classification(sentiment: Sentiment, citations: List[Citation])
 
 trait Classify extends Spec:
   def sentence: InputField[String]
   def result:   OutputField[Classification]
 ```
 
-**Wire-format note**: `zio-blocks-schema`'s default enum derivation encodes
-Scala enums as `DynamicValue.Variant` (which serializes to a discriminated
-object `{"caseName":{}}`), not as flat strings. dspy4s's
-`ZioSchemaCodec.dynamicToAny` flattens the variant to the case-name string
-(`"joy"`) at the adapter boundary, so the LM sees the LLM-friendly form
-while `Signature` keeps the structural shape internally.
+**Wire-format note**: `Schema.toDynamicValue` of zio-blocks gives a
+`DynamicValue.Variant` for an enum value. The encode of a shape changes
+it to the text of the case name (`"joy"`, `Reflects.wireValue`), and the
+decode reads that text. So the model, the traces and the demos see the
+text, and the `Signature` keeps the enum value.
 
-```scala
-enum Mood:
-  case happy, sad
-
-object Mood extends FieldCodec.FlatEnum[Mood]
-```
-
-Schema-backed products normalize clear primitive strings before handing
-the record to `zio-blocks-schema`, so `"0.9"` can decode as `Double`.
-They still reject lossy conversions such as `0.9` into `Int`; no silent
-truncation.
+The decode of a product coerces clear primitive texts before zio-blocks
+reads the record, so `"0.9"` decodes as a `Double`. It still refuses a
+lossy change, for example `0.9` into an `Int`.
 
 ---
 
@@ -414,7 +395,7 @@ val tp = Predict(sig).apply((question = "...")).toOption.get
 tp.output.answer        // direct access
 tp.raw.lmUsage          // Option[LmUsage] — core + provider-specific token counts
 tp.raw.completions      // Option[Completions] — multiple candidates
-tp.raw.value("answer")  // dynamic accessor on RawPrediction
+tp.raw.get("answer")    // Option[DynamicValue]: the value of one field
 ```
 
 `tp.raw` is the `RawPrediction` assembled by the shared
@@ -431,9 +412,11 @@ preserves the raw prediction while also decoding its values into
 `ProgramCall`:
 
 ```scala
+import dspy4s.core.contracts.{:=, DynamicValues}
+
 Predict(sig).apply(
   input        = (question = "..."),
-  config       = Map("temperature" -> 0.7, "max_tokens" -> 50),
+  config       = DynamicValues.record("temperature" := 0.7, "max_tokens" := 50),
   traceEnabled = true   // false to suppress this call from the trace
 )
 ```
@@ -462,8 +445,8 @@ something that takes `SignatureLayout`), use `sig.layout`. When you
 need the value back, that's what `Prediction.output` is for.
 
 Note that `SignatureLayout`'s cohort-mutation helpers (`withInputFields` and
-`withOutputFields`) are `private[dspy4s]` — only composite programs like
-`MultiChainComparison` use them. User code stays on
+`withOutputFields`) are `private[dspy4s]` — only the framework uses
+them, for example `MultiChainComparison` and `ViewAdapter`. User code stays on
 the `Signature` API.
 
 ---
@@ -476,8 +459,8 @@ These are documented gaps, surfaced so you can plan around them:
   and compile-time field-name checks, but it is not a case class. If
   you need case-class `copy`, extractors, or pattern matching, use
   `Signature.derived[I, O]`.
-- **Literal-union output types**: not yet a `FieldCodec` instance;
-  use a Scala enum.
+- **Literal-union types**: a union of literal types cannot be a field
+  type now. Use a Scala enum.
 - **Multi-completion decoding**: only the primary prediction is
   decoded into `Prediction.output` today. The raw completions are
   still on `tp.raw.completions` for manual decoding.
