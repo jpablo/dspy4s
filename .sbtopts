@@ -1,0 +1,5 @@
+# The test server of sbt 1.x listens on all addresses, and a forked test JVM connects to it on 127.0.0.1. On macOS,
+# that bind can get a port that another program (for example IntelliJ IDEA) holds on 127.0.0.1. The fork then connects
+# to that program, and the test run waits for ever. With the IPv4 stack, the sbt JVM does not get such a port.
+# This option is for the sbt JVM only. The forked test JVMs do not get it.
+-J-Djava.net.preferIPv4Stack=true
