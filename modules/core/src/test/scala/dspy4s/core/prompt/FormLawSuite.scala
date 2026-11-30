@@ -1,7 +1,7 @@
 package dspy4s.core.prompt
 
 import dspy4s.algebra.IsEq
-import dspy4s.core.contracts.{DspyError, DynamicValues, ValidationError}
+import dspy4s.core.contracts.{DspyError, DynamicValues, LenientValues, ValidationError}
 import org.scalacheck.{Gen, Prop}
 import zio.blocks.schema.DynamicValue
 
@@ -27,6 +27,8 @@ class FormLawSuite extends munit.ScalaCheckSuite:
     "```scala",
     "```scala   ",
     "  ```scala",
+    "```Scala",
+    "```SCALA",
     "```python",
     "```",
     "  ```  ",
@@ -122,10 +124,38 @@ class FormLawSuite extends munit.ScalaCheckSuite:
     Prop.forAll(genText)(s => holds(Read.laws.textStrip(s)))
   }
 
+  /** The null texts of `LenientValues.NullTexts`, in several cases and with white space. */
+  private val genNullText: Gen[String] =
+    for
+      text  <- Gen.oneOf("", "null", "NULL", "None", "none", "n/a", "N/A")
+      space <- Gen.oneOf("", " ", "\n", " \t ")
+    yield s"$space$text$space"
+
+  property("Q5 option reads a null text as no value, and each other text as Some of the read") {
+    Prop.forAll(genRead, genNullText, genText) { (r, empty, s) =>
+      holds(Read.laws.optionNull(r, empty)) &&
+      (LenientValues.isNullText(s) || holds(Read.laws.optionSome(r, s)))
+    }
+  }
+
   test("Q3 a text with no fence of the language fails, and the first fence wins") {
     assert(Read.fence("scala").read("no fence\n```python\nx\n```").isLeft)
     assert(Read.fence("scala").read("```scala\nnot closed").isLeft)
     assertEquals(Read.fence("scala").read("```scala\n a \n```\n```scala\nb\n```"), Right("a"))
+  }
+
+  test("Q3 the read finds the fences as Markdown does: a fence line in a fence starts no fence") {
+    // The line ```scala is in the body of the python fence.
+    assert(Read.fence("scala").read("```python\n```scala\nx\n```").isLeft)
+    // In a fence, a line of ``` and a word is a part of the body.
+    assertEquals(Read.fence("scala").read("```scala\n```python\n```"), Right("```python"))
+    // The end of the scala fence is no start of a fence with no language.
+    assertEquals(Read.fence("").read("```scala\na\n```\n```\nb\n```"), Right("b"))
+    assertEquals(Read.fenceWhere("any")(_ => true).read("text\n```sh\nls\n```"), Right("ls"))
+    assertEquals(
+      Read.fenceWhere("FAKE")(_ => false).read("```\nx\n```"),
+      Left(Vector(ReadError("the text has no FAKE fence")))
+    )
   }
 
   // ── Form and Code ──
@@ -155,6 +185,75 @@ class FormLawSuite extends munit.ScalaCheckSuite:
     // The read of the history gives the value of the reply again (F1).
     val value = scala.read.read("```scala\nval y = 2\n```").getOrElse(fail("no value"))
     assertEquals(scala.read.read(scala.render.render(value).layout), Right(value))
+  }
+
+  test("C1 Code: the read takes a fence with the language in any case, else a fence with no language") {
+    def read(s: String) = scala.read.read(s).map(_.text)
+    assertEquals(read("```Scala\nval x = 1\n```"), Right("val x = 1"))
+    assertEquals(read("Here:\n```SCALA\nval x = 1\n```"), Right("val x = 1"))
+    assertEquals(read("```\nval x = 1\n```"), Right("val x = 1"))
+    // A fence of the language wins over an earlier fence with no language.
+    assertEquals(read("```\nout\n```\n```scala\nval x = 1\n```"), Right("val x = 1"))
+    // A fence of another language is no fence of the code, also before a fence with no language.
+    assertEquals(read("```python\nx = 1\n```\n```\nval x = 1\n```"), Right("val x = 1"))
+    assert(read("```python\nx = 1\n```").isLeft)
+    assert(read("```\nnot closed").isLeft)
+  }
+
+  test("C1 Code: a text with no line of code, only fence lines, is the empty code") {
+    // A model at a step with no code wrote these forms (the experiment of 2026-11-30, PROMPT_FORMS.md, 7.9).
+    def read(s: String) = scala.read.read(s).map(_.text)
+    Vector("```", "``````", "```scala\n```", "```\n\n```", "  ```  \n\n", "```scala").foreach { s =>
+      assertEquals(read(s), Right(""), s)
+      assert(holds(Form.laws.roundTrip(scala.form, s)), s)
+    }
+    // A line of code and a fence line that ends no fence stay an error.
+    assert(read("val x = 1\n```").isLeft)
+    assert(read("```\nval x = 1").isLeft)
+  }
+
+  // ── Option ──
+
+  private def optionalScala: OutputType[Option[Scala]] = summon[OutputType[Option[Scala]]]
+
+  property("C1 F1 for Code also for a reply with a fence with no language or with the language in another case") {
+    val genFenced =
+      for
+        open  <- Gen.oneOf("```", "```Scala", "```SCALA", "  ```  ")
+        body  <- genPlain
+        after <- genReply
+      yield s"$open\n$body\n```\n$after"
+    Prop.forAll(genFenced)(s => scala.read.read(s).isRight && holds(Form.laws.roundTrip(scala.form, s)))
+  }
+
+  property("C2 F1 holds for Option[Code], with the null texts too") {
+    Prop.forAll(Gen.oneOf(genReply, genNullText))(s => holds(Form.laws.roundTrip(optionalScala.form, s)))
+  }
+
+  test("C2 the form of Option: no value for a null text and no text for no value, with the name of the type") {
+    def read(s: String) = optionalScala.read.read(s)
+    assertEquals(read(""), Right(None))
+    assertEquals(read("  N/A "), Right(None))
+    assertEquals(read("None"), Right(None))
+    assertEquals(read("```scala\nval x = 1\n```"), Right(Some(Code["scala"]("val x = 1"))))
+    assert(read("```python\nx\n```").isLeft)
+    assertEquals(optionalScala.render.render(None), Doc.empty)
+    assertEquals(optionalScala.render.render(Some(Code["scala"]("x"))), scala.render.render(Code["scala"]("x")))
+    assertEquals(optionalScala.name, "Code")
+    assertEquals(optionalScala.description, scala.description)
+    assertEquals(optionalScala.note, Some("the source code in one ```scala fence, or empty for no value"))
+    val noNote = OutputType[String]("Plain", None, Render.text, Read.text, None)
+    assertEquals(OutputType.option(noNote).note, None)
+  }
+
+  test("C2 an optional input finds the input form of the type, with no text for no value") {
+    val input = summon[InputType[Option[Scala]]]
+    assertEquals(input.name, "Code")
+    assertEquals(input.description, scala.description)
+    assertEquals(input.render.render(None), Doc.empty)
+    assertEquals(input.render.render(Some(Code["scala"]("x"))), scala.render.render(Code["scala"]("x")))
+    val snippet = InputType[Scala]("Snippet", None, Render.text.contramap[Scala](_.text))
+    assertEquals(InputType.option(snippet).render.render(Some(Code["scala"]("x"))).layout, "x")
   }
 
   // ── PromptView ──

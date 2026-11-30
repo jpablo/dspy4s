@@ -93,11 +93,25 @@ old = "val text: Read[String] = s => Right(s.strip)"
 new = "val text: Read[String] = s => Right(s)"
 
 [[mutant]]
-name = "Mutant: a fence with no language ends at its own first line"
+name = "Mutant: in a fence, each fence line ends the fence"
 [[mutant.edit]]
 file = "Read.scala"
-old = "lines.indexWhere(_.strip == \"```\", open + 1)"
-new = "lines.indexWhere(_.strip == \"```\", open)"
+old = "if lines(i).strip == Fence => (done :+"
+new = "if lines(i).strip.startsWith(Fence) => (done :+"
+
+[[mutant]]
+name = "Mutant: the error of a text with no fence does not name the fence"
+[[mutant.edit]]
+file = "Read.scala"
+old = "s\"the text has no $what fence\""
+new = "s\"the text has no fence${what.take(0)}\""
+
+[[mutant]]
+name = "Mutant: the option read reads only the empty text as no value"
+[[mutant.edit]]
+file = "Read.scala"
+old = "if LenientValues.isNullText(s) then Right(None)"
+new = "if LenientValues.isNullText(s) && s.isEmpty then Right(None)"
 
 [[mutant]]
 name = "Mutant: the body of a fence keeps the white space at its two ends"
@@ -119,6 +133,41 @@ name = "Mutant: the text read of Code keeps each line end as it is"
 file = "Code.scala"
 old = "else Right(lines.mkString(\"\\n\"))"
 new = "else Right(text.strip)"
+
+[[mutant]]
+name = "Mutant: the read of Code takes the language of a fence in one case only"
+[[mutant.edit]]
+file = "Code.scala"
+old = "(_.equalsIgnoreCase(name))"
+new = "(_ == name)"
+
+[[mutant]]
+name = "Mutant: the read of Code takes no fence with no language"
+[[mutant.edit]]
+file = "Code.scala"
+old = ".orElse(Read.fence(\"\"))"
+new = ".orElse(Read.never)"
+
+[[mutant]]
+name = "Mutant: the read of Code takes a fence of each language"
+[[mutant.edit]]
+file = "Code.scala"
+old = ".orElse(Read.fence(\"\"))"
+new = ".orElse(Read.fenceWhere(\"\")(_ => true))"
+
+[[mutant]]
+name = "Mutant: a fence with no language wins over a fence of the language"
+[[mutant.edit]]
+file = "Code.scala"
+old = "read = Read.fenceWhere(s\"```$name\")(_.equalsIgnoreCase(name)).orElse(Read.fence(\"\"))"
+new = "read = Read.fence(\"\").orElse(Read.fenceWhere(s\"```$name\")(_.equalsIgnoreCase(name)))"
+
+[[mutant]]
+name = "Mutant: the read of Code refuses a text with only fence lines"
+[[mutant.edit]]
+file = "Code.scala"
+old = "if lines.forall(line => line.isBlank || line.strip.startsWith(\"```\")) then Right(\"\")"
+new = "if lines.isEmpty then Right(\"\")"
 
 [[mutant]]
 name = "Mutant: the render of Code shows no fence"
@@ -186,3 +235,40 @@ name = "Mutant: a text input type has a description"
 file = "FieldTypes.scala"
 old = "Plain(TypeRef.string.repr, None, render)"
 new = "Plain(TypeRef.string.repr, Some(\"A text.\"), render)"
+
+# ── The form of Option (7.9, C2) ──
+
+[[mutant]]
+name = "Mutant: the input type of an option has no description"
+[[mutant.edit]]
+file = "FieldTypes.scala"
+old = "Plain(t.name, t.description, Render.option(t.render))"
+new = "Plain(t.name, t.description.filter(_.isEmpty), Render.option(t.render))"
+
+[[mutant]]
+name = "Mutant: the output type of an option shows None for no value"
+[[mutant.edit]]
+file = "FieldTypes.scala"
+old = "Render.option(t.render),"
+new = "Render.either(Render.text.contramap[Unit](_ => \"None\"), t.render).contramap[Option[A]](_.toRight(())),"
+
+[[mutant]]
+name = "Mutant: the output type of an option reads a null text with the read of the type"
+[[mutant.edit]]
+file = "FieldTypes.scala"
+old = "Read.option(t.read),"
+new = "t.read.map(Some(_)),"
+
+[[mutant]]
+name = "Mutant: the output type of an option has the note of the type"
+[[mutant.edit]]
+file = "FieldTypes.scala"
+old = "t.note.map(n => s\"$n, or empty for no value\")"
+new = "t.note.map(n => s\"$n\")"
+
+[[mutant]]
+name = "Mutant: the output type of an option has another name"
+[[mutant.edit]]
+file = "FieldTypes.scala"
+old = "      t.name,\n      t.description,\n      Render.option"
+new = "      s\"Option[${t.name}]\",\n      t.description,\n      Render.option"

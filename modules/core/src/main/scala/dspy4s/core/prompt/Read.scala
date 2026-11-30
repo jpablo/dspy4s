@@ -1,6 +1,7 @@
 package dspy4s.core.prompt
 
 import dspy4s.algebra.{<->, IsEq, Law, Monoid}
+import dspy4s.core.contracts.LenientValues
 
 /** Why a text is not a value of a type: the error of a read (docs/signatures/PROMPT_FORMS.md, 6). */
 final case class ReadError(message: String) derives CanEqual
@@ -23,17 +24,44 @@ object Read:
   /** The text with no white space at its two ends. */
   val text: Read[String] = s => Right(s.strip)
 
-  /** The body of the first fence of `language`, with no white space at its two ends. A fence starts with a line that is ``` and `language`, and it ends at the next line that is ```.
-    * Each line can have white space at its two ends. A text with no such fence fails. The `language` "" reads a fence
-    * with no language.
+  /** The body of the first fence of `language`, with no white space at its two ends ([[fenceWhere]]). The `language` ""
+    * reads a fence with no language.
     */
-  def fence(language: String): Read[String] =
+  def fence(language: String): Read[String] = fenceWhere(s"```$language")(_ == language)
+
+  /** The body of the first fence of the text whose language `accepts`, with no white space at its two ends
+    * (docs/signatures/PROMPT_FORMS.md, 7.9). The read finds the fences as Markdown does. Outside a fence, a line that
+    * starts with ``` starts a fence, and the rest of the line is its language. In a fence, only a line that is ``` ends
+    * the fence. So a fence line in the body of a fence starts no fence. Each line can have white space at its two ends.
+    * A text with no such fence fails with an error that names `what`.
+    */
+  def fenceWhere(what: String)(accepts: String => Boolean): Read[String] =
     s =>
       val lines = s.linesIterator.toVector
-      val open  = lines.indexWhere(_.strip == s"```$language")
-      val close = if open < 0 then -1 else lines.indexWhere(_.strip == "```", open + 1)
-      if close < 0 then Left(Vector(ReadError(s"the text has no ```$language fence")))
-      else Right(lines.slice(open + 1, close).mkString("\n").strip)
+      fences(lines).find((_, _, language) => accepts(language)) match
+        case Some((open, close, _)) => Right(lines.slice(open + 1, close).mkString("\n").strip)
+        case None                   => Left(Vector(ReadError(s"the text has no $what fence")))
+
+  /** The fences of `lines` that end, in their order: the index of the first line and of the last line, and the
+    * language. A fence that does not end is not in the list.
+    */
+  private def fences(lines: Vector[String]): Vector[(Int, Int, String)] =
+    lines.indices.foldLeft((Vector.empty[(Int, Int, String)], Option.empty[(Int, String)])) {
+      case ((done, None), i) if lines(i).strip.startsWith(Fence) =>
+        (done, Some(i -> lines(i).strip.drop(Fence.length).strip))
+      case ((done, Some((open, language))), i) if lines(i).strip == Fence => (done :+ ((open, i, language)), None)
+      case (state, _)                                                     => state
+    }._1
+
+  /** The three backquotes of a fence line. */
+  private val Fence = "```"
+
+  /** No value for a null text of [[LenientValues.NullTexts]] (empty, `null`, `none` and `n/a`, in any case, with white
+    * space at the two ends), else `Some` of the value of `r` (docs/signatures/PROMPT_FORMS.md, 7.9). An empty field of
+    * a reply is thus no value.
+    */
+  def option[A](r: Read[A]): Read[Option[A]] =
+    s => if LenientValues.isNullText(s) then Right(None) else r(s).map(Some(_))
 
   /** The read that fails with no error. It is the identity of `orElse`. */
   val never: Read[Nothing] = _ => Left(Vector.empty)
@@ -96,3 +124,13 @@ object Read:
 
     @Law("Q4 the text read is the text with no white space at its two ends")
     def textStrip(s: String): IsEq[Either[Vector[ReadError], String]] = text.read(s) <-> Right(s.strip)
+
+    /** The law holds when `s` is a null text ([[LenientValues.isNullText]]). */
+    @Law("Q5a option reads a null text as no value")
+    def optionNull[A](r: Read[A], s: String): IsEq[Either[Vector[ReadError], Option[A]]] =
+      option(r).read(s) <-> Right(None)
+
+    /** The law holds when `s` is not a null text. */
+    @Law("Q5b option reads each other text as Some of the read")
+    def optionSome[A](r: Read[A], s: String): IsEq[Either[Vector[ReadError], Option[A]]] =
+      option(r).read(s) <-> r.read(s).map(Some(_))

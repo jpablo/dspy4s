@@ -32,6 +32,16 @@ object InputType:
     */
   def text[A](render: Render[A]): InputType[A] = Plain(TypeRef.string.repr, None, render)
 
+  /** The input type of an optional value (docs/signatures/PROMPT_FORMS.md, 7.9): the name and the description of `t`,
+    * and no text for no value ([[Render.option]]).
+    */
+  def option[A](t: InputType[A]): InputType[Option[A]] = Plain(t.name, t.description, Render.option(t.render))
+
+  /** The input type of `Option[A]` for each `A` with an input type. The search for an `InputType[Option[A]]` does not
+    * see the companion of `OutputType`, so this given is the one form of an optional input (R6.5).
+    */
+  given optionType[A](using t: InputType[A]): InputType[Option[A]] = option(t)
+
   private final case class Plain[A](name: String, description: Option[String], render: Render[A]) extends InputType[A]
 
 /** The prompt form of a type in an output field (docs/signatures/PROMPT_FORMS.md, 7.1): an input type with a read and
@@ -58,6 +68,24 @@ object OutputType:
       read       : Read[A],
       note       : Option[String]
   ): OutputType[A] = Plain(name, description, render, read, note)
+
+  /** The output type of an optional value (docs/signatures/PROMPT_FORMS.md, 7.9, C2): the name and the description of
+    * `t`. The render of no value is the empty text, and the render of `Some(a)` is the render of `a`. The read of a
+    * null text (empty, `null`, `none` or `n/a`, in any case) is no value, and the read of each other text is `Some` of
+    * the read of `t` ([[Read.option]]). The note is the note of `t` with ", or empty for no value". The round trip F1
+    * holds when it holds for `t` and the render of no read value of `t` is a null text.
+    */
+  def option[A](t: OutputType[A]): OutputType[Option[A]] =
+    Plain(
+      t.name,
+      t.description,
+      Render.option(t.render),
+      Read.option(t.read),
+      t.note.map(n => s"$n, or empty for no value")
+    )
+
+  /** The output type of `Option[A]` for each `A` with an output type. */
+  given optionType[A](using t: OutputType[A]): OutputType[Option[A]] = option(t)
 
   private final case class Plain[A](
       name       : String,

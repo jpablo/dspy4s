@@ -17,6 +17,7 @@ final case class FormRenamed(@Modifier.rename("source") context: Code["scala"])
 final case class FormTransient(question: String, @Modifier.transient context: Code["scala"] = Code["scala"](""))
 final case class FormPlain(question: String, count: Int)
 final case class FormPlainOut(answer: String)
+final case class FormMaybe(text: String, code: Option[Code["scala"]])
 
 trait FormSpec extends Spec:
   def context: InputField[Code["scala"]]
@@ -107,6 +108,38 @@ final class ShapeFormsSuite extends FunSuite:
       // The record that the output shape encodes is the record that the read gives.
       assertEquals(signature.outputShape.encode(FormAnswer("FAKE-E", Code["scala"](text))), read)
     }
+  }
+
+  // ── C2: the form of an optional field ──
+
+  test("C2 an optional field gets the form of Option, and its codec agrees with the record") {
+    val maybe = Signature.derived[FormPlain, FormMaybe]("x")
+    val form  = maybe.view.forms.get("code").getOrElse(fail("no form of code"))
+    assertEquals(form.name, "Code")
+    assertEquals(form.note, Some("the source code in one ```scala fence, or empty for no value"))
+    assertEquals(maybe.outputShape.fieldSpecs.find(_.name == "code").map(_.optional), Some(true))
+    def reply(code: String) =
+      DynamicValues.recordFromEntries(Vector(
+        "text" -> DynamicValues.string("FAKE-T"),
+        "code" -> DynamicValues.string(code)
+      ))
+    def read(code: String) = maybe.view.read(reply(code)).fold(e => fail(e.message), identity)
+    // A null text is no value, so the record holds a null, as the encode of None gives.
+    Vector("", "None", "n/a", " NULL ").foreach { empty =>
+      assertEquals(DynamicValues.recordGet(read(empty), "code"), Some(DynamicValue.Null), empty)
+      assertEquals(maybe.outputShape.decode(read(empty)), Right(FormMaybe("FAKE-T", None)))
+      assertEquals(maybe.outputShape.encode(FormMaybe("FAKE-T", None)), read(empty))
+    }
+    val some = read(fenced("val a = 1"))
+    assertEquals(
+      DynamicValues.recordGet(some, "code"),
+      Some(DynamicValues.record("text" -> DynamicValues.string("val a = 1")))
+    )
+    assertEquals(maybe.outputShape.decode(some), Right(FormMaybe("FAKE-T", Some(Code["scala"]("val a = 1")))))
+    assertEquals(maybe.outputShape.encode(FormMaybe("FAKE-T", Some(Code["scala"]("val a = 1")))), some)
+    // The record of a value shows in its fence, and a null shows nothing.
+    assertEquals(shown(maybe.view, some, "code"), Some(DynamicValues.string(fenced("val a = 1"))))
+    assertEquals(maybe.view.docs(read("")).map(_.map(_._1)), Right(Vector.empty))
   }
 
   // ── V5: the view of a composed shape ──
