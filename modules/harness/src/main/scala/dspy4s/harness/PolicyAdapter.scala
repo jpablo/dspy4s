@@ -1,7 +1,7 @@
 package dspy4s.harness
 
 import dspy4s.adapters.contracts.{Adapter, AdapterInvocation, DelegatingAdapter, FormattedPrompt, ParsedOutput}
-import dspy4s.core.contracts.{DspyError, DynamicValues, ParseError, PythonText, RuntimeContext, SignatureLayout}
+import dspy4s.core.contracts.{DspyError, DynamicValues, ParseError, RuntimeContext, SignatureLayout}
 import dspy4s.lm.contracts.{LmOutput, MessageRole}
 import dspy4s.programs.runtime.SettingsProgramRuntime
 import zio.blocks.schema.DynamicValue
@@ -13,7 +13,7 @@ import zio.blocks.schema.DynamicValue
   * (`DelegatingAdapter.wrap`). Each other member comes from `delegate`.
   *
   * The format of `delegate` gets one change: the fixed fields (`PolicyAdapter.Fixed`) go to the end of the system
-  * message, so the endpoint can reuse the start of each request of a turn from its cache (`PolicyAdapter.moved`).
+  * message, so the endpoint can reuse the start of each request of a turn from its cache (`format`).
   *
   * The rule gives the fields of `PolicyStep`. After the parse, the call fills the reasoning field as for each reply:
   * with the native reasoning of the reply, else with the empty text. The adapters of DSPy have no such rule, so it is
@@ -23,13 +23,25 @@ private[harness] final case class PolicyAdapter(delegate: Adapter) extends Deleg
 
   override protected def wrap(next: Adapter): Adapter = PolicyAdapter(next)
 
-  /** The prompt of `delegate`, with the fixed fields at the end of the system message (`PolicyAdapter.moved`). */
+  /** The prompt of `delegate` for the inputs with no fixed field, with the fixed fields that are not empty at the end
+    * of its system message, after `FixedHeader` (docs/code-harness/PROMPT_PARTS.md, 4.4).
+    *
+    * The chat adapter leaves out an input field that the values do not have, when the field has no default value, and
+    * the fields of `PolicyInput` have none. The messages of the history hold no fixed field. So no message but the
+    * system message has a fixed field, and the system message and the steps of a turn are the same start of each
+    * request of the turn. The endpoint can reuse that start from its cache. The system message still lists each field
+    * of the signature, because the layout stays whole.
+    *
+    * The rule of `PolicyAdapter.moved` before 2026-11-29 cut the fixed fields from the text of the last user message.
+    * It had to match that text, and in the live sessions of 2026-11-15 and 2026-11-16, 17 requests did not match: a
+    * memory with white space at its end kept each fixed field after the history. This rule does not read the text of
+    * the delegate, so it holds for each request.
+    */
   override def format(invocation: AdapterInvocation)(using RuntimeContext): Either[DspyError, FormattedPrompt] =
-    delegate.format(invocation).map { prompt =>
-      val values = PolicyAdapter.Fixed.flatMap(name => invocation.inputs.get(name).map(name -> _))
-      val shown  = values.filterNot((_, value) => DynamicValues.asString(value).contains(""))
-      PolicyAdapter.moved(prompt, marked(invocation, values), marked(invocation, shown))
-    }
+    val fixed = PolicyAdapter.Fixed.flatMap(name => invocation.inputs.get(name).map(name -> _))
+    val shown = fixed.filterNot((_, value) => DynamicValues.asString(value).contains(""))
+    val rest  = invocation.copy(inputs = invocation.inputs.without(PolicyAdapter.Fixed.toSet))
+    delegate.format(rest).map(prompt => PolicyAdapter.withFixed(prompt, marked(invocation, shown)))
 
   /** The marker form of the input fields `fields` of `invocation`, or an empty text for no field. */
   private def marked(invocation: AdapterInvocation, fields: Vector[(String, DynamicValue)]): String =
@@ -47,7 +59,7 @@ private[harness] final case class PolicyAdapter(delegate: Adapter) extends Deleg
 private[harness] object PolicyAdapter:
 
   /** The input fields that stay the same at each step: `task` and `apiReference` in a session, and `memory` in a turn.
-    * They come one time, at the end of the system message (`moved`).
+    * They come one time, at the end of the system message (`format`).
     */
   val Fixed: Vector[String] = Vector("task", "apiReference", "memory")
 
@@ -56,45 +68,16 @@ private[harness] object PolicyAdapter:
     "These fields come here one time, and not in each message: task and apiReference stay the same in this session, " +
       "and memory stays the same in this turn."
 
-  /** `prompt` with the fixed fields at the end of its system message (CODE_HARNESS_DESIGN.md, 10.6). `prefix` is the
-    * marker form of the fixed fields of the request, and `shown` the marker form of the fixed fields that are not
-    * empty. The rule applies when the last user message starts with `prefix` and white space that ends with a blank
-    * line. Then that start and that white space go away, and `shown` goes at the end of the system message after
-    * `FixedHeader`. So the system message and the steps of the turn are the same start of each request of a turn, and
-    * the endpoint can reuse them from its cache. The history of the turn stays between them and the last message. Each
-    * other prompt stays as it is.
-    *
-    * The adapter strips the whole user text (`PythonText.strip`, as `strip()` in upstream DSPy). `memory` is the last
-    * field of `prefix`, so the strip removes the white space at the end of the memory. For an empty memory, it removes
-    * the line end after the marker of `memory`. In the last message, the next field comes after the memory, so that
-    * white space stays. Thus the white space after `prefix` can be longer than a blank line, and the rule removes all
-    * of it.
-    *
-    * An earlier rule accepted only an exact blank line after `prefix`. In the live sessions of 2026-11-15 and
-    * 2026-11-16, 17 requests of the policy kept the fixed fields in the last message, after the history. Each one had a
-    * memory with white space at its end, so the endpoint reused no start of these requests from its cache. For an empty
-    * memory, the earlier rule left a line end at the start of the last message.
-    *
-    * A measured request (2026-11-12) had the fixed fields in the last user message, after the history. So each later
-    * step reused only 256 of about 3,200 tokens from the cache.
+  /** `prompt` with `shown` at the end of its first system message, after `FixedHeader`. An empty `shown`, or a prompt
+    * with no system message, gives `prompt` as it is.
     */
-  def moved(prompt: FormattedPrompt, prefix: String, shown: String): FormattedPrompt =
-    val messages = prompt.messages
-    val first    = messages.indexWhere(_.role == MessageRole.System)
-    val last     = messages.lastIndexWhere(_.role == MessageRole.User)
-    val changed  =
-      for
-        _      <- Option.when(prefix.nonEmpty && first >= 0 && first < last)(())
-        text   <- messages(last).text.filter(_.startsWith(prefix))
-        gap     = text.drop(prefix.length).takeWhile(PythonText.isSpace)
-        rest   <- Option.when(gap.endsWith("\n\n"))(text.drop(prefix.length + gap.length))
-        system <- messages(first).text
-      yield
-        val head = if shown.isEmpty then system else s"$system\n\n$FixedHeader\n\n$shown"
-        messages
-          .updated(first, messages(first).copy(text = Some(head)))
-          .updated(last, messages(last).copy(text = Some(rest)))
-    changed.fold(prompt)(updated => prompt.copy(messages = updated))
+  def withFixed(prompt: FormattedPrompt, shown: String): FormattedPrompt =
+    val first = prompt.messages.indexWhere(_.role == MessageRole.System)
+    val head  = Option.when(shown.nonEmpty && first >= 0)(()).flatMap(_ => prompt.messages(first).text)
+    head.fold(prompt) { system =>
+      val message = prompt.messages(first).copy(text = Some(s"$system\n\n$FixedHeader\n\n$shown"))
+      prompt.copy(messages = prompt.messages.updated(first, message))
+    }
 
   /** `context` with its adapter in a `PolicyAdapter`. The adapter is the adapter of `context`, else a chat adapter, as
     * a predictor gets it (`SettingsProgramRuntime`).

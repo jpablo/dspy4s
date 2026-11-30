@@ -107,14 +107,124 @@ class PolicyPromptLaws extends munit.FunSuite:
     assert(last.startsWith("[[ ## status ## ]]\nFAKE-STATUS"), last.take(200))
   }
 
-  test("Prompt: a request whose last message does not start with the fixed fields stays as it is") {
+  test("Prompt: withFixed leaves a prompt as it is for no fixed field and for no system message") {
     import dspy4s.adapters.contracts.FormattedPrompt
     import dspy4s.lm.contracts.Message
     val prompt = FormattedPrompt(
-      Vector(
-        Message(MessageRole.System, Some("FAKE-SYSTEM")),
-        Message(MessageRole.User, Some("[[ ## status ## ]]\nFAKE"))
-      )
+      Vector(Message(MessageRole.System, Some("FAKE-SYSTEM")), Message(MessageRole.User, Some("FAKE-USER")))
     )
-    assertEquals(PolicyAdapter.moved(prompt, "[[ ## task ## ]]\nFAKE-TASK", "[[ ## task ## ]]\nFAKE-TASK"), prompt)
+    assertEquals(PolicyAdapter.withFixed(prompt, ""), prompt)
+    val noSystem = prompt.copy(messages = prompt.messages.drop(1))
+    assertEquals(PolicyAdapter.withFixed(noSystem, "[[ ## task ## ]]\nFAKE-TASK"), noSystem)
+    assertEquals(
+      PolicyAdapter.withFixed(prompt, "[[ ## task ## ]]\nFAKE-TASK").messages.head.text,
+      Some(s"FAKE-SYSTEM\n\n${PolicyAdapter.FixedHeader}\n\n[[ ## task ## ]]\nFAKE-TASK")
+    )
+  }
+
+  // ── P6 and P7 (docs/code-harness/PROMPT_PARTS.md, 4.4) ──
+
+  /** The adapter of a policy call before 2026-11-29, with its rule `moved`, as the reference of P7. */
+  private final case class OldPolicyAdapter(delegate: dspy4s.adapters.contracts.Adapter)
+      extends dspy4s.adapters.contracts.DelegatingAdapter:
+    override protected def wrap(next: dspy4s.adapters.contracts.Adapter): dspy4s.adapters.contracts.Adapter =
+      OldPolicyAdapter(next)
+    override def format(invocation: dspy4s.adapters.contracts.AdapterInvocation)(using RuntimeContext) =
+      delegate.format(invocation).map { prompt =>
+        val values                                                           = PolicyAdapter.Fixed.flatMap(name => invocation.inputs.get(name).map(name -> _))
+        val shown                                                            = values.filterNot((_, v) => dspy4s.core.contracts.DynamicValues.asString(v).contains(""))
+        def marked(fields: Vector[(String, zio.blocks.schema.DynamicValue)]) =
+          if fields.isEmpty then ""
+          else
+            delegate.formatUserMessageContent(
+              invocation.layout,
+              dspy4s.core.contracts.DynamicValues.recordFromEntries(fields)
+            )
+        OldPolicyAdapter.moved(prompt, marked(values), marked(shown))
+      }
+
+  private object OldPolicyAdapter:
+    def moved(
+        prompt: dspy4s.adapters.contracts.FormattedPrompt,
+        prefix: String,
+        shown : String
+    ): dspy4s.adapters.contracts.FormattedPrompt =
+      val messages = prompt.messages
+      val first    = messages.indexWhere(_.role == MessageRole.System)
+      val last     = messages.lastIndexWhere(_.role == MessageRole.User)
+      val changed  =
+        for
+          _      <- Option.when(prefix.nonEmpty && first >= 0 && first < last)(())
+          text   <- messages(last).text.filter(_.startsWith(prefix))
+          gap     = text.drop(prefix.length).takeWhile(dspy4s.core.contracts.PythonText.isSpace)
+          rest   <- Option.when(gap.endsWith("\n\n"))(text.drop(prefix.length + gap.length))
+          system <- messages(first).text
+        yield
+          val head = if shown.isEmpty then system else s"$system\n\n${PolicyAdapter.FixedHeader}\n\n$shown"
+          messages
+            .updated(first, messages(first).copy(text = Some(head)))
+            .updated(last, messages(last).copy(text = Some(rest)))
+      changed.fold(prompt)(updated => prompt.copy(messages = updated))
+
+  /** The roles and the texts of the request of one call to the policy with `input`, through the adapter that `around`
+    * gives for the adapter of the context.
+    */
+  private def messagesOf(
+      input : PolicyInput,
+      around: dspy4s.adapters.contracts.Adapter => dspy4s.adapters.contracts.Adapter
+  )
+      : Vector[(MessageRole, Option[String])] =
+    val model = ScriptLm(policy("FAKE-DONE", None))
+    withModel(model) {
+      val context = summon[RuntimeContext]
+      val adapter = around(dspy4s.programs.runtime.SettingsProgramRuntime.adapterOrChat(context))
+      val leaf    = Predict(Harness.policySignature(Harness.policyInstructions), name = Some("policy"))
+      leaf(input)(using context.withServices(context.services.copy(adapter = Some(adapter))))
+        .fold(e => fail(e.message), identity): Unit
+    }
+    model.requests.headOption.getOrElse(fail("no request")).messages.map(m => m.role -> m.text)
+
+  /** Each combination of fixed fields with white space, empty fields, and a history of zero or one step. */
+  private def inputs: Vector[PolicyInput] =
+    val step = dspy4s.core.contracts.DynamicValues.record(
+      "observation" -> dspy4s.core.contracts.DynamicValues.string("FAKE-EARLIER"),
+      "reasoning"   -> dspy4s.core.contracts.DynamicValues.string(""),
+      "text"        -> dspy4s.core.contracts.DynamicValues.string("FAKE-STEP"),
+      "code"        -> dspy4s.core.contracts.DynamicValues.string("println(1)")
+    )
+    for
+      task    <- Vector("", "FAKE-TASK", "FAKE TASK\n\nline two  ")
+      api     <- Vector("", "FAKE-API")
+      memory  <- Vector("", "FAKE-MEMORY", "FAKE-MEMORY  ", "FAKE-MEMORY\n\n", " ")
+      history <- Vector(History.empty, History(Vector(step)))
+    yield PolicyInput(task, api, memory, "FAKE-STATUS", "FAKE-OBSERVATION", history)
+
+  test(
+    "Prompt P6: each request has the fixed fields that are not empty at the end of the system message, and only there"
+  ) {
+    val markers = PolicyAdapter.Fixed.map(name => s"[[ ## $name ## ]]")
+    inputs.foreach { in =>
+      val messages = messagesOf(in, PolicyAdapter(_))
+      val system   = messages.collectFirst { case (MessageRole.System, Some(text)) => text }.getOrElse(fail("no system"))
+      val shown    = Vector("task" -> in.task, "apiReference" -> in.apiReference, "memory" -> in.memory)
+        .filter(_._2.nonEmpty)
+      if shown.isEmpty then assert(!system.contains(PolicyAdapter.FixedHeader), system)
+      else
+        val tail = system.substring(system.indexOf(PolicyAdapter.FixedHeader))
+        shown.foreach((name, _) => assert(tail.contains(s"[[ ## $name ## ]]"), s"$name: $tail"))
+      // No other message has the marker of a fixed field.
+      messages.drop(1).flatMap(_._2).foreach(text => markers.foreach(m => assert(!text.contains(m), s"$m in $text")))
+      assert(messages.last._2.exists(_.startsWith("[[ ## status ## ]]\nFAKE-STATUS")), messages.last.toString)
+    }
+  }
+
+  test("Prompt P7: where the rule before 2026-11-29 moved the fixed fields, the request is the same") {
+    val matched = inputs.filter { in =>
+      val old = messagesOf(in, OldPolicyAdapter(_))
+      old != messagesOf(in, identity)
+    }
+    assert(matched.size >= inputs.size / 2, s"${matched.size} of ${inputs.size}")
+    matched.foreach(in =>
+      assertEquals(messagesOf(in, PolicyAdapter(_)), messagesOf(in, OldPolicyAdapter(_)), in.toString)
+    )
   }

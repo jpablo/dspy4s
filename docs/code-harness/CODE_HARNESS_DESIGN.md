@@ -2871,6 +2871,11 @@ These points are proposals for the review:
     requests had a memory line that was cut after a space. The first rule wanted an exact blank line, so each step of
     those turns kept the fixed fields after the history, with no reuse from the cache. With an empty memory, the first
     rule also left a line end at the start of the last message. Fixed on 2026-11-22.
+  - Since 2026-11-29 the adapter does not cut the text of the chat adapter ([PROMPT_PARTS.md](PROMPT_PARTS.md), 4.4).
+    It formats the prompt with no fixed field, and it adds the fixed fields that are not empty to the end of the system
+    message (`PolicyAdapter.format` and `withFixed`). The chat adapter leaves out a field that has no value, so no other
+    message has a fixed field, and no request can keep them after the history. Where the rule `moved` matched, the
+    request is the same (laws P6 and P7 in `PolicyPromptLaws`).
   - A live run with two turns after these changes: the endpoint reused 3,072 of 3,418 prompt tokens at the second step
     of a turn, and 3,072 of 3,443 at the first step of the next turn. Each instruction text came one time.
 - The job table belongs to the open session in the host, not to the activation, so a new activation keeps the jobs.

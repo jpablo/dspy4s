@@ -1058,22 +1058,29 @@ new = "if view.nonEmpty then open else open.copy(memory = s\"${MemoryTree.Header
 name = "Mutant: the fixed fields stay in the last message"
 [[mutant.edit]]
 file = "PolicyAdapter.scala"
-old = "text   <- messages(last).text.filter(_.startsWith(prefix))"
-new = "text   <- messages(last).text.filter(_ => false)"
+old = "invocation.inputs.without(PolicyAdapter.Fixed.toSet)"
+new = "invocation.inputs.without(PolicyAdapter.Fixed.toSet.take(0))"
 
 [[mutant]]
-name = "Mutant: only an exact blank line can come after the fixed fields"
+name = "Mutant: the fixed fields go to the start of the system message"
 [[mutant.edit]]
 file = "PolicyAdapter.scala"
-old = "gap     = text.drop(prefix.length).takeWhile(PythonText.isSpace)"
-new = "gap     = text.drop(prefix.length).takeWhile(PythonText.isSpace).take(2)"
+old = "Some(s\"$system\\n\\n$FixedHeader\\n\\n$shown\")"
+new = "Some(s\"$FixedHeader\\n\\n$shown\\n\\n$system\")"
+
+[[mutant]]
+name = "Mutant: with no system message, the fixed fields go into the first message"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "val first = prompt.messages.indexWhere(_.role == MessageRole.System)"
+new = "val first = prompt.messages.indexWhere(m => m.role == MessageRole.System || m.text.nonEmpty)"
 
 [[mutant]]
 name = "Mutant: an empty memory comes in the system message"
 [[mutant.edit]]
 file = "PolicyAdapter.scala"
-old = "val shown  = values.filterNot((_, value) => DynamicValues.asString(value).contains(\"\"))"
-new = "val shown  = values.filterNot((_, value) => DynamicValues.asString(value).contains(\"FAKE\"))"
+old = "val shown = fixed.filterNot((_, value) => DynamicValues.asString(value).contains(\"\"))"
+new = "val shown = fixed.filterNot((_, value) => DynamicValues.asString(value).contains(\"FAKE\"))"
 
 [[mutant]]
 name = "Mutant: a call that an interrupt stops gets the name of the exception"

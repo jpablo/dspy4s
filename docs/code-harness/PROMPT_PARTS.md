@@ -8,9 +8,8 @@ What is built:
 
 - The typed parts of the task of a work session (`WorkTask`, harness-host), with the `Doc` and `Render` of
   docs/signatures/PROMPT_FORMS.md (commit 0a853998). The text is the same as before for each kind of task.
-- 2026-11-29: the record of the parts (4.3) and the inspector view of the record (4.5).
-
-The fixed place of the fixed fields (4.4) is not built.
+- 2026-11-29: the record of the parts (4.3) and the inspector view of the record (4.5), commit 63cb7ff5.
+- 2026-11-29: the fixed place of the fixed fields (4.4), with the laws P6 and P7 in `PolicyPromptLaws`.
 
 Section 2 gives what the harness has now. Section 4 gives the design: typed parts, one render, a record of the parts,
 a fixed place for the fixed fields, and an inspector that reads the record. Section 6 gives the order of the work, and
@@ -186,7 +185,8 @@ The numbers are for this proposal. They get final numbers when the work is built
    (`DecideLaws`, `HarnessLaws`, `SecretLaws`, `WorkLaws`). P3 is the codec of the journal, which each entry has.
 3. **The inspector.** Done on 2026-11-29: the `Parts` view, the check, the changed parts and the line of the Entries
    view, with P8 (law L36 of OBSERVABILITY.md, `PromptLaws`).
-4. **The adapter.** Change `PolicyAdapter.format` (4.4), with P6 and P7. Remove `moved`.
+4. **The adapter.** Done on 2026-11-29: `PolicyAdapter.format` and `withFixed` (4.4), with P6 and P7. `moved` is
+   gone, and `PolicyPromptLaws` keeps its code as the reference of P7.
 5. **A live run.** Check the record of a real session in the inspector, and the share of the prompt tokens that the
    endpoint reuses from its cache.
 
