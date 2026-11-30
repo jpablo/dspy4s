@@ -25,20 +25,26 @@ import scala.util.matching.Regex
   *   - [[constraints]] are human-readable constraint hints (e.g. `"greater than: 0"`, `"maximum length: 10"`) surfaced
   *     after the field description in prose adapters. Build them with [[FieldConstraints]] so the text matches Python
   *     DSPy's `PYDANTIC_CONSTRAINT_MAP`. Empty by default; only emitted when non-empty.
+  *   - [[typeDescription]] is the text of the line `Type description of <type>: <text>` after the field in the field
+  *     list (upstream `Type.description()` of a custom type). [[typeNote]] is the note of the placeholder of an output
+  *     field: the value must be this text. A prompt view sets the two for a field with a form
+  *     (docs/signatures/PROMPT_FORMS.md, 7.4). Both are `None` by default, and then the prompt does not change.
   *
   * '''Constraint provenance (v1).''' Code sets the constraints on this `FieldSpec` or through
   * [[SignatureLayout.create]]. A later change can derive them from the `zio-blocks Schema`. Schema derivation has no
   * constraint annotation yet, so no path goes from `Schema[A]` to [[Constraint]] values now.
   */
 final case class FieldSpec(
-    name        : String,
-    typeRef     : TypeRef              = TypeRef.string,
-    description : Option[String]       = None,
-    prefix      : Option[String]       = None,
-    defaultValue: Option[DynamicValue] = None,
-    enumValues  : Vector[String]       = Vector.empty,
-    constraints : Vector[Constraint]   = Vector.empty,
-    optional    : Boolean              = false
+    name           : String,
+    typeRef        : TypeRef              = TypeRef.string,
+    description    : Option[String]       = None,
+    prefix         : Option[String]       = None,
+    defaultValue   : Option[DynamicValue] = None,
+    enumValues     : Vector[String]       = Vector.empty,
+    constraints    : Vector[Constraint]   = Vector.empty,
+    optional       : Boolean              = false,
+    typeDescription: Option[String]       = None,
+    typeNote       : Option[String]       = None
 ) derives CanEqual
 
 object FieldSpec:

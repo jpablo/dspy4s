@@ -16,6 +16,9 @@ import zio.blocks.schema.{DynamicValue, PrimitiveValue}
   *     number, the `Literal` note for a field with enum values, and a JSON schema for a structured field and for a tool
   *     calls field. A field of an other type (an opaque [[TypeRef]], for example the evidence type of a decision
   *     output) has the JSON schema note when the output schema has a property for it. Each other field has no note.
+  *   - A field with a form of a prompt view (docs/signatures/PROMPT_FORMS.md, 7.4) has its own texts, before each rule
+  *     above: the line of [[FieldSpec.typeDescription]] in the field list, and `must be <typeNote>` as the note and the
+  *     reminder of an output.
   */
 private[adapters] object PromptText:
 
@@ -86,9 +89,12 @@ private[adapters] object PromptText:
   def descriptions(fields: Vector[FieldSpec]): String =
     PythonText.strip(
       fields.zipWithIndex.map { (field, index) =>
-        val typeDescription = Option.when(field.typeRef == TypeRef.toolCalls)(
-          s"\n    Type description of $ToolCallsTypeName: $ToolCallsDescription"
-        )
+        // A tool calls field has its own type description. A field with a form has the description of its type
+        // (docs/signatures/PROMPT_FORMS.md, 7.4).
+        val typeDescription =
+          if field.typeRef == TypeRef.toolCalls then
+            Some(s"\n    Type description of $ToolCallsTypeName: $ToolCallsDescription")
+          else field.typeDescription.map(text => s"\n    Type description of ${typeName(field)}: $text")
         val constraints = Option.when(field.constraints.nonEmpty)(
           s"\nConstraints: ${field.constraints.map(_.render).mkString(", ")}"
         )
@@ -117,7 +123,8 @@ private[adapters] object PromptText:
     s"{${field.name}}" + note.fold("")(text => s"        # note: the value you produce $text")
 
   private def outputNote(field: FieldSpec, schema: OutputSchema): Option[String] =
-    if field.enumValues.nonEmpty then
+    if field.typeNote.isDefined then field.typeNote.map(note => s"must be $note")
+    else if field.enumValues.nonEmpty then
       Some(s"must exactly match (no extra characters) one of: ${field.enumValues.mkString("; ")}")
     else
       field.typeRef match
@@ -144,6 +151,7 @@ private[adapters] object PromptText:
     */
   def reminderHint(field: FieldSpec): String =
     if field.typeRef == TypeRef.toolCalls then ToolCallsReminder
+    else if field.typeNote.isDefined then field.typeNote.fold("")(note => s" (must be $note)")
     else
       typeName(field) match
         case "str" if field.typeRef != TypeRef.reasoning => ""

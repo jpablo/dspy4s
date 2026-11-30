@@ -1,0 +1,98 @@
+# The mutants of the prompt view in the adapters (docs/signatures/PROMPT_FORMS.md, 7.4). Each mutant breaks one law of
+# 7.6 (B1, B4, V2, V6, V7 or V8), and the laws of ViewAdapterSuite must kill it.
+#
+# `python3 scripts/mutants/mutants.py modules/adapters/src/test/mutants.toml` applies each mutant alone, runs the suites
+# of `tests`, and restores the code. At least one law must fail for each mutant.
+
+module = "adapters"
+project = "adapters"
+sources = "modules/adapters/src/main/scala/dspy4s/adapters"
+tests = "dspy4s.adapters.ViewAdapterSuite"
+
+# ── ViewAdapter ──
+
+[[mutant]]
+name = "Mutant: the format shows no formed field"
+[[mutant.edit]]
+file = "ViewAdapter.scala"
+old = "else shown(invocation).flatMap(delegate.format)"
+new = "else shown(invocation).flatMap(_ => delegate.format(invocation))"
+
+[[mutant]]
+name = "Mutant: the parse keeps the text of a formed output"
+[[mutant.edit]]
+file = "ViewAdapter.scala"
+old = ".map(values => parsed.copy(values = values))"
+new = ".map(_ => parsed)"
+
+[[mutant]]
+name = "Mutant: a failed read has no raw reply"
+[[mutant.edit]]
+file = "ViewAdapter.scala"
+old = "raw = Some(output.text)"
+new = "raw = None"
+
+[[mutant]]
+name = "Mutant: the fallback has no view"
+[[mutant.edit]]
+file = "ViewAdapter.scala"
+old = "override protected def wrap(next: Adapter): Adapter = ViewAdapter(view, next)"
+new = "override protected def wrap(next: Adapter): Adapter = next"
+
+[[mutant]]
+name = "Mutant: the history shows no formed field"
+[[mutant.edit]]
+file = "ViewAdapter.scala"
+old = "history.fold(Right(values))(name => shownHistory(values, name))"
+new = "history.fold(Right(values))(name => shownHistory(values, name).map(_ => values))"
+
+[[mutant]]
+name = "Mutant: a demo shows no formed field"
+[[mutant.edit]]
+file = "ViewAdapter.scala"
+old = "view.show(demo.values).map(v => demo.copy(values = v))"
+new = "view.show(demo.values).map(_ => demo)"
+
+[[mutant]]
+name = "Mutant: a formed field keeps its type in the layout"
+[[mutant.edit]]
+file = "ViewAdapter.scala"
+old = "typeRef = TypeRef(form.name),"
+new = "typeRef = field.typeRef,"
+
+[[mutant]]
+name = "Mutant: a formed output keeps its schema"
+[[mutant.edit]]
+file = "ViewAdapter.scala"
+old = "if names.contains(name) then name -> DynamicValues.record"
+new = "if names.isEmpty then name -> DynamicValues.record"
+
+[[mutant]]
+name = "Mutant: the user text of a turn shows no formed field"
+[[mutant.edit]]
+file = "ViewAdapter.scala"
+old = "view.show(values).getOrElse(values)"
+new = "view.show(values).map(_ => values).getOrElse(values)"
+
+# ── The prompt text of a formed field (B4) ──
+
+[[mutant]]
+name = "Mutant: the field list has no line of the type description"
+[[mutant.edit]]
+file = "internal/PromptText.scala"
+old = "else field.typeDescription.map(text => s\"\\n    Type description of ${typeName(field)}: $text\")"
+new = "else field.typeDescription.filter(_.isEmpty).map(text => s\"\\n    Type description of ${typeName(field)}: $text\")"
+
+[[mutant]]
+name = "Mutant: the note of a formed output is not its note"
+[[mutant.edit]]
+file = "internal/PromptText.scala"
+old = "if field.typeNote.isDefined then field.typeNote.map(note => s\"must be $note\")"
+new = "if field.typeNote.isEmpty then field.typeNote.map(note => s\"must be $note\")"
+
+[[mutant]]
+name = "Mutant: the reminder of a formed output is not its note"
+[[mutant.edit]]
+file = "internal/PromptText.scala"
+old = "else if field.typeNote.isDefined then field.typeNote.fold(\"\")(note => s\" (must be $note)\")"
+new = "else if field.typeNote.isEmpty then field.typeNote.fold(\"\")(note => s\" (must be $note)\")"

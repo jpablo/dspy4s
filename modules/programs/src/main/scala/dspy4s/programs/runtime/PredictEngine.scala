@@ -2,6 +2,7 @@ package dspy4s.programs.runtime
 
 import dspy4s.adapters.AdapterCall
 import dspy4s.adapters.DecisionAdapter
+import dspy4s.adapters.ViewAdapter
 import dspy4s.adapters.contracts.AdapterInvocation
 import dspy4s.adapters.contracts.NativeFunctionCalling
 import dspy4s.adapters.contracts.ToolSpec
@@ -16,6 +17,7 @@ import dspy4s.core.contracts.RuntimeContext
 import dspy4s.core.contracts.SignatureLayout
 import dspy4s.core.contracts.:=
 import dspy4s.core.decisions.{DecisionPlan, DecisionSettings}
+import dspy4s.core.prompt.PromptView
 import dspy4s.core.runtime.ActivePredictContext
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.lm.contracts.LanguageModel
@@ -72,7 +74,12 @@ private[dspy4s] final case class PredictEngine(
       * with its output shape, so a value that the decode rejects gets the same fallback as a parse error of the
       * adapter. `DynamicPredict` has no output type, so it keeps the default.
       */
-    checkOutput: AdapterCall.OutputCheck = AdapterCall.acceptAnyOutput
+    checkOutput: AdapterCall.OutputCheck = AdapterCall.acceptAnyOutput,
+    /** The prompt view of the signature (docs/signatures/PROMPT_FORMS.md, 7.4). When it is not empty, the adapter of
+      * the call is in a [[ViewAdapter]], so the prompt shows the text of each formed field, and the reply gives the
+      * structural value of each formed output. The empty view (the default) changes nothing.
+      */
+    view: PromptView = PromptView.empty
 ):
   // The layout is immutable for the engine's lifetime, so the declared-input key set is computed once, not per call.
   private val inputKeys: Set[String] = layout.inputFields.map(_.name).toSet
@@ -107,7 +114,8 @@ private[dspy4s] final case class PredictEngine(
         else
           for
             base       <- runtime.resolveAdapter
-            adapter    <- DecisionAdapter.resolve(base, decisionPlan, layout, nestedDecisionFields, moduleName, model)
+            decided    <- DecisionAdapter.resolve(base, decisionPlan, layout, nestedDecisionFields, moduleName, model)
+            adapter     = if view.isEmpty then decided else ViewAdapter(view, decided)
             answer     <- AdapterCall.run(adapter, model, buildInvocation(call, model, options, rolloutId), checkOutput)
             _           = answer.parsed.map(_.evidence).foreach(DecisionAdapter.recordEvidence(moduleName, layout, _))
             prediction <- buildPrediction(

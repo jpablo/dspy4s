@@ -1,0 +1,17 @@
+# The mutants of the install of a prompt view in PredictEngine (docs/signatures/PROMPT_FORMS.md, 7.4). The laws of
+# ViewEngineSuite must kill each one.
+#
+# `python3 scripts/mutants/mutants.py modules/programs/src/test/mutants.toml` applies each mutant alone, runs the suites
+# of `tests`, and restores the code. At least one law must fail for each mutant.
+
+module = "programs"
+project = "programs"
+sources = "modules/programs/src/main/scala/dspy4s/programs"
+tests = "dspy4s.programs.ViewEngineSuite"
+
+[[mutant]]
+name = "Mutant: the engine does not put the adapter in a ViewAdapter"
+[[mutant.edit]]
+file = "runtime/PredictEngine.scala"
+old = "adapter     = if view.isEmpty then decided else ViewAdapter(view, decided)"
+new = "adapter     = if view.isEmpty || !view.isEmpty then decided else ViewAdapter(view, decided)"

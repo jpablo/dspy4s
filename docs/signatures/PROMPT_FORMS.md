@@ -4,10 +4,13 @@ Status: round 4, 2026-11-29: the boundary of section 7 is accepted. Built so far
 
 - `Doc` and `Render`, with the laws of 4.2 and 5.2 in `PromptLawSuite` (commit 0a853998). The harness uses them for the
   task of a work session (`WorkTask`), and it records the parts in the journal (`PromptRecorded`, commit 63cb7ff5).
-- Part 1 of the boundary (2026-11-29): `Read`, `Form`, `InputType`, `OutputType`, `Code`, `FieldForm` and
-  `PromptView`, with the laws Q1 to Q4, F1, F2, V0 to V3 in `FormLawSuite`.
+- Part 1 of the boundary (2026-11-29, commit 92eca684): `Read`, `Form`, `InputType`, `OutputType`, `Code`,
+  `FieldForm` and `PromptView`, with the laws Q1 to Q4, F1, F2, V0 to V3 in `FormLawSuite`.
+- Part 2 of the boundary (2026-11-29): `ViewAdapter` in the adapters module, `FieldSpec.typeDescription` and
+  `FieldSpec.typeNote` with their text in the prompt, and the install in `PredictEngine`, with the laws B1, B4, V2,
+  V6, V7 and V8 in `ViewAdapterSuite` and `ViewEngineSuite`.
 
-Part 2 (`ViewAdapter` and its install) and part 3 (the derivation) are not built. This file is the running record of the algebra: the
+Part 3 (the derivation, 7.5) is not built. Until then, no signature has a view, so no prompt changes. This file is the running record of the algebra: the
 types, the operations and the laws.
 
 ## 1. The need
@@ -277,9 +280,12 @@ object PromptView:
   `TypeRef` as plain text (`AdapterTextSupport.coerceText`). A failed read is a `ParseError` with the raw reply, so the
   fallback adapter gets the call, and `wrap` gives the fallback the same view (V7).
 - **formatUserMessageContent:** it applies `view.show` too, so the trajectory of `ReAct` shows the same text.
-- **The layout:** the `FieldSpec` of a formed field has `typeRef = TypeRef(name)` and a new data member
-  `typeDescription`. `PromptText.descriptions` writes the line of the type description for each field that has one,
-  as it does now for `ToolCalls` (B4). The output JSON schema of a formed output field is a string schema (V8).
+- **The layout:** the adapter presents each formed field in the layout that it gives to its delegate: the type name
+  of the form as an opaque `TypeRef`, so the parser reads the field as a text, and the description and the note of the
+  form in the data members `FieldSpec.typeDescription` and `FieldSpec.typeNote`. So the view is the one source of the
+  form, and the derivation (7.5) needs no change of the field specs. `PromptText.descriptions` writes the line of the
+  type description for each field that has one, as it does for `ToolCalls` (B4), and the note and the reminder of a
+  formed output are `must be <note>`. The output JSON schema of a formed output field is a string schema (V8).
 - **Where it goes:** `PredictEngine` wraps the resolved adapter in a `ViewAdapter` when the view of the signature is
   not empty. `DynamicPredict` has no view, so it does not change (B1).
 
@@ -395,7 +401,7 @@ Each law is a property with generated values:
 | | Question | Proposal |
 |---|---|---|
 | O1 | How does the derivation find the `InputType` of a type? | Accepted in round 4 (7.5): the normal search of givens where the signature is derived, and `withForm` for one field. Round 2 proposed the companion object only, through a macro. The rule of 7.2 makes a form a part of the prompt only, so the coherence of a type is not needed. |
-| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), and part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`). Next: part 2, `ViewAdapter` and its install in `PredictEngine`, with `typeDescription` in `FieldSpec`. Then part 3, the derivation (7.5). |
+| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), and part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`). Next: part 3, the derivation (7.5): `Shape.view`, its union for composed shapes, the search of givens, `withForm`, and V4 and V5 end to end. |
 | O3 | Does the derivation give a `Render` for a case class with no form, made from the labeled fields? | Not now. JSON stays the default (E6). A derived labeled render can come later as an explicit choice. |
 | O4 | The module | Built in `core` (`dspy4s.core.prompt`): `Doc` and `Render` need only the `Monoid` of the algebra module, and the harness uses them now. `Render.default` needs the text of the chat adapter, so it goes with the boundary. |
 | O5 | What does the reflection of GEPA show for a formed field: the structural JSON of the trace, or the text that the model got? | The text, through the view of the signature of the predictor, because the reflection reasons about the prompt. |
