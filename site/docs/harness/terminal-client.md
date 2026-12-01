@@ -125,7 +125,8 @@ When `DSPY_MODEL` is set, the client sends `GET <OPENAI_BASE_URL>/models` at the
 timeout of 5 s. The request sends the key of `OPENAI_API_KEY` to the same base URL as the model calls. The client
 reads the entry whose `id` is the model name, or ends with `/` and the model name. The window comes from
 `context_window`, else from `max_model_len` (the field that vLLM gives). The levels come from
-`reasoning_effort_levels`. The start of the client does not wait for the request.
+`reasoning_effort_levels`, else from `supported_levels` in the object `effort` (the form of the DeepSeek API). The
+start of the client does not wait for the request.
 
 `DSPY_CONTEXT_WINDOW`, a whole number above 0, wins over the window of the endpoint. When the request fails, the
 footer has no window.

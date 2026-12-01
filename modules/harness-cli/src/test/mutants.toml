@@ -37,3 +37,12 @@ name = "Mutant: the text of /inspect does not name the port that was taken"
 file = "Cli.scala"
 old = "else if wanted != 0 && served.port != wanted then"
 new = "else if wanted < 0 && served.port != wanted then"
+
+# ── The facts of the model (CLI_SCREEN.md, 14.8) ──
+
+[[mutant]]
+name = "Mutant: the levels come only from reasoning_effort_levels, not from effort.supported_levels"
+[[mutant.edit]]
+file = "ModelFacts.scala"
+old = "if listed.nonEmpty then listed else names(field(entry, \"effort\").flatMap(field(_, \"supported_levels\")))"
+new = "listed"

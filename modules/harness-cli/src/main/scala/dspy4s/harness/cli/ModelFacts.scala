@@ -24,17 +24,18 @@ object ModelFacts:
   val WindowVariable: String = "DSPY_CONTEXT_WINDOW"
 
   /** The facts of the model `model` in `text`, the reply of `GET /models`: the entry of `data` whose id is `model`, or
-    * ends with `/` and `model`, as `owner/model`. The window is `context_window`, which the private endpoint gives,
-    * else `max_model_len`, which vLLM gives. The levels are `reasoning_effort_levels`. A text that is not such a reply,
-    * or a reply with no entry of the model, gives `unknown`.
+    * ends with `/` and `model`, as `owner/model`. The window is `context_window`, which the private endpoint and the
+    * DeepSeek API give, else `max_model_len`, which vLLM gives. The levels are `reasoning_effort_levels`, which the
+    * private endpoint gives, else `supported_levels` in the object `effort`, which the DeepSeek API gives. A text that
+    * is not such a reply, or a reply with no entry of the model, gives `unknown`.
     */
   def parse(text: String, model: String): ModelFacts =
     val entries = Json.parse(text).toOption.flatMap(field(_, "data")).toVector.flatMap(items)
     entries.find(entry => field(entry, "id").exists(named(_, model))).fold(unknown) { entry =>
       val window = count(entry, "context_window").orElse(count(entry, "max_model_len"))
-      val levels = field(entry, "reasoning_effort_levels").toVector.flatMap(items).collect {
-        case Json.String(level) => level
-      }
+      val listed = names(field(entry, "reasoning_effort_levels"))
+      val levels =
+        if listed.nonEmpty then listed else names(field(entry, "effort").flatMap(field(_, "supported_levels")))
       ModelFacts(window, levels)
     }
 
@@ -67,6 +68,10 @@ object ModelFacts:
     json match
       case Json.Array(values) => values.toVector
       case _                  => Vector.empty
+
+  /** The texts of the array `list`, or none when `list` is not an array. */
+  private def names(list: Option[Json]): Vector[String] =
+    list.toVector.flatMap(items).collect { case Json.String(name) => name }
 
   private def named(id: Json, model: String): Boolean =
     id match

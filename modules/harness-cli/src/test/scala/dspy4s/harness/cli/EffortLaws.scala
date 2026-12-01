@@ -77,6 +77,33 @@ class EffortLaws extends munit.FunSuite:
     assertEquals(ModelFacts.parse("""{"data": 3}""", "example-model"), ModelFacts.unknown)
   }
 
+  // The DeepSeek API (https://api.deepseek.com) gave this shape on 2026-11-30: the levels are in
+  // effort.supported_levels, not in reasoning_effort_levels. The CLI did not know the levels of its model.
+  test("Facts: parse reads the levels of effort.supported_levels, the form of the DeepSeek API") {
+    val deepseek = """{"object": "list", "data": [
+        |  {"id": "deepseek-flash", "object": "model", "owned_by": "deepseek", "name": "DeepSeek-V4.1-Flash",
+        |   "context_window": 1048576, "max_output_tokens": 393216, "input_modalities": ["text", "image"],
+        |   "output_modalities": ["text"],
+        |   "effort": {"supported_levels": ["low", "high", "max"], "default_level": "high"},
+        |   "api_capabilities": {"anthropic_messages": {"system_prompt_update": "in-history"}}},
+        |  {"id": "deepseek-v4-pro", "object": "model", "owned_by": "deepseek", "context_window": 1048576,
+        |   "effort": {"supported_levels": ["high", "max"], "default_level": "high"}}
+        |]}""".stripMargin
+    val flash = ModelFacts.parse(deepseek, "deepseek-flash")
+    assertEquals(flash, ModelFacts(Some(1_048_576L), Vector("low", "high", "max")))
+    assertEquals(flash.choices, Vector("none", "low", "high", "max"))
+    assertEquals(ModelFacts.parse(deepseek, "deepseek-v4-pro").levels, Vector("high", "max"))
+    // An effort with no list of levels gives no levels.
+    val bare = """{"data": [{"id": "example-model", "effort": {"default_level": "high"}}]}"""
+    assertEquals(ModelFacts.parse(bare, "example-model"), ModelFacts.unknown)
+    // A list in reasoning_effort_levels wins, and an empty one lets the list of effort count.
+    def both(first: String) =
+      s"""{"data": [{"id": "example-model", "reasoning_effort_levels": $first,
+         |  "effort": {"supported_levels": ["FAKE-level"]}}]}""".stripMargin
+    assertEquals(ModelFacts.parse(both("""["low"]"""), "example-model").levels, Vector("low"))
+    assertEquals(ModelFacts.parse(both("[]"), "example-model").levels, Vector("FAKE-level"))
+  }
+
   test("Facts: DSPY_CONTEXT_WINDOW wins over the endpoint, and a value that is not a positive number changes nothing") {
     assertEquals(ModelFacts.withEnv(facts, Map(ModelFacts.WindowVariable -> "200000")).window, Some(200_000L))
     assertEquals(ModelFacts.withEnv(ModelFacts.unknown, Map(ModelFacts.WindowVariable -> "8192")).window, Some(8_192L))

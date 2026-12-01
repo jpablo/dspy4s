@@ -465,7 +465,8 @@ was not taken.
    - At the start, a daemon thread reads `GET <OPENAI_BASE_URL>/models`, with a timeout of 5 s. It takes the entry
      whose id is `DSPY_MODEL`, or ends with `/` and `DSPY_MODEL`.
    - It reads the window from `context_window`, else from `max_model_len`, and the levels from
-     `reasoning_effort_levels`. The new variable `DSPY_CONTEXT_WINDOW` wins over the endpoint.
+     `reasoning_effort_levels`, else from `supported_levels` in the object `effort` (14.8). The new variable
+     `DSPY_CONTEXT_WINDOW` wins over the endpoint.
    - When the request fails, the footer has no window and the client takes the levels `low`, `medium` and `high`.
      The start does not wait for the request.
    - The client adds the level `none` to the levels of each model (14.3, choice 3).
@@ -569,3 +570,28 @@ What this changes in the plan:
   `trackUsage = false` gives no context part. When a step makes two model calls, the last one gives the tokens.
 - A `ModelChanged` shows one line in the history: `The effort is now high. The next step uses it.`
 - The host and the CLI have no file of mutants. The new mutants are in the kernel (3) and in the harness (3).
+
+### 14.8 The levels of the DeepSeek API (2026-11-30)
+
+On 2026-11-30 the CLI moved to the DeepSeek API, `https://api.deepseek.com`, with the model `deepseek-flash`. Its
+`GET /models` gives the window in `context_window`, as the private endpoint does. It gives the levels in another
+form, an object `effort` in each entry:
+
+```json
+{"id": "deepseek-flash", "context_window": 1048576,
+ "effort": {"supported_levels": ["low", "high", "max"], "default_level": "high"}}
+```
+
+- **The gap.** `ModelFacts.parse` read the levels only from `reasoning_effort_levels`. So the client took the common
+  levels `low`, `medium` and `high`. `/effort max` gave an error, and `/effort medium` was accepted, but the API does
+  not list `medium`.
+- **The fix.** The levels come from `reasoning_effort_levels`. When that list is missing or empty, they come from
+  `supported_levels` in the object `effort`. The client adds `none`, so the levels of `deepseek-flash` are `none`,
+  `low`, `high` and `max`. The API takes `none`. The client does not read `default_level`: a new session gets its
+  effort from `DSPY_REASONING_EFFORT`, else `low` (14.4, item 1).
+- **The checks.** A law of `EffortLaws` reads a reply of this shape. It failed before the fix. A mutant in
+  `modules/harness-cli/src/test/mutants.toml` reads only `reasoning_effort_levels`, and that law kills it. A live run
+  of the CLI in the script mode, with a scratch root, showed the levels `none, low, high and max`, took `/effort max`,
+  and refused `/effort medium`.
+- **A limit of the script mode.** The start does not wait for `GET /models`. In the script mode, a `/effort` line that
+  comes before the reply uses the common levels. A run whose input came at once showed `none, low, medium and high`.
