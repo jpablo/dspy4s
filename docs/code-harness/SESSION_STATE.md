@@ -1,0 +1,526 @@
+# The typed session state
+
+Status: proposed, 2026-12-02. It waits for the decision of the user. No code of the kernel changed.
+
+A sketch of sections 4.1 to 4.6 compiles against the classes of `harness-kernel` with `-Wunused:all` and strict
+equality: [session-state/TypedSessionState.scala](session-state/TypedSessionState.scala). It is not part of the build.
+The code in this file comes from that sketch, apart from the blocks that say "not compiled".
+
+This proposal changes sections 4.1 to 4.5 of CODE_HARNESS_DESIGN.md: the journal, the fold, the next piece of work, the
+repair and the guard.
+
+## 1. What the kernel has now
+
+- **One flat state.** `SessionState` is one case class with 20 fields. Only the phase of a turn is a type: `Position`, an
+  enum. The other states are flags and options: `closed`, `releasing`, `stopping`, `loop`. Thus the type allows states
+  that the protocol never makes:
+  - `closed = true` with `position = InCell(...)`.
+  - `releasing = true` with an open turn.
+  - `stopping = true` with `position = NoTurn`.
+  - items in `open` (the calls with no outcome) when the position is not `InCell`.
+  - grants or a goal loop in a closed session.
+- **Two tables of the transitions.** `evolve` is total: it accepts each entry in each state. The order of the entries is
+  in `allowed` (Decide.scala:202), a second table. The two tables must agree, and only tests check that they do.
+- **Raw entries from the writers.** `Command.Commit(entries)` takes entries that the writer made. `allowed` checks them
+  after the fact. 18 places in `harness` and `harness-host` commit raw entries, directly or through the helper `commit`
+  (Worker.scala:48).
+- **One rule in nine places.** `decide` adds `TurnStarted` after a command in 9 places (Decide.scala:55, 61, 68, 84,
+  109, 112, 136, 158 and 162). The conditions are almost the same, but not exactly (4.6). `limitEnd` adds
+  `GoalLoopEnded(Limit)` in a tenth place.
+- **Meaning in the metadata.** `evolve` reads `logged.meta.source` to set `personWaits` (SessionState.scala:149). So two
+  `Input` entries with the same fields can change the state in two different ways, and the entry alone does not show
+  which way.
+- **No format number.** `SessionFile.readFrom` decodes each row with the `Schema` of today. An old row must decode with
+  it, and a change of a case or a field can make old journals unreadable. `Meta.required` lets a reader skip a row that
+  does not decode, but each writer sets `required = true`.
+- **One flat enum of entries.** `Entry` has 24 cases for six concerns: the life of the session, the turn, the person,
+  the goal loop, the jobs and the notes.
+
+One fact makes the change cheap: the code never stores `SessionState`. It has no `Schema`, and each reader makes it
+again with a fold. So the shape of the state can change with no migration. Only the stored entries need migrations.
+
+## 2. The goals
+
+- An invalid state cannot be written as a value.
+- One table of transitions. The fold and the writers use the same table.
+- A writer cannot make an entry that the fold refuses.
+- An old journal stays readable after a change of the format.
+- Each journal of today folds to the same state as before.
+
+## 3. The laws
+
+The laws of 4.7 of CODE_HARNESS_DESIGN.md stay. These laws are new or more exact:
+
+| Law | Statement | How it holds |
+|---|---|---|
+| S1 Language | `state(j)` is a `Right` exactly when each entry of `j` is legal at its place by the table of 4.4. This table makes the language of 4.1 exact. | `evolve` is the table. |
+| S2 Same states | For each journal that the old kernel folds, the new fold gives the same values of the old fields after each entry. | A check (5). |
+| S3 Sound writers | For each `Move` `m` that a writer commits, `evolve` from the state before `m`, with the entry of `m`, gives `Right(m.after)`. | By construction: the fold calls the same transition. |
+| S4 Reactions | After each `decide`, `react` of the new state gives no move. | A test. |
+| S5 Stop | An intent needs a `Running` value, and `Running.of` gives none after `StopRequested`. | By construction. |
+| S6 Finish | After the moves of `finish`, the life is `Idle`. | A test. |
+| S7 Migration | Each fixture journal of an old format, after its upcasts, folds to its recorded state. | A test (4.8). |
+
+S3 and S5 make the laws Language and Stop of 4.7 true by construction on the write side.
+
+## 4. The design
+
+### 4.1 The state
+
+The state is a product of the data and the control state. The control state is a sum, and each case holds only the data
+that has a meaning in it.
+
+```scala
+/** The parts of the state that each life has. They stay after an `Ended`, so a reopen sees them. */
+final case class Common(
+    config     : SessionConfig,
+    nextSeq    : Long,
+    waiting    : Int, // inputs that no step has seen, since the last stop
+    store      : Map[String, Json],
+    inputs     : Map[String, Json],
+    requests   : Set[RequestId],
+    lastTurn   : Long, // the `seq` of the last `TurnStarted`
+    jobs       : Map[EffectId, JobRecord],
+    unattended : Int,
+    personWaits: Boolean,
+    loopEnd    : Option[LoopEnd],
+    afterLoop  : Boolean
+) derives CanEqual
+
+/** The parts that only an open session has. An `Ended` removes them, so a closed session has no grant and no loop. */
+final case class Live(grants: Set[ActiveGrant], pending: Set[GuardRule], loop: Option[GoalLoop]) derives CanEqual
+
+/** The phase of an open turn. Only a cell has open calls and a count of calls. */
+enum Phase derives CanEqual:
+  case BeforeStep(step: Int)
+  case InPolicy(step: Int)
+  case InCell(step: Int, cell: Long, code: String, open: Map[EffectId, OpenCall], lastCall: Int)
+  case Answered(text: String)
+  case Finished(value: Json)
+
+/** Where the session stands. Each case holds only the data that has a meaning in it. */
+enum Life derives CanEqual:
+  case Closed
+  case Idle(live: Live)
+  case Releasing(live: Live)
+  case InTurn[+P <: Phase](live: Live, phase: P, stopping: Boolean)
+
+/** A state whose life has the type `L`. The state of a session is `At[Life]`. */
+final case class At[+L <: Life](common: Common, life: L)
+
+type SessionState = At[Life]
+
+/** A turn at the phase `P`. */
+type Turn[+P <: Phase] = At[Life.InTurn[P]]
+
+type Open        = Life.Idle | Life.Releasing | Life.InTurn[Phase]
+type Accepting   = Life.Idle | Life.InTurn[Phase] // the lives that take a message, a grant and a goal loop
+type Activatable = Life.Closed.type | Life.Idle | Life.Releasing
+type Endable     = Phase.BeforeStep | Phase.InPolicy | Phase.Answered | Phase.Finished
+```
+
+Each invalid state of section 1 has no value now:
+
+- `Closed` has no phase and no `Live`.
+- `Releasing` has no phase.
+- `stopping` exists only in `InTurn`.
+- `open` and `lastCall` exist only in `InCell`.
+
+The type parameter of `At` and of `InTurn` lets a function ask for a state in a given life or phase, for example
+`At[Life.Idle]` or `Turn[Phase.InCell]` (4.3).
+
+**The readers.** `At` keeps the old fields as methods, so a reader that only reads the state does not change. The sketch
+has `config`, `nextSeq`, `closed`, `open` and `position`. Step 1 adds the others, for example `grants`, `stopping` and
+`loop`.
+
+```scala
+// The class At of the block above, with some of its methods.
+final case class At[+L <: Life](common: Common, life: L):
+  def config: SessionConfig = common.config
+  def closed: Boolean       = life == Life.Closed
+
+  def open: Map[EffectId, OpenCall] = life match
+    case Life.InTurn(_, cell: Phase.InCell, _) => cell.open
+    case _                                     => Map.empty
+```
+
+A method cannot be a field of `copy`. Outside the main code of the kernel, 6 places write a state with `copy`, and all of
+them are tests: StateLaws.scala:24, EffectLaws.scala:186, ApprovalLaws.scala:69 and 206, ViewLaws.scala:347 and
+ScreenLaws.scala:447.
+
+### 4.2 The diagram
+
+The state is a hierarchy. `Phase` is the inner machine of `InTurn`, and the open calls of `InCell` are a third level.
+The goal loop, the grants and the pending calls are regions of `Live`, so they exist only in the open lives. The jobs are
+a region of `Common`, because a record of a job stays after `Ended`.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Closed
+  Closed --> Idle: Activated
+  Idle --> Idle: Activated (a restart)
+  Idle --> Releasing: Releasing
+  Releasing --> Releasing: Released, Activated (a restart)
+  Idle --> Closed: Ended
+  Releasing --> Closed: Ended
+  Idle --> InTurn: TurnStarted
+  InTurn --> Idle: TurnEnded
+  state InTurn {
+    [*] --> BeforeStep
+    BeforeStep --> InPolicy: StepStarted
+    InPolicy --> InCell: Acted with code
+    InPolicy --> Answered: Acted with no code
+    InCell --> InCell: EffectStarted, EffectDone
+    InCell --> BeforeStep: Observed
+    InCell --> Finished: Observed(Submitted)
+    BeforeStep --> [*]
+    InPolicy --> [*]
+    Answered --> [*]
+    Finished --> [*]
+  }
+```
+
+The arrows to `[*]` inside `InTurn` are the phases from which a `TurnEnded` can come (`Endable`). A `TurnEnded` cannot
+come from `InCell`. A stop or a crash in a cell first closes the open calls and the cell, so the turn ends from
+`BeforeStep` (4.6).
+
+### 4.3 The transitions
+
+A transition is a function on the state that permits it. It returns a `Move`: the `seq` of its entry, the entry, and the
+state after it.
+
+```scala
+/** A legal transition: the `seq` of its entry, the entry, and the state after it. Only the kernel makes one, so each
+  * entry that a writer commits is legal at the state from which the writer made it.
+  */
+final case class Move[+L <: Life] private (seq: Long, entry: Entry, after: At[L])
+
+/** A turn with no stop request at the phase `P`. Only `Running.of` makes one, so each intent needs a turn that does
+  * not stop (the law Stop of 4.7).
+  */
+final class Running[+P <: Phase] private (val turn: Turn[P])
+
+object Running:
+  def of[P <: Phase](turn: Turn[P]): Option[Running[P]] = Option.when(!turn.life.stopping)(new Running(turn))
+```
+
+The constructor of `Move` is private, so only the kernel makes a move. The type of `after` tells the next transitions
+that a writer can call. Two examples:
+
+```scala
+extension (r: Running[Phase.BeforeStep])
+  def startStep: Move[Life.InTurn[Phase.InPolicy]] =
+    val t    = r.turn
+    val step = t.life.phase.step
+    Move.of(t, Entry.StepStarted(step), turnAt(stepped(t.common).copy(waiting = 0), t.life.live, Phase.InPolicy(step), false))
+
+extension (t: Turn[Phase.InCell])
+  /** None while a call is open. */
+  def observe(
+      output : String,
+      outcome: CellOutcome,
+      writes : Map[String, Json]
+  ): Option[Move[Life.InTurn[Phase.BeforeStep | Phase.Finished]]] =
+    val cell = t.life.phase
+    Option.when(cell.open.isEmpty) {
+      val phase: Phase.BeforeStep | Phase.Finished = outcome match
+        case CellOutcome.Submitted(value) => Phase.Finished(value)
+        case _                            => Phase.BeforeStep(cell.step + 1)
+      val common = stepped(t.common).copy(store = t.common.store ++ writes)
+      Move.of(t, Entry.Observed(output, outcome, writes), turnAt(common, t.life.live, phase, t.life.stopping))
+    }
+```
+
+`startStep` takes the step from the phase, so a writer cannot give a wrong step. In the same way, `startCall` gives each
+call its id, `EffectId(cell, lastCall + 1)`. Today the recorder of a cell counts the ids itself (Handlers.scala:54).
+
+### 4.4 The table of transitions
+
+The types hold most of the table. Four rules about data stay as checks at runtime.
+
+| Entry | The state that takes it | Transition | A check at runtime |
+|---|---|---|---|
+| `Activated` | `At[Activatable]` | `activate` | |
+| `Releasing` | `At[Life.Idle]` | `release` | |
+| `Released` | `At[Life.Releasing]` | `released` | |
+| `Ended` | `At[Life.Idle \| Life.Releasing]` | `end` | |
+| `TurnStarted` | `At[Life.Idle]` | `startTurn` | |
+| `StepStarted` | `Running[Phase.BeforeStep]` | `startStep` | |
+| `DerivedRead`, `PromptRecorded` | `Running[Phase.InPolicy]` | `note` | |
+| `Acted` | `Running[Phase.InPolicy]` | `act` | |
+| `EffectStarted` | `Running[Phase.InCell]` | `startCall` | |
+| `EffectDone` | `Turn[Phase.InCell]` | `endCall` | the call is open |
+| `Observed` | `Turn[Phase.InCell]` | `observe` | no call is open |
+| `StopRequested` | `Running[Phase]` | `stop` | |
+| `TurnEnded` | `Turn[Endable]` | `endTurn` | |
+| `Input`, `Granted`, `GoalLoopStarted` | `At[L]` for `L <: Accepting` | `input`, `grant`, `startLoop` | |
+| `GoalChecked` | `At[Life.Idle]` | `checkGoal` | a loop is on |
+| `ModelChanged`, `GoalChanged`, `JobEnded`, `JobsStopRequested`, `ScopeRecorded` | `At[L]` for `L <: Open` | `changeModel`, `changeGoal`, `endJob`, `stopJobs`, `recordScope` | |
+| `GoalLoopEnded` | `At[L]` for `L <: Open` | `endLoop` | a loop is on |
+
+A transition with a check at runtime returns an `Option[Move]`. An `EffectDone` of a call that is not open gives `None`:
+a late outcome after a stop adds nothing, as today.
+
+### 4.5 The fold
+
+`evolve` sends each entry to its transition. It refuses an entry that no transition makes.
+
+```scala
+/** An entry that the state does not accept, so the journal is not a word of the language of 4.1. */
+final case class OutOfOrder(seq: Long, entry: Entry, life: Life) derives CanEqual
+
+def evolve(s: SessionState, logged: Logged): Either[OutOfOrder, SessionState] =
+  val c = s.common.copy(nextSeq = logged.seq)
+  val move: Option[Move[Life]] = (s.life, logged.entry) match
+    case (l: Activatable, Entry.Activated(v, config)) => Some(At[Activatable](c, l).activate(v, config))
+    case (l: Life.Idle, Entry.TurnStarted)            => Some(At(c, l).startTurn)
+    case (Life.InTurn(live, p: Phase.BeforeStep, st), Entry.StepStarted(_)) =>
+      Running.of(turnAt(c, live, p, st)).map(_.startStep)
+    case (Life.InTurn(live, p: Phase.InCell, st), Entry.Observed(output, outcome, writes)) =>
+      turnAt(c, live, p, st).observe(output, outcome, writes)
+    // ... one case for each row of 4.4
+    case _ => None
+  // A transition computes some data of its entry (the step, the id of a call). The entry on disk must have the same data.
+  move.filter(_.entry == logged.entry).map(_.after).toRight(OutOfOrder(logged.seq, logged.entry, s.life))
+
+def state(journal: Vector[Logged]): Either[OutOfOrder, SessionState] =
+  journal.foldLeft[Either[OutOfOrder, SessionState]](Right(SessionState.initial))((s, logged) => s.flatMap(evolve(_, logged)))
+```
+
+The fold goes into `Either`, so the law Homomorphism of 4.7 still holds: a prefix folds to the same state, and the fold
+of the rest goes on from it. A caller of `state` must handle a `Left`. Today no real journal gives one (5).
+
+The entry gets the `seq` of its row, as today. So a gap in the `seq` numbers, for example after a skipped row, changes
+nothing.
+
+### 4.6 The writers: moves, work and reactions
+
+**Moves in place of raw entries.** `Command.Commit(entries)` becomes `Command.Commit(moves: Vector[Move[Life]])`. A
+commit checks only the `seq` numbers: the `seq` of the first move is the next `seq` of the journal, and the `seq` of
+each next move is one more. Each state comes from the journal or from a move, and the journal only grows. So this check
+shows that the moves start at the current state. A stop between the read of a writer and its commit makes the check
+fail, and the writer reads the state again. Today `allowed` refuses the entry in that case. `Rejection.OutOfOrder(entry)`
+becomes a rejection of a stale state.
+
+The 18 places of section 1 make their moves with the transitions of 4.3. For example, the worker makes `StepStarted`
+with `startStep`, and the recorder of a cell makes `EffectStarted` with `startCall`.
+
+**Typed work.** `next` gives the typed state that the work needs, so the worker calls the transitions directly:
+
+```scala
+enum Work:
+  case Wait
+  case CallPolicy(turn: Running[Phase.BeforeStep], mustAnswer: Boolean)
+  case RunCell(turn: Running[Phase.InCell])
+  case End(turn: Turn[Phase], outcome: TurnOutcome)
+  case CheckGoal(idle: At[Life.Idle], goal: String, blocker: String)
+```
+
+`finish(t, outcome)` replaces `closing(s) :+ TurnEnded(outcome)`. From a cell, it gives an `EffectDone(Unknown)` for
+each open call, an `Observed(Failed)`, and then the `TurnEnded`. The type of the move after `observe` is a turn in
+`BeforeStep` or `Finished`, so `endTurn` accepts it with no check (S6).
+
+**One rule for the reactions.** A reaction is a function of the state alone. `decide` adds it after the moves of each
+command:
+
+```scala
+/** The end of a goal loop with no goal at its limit, then the start of a turn for a message that waits and is not held. */
+def react(s: SessionState): Vector[Move[Life]] =
+  s.life match
+    case l: Life.Idle =>
+      val atLimit = l.live.loop.exists(loop => s.config.goal.isEmpty && used(s) >= loop.limit)
+      val ended   = if atLimit then At(s.common, l).endLoop(LoopEnd.Limit) else None
+      val now     = ended.fold(s)(_.after)
+      ended.toVector ++ starts(now)
+    case _ => Vector.empty
+
+private def starts(s: SessionState): Vector[Move[Life]] =
+  s.life match
+    case l: Life.Idle if s.common.waiting > 0 && !held(s) => Vector(At(s.common, l).startTurn)
+    case _                                                => Vector.empty
+```
+
+A command in the sketch, as an example:
+
+```scala
+def send(s: SessionState, request: RequestId, text: String, values: Map[String, Json], from: Source)
+    : Either[Rejection, Vector[Move[Life]]] =
+  if s.common.requests(request) then Right(Vector.empty)
+  else
+    s.life match
+      case Life.Closed       => Left(Rejection.SessionClosed)
+      case _: Life.Releasing => Left(Rejection.Releasing)
+      case l: Accepting =>
+        val m = At(s.common, l).input(request, text, values, from)
+        Right(m +: react(m.after))
+```
+
+`react` gives the same entries as the ten places of today, with one exception. This table compares them:
+
+| Place | Command | The condition today | The same as `react`? |
+|---|---|---|---|
+| Decide.scala:55 | `Activate` | a message waits, it is not held, and no release runs. After the repair, no turn is open. | Yes. |
+| Decide.scala:61 | `Begin` | none | Yes, but only when no limit of turns is 0 or less (Q1). |
+| Decide.scala:68 | `Send` | no turn is open, and the message is not held. Only a message that the person did not send is held. | Yes. A message from the person sets `personWaits`, so `held` is false. A message from another sender does not change `held`. |
+| Decide.scala:84 | `Commit` | after the commit no turn is open, a message waits, it is not held, no release runs, and the commit is not empty | Yes, if S4 holds. An empty commit does not change the state, and `react` gave nothing after the last command. |
+| Decide.scala:109 | `Grant` with no pending call | no turn is open, a message waits, it is not held, and no release runs | Yes. |
+| Decide.scala:112 | `Grant` of a pending call | no turn is open | Yes. `Granted` sets `personWaits`, and the `Input` adds a message. |
+| Decide.scala:136 | `StartLoop` | no turn is open, a message waits, it is not held, and no release runs | Yes. |
+| Decide.scala:158 | a goal check that ends the loop | a message waits, it is not held, and no release runs. A check is due only with no open turn. | Yes. |
+| Decide.scala:162 | a goal check that goes on | none | Yes. The loop is below its limit here, and `afterLoop` is false while a loop is on, so `held` is false. |
+| Decide.scala:167 | `limitEnd` after a `TurnEnded` | no goal, and the loop is at its limit | Yes. The count of the loop grows only in a turn, so the first state at the limit comes right after a `TurnEnded`. |
+
+The exception is `Begin` with a limit of 0 turns and a sender that is not the person. Today `Begin` starts its turn,
+and `react` holds the message. No source makes such a limit today: the CLI changes a limit of 0 into `NoLimit`, and
+`StartLoop` refuses a limit below 1. But the type `TurnLimit.AtMost(turns: Int)` allows it (Q1).
+
+### 4.7 The commands and the sender
+
+With 4.6, only a person, a client, another session or the host sends a command. The worker and the recorder commit
+moves. Two changes make the sender a type:
+
+- **The sender in the entry.** `Input` gets a field `from: Sender`. `evolve` then reads `personWaits` from the entry,
+  not from `Meta`. This changes the JSON of `Input`, so it needs the format change of 4.8.
+- **A command type for each sender.** A client of the person can make only the commands of the person. Then
+  `Rejection.NotPerson` cannot occur, and `decide` needs no `sender` argument.
+
+```scala
+// Not compiled. The split needs a review of each caller (Q6).
+enum PersonCommand:
+  case Send(request: RequestId, text: String, values: Map[String, Json])
+  case Grant(request: RequestId, rule: GuardRule, lifetime: GrantLifetime)
+  case Abort(reason: String)          // also ends the goal loop (8.5)
+  case StartLoop(limit: Int)
+  case StopLoop
+  case ChangeModel(model: ModelChoice)
+  case ChangeGoal(goal: String)
+  case StopJobs(which: JobSelector, reason: String)
+  case Close(outcome: SessionOutcome, reason: String)
+
+enum HostCommand:
+  case Activate(versions: Versions, config: SessionConfig)
+  case Begin(versions: Versions, config: SessionConfig, request: RequestId, text: String, from: Sender, loop: Int)
+  case Deliver(request: RequestId, text: String, values: Map[String, Json], from: Sender) // a session, a job, the harness
+  case Abort(reason: String)          // keeps the goal loop (8.5)
+  case RecordJobEnd(job: EffectId, end: JobEnd)
+  case RecordGoalCheck(check: GoalCheck)
+```
+
+### 4.8 The change of the format
+
+**A format number.** The table `journal` gets a column `format`, with the default 1 for the rows of today. The writer
+writes the current format. The reader reads the column before it decodes the row.
+
+**Upcasts.** An upcast is a function that changes a row of one format into a row of the next format. The reader applies
+the upcasts from the format of the row to the current format, and then it decodes the row with the `Schema` of today.
+So the old rows never change, as 4.4 of CODE_HARNESS_DESIGN.md requires, and the code has only the current `Entry`.
+
+```scala
+// Not compiled.
+trait Upcast:
+  def from: Int                         // it reads a row of this format
+  def apply(entry: Json): Option[Json]  // the row in the format `from + 1`, or none
+```
+
+An upcast gives at most one row for a row. Other entries refer to a `seq`: `EffectId.cell` is the `seq` of an `Acted`,
+and `JobRecord.turn` is the `seq` of a `TurnStarted`. Two rows from one row would need new `seq` numbers, and these
+references would break. An upcast may give no row only for an entry that changes no state, for example a note (4.9).
+
+**Changes that need no new format.** A new case of `Entry`, and a new field with a default value, decode from the old
+rows. The test "Journal codec" of StateLaws already checks such a change.
+
+**Fixtures.** Each new format adds fixture journals of the old format, with their states after the fold (S7). Real
+journals hold private text, so the fixtures must come from test sessions or from a scrubbed copy (Q2).
+
+### 4.9 The groups of `Entry` (optional)
+
+After 4.8, the 24 cases of `Entry` can go into groups, one for each concern:
+
+```scala
+// Not compiled.
+enum Entry:
+  case Life(e: LifeEntry)     // Activated, Releasing, Released, Ended
+  case Turn(e: TurnEntry)     // TurnStarted, StepStarted, Acted, EffectStarted, EffectDone, Observed, StopRequested, TurnEnded
+  case Person(e: PersonEntry) // Input, Granted
+  case Config(e: ConfigEntry) // ModelChanged, GoalChanged
+  case Loop(e: LoopEntry)     // GoalLoopStarted, GoalChecked, GoalLoopEnded
+  case Jobs(e: JobEntry)      // JobsStopRequested, JobEnded
+  case Note(e: NoteEntry)     // ScopeRecorded, DerivedRead, PromptRecorded
+```
+
+A note changes no state. So one case of `evolve` covers all notes, and a writer can set `required = false` for a note.
+A reader of an older version then skips a note that it cannot decode. This is the use for which `Meta.required` exists.
+The cost: each match on `Entry` changes, also in the CLI and in the inspector (Q5).
+
+## 5. The checks so far
+
+- The sketch compiles against the classes of `harness-kernel` (Scala 3.10.1) with `-Wunused:all` and
+  `-language:strictEquality`, and with no warning.
+- [session-state/CheckJournals.scala](session-state/CheckJournals.scala) folds each journal in
+  `~/.dspy4s/harness/sessions` with the old `evolve` and with the sketch. After each entry it compares the 20 fields of the old state with the same values of the
+  new state. The result on 2026-12-02: **83 of 83 journals give the same state after each entry, and the sketch refuses
+  no entry.** The journals hold 3,165 entries of 20 kinds. This includes the ids that `startCall` gives: no real
+  journal has a gap in the ids of a cell.
+- Two mutants show that the check can fail. With `step + 2` in place of `step + 1` after a cell, 42 journals give a
+  different state. With `lastCall + 2` as the id of a call, 43 journals have an entry that the sketch refuses.
+- No local journal has `GoalLoopStarted`, `GoalChecked`, `GoalLoopEnded` or `GoalChanged`. The transitions of the goal
+  loop compile, but no real data tested them.
+
+To run the check again, compile the modules with sbt, and write the class path of `harnessHost` to a file. `export`
+does not compile, so the classes of the modules must be current:
+
+```bash
+sbt -batch "export harnessHost/Compile/fullClasspath" | tail -1 > target/session-state-classpath.txt
+```
+
+Then fold the journals with the sketch. `scala-cli` takes each item of the class path as its own `--extra-jars`
+option:
+
+```bash
+cd docs/code-harness/session-state
+args=(); while IFS= read -r e; do args+=(--extra-jars "$e"); done < <(tr ':' '\n' < ../../../target/session-state-classpath.txt)
+scala-cli run --server=false --scala 3.10.1 "${args[@]}" TypedSessionState.scala CheckJournals.scala \
+  --main-class dspy4s.harness.kernel.typed.checkJournals -- ~/.dspy4s/harness/sessions
+```
+
+The last line of the output gives the count of the journals that fold to the same state. A journal that does not
+gives one line, with the first entry that the sketch refuses or the first entry after which the states differ.
+
+## 6. The steps
+
+1. **The typed state and the fold.** The types of 4.1, the transitions of 4.3, and `evolve` as in 4.5. `allowed` calls
+   `evolve`. The old fields stay as methods. `state` returns an `Either`. The laws S1, S2, S5 and S6, and a test that
+   folds synthetic journals with both versions while the old `evolve` still exists. Files: the 9 main files of the
+   kernel, and the 6 tests that use `copy`.
+2. **Moves for the writers, and `react`.** `Commit(moves)`, `Work` in place of `Next`, `finish` in place of `closing`,
+   the ids of calls from `startCall`, and `react` in place of the ten places of 4.6. The laws S3 and S4. Files: the 18
+   places of section 1, `Decide.scala` and `Next.scala`.
+3. **The format number and the upcasts.** The column, the reader, the fixtures (Q2), and the law S7. Files:
+   `SessionFile.scala` and a new file for the upcasts.
+4. **The sender.** `Input(from: Sender)` (format 2), and the command types of 4.7 (Q6).
+5. **The groups of `Entry`** (optional, Q5). Format 3.
+
+Each step keeps the tests green and keeps S2 true for the local journals.
+
+## 7. What stays out
+
+- **Types for the order of a whole journal**, for example indexed monads or session types. The journal comes from disk,
+  so each design keeps one check at runtime when it reads a journal. 4.3 gives the same safety to the writers at a lower
+  cost.
+- **A flat product of independent regions.** The regions share entries and guards: one `TurnStarted` changes the turn,
+  the pending calls, the loop and the unattended count. A flat product would make invalid states possible again, for
+  example a goal loop in a closed session.
+- **Stored snapshots of the state.** The code never stores the state, and so the shape of the state can change freely.
+  A snapshot would need its own migrations.
+
+## 8. Open questions
+
+- **Q1.** `TurnLimit.AtMost(turns: Int)` allows 0 and negative counts, which no source makes. Make the count a positive
+  type, or keep the rule of `Begin` that starts its turn with no condition?
+- **Q2.** Real journals hold private text. Make the fixtures of 4.8 from test sessions, or from a scrubbed copy of real
+  journals? And keep `CheckJournals.scala` as a local script that a person runs before a change of the fold?
+- **Q3.** Keep the old fields as methods for good, or move each reader to a match on `life` after step 1?
+- **Q4.** Decided on 2026-12-02: the sketch and the check are in git, in `session-state/` next to this file.
+- **Q5.** Do step 5, or stop after step 4?
+- **Q6.** Which commands does the host send, and which does a person send? A review of each caller decides the split of
+  4.7.
