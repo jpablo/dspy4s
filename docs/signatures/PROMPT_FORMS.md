@@ -30,6 +30,9 @@ signature in `ShapeFormsSuite`. Step 2: the cell of a policy step is an `Option[
 cell, and the history shows each cell in its fence, with the laws C3 (`CellReadLaws`) and C4 (`HarnessLaws`). The live
 check L1 passes with that rule.
 
+Round 7 (7.10, the status and the memory as typed values) is proposed (2026-11-30). It waits for the decision of the
+user.
+
 So a signature with a field of a type that has a form, for example `Code["scala"]`, now shows that field with its form.
 A signature with no such field gives the same prompt as before (B1). This file is the running record of the algebra:
 the types, the operations and the laws.
@@ -72,6 +75,7 @@ the first three. The other three are separate algebras (section 8).
 | 4 | Accepted (2026-11-29): the record stays structural (7.2), and the view runs in an adapter that wraps the adapter of the call (`ViewAdapter`, 7.4). A signature finds its forms by the normal search of givens where it is derived, and `withForm` can change the form of one field (7.5, O1 revised). |
 | 5 | Accepted (2026-11-29): the task of the policy of the harness goes on the boundary (7.8). The policy input is `PolicyInput[T]` for the kind of the session, the record of the parts comes from `PromptView.docs`, and the first step changes no byte of a request (H1). |
 | 6 | Accepted (2026-11-30): the cell of a policy step is an `Option[Code["scala"]]`, with a form for `Option` in the library (7.9). The live check L1 decides before the commit of the harness change, and a plain cell type is the fallback. Done (2026-11-30): L1 passes with one more rule, a code field with only fence lines is no code (7.9, Option 1). |
+| 7 | Proposed (2026-11-30): the status and the memory of the policy input are typed values on the boundary (7.10). The budget of a strategy counts the layout of their Docs, and the record holds each formed field, with one record for each change of a field. No byte of a request changes (H5). |
 
 ## 4. `Doc`: the content of a prompt
 
@@ -554,7 +558,7 @@ object WorkTask:
      `Option` (E4). Then `unfenced` and `NoCode` go. The read must accept what the models write. The rule of
      `PolicyAdapter.values` comes from the live session of 2026-11-11. The design is 7.9 (round 6, done on 2026-11-30).
    - The status and the memory as typed values, through `Projection`. The budget of a strategy then counts the layout
-     of their Docs.
+     of their Docs. The design is 7.10 (round 7, proposed on 2026-11-30).
 
 **The choices**
 
@@ -727,6 +731,241 @@ of the earlier runs.
 | R6.4 | The null texts: `LenientValues.NullTexts` or the `NoCode` set of the harness? | `LenientValues.NullTexts`: one rule for each optional field. |
 | R6.5 | The given of `InputType[Option[A]]`: in the companion with a lower priority, or no given and an explicit form? | A lower priority. An `OutputType[A]` is an `InputType[A]` too, so two givens of the same priority would be ambiguous for an input. As built, no priority is necessary: the given is in the companion of `InputType`, and the search for an `InputType[Option[A]]` does not look in the companion of `OutputType`. So the search for an input finds one form. |
 
+### 7.10 The status and the memory as typed values (round 7)
+
+Status: proposed, 2026-11-30. It waits for the decision of the user. It is the second part of step 5 of 7.8, and the
+last open item of that step.
+
+**What the harness has now**
+
+- `PolicyInput.status` and `PolicyInput.memory` are `String` fields. `Window` makes the status text with
+  `Status.of(now, journal).render`. `MemoryTree.project` makes the memory text: `MemoryTree.Header`, a newline and
+  `MemoryTree.render(m, v)`, or the empty text when no part of the view has a line. The window gives the empty text.
+- `Projection(status: String, observation: String, history: History, memory: String)`. Its `size` counts
+  `status.length`, `observation.length`, the strings of the history and `memory.length`. The window gives the history
+  the room `budget - status.length - observation.length`. The memory tree gives the memory its own room,
+  `MemoryTree.room(viewChars)`, on top of the budget. The limit of a view counts each part with `ViewLimit.lineChars`.
+  That count reads only the messages, because the line of a part can come later (CODE_HARNESS_DESIGN.md, 7.2, choice
+  9).
+- `PolicyAdapter` leaves out a fixed field whose value is the empty text. An empty memory is such a field, so a request
+  with no memory has no `memory` marker in its system message.
+- The record (`PromptRecorded`) holds `task` and `apiReference`. The memory is not recorded (C2 of PROMPT_PARTS.md), and
+  the status has no parts (C7). `HarnessEffects.record` commits all the recorded fields when one of them changes.
+- The trace of a policy call holds the status and the memory as texts. So the step, the keys of the store, the times and
+  the references of the parts of the memory are not values in the trace (7.2).
+
+**The goals**
+
+- The status and the memory are typed values up to the adapter, and the trace keeps their structure (7.2).
+- The form of each field is the one source of its text in the request, of its record, and of its count in the budget of
+  a strategy.
+- No byte of a request changes (H5). So the text that the model reads stays the same, and each strategy keeps the same
+  messages.
+
+**The types (harness)**
+
+```scala
+final case class PolicyInput[T](
+    task        : T,
+    apiReference: ApiText,
+    memory      : MemoryText,
+    status      : Status,
+    observation : String,
+    history     : History
+)
+
+final case class Projection(
+    status     : Status,
+    observation: String,
+    history    : History,
+    memory     : MemoryText = MemoryText.empty
+):
+  /** The characters that a budget counts: the layout of the status and of the memory, the observation, and each string
+    * in the history.
+    */
+  def size: Int =
+    Projection.chars(status) + observation.length + history.messages.map(Projection.text).sum + Projection.chars(memory)
+
+object Projection:
+  /** The characters of the text that the model reads for `a`: the layout of the Doc of its form. */
+  def chars[A](a: A)(using form: InputType[A]): Int = form.render.render(a).layout.length
+
+// The fields of `Status` and `TurnTimes` stay as they are now.
+object Status:
+  /** The sentence of the step, the sentence of the keys and the times, with one space between two parts, and the
+    * labels `step`, `store` and `times`.
+    */
+  val render: Render[Status]
+  given InputType[Status] = InputType.text(render)
+
+/** The memory before the open turn, as the policy reads it: one part for each part of the view with a line, oldest
+  * first.
+  */
+final case class MemoryText(parts: Vector[MemoryText.Part])
+
+object MemoryText:
+  final case class Part(id: NodeId, line: String)
+  val empty: MemoryText = MemoryText(Vector.empty)
+
+  /** The parts of the view `v` whose node has a line in `m`, each with the text of its line. */
+  def of(m: Memory, v: View): MemoryText
+
+  /** The empty Doc for no part. Else `MemoryTree.Header` with the label `header`, then one line `[ref] line` for each
+    * part, with the reference of the part as its label (for example `3.5`). A newline in a line becomes a space.
+    */
+  val render: Render[MemoryText]
+  given InputType[MemoryText] = InputType.text(render)
+```
+
+The two renders, as a sketch:
+
+```scala
+val render: Render[Status] = Render { s =>
+  Doc.join(" ")(
+    Doc.text(s.where).label("step"),                       // "Step 3 of 5." or the note of the last steps
+    Doc.text(s"The keys of the store: ${s.store}.").label("store"),
+    Render.option(TurnTimes.render).render(s.times).label("times")
+  )
+}
+
+private val part: Render[MemoryText.Part] = Render { p =>
+  Doc.text(s"[${p.id.ref}] ${p.line.replace('\n', ' ').replace('\r', ' ')}").label(p.id.ref)
+}
+
+val render: Render[MemoryText] = Render { m =>
+  if m.parts.isEmpty then Doc.empty
+  else Doc.text(MemoryTree.Header).label("header") +/ Render.each(Doc.Line)(part).render(m.parts)
+}
+```
+
+- The structure is known. The render of the status is a `join` of three parts with one space, and the times are a
+  `Render.option`. So a status with no times has no third part and no space at its end (D2, R5), as the text of now.
+  The render of the parts of the memory is `Render.each(Doc.Line)`, a monoid homomorphism from `Vector` (R6). So the
+  layout of `n` parts is the sum of the parts and `n - 1` newlines. With W3, this gives the room of the memory.
+- The empty memory is a value, not `None` (R7.1). Its Doc is empty, so its text is empty, and `PolicyAdapter` leaves out
+  the field as now.
+- The canonical schema of the policy input covers the new types, as it covers `ApiText` (7.5). `TurnKind` has a schema
+  in the kernel. The record holds a `NodeId` as its level and its index.
+- `MemoryText.of` takes the place of `MemoryTree.render`, and the render of a part takes the place of `View.line`.
+  `Window` gives `MemoryText.empty`.
+- No operation of the core changes. `Projection.chars` is a composite of `render` and `layout` in the harness. The work
+  is in the harness, in the tests of harness-host that build a policy input, and in the inspector.
+
+**The budget**
+
+- `Projection.size` counts the layout of the Doc of the status and of the memory, through their given forms. The
+  derivation of the policy signature finds the same givens (7.5). So one given makes the text of a field in the request
+  and its count in the budget (W1).
+- `Window` gives the history the room `budget - Projection.chars(status) - observation.length`.
+- `ViewLimit.lineChars` stays the count of the limit of a view. It cannot read the Doc of a line that does not exist
+  yet. W3 ties it to the Doc: the span of each part, with its newline, has at most that count.
+- The texts stay the same (S1, M1), so each size stays the same, and each strategy keeps the same messages (H5).
+
+**The record**
+
+- `recordedFields` does not change: it gives the Doc of each formed field. Since `status` and `memory` get forms, it
+  gives four fields.
+- `HarnessEffects.record` keeps the last recorded field of each name. It commits a `PromptRecorded` with only the fields
+  that differ from their last record in the activation (H6). So `task` and `apiReference` come one time in an
+  activation, `memory` one time in each turn whose view changed, and `status` at each step. The view of the memory
+  stays the same during a turn, so the memory has at most one record in a turn.
+- The inspector gives a call the last record of each field at or before the call, in the activation of the call. The
+  read goes back from the call until it has each field, or until the `Activated` of the call (`SessionFile.lastOfKind`).
+  The `Parts` view and the check P8 apply to `status` and `memory` as they apply to the task.
+- P5 of PROMPT_PARTS.md becomes: "An activation records each field at its first policy call, and again only when that
+  field changes. A record holds only the fields that changed." C2 and C7 of PROMPT_PARTS.md change with R7.4 and R7.5.
+- The size: a status record has about 100 to 300 characters. A memory record has at most `MemoryTree.room(viewChars)`
+  characters, 100,115 with the default limit. The exchange file already holds the memory text in each request.
+- The mask of the journal (5.6) masks each recorded field, as now (P9). A line of the memory is a summary of a message,
+  so it can hold a secret value.
+
+**The laws**
+
+| Law | Statement |
+|---|---|
+| S1 | For each status of a generator (the step, the limit, the keys, the kind and the times), the layout of `Status.render` is the text of `Status.render` before round 7. The reference keeps the old function (`OldStatus`). |
+| S2 | The outline of a status has the spans `step`, `store` and, with times, `times`, in this order. Each span covers its sentence (D8). |
+| M1 | For each memory and view of the generators of `MemoryTreeLaws`, the layout of `MemoryText.render(MemoryText.of(m, v))` is the field memory before round 7: the empty text when no part of the view has a line, else `MemoryTree.Header`, a newline and `MemoryTree.render(m, v)`. The reference keeps the old function (`OldMemory`). The generator makes lines with `\n` and `\r` in them. |
+| M2 | The outline of a memory that is not empty has the span `header`, then one span for each part, in the order of the view, with the reference of the part as its label. The span of a part covers `[ref] line` (D8). |
+| W1 | For each projection of each strategy: `size` is `chars(status) + observation.length`, plus the strings of the history, plus `chars(memory)`. `chars(status)` and `chars(memory)` are the lengths of the texts of the two fields in `view.show(encode(input))` of the policy signature. So the budget counts the texts of the request. |
+| W2 | The budget of a strategy holds as now, with the new size: `size <= maxSize(budget)` for the window (`WindowLaws`, `ChatWindowLaws`), and for the memory tree `chars(memory) <= MemoryTree.room(viewChars)` and `size - chars(memory) <= budget` when the view fits its limit (`MemoryTreeLaws`). |
+| W3 | The limit of a view counts at least the layout of each part. For each part of the view with a line, the span of its label and one newline have at most `ViewLimit.lineChars(m, id)` characters. A message of level 0 that is its own line has exactly that number. |
+| H5 | For each kind of task, the request of a policy call has the same bytes as the request before round 7. The reference is the policy input with the texts of `OldStatus` and `OldMemory` as `String` fields (`InputBefore` of `PolicyPromptLaws`). The law runs on the statuses and the memories of the generators, and on the projections of the journals of `WindowLaws`, `ChatWindowLaws` and `MemoryTreeLaws` with their budgets, so the history is the same too. An empty memory gives no `memory` field in the system message. |
+| H6 | A policy call records the field `n` with the Doc `d` of `docs(encode(input))` when `field(n, d)` differs from the last record of `n` in the activation. The record has these fields in the order of the input. A call with no such field commits no record. The inspector gives a call the last record of each field at or before it, in the activation, and P8 holds for each field. |
+| H7 | `decode(encode(input)) == Right(input)` for `PolicyInput[ProgramTask]` and `PolicyInput[WorkTask]`, with each status and each memory of the generators. The trace of a policy call holds the structural status and memory. |
+| L2 | Live, with DeepSeek: the same three turns as in 7.8, step 4, and in L1 of 7.9. The journal has the records of H6, each request has the recorded texts, and the run gives no more fallback calls and the same answers as the reference. |
+
+**The mutants**
+
+| Mutant | The law that kills it |
+|---|---|
+| The status render puts two spaces before the times. | S1, H5 |
+| The status render gives a space for no times. | S1 |
+| The label `store` covers the sentence of the step too. | S2 |
+| The status form has the name `Status` (an `InputType` with no `text`). | H5 |
+| The memory render gives the header for an empty memory. | M1, H5 |
+| The memory render keeps a newline of a line. | M1 |
+| `MemoryText.of` keeps a part with no line. | M1 |
+| The label of a part is the reference of the part before it. | M2 |
+| `Projection.size` counts the memory as 0. | W1 |
+| `Projection.size` counts the length of `status.toString`. | W1 |
+| `Window` does not take the status from the room of the history. | W2, H5 |
+| `ViewLimit.lineChars` counts no newline. | W3 |
+| The record commits all the fields when one field changes. | H6 |
+| The record leaves out the status. | H6 |
+| `Status.times` is a transient field of the schema. | H7 |
+| The inspector takes the last record of any field. | H6 (`PromptLaws` of the inspector) |
+
+**The live check L2**
+
+The same three turns as in 7.8, step 4, and as L1 of 7.9, in the same folder, with the CLI in script mode and the
+DeepSeek API (`deepseek-flash`, the CLI file `.env.deepseek`). The reference is runs 3 and 4 of L1 (`88ab9495` and
+`397db78f`). The memory tree is the strategy of a work session, so turns 2 and 3 have a memory.
+
+1. The record: the first record has `task`, `apiReference`, `memory` (empty) and `status`. Then `memory` comes one time
+   in each of turns 2 and 3, and `status` comes at each step. No record holds a field that did not change.
+2. The text: in each request, the text of `status` and of `memory` is the text of the last record of that field (P8).
+   The field list shows `status` (str) and `memory` (str). The inspector shows the parts of the two fields.
+3. The parts of the memory: the memory text of each request of turns 2 and 3 has the header and one line for each part,
+   and its record has a label for each line, with the reference of the line (M2).
+4. The model: no more fallback calls than the reference, and the same answers (3 files; 3 lines; `# Live check`).
+5. The cache: the share of the prompt from the cache after the first request. No byte changes, so the share must be in
+   the range of the reference runs.
+
+L2 passes when items 1 to 4 hold for each call. Item 5 is a measure: a lower share needs a reason.
+
+A second part, for R7.4: one live session of 15 turns, as the long test of the memory calls comparison of 2026-11-15,
+measures the size of the memory records, of the journal and of the exchange file. With these numbers, the user keeps
+the text of the memory in the record, or takes the record with no text (R7.4).
+
+**The order of the work**
+
+1. The types and the renders: `Status.render` as a `Render[Status]`, `MemoryText` with `of` and `render`, and the old
+   functions in the tests (`OldStatus` and `OldMemory`). The laws S1, S2, M1 and M2. No field of the policy input
+   changes.
+2. The record of each field: `HarnessEffects.record` and the inspector, with H6 for `task` and `apiReference`. P5 of
+   PROMPT_PARTS.md changes. No byte of a request changes.
+3. The boundary: `PolicyInput`, `Projection` and its `size`, `Window`, `MemoryTree.project`, `HarnessEffects`, and the
+   tests that build a policy input. The laws W1 to W3, H5, H7, and H6 with the four fields. No byte of a request
+   changes.
+4. The live check L2, before the commit of step 3.
+
+Step 2 comes before step 3. With the rule of now, a status that changes at each step would make a record of all the
+fields at each step.
+
+**The choices**
+
+| | The question | The proposal |
+|---|---|---|
+| R7.1 | The empty memory: a `MemoryText` with no part, or `None` of an `Option[MemoryText]`? | A `MemoryText` with no part. `None` is a null in the record, and the view keeps a null as it is (V9b). So the chat adapter writes the text `None` for the field, and `PolicyAdapter` does not leave out a null. The empty `MemoryText` gives the empty text, so the field goes out as now. |
+| R7.2 | The type name of the two fields in the field list | `str`, through `InputType.text`, as R3 of round 5. A new name changes the bytes, and the model gets no new fact from it. |
+| R7.3 | What does the budget count: the layout through the given form, or the text of a render that the strategy calls by its name? | The given form (`Projection.chars`). The derivation of the policy signature finds the same given, so one given makes the text and the count (W1). W1 compares the count with the view of the real signature, so it finds a strategy that counts another render. |
+| R7.4 | Does the record hold the memory with its text? | Yes. Then one rule applies to each formed field (H2, H6), P8 compares texts, and the mask works on texts. This replaces C2 of PROMPT_PARTS.md ("not in the first version"). The cost: at most one record in a turn, of at most 100,115 characters with the default limit. The other option is a record with the parts and a SHA-256 of the text, where the inspector applies the parts to the text of the request. That needs a new member of `PromptField` and a second form of P8. The second part of L2 measures the cost. |
+| R7.5 | Does the record hold the status, which changes at each step? | Yes, with the rule of H6: one small record at each step. The inspector then shows the step, the keys and the times of each call from the record. C7 of PROMPT_PARTS.md names the status as the next field with parts. |
+| R7.6 | One record with all the fields when one field changes (as now), or one record with the fields that changed? | The fields that changed (H6). With the status in the record, the rule of now would record the task, the API reference and the memory again at each step. |
+| R7.7 | Does the budget count the fence of a code in the history? | Not in this round. The view shows the code of a history message in its fence (7.9, C4), with 13 characters more than the code, and the text `None` for a step with no code. `Projection.text` counts only the code. A count of the fence can change the choice of the messages, and so the bytes of a request. Later, with its own law and its own check. |
+| R7.8 | Does the observation get a type too? | Not in this round. Step 5 of 7.8 names the status and the memory. The observation holds the output of a cell, its time note and the notes of the harness (`NewReplNote`, `RefusedCallNote`), and the window cuts it. A typed observation with these parts can come later, in the same way. |
+
 ## 8. What stays out
 
 Each of these is a separate algebra with its own observation:
@@ -771,7 +1010,7 @@ Each law is a property with generated values:
 | | Question | Proposal |
 |---|---|---|
 | O1 | How does the derivation find the `InputType` of a type? | Accepted in round 4 and built in part 3 (7.5): the normal search of givens where the signature is derived, and `withInputForm` or `withOutputForm` for one field. Round 2 proposed the companion object only, through a macro. The rule of 7.2 makes a form a part of the prompt only, so the coherence of a type is not needed. |
-| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`), and part 3 (the derivation, 7.5). Done: steps 1 to 4 of 7.8 (round 5), and the cell of a policy step (7.9, round 6) with its live check L1. Next: the typed status and memory (7.8, step 5). Later, when a user needs them: the reflection of GEPA through the view (O5) and the outline sink (O6). |
+| O2 | The order of the work | Done: `Doc` and `Render` (round 3), the record of the outlines in the harness (`PromptRecorded`), part 1 of the boundary (`Read`, `Form`, the field types, `Code`, `FieldForm`, `PromptView`), part 2 (`ViewAdapter`, its install, and the type texts of `FieldSpec`), and part 3 (the derivation, 7.5). Done: steps 1 to 4 of 7.8 (round 5), and the cell of a policy step (7.9, round 6) with its live check L1. Next: the typed status and memory (7.10, round 7, proposed). Later, when a user needs them: the reflection of GEPA through the view (O5) and the outline sink (O6). |
 | O3 | Does the derivation give a `Render` for a case class with no form, made from the labeled fields? | Not now. JSON stays the default (E6). A derived labeled render can come later as an explicit choice. |
 | O4 | The module | Built in `core` (`dspy4s.core.prompt`): `Doc` and `Render` need only the `Monoid` of the algebra module, and the harness uses them now. `Render.default` needs the text of the chat adapter, so it goes with the boundary. |
 | O5 | What does the reflection of GEPA show for a formed field: the structural JSON of the trace, or the text that the model got? | The text, through the view of the signature of the predictor, because the reflection reasons about the prompt. |
