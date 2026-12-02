@@ -197,3 +197,220 @@ class MarkdownLaws extends ScalaCheckSuite:
     assert(!html.contains(Markup), html)
     assertEquals(html, s"<p>${Html.escape(Markup)}</p><p><strong>${Html.escape(Markup)}</strong></p>")
   }
+
+  // ── The cases of the parser of commonmark-java (OBSERVABILITY.md, 5.7) ──
+
+  /** The HTML of a link with a safe target. */
+  private def a(url: String, label: String): String =
+    s"""<a href="$url" rel="noopener noreferrer" target="_blank">$label</a>"""
+
+  /** The text that a reader sees in `html`: no tag, and the references of `Html.escape` as their characters. */
+  private def seen(html: String): String =
+    html.replaceAll("<[^>]*>", "").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+      .replace("&#39;", "'").replace("&amp;", "&")
+
+  test("Markdown L25: a mark that is not Markdown stays, also in a path and at the end of a heading") {
+    val text = "Set max_steps_per_turn to 5. The cost is 2 * 3 * 4 units, about ~10 files, and 5~10 or 20~30 lines."
+    assertEquals(Markdown.html(text), s"<p>$text</p>")
+    assertEquals(Markdown.html("Match src/**/*.scala and *.md files."), "<p>Match src/**/*.scala and *.md files.</p>")
+    assertEquals(Markdown.html("# Using C#"), "<h3>Using C#</h3>")
+    assertEquals(Markdown.html("## Title ##"), "<h4>Title</h4>")
+  }
+
+  test("Markdown L25: each mark of Markdown goes: references, escapes, three stars, autolinks and a setext heading") {
+    assertEquals(
+      Markdown.html("Tom &amp; Jerry, &lt;div&gt;, &copy; and &#42;"),
+      "<p>Tom &amp; Jerry, &lt;div&gt;, © and *</p>"
+    )
+    assertEquals(Markdown.html("\\<b\\> costs \\$5 \\& more"), "<p>&lt;b&gt; costs $5 &amp; more</p>")
+    assertEquals(Markdown.html("line one\\\nline two"), "<p>line one<br>line two</p>")
+    assertEquals(Markdown.html("***bold italic***"), "<p><em><strong>bold italic</strong></em></p>")
+    assertEquals(
+      Markdown.html("See <https://example.com> and <a@b.io>."),
+      s"<p>See ${a("https://example.com", "https://example.com")} and ${a("mailto:a@b.io", "a@b.io")}.</p>"
+    )
+    assertEquals(Markdown.html("Title\n====="), "<h3>Title</h3>")
+  }
+
+  test("Markdown L25: a link with a ] in its label and a reference link are links") {
+    assertEquals(Markdown.html("[`xs[0]`](https://x.io/a)"), s"<p>${a("https://x.io/a", "<code>xs[0]</code>")}</p>")
+    assertEquals(
+      Markdown.html("See [the docs][1].\n\n[1]: https://x.io/docs"),
+      s"<p>See ${a("https://x.io/docs", "the docs")}.</p>"
+    )
+    // A text of only a definition shows its source.
+    assertEquals(Markdown.html("[1]: https://x.io/docs"), s"<p>[1]: ${a("https://x.io/docs", "https://x.io/docs")}</p>")
+  }
+
+  test("Markdown L25: an image is a link to the image with its text, and the page loads nothing") {
+    assertEquals(
+      Markdown.html("![the diagram](https://x.io/d.png)"),
+      s"<p>${a("https://x.io/d.png", "the diagram")}</p>"
+    )
+    // A link holds no other link: a URL or an image in its label is text.
+    assertEquals(Markdown.html("[https://a.io](https://a.io)"), s"<p>${a("https://a.io", "https://a.io")}</p>")
+    assertEquals(Markdown.html("[![i](https://x.io/i.png)](https://x.io)"), s"<p>${a("https://x.io", "i")}</p>")
+  }
+
+  test("Markdown L25: a bare URL is a link, and a mark after it stays out of it") {
+    assertEquals(
+      Markdown.html("See the docs (https://example.com/a)."),
+      s"<p>See the docs (${a("https://example.com/a", "https://example.com/a")}).</p>"
+    )
+    assertEquals(
+      Markdown.html("(see https://en.wikipedia.org/wiki/Foo_(bar))."),
+      s"<p>(see ${a("https://en.wikipedia.org/wiki/Foo_(bar)", "https://en.wikipedia.org/wiki/Foo_(bar)")}).</p>"
+    )
+    assertEquals(
+      Markdown.html("Read https://example.com/a_b_c now."),
+      s"<p>Read ${a("https://example.com/a_b_c", "https://example.com/a_b_c")} now.</p>"
+    )
+    assertEquals(
+      Markdown.html("**https://x.io/a**"),
+      s"<p><strong>${a("https://x.io/a", "https://x.io/a")}</strong></p>"
+    )
+    // In a code span, a URL is code.
+    assertEquals(Markdown.html("`https://x.io/a`"), "<p><code>https://x.io/a</code></p>")
+  }
+
+  test("Markdown L25: the blocks of a model: a table after a line, an indented code block, a tab and a lazy quote") {
+    assertEquals(
+      Markdown.html("The files:\n| name | size |\n|---|--:|\n| a.txt | 12 |"),
+      """<p>The files:</p><div class="md-table"><table><thead><tr><th>name</th><th style="text-align:right">size""" +
+        """</th></tr></thead><tbody><tr><td>a.txt</td><td style="text-align:right">12</td></tr></tbody></table></div>"""
+    )
+    assertEquals(
+      Markdown.html("| a | b |\n|--|--|\n| 1 | 2 |"),
+      """<div class="md-table"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td>""" +
+        "</tr></tbody></table></div>"
+    )
+    assertEquals(
+      Markdown.html("Run this:\n\n    sbt test\n      sbt run"),
+      """<p>Run this:</p><div class="md-code"><div class="md-code-head"><span></span><button data-copy-code>Copy""" +
+        "</button></div><pre><code>sbt test\n  sbt run</code></pre></div>"
+    )
+    assertEquals(
+      Markdown.html("3. three\n4. four\n   - sub a\n   - sub b\n5. five"),
+      """<ol start="3"><li><p>three</p></li><li><p>four</p><ul><li><p>sub a</p></li><li><p>sub b</p></li></ul></li>""" +
+        "<li><p>five</p></li></ol>"
+    )
+    assertEquals(
+      Markdown.html("1. one\n\t- sub a\n2. two"),
+      "<ol><li><p>one</p><ul><li><p>sub a</p></li></ul></li><li><p>two</p></li></ol>"
+    )
+    assertEquals(Markdown.html("> line one\nline two"), "<blockquote><p>line one<br>line two</p></blockquote>")
+    // Only a list that starts at 1 ends a paragraph.
+    assertEquals(Markdown.html("The total is\n42. That is all."), "<p>The total is<br>42. That is all.</p>")
+  }
+
+  property("Markdown L25: each character of a text with no marks of Markdown shows") {
+    val words = Vector(
+      "alpha",
+      "max_steps_per_turn",
+      "a_b_c",
+      "_",
+      "*",
+      "~",
+      "3.5",
+      "(x)",
+      "end.",
+      "x,y",
+      "path/to/file.txt",
+      "--long-flag",
+      "C++",
+      "100%",
+      "@user",
+      "[x]",
+      "https://example.com/a",
+      "宽字符"
+    )
+    // The first word of a line is a letter word, so no line starts a block.
+    val lines = Gen.listOfN(12, Gen.oneOf(words)).map(w => ("start" +: w).mkString(" "))
+    forAll(Gen.nonEmptyListOf(lines), Gen.oneOf("\n", "\n\n")) { (all, end) =>
+      val text = all.mkString(end)
+      assertEquals(seen(Markdown.html(text)).replace("\n", ""), text.filterNot(_ == '\n'), text)
+    }
+  }
+
+  // ── The safety of the characters (OBSERVABILITY.md, 5.7) ──
+
+  /** True for a character that the page may not hold: a control character apart from a line end and a tab, or a mark of
+    * the direction of the text.
+    */
+  private def unsafe(c: Char): Boolean =
+    (Character.isISOControl(c) && c != '\n' && c != '\t') || c == '؜' || c == '‎' || c == '‏' ||
+      (c >= '‪' && c <= '‮') ||
+      (c >= '⁦' && c <= '⁩')
+
+  private def shown(text: String): String =
+    text.map(c => if unsafe(c) then f"\\u${c.toInt}%04x" else c.toString).mkString
+
+  test("Markdown L25: no control character and no direction mark of a text reaches the page, in each kind of node") {
+    val payloads = Vector(
+      "\u001b[31m",
+      "\u009b31m",
+      "\u0007",
+      "a\rb",
+      "\u001b]0;title\u0007",
+      "\u0000",
+      "‮",
+      "⁦",
+      "&#27;[2J",
+      "&#x9b;",
+      "&#7;",
+      "&#x202E;",
+      "&#13;"
+    )
+    val carriers: Vector[String => String] = Vector(
+      p => s"text $p text",
+      p => s"`code $p`",
+      p => s"```\n$p\n```",
+      p => s"""```scala\nval x = "$p"\n```""",
+      p => s"```x$p\nbody\n```",
+      p => s"    indented $p",
+      p => s"[link $p](https://x.io/$p)",
+      p => s"[link](https://x.io/a$p)",
+      p => s"[link](<https://x.io/a$p>)",
+      p => s"see https://x.io/a$p ok",
+      p => s"<https://x.io/a$p>",
+      p => s"![alt $p](https://x.io/$p)",
+      p => s"# head $p",
+      p => s"> quote $p",
+      p => s"- item $p",
+      p => s"1. item $p",
+      p => s"| a | b |\n|---|---|\n| $p | c |",
+      p => s"<span>$p</span>",
+      p => s"<div>\n$p\n</div>",
+      p => s"~~$p~~ **$p** *$p*",
+      p => s"line $p  \nnext"
+    )
+    for p <- payloads; c <- carriers do
+      val text = c(p)
+      Vector(Markdown.html(text), Markdown.inline(text)).foreach { html =>
+        assert(!html.exists(unsafe), s"${shown(text)}\n${shown(html)}")
+        assertEquals(problems(html), Vector.empty, s"${shown(text)}\n${shown(html)}")
+      }
+  }
+
+  test("Markdown L25: a direction mark shows as an escape, a control character goes, and a URL with one is no link") {
+    assertEquals(Markdown.html("a‮b"), "<p>a\\u202eb</p>")
+    assertEquals(Markdown.html("a&#x202E;b"), "<p>a\\u202eb</p>")
+    assertEquals(Markdown.html("a\u001b[31mb &#27;[2J"), "<p>a[31mb [2J</p>")
+    assertEquals(
+      Markdown.html("[x](https://x.io/a‮)"),
+      "<p><span class=\"md-link\" title=\"https://x.io/a\\u202e\">x</span></p>"
+    )
+  }
+
+  test("Markdown L31: a line that starts a block shows its marks as text, and a reference shows its character") {
+    assertEquals(Markdown.inline("- item **b**"), "- item <strong>b</strong>")
+    assertEquals(Markdown.inline("1. one"), "1. one")
+    assertEquals(Markdown.inline("> quote"), "&gt; quote")
+    assertEquals(Markdown.inline("```scala"), "```scala")
+    assertEquals(Markdown.inline("---"), "---")
+    assertEquals(Markdown.inline("<div>"), "&lt;div&gt;")
+    assertEquals(Markdown.inline("[1]: https://x.io"), s"[1]: ${a("https://x.io", "https://x.io")}")
+    assertEquals(Markdown.inline("Tom &amp; Jerry in src/**/*.scala"), "Tom &amp; Jerry in src/**/*.scala")
+    // A line end is a space, so the text stays one paragraph with its inline parts.
+    assertEquals(Markdown.inline("**a**\n\n- b"), "<strong>a</strong>  - b")
+  }

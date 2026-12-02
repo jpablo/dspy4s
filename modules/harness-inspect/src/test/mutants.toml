@@ -678,8 +678,8 @@ new = "then Highlight.sourceHtml(value) else value"
 name = "Mutant: chat: a character of a Markdown text is not escaped"
 [[mutant.edit]]
 file = "Markdown.scala"
-old = "              out ++= escape(c.toString)"
-new = "              out ++= c.toString"
+old = "      if i >= text.length then out ++= escape(clean(text.substring(from)))"
+new = "      if i >= text.length then out ++= clean(text.substring(from))"
 
 [[mutant]]
 name = "Mutant: chat: the code of a fence is not escaped"
@@ -699,15 +699,43 @@ new = "    if target.nonEmpty then s"
 name = "Mutant: chat: a line end in a paragraph is a space"
 [[mutant.edit]]
 file = "Markdown.scala"
-old = '''          out ++= "<br>"'''
-new = '''          out ++= " "'''
+old = '''if at == Place.Line then " " else "<br>"'''
+new = '''if at == Place.Line then " " else " "'''
 
 [[mutant]]
-name = "Mutant: chat: an underscore in a word opens an emphasis"
+name = "Mutant: chat: a control character of a text reaches the page"
 [[mutant.edit]]
 file = "Markdown.scala"
-old = "      !(underline && text.lift(i - 1).exists(_.isLetterOrDigit))"
-new = "      !(underline && text.lift(i - 1).exists(_ == '\\u0000'))"
+old = '''      case c if Character.isISOControl(c) => ""'''
+new = '''      case c if Character.isISOControl(c) => c.toString'''
+
+[[mutant]]
+name = "Mutant: chat: a mark of the direction of the text reaches the page"
+[[mutant.edit]]
+file = "Markdown.scala"
+old = '''      case c if direction(c)              => f"\\u${c.toInt}%04x"'''
+new = '''      case c if direction(c)              => c.toString'''
+
+[[mutant]]
+name = "Mutant: chat: a URL with a mark of the direction of the text gets an href"
+[[mutant.edit]]
+file = "Markdown.scala"
+old = "c.isWhitespace || c.isControl || Character.getType(c) == Character.FORMAT"
+new = "c.isWhitespace || c.isControl"
+
+[[mutant]]
+name = "Mutant: chat: a link in the label of a link is a link"
+[[mutant.edit]]
+file = "Markdown.scala"
+old = "    if at == Place.Label then label else anchor(target, label)"
+new = "    if at == Place.Label && label.isEmpty then label else anchor(target, label)"
+
+[[mutant]]
+name = "Mutant: chat: a line of a view that starts a block loses its mark"
+[[mutant.edit]]
+file = "Markdown.scala"
+old = '''      case None         => if line.isEmpty then line else s"\\$line"'''
+new = '''      case None         => line'''
 
 [[mutant]]
 name = "Mutant: chat: an entry with no words shows in the chat"
@@ -1348,8 +1376,8 @@ new = '''      row("NOTE", line, card, numbers(None, None), card.isEmpty && card
 name = "Mutant: text: a line has no inline parts"
 [[mutant.edit]]
 file = "Markdown.scala"
-old = '''  def inline(line: String): String = spans('''
-new = '''  def inline(line: String): String = escape('''
+old = '''      case Vector(p: Paragraph) => Some(inlines(children(p), Place.Line))'''
+new = '''      case Vector(_: Paragraph) => Some(escape(line))'''
 
 [[mutant]]
 name = "Mutant: text: a line keeps its heading mark"

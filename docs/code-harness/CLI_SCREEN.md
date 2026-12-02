@@ -606,7 +606,8 @@ user on 2026-12-02, after an investigation of the parsers and renderers of the J
   follows the CommonMark spec, and each text is a valid document, so a parse never fails. A fence with no end is a
   code block to the end of the text, as in a draft. A `_` inside a word, as in `max_steps_per_turn`, and a `*` between
   spaces, as in `2 * 3`, stay text. The parser of zio-blocks-markdown, which is on the class path through
-  zio-blocks-schema, removed these characters, and it failed on a fence with no end.
+  zio-blocks-schema, removed these characters, and it failed on a fence with no end. Since 2026-12-02, the chat view
+  of the inspector uses the same parser (OBSERVABILITY.md, 5.7).
 - **The renderer.** `Markdown.rows` in harness-cli makes the rows of the screen from the tree of the parser. JLine
   stays the only part that writes escape codes. No library renderer is in use, because each one writes its own
   escape codes.

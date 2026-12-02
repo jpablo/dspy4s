@@ -521,13 +521,30 @@ with the selected turn. The changes:
 - The bar has the totals of the turns on the page: the count, the time of the work and the tokens. The script adds them
   from `data-ms`, `data-in` and `data-out` of each turn, also after the follow. The raw paths are in a `Files` menu.
 
-**The Markdown.** `Markdown.html` renders a subset: a code fence with its language and a `Copy` button, a heading, a
-rule, a quote, a list with a nested list, a table, a paragraph, a code span, strong, em, del, a link and a bare URL. A
-line end in a paragraph stays a line end, as in a chat. Each character of the text goes through `Html.escape`, and the
-renderer makes only the tags of `Markdown.Tags`, each one closed. Only a link to `https:`, `http:` or `mailto:` gets an
-`href`. Another link, for example a relative path of the repository, shows its text with the target in its title. An
-underscore after a letter opens no emphasis, so `snake_case` stays as it is. A fence of `scala`, `scala3` or `sc` has
-the colors of Scala source (5.3).
+**The Markdown (2026-12-02).** `Markdown.html` reads the text with commonmark-java 0.33.0 and the extensions of GFM
+tables and strikethrough. This is the parser of the client (CLI_SCREEN.md, 15), so the client and the inspector read a
+reply in the same way. `Markdown.html` makes the HTML from the tree of the parser. Until 2026-12-02, a hand-written
+parser read a subset of Markdown. A probe found these faults in it: `src/**/*.scala` lost a star, `# Using C#` lost its
+`#`, and a table right after a line of text, `&amp;`, `<https://example.com>`, `***x***` and an image showed their
+marks. A mark of the direction of the text also went to the page.
+
+- The blocks: a code fence with its language and a `Copy` button, an indented code block, a heading, a rule, a quote, a
+  list with a nested list, a table and a paragraph. A fence with no end is a code block to the end of the text. A line
+  end in a paragraph stays a line end, as in a chat. A fence of `scala`, `scala3` or `sc` has the colors of Scala
+  source (5.3).
+- The inline parts: a code span, strong, em, del, a link, an autolink, a reference link and a bare URL. Only `~~`
+  strikes a text, because a model writes `~10` for "about 10". A `_` inside a word, as in `max_steps_per_turn`, and a
+  `*` between spaces, as in `2 * 3`, stay text. An image is a link to the image with its text, so the page loads nothing
+  from a URL of the model. A link holds no other link.
+- Raw HTML shows as text. Each text goes through `Html.escape`, and the renderer makes only the tags of
+  `Markdown.Tags`, each one closed. A text whose document gives no HTML, for example a text of only link definitions,
+  shows its source.
+- The parser decodes a character reference, so `&#27;` gives an ESC. Each text loses its control characters apart from
+  a line end and a tab. A mark of the direction of the text shows as an escape such as `\u202e`, as in the client. So
+  a text cannot show in an order that is not the order of its source.
+- Only a link to `https:`, `http:` or `mailto:` gets an `href`, and only when its target has no white space, no control
+  character and no format character. Another link, for example a relative path of the repository, shows its text with
+  the target in its title.
 
 **The trajectory view.** Each turn is open, with one row for each part of each step. The trajectory view and the
 Entries view use the whole width of the window (2026-11-28), and the chat view keeps its column of 780 pixels:
@@ -780,12 +797,13 @@ The inspector:
   width of the window, and the chat view keeps its column. The Entries view is flat, its `Indent` switch is off at
   the start, and a row has a dot of its kind and no thick bar. `/story?from=` gives the items from that `seq`.
 - **L25. The chat view and its Markdown.** For any text, `Markdown.html` gives only the tags of `Markdown.Tags`, each one
-  closed, no markup from the text, and an `href` only for a safe target. A code fence keeps each line, escaped, with
-  its language, and a fence with no end holds the rest of the text. Each inline part has its tag, and a mark in a word
-  or with no end stays text. The chat gives an entry outside a turn in words, and a record of the harness is `quiet`.
-  The line of the work opens a short list of the steps, with ✓ or ✗ for each cell, and the turn holds its numbers for
-  the totals. A reply shows its Markdown, a submitted value is a good end, and a failure is a bad end. The bar has the
-  totals and the `Files` menu.
+  closed, no markup from the text, and an `href` only for a safe target. No control character and no mark of the
+  direction of the text reaches the page. A code fence keeps each line, escaped, with its language, and a fence with no
+  end holds the rest of the text. Each inline part has its tag, and a mark in a word or with no end stays text, also in
+  a path such as `src/**/*.scala`. Each character of a text with no marks of Markdown shows. The chat gives an entry
+  outside a turn in words, and a record of the harness is `quiet`. The line of the work opens a short list of the
+  steps, with ✓ or ✗ for each cell, and the turn holds its numbers for the totals. A reply shows its Markdown, a
+  submitted value is a good end, and a failure is a bad end. The bar has the totals and the `Files` menu.
 - **L24. The prompt of a session.** A real policy request of the harness, as the OpenAI client sends it, gives the
   instructions, `task` and `apiReference`, and no memory. Another memory, status or observation makes no change, and
   another task or option does. Fixed fields in the last user message come from it. The calls of the API reference of
@@ -831,7 +849,8 @@ The inspector:
   words, the chat still leaves them out, and a row that does not decode is a bad row.
 - **L31. The text of the model.** For any text, `Markdown.inline` gives only the tags of `Markdown.Tags`, each one
   closed, no markup from the text, and no block: no paragraph, heading, list, quote, table, fence or line break. A
-  heading mark at the start goes away. The `MODEL` row shows the first line of the text with its inline parts and
+  heading mark at the start goes away, and a line that starts another block, such as `- item` or `> quote`, shows its
+  mark as text. The `MODEL` row shows the first line of the text with its inline parts and
   the whole text as Markdown behind its `all` click, and the list of the steps shows the first line with its inline
   parts.
 - **L32. The paths of the views.** `/s/{id}`, `/s/{id}/trajectory` and `/s/{id}/entries` each give the page on

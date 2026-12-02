@@ -23,7 +23,7 @@ lazy val ironVersion            = "3.3.2"
 lazy val mcpSdkVersion          = "2.1.0"
 lazy val jlineVersion           = "4.4.8"  // the version of the REPL of Scala 3.10.1, so the class path has one JLine
 lazy val slf4jVersion           = "2.0.17" // the slf4j-nop binding of an application: the examples and the CLI
-lazy val commonmarkVersion      = "0.33.0" // the Markdown parser of the terminal client (CLI_SCREEN.md, 15)
+lazy val commonmarkVersion      = "0.33.0" // the Markdown parser of the client and the inspector (CLI_SCREEN.md, 15)
 
 lazy val commonSettings = Seq(
   scalacOptions ++= Seq(
@@ -391,8 +391,12 @@ lazy val harnessInspect = (project in file("modules/harness-inspect"))
   .settings(name := "dspy4s-harness-inspect")
   .settings(
     libraryDependencies ++= Seq(
-      "org.scalameta" %% "munit"            % munitVersion           % Test,
-      "org.scalameta" %% "munit-scalacheck" % munitScalacheckVersion % Test
+      // The parser of the Markdown of the chat view, with GFM tables and strikethrough (OBSERVABILITY.md, 5.7).
+      "org.commonmark" % "commonmark"                       % commonmarkVersion,
+      "org.commonmark" % "commonmark-ext-gfm-tables"        % commonmarkVersion,
+      "org.commonmark" % "commonmark-ext-gfm-strikethrough" % commonmarkVersion,
+      "org.scalameta" %% "munit"                            % munitVersion           % Test,
+      "org.scalameta" %% "munit-scalacheck"                 % munitScalacheckVersion % Test
     ),
     excludeDependencies += ExclusionRule("org.scala-lang", "scaladoc_3"),
     Test / fork := true
