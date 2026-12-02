@@ -451,6 +451,22 @@ class ViewLaws extends munit.FunSuite:
     assertEquals(missing, Vector.empty[String], task)
   }
 
+  // The request of the person of 2026-12-01 (session 824430d9): the model explains the harness itself, also the flags
+  // of the command line. The task of the controller names the flags of `CliArgs.usage`, and this law keeps the two in
+  // step.
+  test("CLI: the task of the controller names each flag of the command line, so the model can explain a start") {
+    val task = Controller.task(Path.of("/tmp/fake-home"))
+    // The same whole-word rule as the law of the commands, so `--root` does not count for `--root-of`.
+    def named(flag: String): Boolean =
+      s"(?<![A-Za-z-])${java.util.regex.Pattern.quote(flag)}(?![A-Za-z-])".r
+        .findFirstIn(task)
+        .nonEmpty
+    val flags = "--[a-z][a-z-]*".r.findAllIn(CliArgs.usage).toVector.distinct
+    assert(flags.nonEmpty, CliArgs.usage)
+    val missing = flags.filterNot(named)
+    assertEquals(missing, Vector.empty[String], task)
+  }
+
 /** A console that gives `items` and then `End`, and keeps each text that the loop prints. `whenRead(n)` runs an action
   * after the read n, outside the read, as a Ctrl-C of a person.
   */

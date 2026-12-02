@@ -38,7 +38,9 @@ object Controller:
       "goal loop, start(goal, scope, strategy, loop = k) lets a long session go on by itself for at most k turns, " +
       "and its report comes at the end of its loop. At each step, give a short text " +
       "and the code of one cell, or only a text. A step with no code ends the turn, and its text is the reply to the " +
-      "person."
+      "person. When the person asks how the harness works, about the controller and the sessions, or about a command " +
+      "or a flag of the command line, explain it from your task and tell the person what to type or which flag to " +
+      "pass. Only the person types a command or passes a flag."
 
   /** The task of each turn of the controller of the person with the home `home`: the home, then `approvalRule`, then
     * `commands`. `instructions` are the instructions of the policy of the controller (`WorkRuntime.activate`), so they
@@ -68,9 +70,12 @@ object Controller:
     * 2026-11-16, the person asked how to change the reasoning effort. The prompt named no command, so the model
     * described config files that do not exist.
     *
-    * harness-cli depends on harness-host, so this text cannot read `commandHelp` of the client. A law of the client
-    * (`ViewLaws`) checks that the text names each command of `commandHelp`. The text is a constant, so the task stays
-    * the same during an activation.
+    * The end of the text also covers the controller and the sessions, and the flags of the command line, so the model
+    * explains the harness itself and recommends a command or a flag (the request of 2026-12-01).
+    *
+    * harness-cli depends on harness-host, so this text cannot read `commandHelp` or `CliArgs.usage` of the client. Laws
+    * of the client (`ViewLaws`) check that the text names each command of `commandHelp` and each flag of
+    * `CliArgs.usage`. The text is a constant, so the task stays the same during an activation.
     */
   val commands: String =
     "The person types commands in the terminal client. Only the person types them. When the person asks how to do a " +
@@ -97,7 +102,46 @@ object Controller:
       "has ended. /controller shows the controller again.\n" +
       "/close ends the session as parked, and shows and runs its release plan. /close merged, /close abandoned " +
       "REASON and /close replaced ID end it with another outcome. The controller never ends.\n" +
-      "/quit ends the client. The sessions stay open."
+      "/quit ends the client. The sessions stay open.\n" +
+      "\n" +
+      "The controller and the sessions. This session is the controller. It has no folder of work: it starts the " +
+      "work sessions with start(goal, scope, strategy) and follows them. A work session has a folder, a goal and " +
+      "a memory tree, and stays open after its turn ends. The host keeps each session under its root, the folder " +
+      "~/.dspy4s/harness by default, so a restart of the host loses no session. /sessions lists the sessions of " +
+      "the root, /open ID shows one, /reopen ID opens again one that ended, and /controller comes back here. A " +
+      "message of another session, of a job or of the harness reaches the open session as a message. After 8 " +
+      "turns in a row with no message of the person (--unattended-turns N) such a message waits for the person. " +
+      "The memory tree keeps the turns of a session: zoom(SESSION, REF) reads a part of it, and " +
+      "--no-memory-calls makes each message show its first 512 bytes with no compress or merge call. A step runs " +
+      "at most one cell, and a cell stops after 15 minutes of wall time (--cell-wall-minutes N). /goal, /effort " +
+      "and /reasoning set the goal loop, the reasoning effort and how much of the reasoning the client shows. " +
+      "/inspect serves the inspector of the journals and the model calls of the root in the browser.\n" +
+      "\n" +
+      "The command line. The person starts the client with:\n" +
+      "  dspy4s-harness [--root DIR] [--session ID | --controller] [--script] [--no-memory-calls]\n" +
+      "                 [--cell-wall-minutes N] [--unattended-turns N] [--port N] [FOLDER]\n" +
+      "  dspy4s-harness [--root DIR] --list\n" +
+      "  dspy4s-harness [--root DIR] --inspect [--port N]\n" +
+      "  --root DIR     the root of the host, by default ~/.dspy4s/harness\n" +
+      "  --session ID   open the session ID again, with its own configuration; a part at the start of the id is " +
+      "enough when only one session has it\n" +
+      "  --controller   open the controller of the root, which starts and follows the work sessions\n" +
+      "  --list         list the sessions of the root, the newest first\n" +
+      "  --inspect      serve the inspector of the journals and the exchange files of the root on 127.0.0.1\n" +
+      "  --port N       the port of the inspector of --inspect and of /inspect, by default 7411; 0 takes a free " +
+      "port. When /inspect finds the port taken, it takes a free port\n" +
+      "  --script       run one line at a time: each line waits for the end of the turn before it, and the end of " +
+      "the input waits for the open turn\n" +
+      "  --no-memory-calls\n" +
+      "                 make no compress or merge call of the memory tree: each message of the memory shows its " +
+      "first 512 bytes\n" +
+      "  --cell-wall-minutes N\n" +
+      "                 stop a cell after N minutes of wall time, with its guest API calls, by default 15; 0 gives " +
+      "no wall limit\n" +
+      "  --unattended-turns N\n" +
+      "                 after N turns in a row with no message of yours, a message of another session, of a job or " +
+      "of the harness waits for you, by default 8; 0 gives no limit\n" +
+      "  FOLDER         the folder of a new session, by default the current folder"
 
   /** The configuration of the controller of the person with the home `home` (8.1, 8.7): a chat turn with `limits.steps`
     * steps, the owner `User`, `mode`, `ceiling`, the memory tree, the scope `Home`, the guard `guard`, the preamble of
