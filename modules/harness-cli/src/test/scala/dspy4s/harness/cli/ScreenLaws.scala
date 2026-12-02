@@ -486,6 +486,65 @@ class ScreenLaws extends munit.FunSuite:
     assert(spent < 5_000, s"the screen took $spent ms for $calls calls")
   }
 
+  // ── The Markdown of the text of the model (CLI_SCREEN.md, 15) ──
+
+  /** The rows that the entries of `log` print, with their spans. */
+  private def printedRows(log: Vector[Logged], with_ : Look): Vector[Row] =
+    log.foldLeft((Screen.empty, Vector.empty[Row])) { case ((screen, out), logged) =>
+      val (next, rows) = Screen.after(screen, logged, with_)
+      (next, out ++ rows)
+    }._2
+
+  private def replied(text: String): Vector[Logged] =
+    Vector(at(1, 0, Entry.TurnStarted), at(2, 0, Entry.StepStarted(0)), at(3, 1_000, Entry.Acted("", text, None)))
+
+  test("Screen: the reply shows its Markdown after the reply mark, wrapped to the width of the look less 2") {
+    val rows = printedRows(replied("**Done**: the file has two lines of text now."), look.copy(width = 24))
+    assertEquals(rows.map(_.plain), Vector("", "● Done: the file has two", "  lines of text now."))
+    assertEquals(
+      rows(1),
+      Row(Vector(
+        Span("● ", Tone.Accent),
+        Span("Done", Tone.Plain, Set(Mark.Bold)),
+        Span(": the file has two", Tone.Plain)
+      ))
+    )
+    assert(rows.forall(_.plain.length <= 24), rows.map(_.plain).mkString("\n"))
+  }
+
+  test("Screen: the text of a step before its cell shows its Markdown, and the code and output of the cell do not") {
+    val log = Vector(
+      at(1, 0, Entry.TurnStarted),
+      at(2, 0, Entry.StepStarted(0)),
+      at(3, 0, Entry.Acted("", "I'll read `notes.txt` **first**.", Some("val s = \"**x**\""))),
+      at(4, 1_000, Entry.Observed("*a* `b`", CellOutcome.Ok, Map.empty))
+    )
+    val rows = printed(log, look.copy(detail = Detail.Full))
+    assert(rows.contains("  I'll read notes.txt first."), rows.mkString("\n"))
+    assert(rows.contains("    │ val s = \"**x**\""), rows.mkString("\n"))
+    assert(rows.exists(_.contains("*a* `b`")), rows.mkString("\n"))
+  }
+
+  test("Screen: the draft shows the last rows of its rendered text, with no mark of Markdown") {
+    val draft = Draft("", "[[ ## text ## ]]\n**Bold** start\n\n- one\n- two")
+    val rows  = Screen.live(screenOf(turn.take(2)), state, 10_100, look, None, Some(draft)).rows.map(_.plain).init
+    assertEquals(rows, Vector("  Bold start", "", "  • one", "  • two"))
+  }
+
+  test("Screen: a submitted text shows as Markdown, and a message of another session keeps its marks") {
+    val submitted = printed(Vector(
+      at(1, 0, Entry.TurnStarted),
+      at(2, 0, Entry.StepStarted(0)),
+      at(3, 0, Entry.Acted("", "", Some("submit(\"x\")"))),
+      at(4, 0, Entry.Observed("", CellOutcome.Submitted(Json.String("**x** done")), Map.empty)),
+      at(5, 1_000, Entry.TurnEnded(TurnOutcome.Submitted(Json.String("**x** done"))))
+    ))
+    assert(submitted.contains("● x done"), submitted.mkString("\n"))
+    val told =
+      printed(Vector(at(1, 0, Entry.Input(RequestId("r"), "**hi** `there`", Map.empty), Source.Child(SessionId("s9")))))
+    assertEquals(told, Vector("● [the session s9] **hi** `there`"))
+  }
+
   test("Screen: the ASCII glyphs give rows with no character outside ASCII") {
     val ascii = look.copy(glyphs = Glyphs.ascii, detail = Detail.Full)
     val rows  = printed(turn, ascii) ++

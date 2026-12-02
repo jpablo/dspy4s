@@ -23,6 +23,7 @@ lazy val ironVersion            = "3.3.2"
 lazy val mcpSdkVersion          = "2.1.0"
 lazy val jlineVersion           = "4.4.8"  // the version of the REPL of Scala 3.10.1, so the class path has one JLine
 lazy val slf4jVersion           = "2.0.17" // the slf4j-nop binding of an application: the examples and the CLI
+lazy val commonmarkVersion      = "0.33.0" // the Markdown parser of the terminal client (CLI_SCREEN.md, 15)
 
 lazy val commonSettings = Seq(
   scalacOptions ++= Seq(
@@ -404,10 +405,14 @@ lazy val harnessCli = (project in file("modules/harness-cli"))
   .settings(
     libraryDependencies ++= Seq(
       // The line editor of the client in a terminal: line edit, a history and Ctrl-C.
-      "org.jline"      % "jline-reader"       % jlineVersion,
-      "org.jline"      % "jline-terminal"     % jlineVersion,
-      "org.jline"      % "jline-terminal-jni" % jlineVersion,
-      "org.scalameta" %% "munit"              % munitVersion % Test
+      "org.jline" % "jline-reader"       % jlineVersion,
+      "org.jline" % "jline-terminal"     % jlineVersion,
+      "org.jline" % "jline-terminal-jni" % jlineVersion,
+      // The parser of the Markdown that the model writes, with GFM tables and strikethrough (CLI_SCREEN.md, 15).
+      "org.commonmark" % "commonmark"                       % commonmarkVersion,
+      "org.commonmark" % "commonmark-ext-gfm-tables"        % commonmarkVersion,
+      "org.commonmark" % "commonmark-ext-gfm-strikethrough" % commonmarkVersion,
+      "org.scalameta" %% "munit"                            % munitVersion % Test
     ),
     // sqlite-jdbc logs through SLF4J when it finds SLF4J on the class path. With no binding, each start of the CLI
     // prints three lines of SLF4J on stderr.

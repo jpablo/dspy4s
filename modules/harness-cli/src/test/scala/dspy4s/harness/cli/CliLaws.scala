@@ -530,6 +530,22 @@ class CliLaws extends munit.FunSuite:
     finally console.release()
   }
 
+  test("CLI: a rich console gets the reply as Markdown, wrapped to the width of the console (CLI_SCREEN.md, 15)") {
+    val console = RecordingConsole(columns = 24)
+    val reply   = "**Done**: the file has two lines of text now."
+    val log     = Vector(
+      at(1, 1000, Entry.TurnStarted),
+      at(2, 1100, Entry.StepStarted(0)),
+      at(3, 3000, Entry.Acted("", reply, None)),
+      at(4, 3100, Entry.TurnEnded(TurnOutcome.Replied(reply)))
+    )
+    try
+      assert(Cli.loop(EntriesHandle(log), console, script = false, desk = None, home = "/home/a"))
+      val rows = console.rows.asScala.toVector.map(_.plain)
+      assert(rows.containsSlice(Vector("● Done: the file has two", "  lines of text now.")), rows.mkString("\n"))
+    finally console.release()
+  }
+
   test("CLI: a message of another session that the limit holds shows the notice, and a message that runs does not") {
     val report = Logged(
       1,
@@ -760,7 +776,8 @@ private final class TurnHandle(open: Boolean = false, refuse: Boolean = false) e
 /** A rich console that keeps each row and each text that it gets. It reads `lines` and then gives `End`. With no line,
   * its read waits until `release`, so the loop ends when the feed ends.
   */
-private final class RecordingConsole(lines: Vector[String] = Vector.empty) extends ClientConsole:
+private final class RecordingConsole(lines: Vector[String] = Vector.empty, columns: Int = Int.MaxValue)
+    extends ClientConsole:
   val rows: ConcurrentLinkedQueue[Row]                           = ConcurrentLinkedQueue()
   val printed: ConcurrentLinkedQueue[String]                     = ConcurrentLinkedQueue()
   val watched: AtomicReference[(() => Live, Int => Option[Row])] = AtomicReference()
@@ -769,6 +786,8 @@ private final class RecordingConsole(lines: Vector[String] = Vector.empty) exten
   private val gate                                               = CountDownLatch(1)
 
   override def rich: Boolean = true
+
+  override def width: Int = columns
 
   def read(): Typed =
     Option(left.poll()).fold {

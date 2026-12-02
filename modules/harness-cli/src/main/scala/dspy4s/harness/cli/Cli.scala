@@ -335,17 +335,20 @@ object Cli:
       facts  : () => ModelFacts,
       client : ClientFacts
   ): Boolean =
-    val done                      = CountDownLatch(1)
-    val rich                      = console.rich
-    val start                     = if rich then ReasoningView.Line else ReasoningView.Short
-    val look                      = AtomicReference(Look(Detail.Compact, start, console.glyphs))
+    val done  = CountDownLatch(1)
+    val rich  = console.rich
+    val start = if rich then ReasoningView.Line else ReasoningView.Short
+    val look  = AtomicReference(Look(Detail.Compact, start, console.glyphs))
+    // The look with the width of the console now, so the rows of the Markdown of the model wrap at the width of the
+    // terminal at the time of their print (CLI_SCREEN.md, 15).
+    def lookNow(): Look           = look.get.copy(width = console.width)
     def print(text: String): Unit = console.print(printable(text))
     // True while the reader runs a desk line. A release ends the session that the client shows, and then the client
     // shows the controller, so the printer prints no end notice for that session.
     val atDesk = AtomicBoolean(false)
     // The state before the feed, so an entry that commits between the two reads is in the feed or in the read after
     // it, and `Shown` shows it once (10.2: a client misses nothing).
-    val view = View(handle, handle.state.nextSeq - 1, () => look.get, print, Option.when(rich)(console.printRows))
+    val view = View(handle, handle.state.nextSeq - 1, () => lookNow(), print, Option.when(rich)(console.printRows))
     if rich then
       console.watch(
         () =>
@@ -353,7 +356,7 @@ object Cli:
             view.screen,
             view.handle.state,
             System.currentTimeMillis(),
-            look.get,
+            lookNow(),
             view.handle.activity,
             view.handle.draft
           ),
@@ -427,7 +430,7 @@ object Cli:
         case Line.Reasoning(next) =>
           look.updateAndGet(_.copy(reasoning = next)): Unit
           print(s"The client now shows ${reasoningWords(next)} of each step.")
-        case Line.Show(id) => Screen.show(Screen.of(current.read(-1)), id, look.get) match
+        case Line.Show(id) => Screen.show(Screen.of(current.read(-1)), id, lookNow()) match
             case Left(error) => print(error)
             case Right(rows) => console.printRows(rows)
         case _ =>

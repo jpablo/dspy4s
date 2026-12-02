@@ -6,12 +6,20 @@ import dspy4s.harness.kernel.*
 import dspy4s.harness.{Draft, textPrefix, textSuffix}
 import zio.blocks.schema.json.Json
 
-/** The tone of a part of a row of the screen. The console gives each tone a color, or no color with `NO_COLOR`. */
+/** The tone of a part of a row of the screen. The console gives each tone a color, or no color with `NO_COLOR`. `Code`
+  * is the tone of the inline code of the Markdown of the model (CLI_SCREEN.md, 15).
+  */
 enum Tone derives CanEqual:
-  case Plain, Dim, Accent, Good, Bad, Warn
+  case Plain, Dim, Accent, Good, Bad, Warn, Code
 
-/** A part of a row, with one tone. Its text has no control character. */
-final case class Span(text: String, tone: Tone) derives CanEqual
+/** A mark of the style of a span, apart from its tone: the styles of the Markdown of the model (CLI_SCREEN.md, 15). The
+  * console gives each mark an attribute of the terminal, also with `NO_COLOR`.
+  */
+enum Mark derives CanEqual:
+  case Bold, Italic, Underline, Strike
+
+/** A part of a row, with one tone and its marks. Its text has no control character. */
+final case class Span(text: String, tone: Tone, marks: Set[Mark] = Set.empty) derives CanEqual
 
 /** One row of the screen (CLI_SCREEN.md). */
 final case class Row(spans: Vector[Span]) derives CanEqual:
@@ -39,6 +47,8 @@ final case class Glyphs(
     arrow  : String,
     prompt : String,
     rule   : String,
+    bullet : String,
+    cross  : String,
     spinner: Vector[String]
 ) derives CanEqual
 
@@ -57,17 +67,23 @@ object Glyphs:
     "↳",
     "›",
     "─",
+    "•",
+    "┼",
     Vector("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
   )
   val ascii: Glyphs =
-    Glyphs("v", ">", "+", "x", "#", "!", "-", "|", "...", "*", "->", ">", "-", Vector("|", "/", "-", "\\"))
+    Glyphs("v", ">", "+", "x", "#", "!", "-", "|", "...", "*", "->", ">", "-", "-", "+", Vector("|", "/", "-", "\\"))
 
 /** How much a finished cell shows: its summary line, or each part of it. Ctrl-O switches it. */
 enum Detail derives CanEqual:
   case Compact, Full
 
-/** How the screen shows the texts: the detail of a cell, the view of the reasoning, and the glyphs. */
-final case class Look(detail: Detail, reasoning: ReasoningView, glyphs: Glyphs) derives CanEqual
+/** How the screen shows the texts: the detail of a cell, the view of the reasoning, the glyphs, and the width of the
+  * rows of the Markdown of the model in columns (CLI_SCREEN.md, 15). The console gives the width, and `Int.MaxValue`
+  * wraps no row.
+  */
+final case class Look(detail: Detail, reasoning: ReasoningView, glyphs: Glyphs, width: Int = Int.MaxValue)
+    derives CanEqual
 
 /** A call of the guest API in a cell: its id, op and arguments, the time of its start, and its result with the time of
   * its end.
@@ -172,7 +188,7 @@ object Screen:
       case Entry.StopRequested(_)   => (screen.withTurn(_.copy(stopping = true)), Vector.empty)
       case Entry.TurnEnded(outcome) =>
         val (flushed, rows) = flush(screen, look)
-        (flushed.copy(turn = None), rows ++ endRows(flushed.turn, outcome, at, g))
+        (flushed.copy(turn = None), rows ++ endRows(flushed.turn, outcome, at, look))
       case Entry.Input(_, _, _) if logged.meta.source == Source.User =>
         val notice = Row.of(s"  ${g.arrow} The next step reads your message.", Tone.Dim)
         (screen, if screen.turn.isDefined then Vector(notice) else Vector.empty)
@@ -329,9 +345,8 @@ object Screen:
     val g = look.glyphs
     reasoningRows(step.reasoning, look.reasoning, g) ++
       (step.cell match
-        case None =>
-          if step.text.strip.nonEmpty then Row.of("") +: marked(g.reply, Tone.Accent, step.text) else Vector.empty
-        case Some(cell) => textRows(step.text) ++ cellRows(cell, look.detail, g) ++
+        case None       => if step.text.strip.nonEmpty then Row.of("") +: replyRows(step.text, look) else Vector.empty
+        case Some(cell) => textRows(step.text, look) ++ cellRows(cell, look.detail, g) ++
             step.asked.flatMap(askedRows(_, _, g)))
 
   private def reasoningRows(reasoning: String, view: ReasoningView, g: Glyphs): Vector[Row] =
@@ -346,10 +361,24 @@ object Screen:
             Row.of("  " + printable(line), Tone.Dim)
           )
 
-  private def textRows(text: String): Vector[Row] =
-    printable(text.strip).linesIterator.toVector.filter(_.nonEmpty || text.strip.nonEmpty).map(line =>
-      Row.of("  " + line)
-    )
+  /** The text of the model as Markdown (`MarkdownRows`), after two spaces, or no row for a blank text. A blank row
+    * stays blank.
+    */
+  private def textRows(text: String, look: Look): Vector[Row] =
+    if text.isBlank then Vector.empty
+    else
+      MarkdownRows.of(text, look.width - 2, look.glyphs).map(row =>
+        if row.spans.isEmpty then row else Row(MarkdownRows.compact(Span("  ", Tone.Plain) +: row.spans))
+      )
+
+  /** The reply of the model as Markdown: the rows of `textRows`, with `glyphs.reply` in the accent tone in place of the
+    * two spaces of the first row.
+    */
+  private def replyRows(text: String, look: Look): Vector[Row] =
+    MarkdownRows.of(text, look.width - 2, look.glyphs).zipWithIndex.map { (row, i) =>
+      val mark = if i == 0 then Span(s"${look.glyphs.reply} ", Tone.Accent) else Span("  ", Tone.Plain)
+      if i > 0 && row.spans.isEmpty then row else Row(MarkdownRows.compact(mark +: row.spans))
+    }
 
   /** `text` with `glyph` in `tone` before its first line, and each other line after two spaces. */
   private def marked(glyph: String, tone: Tone, text: String): Vector[Row] =
@@ -576,19 +605,22 @@ object Screen:
       case ReasoningView.Short => lastRows(draft.thought, DraftShort, s"  ${g.bar} ", Tone.Dim, g)
       case ReasoningView.Full  => lastRows(draft.thought, DraftFull, s"  ${g.bar} ", Tone.Dim, g)
       case other               => reasoningRows(draft.thought, other, g)
-    reasoning ++ lastRows(draft.text, DraftText, "  ", Tone.Plain, g)
+    reasoning ++ lastOf(textRows(draft.text, look), DraftText, "  ", g)
 
   /** The last `most` lines of `text` after `prefix`, in `tone`, with a dim row of the number of lines above them. */
   private def lastRows(text: String, most: Int, prefix: String, tone: Tone, g: Glyphs): Vector[Row] =
     val lines = if text.strip.isEmpty then Vector.empty else printable(text.strip).linesIterator.toVector
-    val shown = lines.takeRight(most)
-    val above = lines.size - shown.size
-    Option.when(above > 0)(Row.of(s"$prefix${g.more} +${count(above, "line")}", Tone.Dim)).toVector ++
-      shown.map(line => Row.of(prefix + line, tone))
+    lastOf(lines.map(line => Row.of(prefix + line, tone)), most, prefix, g)
+
+  /** The last `most` rows of `rows`, with a dim row of the number of rows above them after `prefix`. */
+  private def lastOf(rows: Vector[Row], most: Int, prefix: String, g: Glyphs): Vector[Row] =
+    val shown = rows.takeRight(most)
+    val above = rows.size - shown.size
+    Option.when(above > 0)(Row.of(s"$prefix${g.more} +${count(above, "line")}", Tone.Dim)).toVector ++ shown
 
   private def liveStep(step: StepView, frame: String, look: Look): Vector[Row] =
     val g = look.glyphs
-    textRows(step.text) ++ step.cell.toVector.flatMap { cell =>
+    textRows(step.text, look) ++ step.cell.toVector.flatMap { cell =>
       val most = if look.detail == Detail.Full then Int.MaxValue else CodeLines
       Row(Vector(Span(s"  ${g.open} ", Tone.Dim), Span(s"Cell #${cell.id}", Tone.Dim))) +:
         (codeRows(cell.code, most, g) ++ cell.calls.flatMap { c =>
@@ -622,7 +654,8 @@ object Screen:
     )
     Row(Vector(Span(s"$frame ", Tone.Accent), Span(parts.flatten.mkString(s" ${g.dot} "), Tone.Dim)))
 
-  private def endRows(turn: Option[TurnView], outcome: TurnOutcome, at: Long, g: Glyphs): Vector[Row] =
+  private def endRows(turn: Option[TurnView], outcome: TurnOutcome, at: Long, look: Look): Vector[Row] =
+    val g     = look.glyphs
     val steps = turn.fold(0)(_.steps.size)
     val cells = turn.fold(0)(_.steps.count(_.cell.isDefined))
     val facts = s" ${g.dot} ${count(steps, "step")} ${g.dot} ${count(cells, "cell")} ${g.dot} " +
@@ -637,7 +670,7 @@ object Screen:
       case TurnOutcome.Crashed => (s"${g.fail} ", Tone.Bad, "The turn crashed")
     // The value of submit is the result of the turn, so it prints as the reply. A reply prints in its step.
     val result = outcome match
-      case TurnOutcome.Submitted(Json.String(value)) => marked(g.reply, Tone.Accent, value)
+      case TurnOutcome.Submitted(Json.String(value)) => replyRows(value, look)
       case TurnOutcome.Submitted(value)              => marked(g.reply, Tone.Accent, value.print)
       case _                                         => Vector.empty
     val before = if result.isEmpty then result else Row.of("") +: result

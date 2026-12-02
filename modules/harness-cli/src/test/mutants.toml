@@ -46,3 +46,152 @@ name = "Mutant: the levels come only from reasoning_effort_levels, not from effo
 file = "ModelFacts.scala"
 old = "if listed.nonEmpty then listed else names(field(entry, \"effort\").flatMap(field(_, \"supported_levels\")))"
 new = "listed"
+
+# ── The Markdown of the text of the model (CLI_SCREEN.md, 15) ──
+
+[[mutant]]
+name = "Mutant: a text of the tree goes into a span with its control characters"
+[[mutant.edit]]
+file = "MarkdownRows.scala"
+old = "private def clean(text: String): String = printable(text).replace('\\n', ' ')"
+new = "private def clean(text: String): String = text.replace('\\n', ' ')"
+
+[[mutant]]
+name = "Mutant: a URL goes into a span with its hidden characters"
+[[mutant.edit]]
+file = "MarkdownRows.scala"
+old = "else Vector(Bit.Piece(Span(s\" (${visible(url)})\", Tone.Dim)))"
+new = "else Vector(Bit.Piece(Span(s\" ($url)\", Tone.Dim)))"
+
+[[mutant]]
+name = "Mutant: a line end in a paragraph is a space"
+[[mutant.edit]]
+file = "MarkdownRows.scala"
+old = "case _: SoftLineBreak | _: HardLineBreak => Vector(Bit.End)"
+new = "case _: SoftLineBreak | _: HardLineBreak => Vector(Bit.Piece(Span(\" \", style.tone, style.marks)))"
+
+[[mutant]]
+name = "Mutant: a row can be wider than the width"
+[[mutant.edit]]
+file = "MarkdownRows.scala"
+old = "if fill.current.nonEmpty && fill.used + gap + size <= width then"
+new = "if fill.current.nonEmpty && fill.used + gap + size <= width + 10 then"
+
+[[mutant]]
+name = "Mutant: a word wider than the width does not break"
+[[mutant.edit]]
+file = "MarkdownRows.scala"
+old = "if spanColumns(body) <= width then Vector(body)"
+new = "if spanColumns(body) >= 0 then Vector(body)"
+
+[[mutant]]
+name = "Mutant: a wide character counts one column"
+[[mutant.edit]]
+file = "MarkdownRows.scala"
+old = "private def columnsOf(cp: Int): Int = WCWidth.wcwidth(cp).max(0)"
+new = "private def columnsOf(cp: Int): Int = WCWidth.wcwidth(cp).min(1).max(0)"
+
+[[mutant]]
+name = "Mutant: a table that does not fit keeps its columns in line"
+[[mutant.edit]]
+file = "MarkdownRows.scala"
+old = "if widths.sum + 3 * (count - 1).max(0) <= width then"
+new = "if widths.sum + 3 * (count - 1).max(0) >= 0 then"
+
+[[mutant]]
+name = "Mutant: a tight list has a blank row between its items"
+[[mutant.edit]]
+file = "MarkdownRows.scala"
+old = "    join(all, list.isTight)"
+new = "    join(all, tight = false)"
+
+[[mutant]]
+name = "Mutant: the next rows of a list item start at the margin"
+[[mutant.edit]]
+file = "MarkdownRows.scala"
+old = "Vector(Span(\" \" * columns(mark), Tone.Plain)),"
+new = "Vector.empty,"
+
+[[mutant]]
+name = "Mutant: an ordered list starts at 1"
+[[mutant.edit]]
+file = "MarkdownRows.scala"
+old = "Option(list.getMarkerStartNumber).fold(1)(_.intValue)"
+new = "Option(list.getMarkerStartNumber).fold(1)(_ => 1)"
+
+[[mutant]]
+name = "Mutant: a ~ alone strikes a text"
+[[mutant.edit]]
+file = "MarkdownRows.scala"
+old = "requireTwoTildes(true)"
+new = "requireTwoTildes(false)"
+
+[[mutant]]
+name = "Mutant: the URL of a link shows also when it is the same as its text"
+[[mutant.edit]]
+file = "MarkdownRows.scala"
+old = "if url.isEmpty || url == label || url.stripPrefix(\"mailto:\") == label then Vector.empty"
+new = "if url.isEmpty || label.isEmpty then Vector.empty"
+
+[[mutant]]
+name = "Mutant: the memo of the last text does not look at the width"
+[[mutant.edit]]
+file = "MarkdownRows.scala"
+old = "if known == text && w == width && g == glyphs => rows"
+new = "if known == text && w >= 0 && g == glyphs => rows"
+
+[[mutant]]
+name = "Mutant: the draft shows its source"
+[[mutant.edit]]
+file = "Screen.scala"
+old = "reasoning ++ lastOf(textRows(draft.text, look), DraftText, \"  \", g)"
+new = "reasoning ++ lastRows(draft.text, DraftText, \"  \", Tone.Plain, g)"
+
+[[mutant]]
+name = "Mutant: the reply does not wrap at the width of the look"
+[[mutant.edit]]
+file = "Screen.scala"
+old = "MarkdownRows.of(text, look.width - 2, look.glyphs).zipWithIndex.map { (row, i) =>"
+new = "MarkdownRows.of(text, Int.MaxValue, look.glyphs).zipWithIndex.map { (row, i) =>"
+
+[[mutant]]
+name = "Mutant: a submitted text shows its source"
+[[mutant.edit]]
+file = "Screen.scala"
+old = "case TurnOutcome.Submitted(Json.String(value)) => replyRows(value, look)"
+new = "case TurnOutcome.Submitted(Json.String(value)) => marked(g.reply, Tone.Accent, value)"
+
+[[mutant]]
+name = "Mutant: a message of another session shows as Markdown"
+[[mutant.edit]]
+file = "Screen.scala"
+old = "(screen, marked(g.reply, Tone.Accent, from + text))"
+new = "(screen, replyRows(from + text, look))"
+
+[[mutant]]
+name = "Mutant: the loop gives the screen no width"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "look.get.copy(width = console.width)"
+new = "look.get"
+
+[[mutant]]
+name = "Mutant: the width of the editor is all the columns of the terminal"
+[[mutant.edit]]
+file = "Console.scala"
+old = "override def width: Int = columns() - 1"
+new = "override def width: Int = columns()"
+
+[[mutant]]
+name = "Mutant: with NO_COLOR, a span loses its marks"
+[[mutant.edit]]
+file = "Console.scala"
+old = "span.marks.foldLeft(if color then toneStyle(span.tone) else AttributedStyle.DEFAULT)"
+new = "(if color then span.marks else Set.empty[Mark]).foldLeft(if color then toneStyle(span.tone) else AttributedStyle.DEFAULT)"
+
+[[mutant]]
+name = "Mutant: the bold mark gives no attribute"
+[[mutant.edit]]
+file = "Console.scala"
+old = "case Mark.Bold      => style.bold()"
+new = "case Mark.Bold      => style"

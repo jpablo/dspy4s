@@ -46,6 +46,11 @@ trait ClientConsole extends AutoCloseable:
   /** The glyphs of the rows of this console. */
   def glyphs: Glyphs = Glyphs.unicode
 
+  /** The width of the rows of the Markdown of the model in columns (CLI_SCREEN.md, 15). A console with no width gives
+    * `Int.MaxValue`, and no row wraps.
+    */
+  def width: Int = Int.MaxValue
+
   /** Prints `rows` above the line that the person types. A console with no tones prints the plain text of the rows. */
   def printRows(rows: Vector[Row]): Unit = if rows.nonEmpty then print(rows.map(_.plain).mkString("\n"))
 
@@ -165,6 +170,9 @@ final class EditorConsole private (reader: LineReaderImpl, color: Boolean, overr
   ticker.scheduleAtFixedRate(() => tick(), FrameMillis, FrameMillis, TimeUnit.MILLISECONDS): Unit
 
   override def rich: Boolean = true
+
+  /** The columns of the terminal less one, the width of the rows of the live block. */
+  override def width: Int = columns() - 1
 
   def read(): Typed =
     val go = lock.synchronized {
@@ -329,10 +337,10 @@ final class EditorConsole private (reader: LineReaderImpl, color: Boolean, overr
   /** The text of `row` with the codes of its tones, for `printAbove`. */
   private def ansi(row: Row): String = styled(row).toAnsi(terminal)
 
-  /** `row` with a style for each tone, or with no style when `color` is off. */
+  /** `row` with the style of each span (`styleOf`). */
   private def styled(row: Row): AttributedString =
     val builder = AttributedStringBuilder()
-    row.spans.foreach(span => builder.styled(if color then styleOf(span.tone) else AttributedStyle.DEFAULT, span.text))
+    row.spans.foreach(span => builder.styled(styleOf(span, color), span.text))
     builder.toAttributedString
 
   /** Ends a read that waits, saves the history, and gives the terminal back to the shell. A second call does nothing.
@@ -411,8 +419,20 @@ object EditorConsole:
   /** The longest wait of `close` for a read to end, in nanoseconds. */
   private val CloseWait = 2_000_000_000L
 
+  /** The style of `span`: the style of its tone when `color` is on, and an attribute for each of its marks, also when
+    * `color` is off (CLI_SCREEN.md, 15). no-color.org is about colors only.
+    */
+  private[cli] def styleOf(span: Span, color: Boolean): AttributedStyle =
+    span.marks.foldLeft(if color then toneStyle(span.tone) else AttributedStyle.DEFAULT) { (style, mark) =>
+      mark match
+        case Mark.Bold      => style.bold()
+        case Mark.Italic    => style.italic()
+        case Mark.Underline => style.underline()
+        case Mark.Strike    => style.crossedOut()
+    }
+
   /** The style of each tone: only the 16 ANSI colors, so each theme of a terminal works (CLI_SCREEN.md, 9.1). */
-  private def styleOf(tone: Tone): AttributedStyle =
+  private def toneStyle(tone: Tone): AttributedStyle =
     tone match
       case Tone.Plain  => AttributedStyle.DEFAULT
       case Tone.Dim    => AttributedStyle.DEFAULT.faint()
@@ -420,6 +440,7 @@ object EditorConsole:
       case Tone.Good   => AttributedStyle.DEFAULT.foreground(AttributedStyle.GREEN)
       case Tone.Bad    => AttributedStyle.DEFAULT.foreground(AttributedStyle.RED)
       case Tone.Warn   => AttributedStyle.DEFAULT.foreground(AttributedStyle.YELLOW)
+      case Tone.Code   => AttributedStyle.DEFAULT.foreground(AttributedStyle.MAGENTA)
 
   /** The completion of a line with the default levels of the effort (`completerOf`). */
   private[cli] val completer: Completer = completerOf(() => ModelFacts.unknown.choices)

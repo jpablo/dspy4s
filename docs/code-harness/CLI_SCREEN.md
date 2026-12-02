@@ -4,7 +4,7 @@ Status: a proposal for the review (2026-11-11), and phase A of section 9 is buil
 terminal client shows during a work session: the history, the part that runs now, the input and the footer. Section
 10.6 of [CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md) has the client as it is now. Section 12 gives each place
 where phase A differs from this proposal. Section 14 gives the reasoning effort and the context of the model in the
-footer (2026-11-12).
+footer (2026-11-12). Section 15 gives the Markdown of the text of the model (2026-12-02).
 
 The proposal uses a study of seven terminal harnesses and of the desktop app of Claude Code (section 10). Section 9
 gives the order of the work, and section 11 gives the open choices.
@@ -595,3 +595,76 @@ form, an object `effort` in each entry:
   and refused `/effort medium`.
 - **A limit of the script mode.** The start does not wait for `GET /models`. In the script mode, a `/effort` line that
   comes before the reply uses the common levels. A run whose input came at once showed `none, low, medium and high`.
+
+## 15. The Markdown of the text of the model
+
+The model writes its replies in Markdown. Until 2026-12-02, the line editor showed the source, so each `**`, each
+backtick and each `-` of a list showed, and a long list item went on at column 0. These choices were made with the
+user on 2026-12-02, after an investigation of the parsers and renderers of the JVM:
+
+- **The parser.** commonmark-java (`org.commonmark`, 0.33.0) with the extensions of GFM tables and strikethrough. It
+  follows the CommonMark spec, and each text is a valid document, so a parse never fails. A fence with no end is a
+  code block to the end of the text, as in a draft. A `_` inside a word, as in `max_steps_per_turn`, and a `*` between
+  spaces, as in `2 * 3`, stay text. The parser of zio-blocks-markdown, which is on the class path through
+  zio-blocks-schema, removed these characters, and it failed on a fence with no end.
+- **The renderer.** `Markdown.rows` in harness-cli makes the rows of the screen from the tree of the parser. JLine
+  stays the only part that writes escape codes. No library renderer is in use, because each one writes its own
+  escape codes.
+- **The scope.** The renderer acts on the reply, on the text of a step before its cell, on the draft (section 13) and
+  on a submitted text. The code and the output of a cell, the reasoning, the notices of the harness and a message of
+  another sender show as before.
+- **The plain lines.** The plain console (`--script` and a pipe) shows the source, with no change. A script or an
+  agent that drives the client reads the source.
+- **`NO_COLOR`.** It removes the colors. Bold, italic, underline and the line through a text stay, because
+  no-color.org is about colors only.
+
+How the text shows:
+
+| Markdown | The rows |
+|---|---|
+| a paragraph | wraps at the width of the terminal; a line end stays a line end, as in the chat view of the inspector (OBSERVABILITY.md, 5.7) |
+| `**strong**`, `*em*`, `~~del~~` | bold, italic, a line through the text; the marks go |
+| `` `code` `` | the tone `Code` (magenta), with no background |
+| a heading | bold, with no `#` |
+| a bullet list | `•` (ASCII `-`) and a space before each item; the next lines of an item start under its text, and a nested list indents under its item |
+| an ordered list | the numbers of the source, for example `3.` |
+| a code block | each line after a dim `│ ` (ASCII `\|`), as the code of a cell; it does not wrap |
+| a quote | each line after a dim `│ ` |
+| a link | its text underlined, then the URL in the dim tone when the URL is not the same as the text; the client sends no OSC 8 hyperlink, because the URL is text of the model |
+| an image | its text in brackets, then its URL |
+| a table | the columns in line with `│` and `┼` when the table fits the width, with the header in bold; else each row on one line with ` │ ` between the cells, which wraps |
+| a rule | 40 rule glyphs, or the width when it is less |
+| HTML | the source as text |
+
+The width:
+
+- The console gives its width to the screen in `Look.width`: the columns of the terminal less one, the same width as
+  the rows of the live block. A row in the history keeps the width of the time of its print.
+- No row is wider than the width, apart from a line of a code block. A word that is wider than the width breaks at the
+  width, and no character goes away. The width counts columns, so a wide character counts 2 (`WCWidth` of JLine).
+
+The safety: only the renderer adds escape sequences (10.6). The parser reads the text of the model as it is, and the
+spec decodes a character reference, so `&#27;` gives an ESC in the tree. So the renderer cleans each text of the tree
+when it makes a span: `printable` for a text, and `visible` for a URL. The laws give the text of the model with ESC, the
+C1 control characters, BEL, a return, a mark of the direction of the text and the references of these characters, in
+each kind of node, and no span may hold one.
+
+The draft: the live block renders the draft again at each frame, and it shows the last 16 rows. A `**` that the model
+did not close yet shows as text until the model closes it.
+
+The checks: the laws of `MarkdownLaws`, `ScreenLaws`, `ConsoleLaws` and `CliLaws`, and the 21 mutants of the Markdown
+in `modules/harness-cli/src/test/mutants.toml`. Each mutant was killed on 2026-12-02. A text of 230,000 characters
+took 214 ms, so a draft of a few KB takes a few ms for each frame. The renderer keeps the rows of its last text, so a
+frame with the same draft costs nothing.
+
+The live run of 2026-12-02 used the line editor in tmux, with `deepseek-flash` and a scratch root:
+
+- At 100 columns, a reply showed its heading in bold, a paragraph that wrapped under its first line, the bullets with a
+  nested item, the numbers of an ordered list, a code block after its bars, a table in line, and a link with its URL in
+  the dim tone. The escape codes were bold, italic, magenta for the inline code, and underline for the text of a link.
+- At 52 columns, a table with long notes showed each row on one line, which wrapped. A quote and a long ordered item
+  wrapped under their text.
+- While the model wrote, the live block showed the rendered draft. The table showed in line while it fitted, and it
+  changed to one line for each row when the notes became long.
+- `tmux capture-pane` shows `x`, `q` and `n` for `│`, `─` and `┼`, because JLine draws them with the line set
+  (section 9.1). The rule above the prompt shows the same.

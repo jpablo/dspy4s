@@ -517,6 +517,32 @@ class ConsoleLaws extends munit.FunSuite:
     assert(complete("/effort n").contains("none"), complete("/effort n").toString)
   }
 
+  // ── The Markdown of the text of the model (CLI_SCREEN.md, 15) ──
+
+  test("CLI editor: a span gets the color of its tone and an attribute for each mark, and with no color its marks") {
+    import org.jline.utils.AttributedStyle
+    val span  = Span("x", Tone.Code, Set(Mark.Bold, Mark.Italic, Mark.Underline, Mark.Strike))
+    val marks = AttributedStyle.DEFAULT.bold().italic().underline().crossedOut()
+    assertEquals(EditorConsole.styleOf(span, color = true), marks.foreground(AttributedStyle.MAGENTA))
+    assertEquals(EditorConsole.styleOf(span, color = false), marks)
+    assertEquals(EditorConsole.styleOf(Span("x", Tone.Dim), color = false), AttributedStyle.DEFAULT)
+    assertEquals(
+      EditorConsole.styleOf(Span("x", Tone.Good), color = true),
+      AttributedStyle.DEFAULT.foreground(AttributedStyle.GREEN)
+    )
+  }
+
+  test("CLI editor: the width of the rows of the editor is the columns of the terminal less one") {
+    withHistory { history =>
+      val writer  = PipedOutputStream()
+      val console = EditorConsole.on(sized(writer, ByteArrayOutputStream()), history, identity)
+      try assertEquals(console.width, 79)
+      finally
+        console.close()
+        writer.close()
+    }
+  }
+
 object ConsoleLaws:
 
   /** The terminal of each output of `sized`, so a law can raise a signal on it. */
