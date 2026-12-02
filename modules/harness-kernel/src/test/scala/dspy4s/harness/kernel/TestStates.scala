@@ -21,13 +21,13 @@ object TestStates:
   def forkedOf(prefix: Vector[Logged])(using Location): SessionState =
     forked(prefix).fold(e => Assertions.fail(s"the prefix does not fold: ${e.words}"), identity)
 
-  /** The move of `entry` at `s` (`Move.checked`), which must fit. */
+  /** The move of `entry` at `s` (`checkedMove`), which must fit. */
   def moveOf(s: SessionState, entry: Entry)(using Location): Move[Life] =
-    Move.checked(s, entry).fold(e => Assertions.fail(s"the entry does not fit: ${e.words}"), identity)
+    checkedMove(s, entry).fold(e => Assertions.fail(s"the entry does not fit: ${e.words}"), identity)
 
   /** The moves of `entries` from `s`, each one at the state after the one before it. They must fit. */
   def movesOf(s: SessionState, entries: Entry*)(using Location): Vector[Move[Life]] =
-    Move.checkedAll(s, entries.toVector).fold(e => Assertions.fail(s"the entries do not fit: ${e.words}"), identity)
+    checkedMoves(s, entries.toVector).fold(e => Assertions.fail(s"the entries do not fit: ${e.words}"), identity)
 
   /** The `Commit` of `entries` from `s`. The entries must fit at `s`. */
   def commitOf(s: SessionState, entries: Entry*)(using Location): Command = Command.Commit(movesOf(s, entries*))
@@ -78,7 +78,7 @@ object TestStates:
         loopEnd    : Option[LoopEnd]          = s.loopEnd,
         afterLoop  : Boolean                  = s.afterLoop
     )(using Location): SessionState =
-      val common = Common(
+      val common = SessionData(
         config,
         nextSeq,
         waiting,

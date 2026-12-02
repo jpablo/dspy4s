@@ -105,7 +105,7 @@ final case class Meta(atMillis: Long, source: Source, taint: Taint, required: Bo
 
 enum Entry derives Schema:
   case Activated(versions: Versions, config: SessionConfig)    // a start, a reopen, or the first entry after a crash
-  case Input(request: RequestId, text: String, values: Map[String, Json]) // `meta.source` is the sender
+  case Input(request: RequestId, text: String, values: Map[String, Json], from: Source) // a message from `from`
   case TurnStarted
   case StepStarted(step: Int)                                  // the intent of the LM call
   case Acted(reasoning: String, text: String, code: Option[String]) // the LM outcome, and the intent of the cell
@@ -175,45 +175,45 @@ val readOnlyOps = Set("read", "keys", "load", "sessions", "jobOutput", "waitJob"
 
 def needsFlush(entry: Entry): Boolean = entry match
   case Entry.EffectStarted(_, op, _)             => !readOnlyOps(op)
-  case Entry.Input(_, _, _) | Entry.Activated(_, _) => true   // a sender has an answer, or a parent has a child
+  case Entry.Input(_, _, _, _) | Entry.Activated(_, _) => true // a sender has an answer, or a parent has a child
   case _                                         => false
 ```
 
 ### 4.2 The state is a fold
 
+The state is a product of the data that each life has and a sum of the lives. Each case holds only the data that has a
+meaning in it, so a state that no journal makes has no value. SESSION_STATE.md gives the design and its laws.
+
 ```scala
-enum Position:
-  case NoTurn
+final case class SessionData(config: SessionConfig, nextSeq: Long, waiting: Int, store: Map[String, Json], ...)
+final case class LiveParts(grants: Set[ActiveGrant], pending: Set[GuardRule], loop: Option[GoalLoop])
+
+enum Phase:
   case BeforeStep(step: Int)
   case InPolicy(step: Int)
-  case InCell(step: Int, cell: Long, code: String)
+  case InCell(step: Int, cell: Long, code: String, open: Map[EffectId, OpenCall], lastCall: Int)
   case Answered(text: String)
   case Finished(value: Json)
 
-final case class SessionState(
-    config  : SessionConfig,
-    nextSeq : Long,
-    position: Position,
-    stopping: Boolean,
-    closed  : Boolean,
-    waiting : Int,                       // inputs that no step has seen, since the last stop
-    open    : Map[EffectId, OpenCall],   // effects with an intent and no outcome
-    store   : Map[String, Json],
-    inputs  : Map[String, Json],         // the values of the input fields, apart from the store (5.1)
-    requests: Set[RequestId],
-    grants  : Set[ActiveGrant],
-    pending : Set[GuardRule],            // the pending calls, which wait for a person (5.5)
-    lastTurn: Long,                      // the `seq` of the last `TurnStarted`
-    jobs    : Map[EffectId, JobRecord]   // each `spawn` that has an intent
-)
+enum Life:
+  case Closed                                                       // no live parts
+  case Idle(live: LiveParts)
+  case Releasing(live: LiveParts)                                   // no turn
+  case InTurn[+P <: Phase](live: LiveParts, phase: P, stopping: Boolean)
 
-def evolve(s: SessionState, logged: Logged): SessionState   // total and pure
+final case class At[+L <: Life](common: SessionData, life: L)            // the old flat fields are methods of `At`
+type SessionState = At[Life]
+
+def evolve(s: SessionState, logged: Logged): Either[EntryRefused, SessionState]   // pure
+def state(journal: Vector[Logged]): Either[EntryRefused, SessionState]
 ```
 
-`evolve` is the only place where state changes. `state(journal)` is `journal.foldLeft(SessionState.initial)(evolve)`,
-so a fold of a prefix continues to the same state: the journal is a free monoid, and the fold is a homomorphism from
-it to the functions on the state. `state` is a function and not a method of `SessionState`, because the type
-`SessionState` comes before `evolve`, and `evolve` comes before the fold.
+`evolve` is the only place where state changes. It sends each entry to its transition in `Moves`, and it refuses an
+entry that no transition makes. `state(journal)` folds the journal from `SessionState.initial` in `Either`, so a fold of
+a prefix continues to the same state: the journal is a free monoid, and the fold is a homomorphism from it to the
+functions on the state. `state` is a function and not a method of `SessionState`, because the type `SessionState` comes
+before `evolve`, and `evolve` comes before the fold. A reader that only shows the state uses `foldedPrefix`, the state
+after the longest prefix that folds.
 
 Each other view of a journal is also a fold, for example the note of lost names (6), the ledger, the usage totals and
 the deterministic part of a `SessionCard`. Folds compose, so several views need one pass:
@@ -237,25 +237,19 @@ final case class Fold[-E, S, +A](initial: S, step: (S, E) => S, done: S => A):
 ```scala
 enum Next:
   case Wait                                    // no open turn, or an effect is in progress
-  case CallPolicy(step: Int, mustAnswer: Boolean)
-  case RunCell(cell: Long, code: String)
-  case End(outcome: TurnOutcome)
+  case CallPolicy(turn: Running[Phase.BeforeStep], mustAnswer: Boolean)
+  case RunCell(turn: Running[Phase.InCell])
+  case End(turn: TurnAt[Phase], outcome: TurnOutcome)
+  case CheckGoal(idle: At[Life.Idle], goal: String, blocker: String)
 
-def next(s: SessionState): Next =
-  if s.position == Position.NoTurn then Next.Wait
-  else if s.stopping then Next.End(TurnOutcome.Aborted)
-  else
-    val limit = s.config.steps
-    s.position match
-      case Position.BeforeStep(i) if i < limit => Next.CallPolicy(i, mustAnswer = false)
-      case Position.BeforeStep(i) if i == limit && s.config.kind == TurnKind.Chat => Next.CallPolicy(i, mustAnswer = true)
-      case Position.BeforeStep(_)              => Next.End(TurnOutcome.Exhausted)
-      case Position.InCell(i, _, _) if i >= limit => Next.End(TurnOutcome.Exhausted)
-      case Position.InCell(_, cell, code)      => Next.RunCell(cell, code)
-      case Position.Answered(text)             => Next.End(TurnOutcome.Replied(text))
-      case Position.Finished(value)            => Next.End(TurnOutcome.Submitted(value))
-      case Position.InPolicy(_) | Position.NoTurn => Next.Wait
+def next(s: SessionState): Next
 ```
+
+Each case holds the typed state that its work needs, so the worker makes its moves with the transitions. `Running` is a
+turn with no stop request, so a turn that stops gives no intent. With a stop, `next` gives `End(Aborted)`. A step below
+the limit gives `CallPolicy`, the limit of a chat turn gives a last `CallPolicy` that must answer, and a later step or a
+cell at the limit gives `End(Exhausted)`. A cell gives `RunCell`, an answer `End(Replied)`, and a value of `submit`
+`End(Submitted)`.
 
 ```mermaid
 stateDiagram-v2
@@ -282,14 +276,10 @@ A stop can end a turn from each of these states. The two stop rules are one rule
 ### 4.4 The repair
 
 ```scala
-def closing(s: SessionState): Vector[Entry] =
-  val effects = s.open.keys.toVector.sortBy(id => (id.cell, id.n)).map(Entry.EffectDone(_, EffectResult.Unknown))
-  s.position match
-    case Position.InCell(_, _, _) => effects :+ Entry.Observed("", CellOutcome.Failed("the cell did not complete"), Map.empty)
-    case _                        => effects
+// From a cell: an EffectDone(Unknown) for each open call, in the order of the ids, and Observed(Failed). Then TurnEnded.
+def closeTurn(t: TurnAt[Phase], outcome: TurnOutcome): Vector[Move[Life]]   // in Moves
 
-def repair(s: SessionState): Vector[Entry] =
-  if s.position == Position.NoTurn then Vector.empty else closing(s) :+ Entry.TurnEnded(TurnOutcome.Crashed)
+def repair(s: SessionState): Vector[Move[Life]] = s.asTurn.fold(Vector.empty)(Moves.closeTurn(_, TurnOutcome.Crashed))
 ```
 
 A stop and a crash close a turn with the same entries. The old entries never change. Nothing runs an effect with an
@@ -297,13 +287,14 @@ unknown outcome again automatically.
 
 ### 4.5 The guard
 
-`decide` says which entries a command can commit. It keeps each journal inside the language of 4.1.
+`decide` says which entries a command can commit. It keeps each journal inside the language of 4.1: the entries of
+each command must fold from the state, and else the command gets `EntryRefused`.
 
 ```scala
 enum Command:
   case Activate(versions: Versions, config: SessionConfig)
   case Send(request: RequestId, text: String, values: Map[String, Json])
-  case Commit(entries: Vector[Entry])
+  case Commit(moves: Vector[Move[Life]])                // moves of the transitions of `Moves`
   case Abort(reason: String)
   case StopJobs(which: JobSelector, reason: String)
   case Grant(request: RequestId, rule: GuardRule, lifetime: GrantLifetime)
@@ -311,35 +302,44 @@ enum Command:
   case ChangeModel(model: ModelChoice)
   case RecordJobEnd(job: EffectId, end: JobEnd)
 
-def decide(command: Command, s: SessionState): Either[Rejection, Vector[Entry]]
+def decide(command: Command, s: SessionState, sender: Source): Either[Rejection, Vector[Entry]]
+def react(s: SessionState): Vector[Move[Life]]   // the end of a loop at its limit, then the start of a turn
 ```
 
 | Command | What it commits |
 |---|---|
-| `Activate` | `repair(s)`, then `Activated`. If an input waits, also `TurnStarted`. |
+| `Activate` | `repair(s)`, then `Activated`. |
 | `Send` with a known request id | Nothing |
 | `Send` to a session that has ended | Nothing. The command gets the rejection `SessionClosed`. |
-| `Send` with no open turn | `Input` and `TurnStarted` |
+| `Send` with no open turn | `Input` |
 | `Send` in a turn | `Input`. The projection shows it at the next `StepStarted`. |
-| `Commit` | The entries, if each one is valid at that position (the rules below). |
+| `Commit` | The entries of the moves, if each one is valid at its place now (the rules below). |
 | `Abort` in a turn | `StopRequested`, which also clears the inputs that wait. It changes no job. |
 | `StopJobs` | `JobsStopRequested`. It needs no open turn, and it changes no turn. |
 | `Grant` with a known request id | Nothing |
 | `Grant` to a session that has ended | Nothing. The command gets the rejection `SessionClosed`. |
-| `Grant` that answers a pending call | `Granted` and an `Input` from the harness. With no open turn, also `TurnStarted`. |
-| `Grant` with no pending call | `Granted`. It starts no turn. |
+| `Grant` that answers a pending call | `Granted` and an `Input` from the harness. |
+| `Grant` with no pending call | `Granted` |
 | `Close` | `Ended`, only with no open turn |
 | `ChangeModel` | `ModelChanged`, also in a turn. With the model of the session, nothing. A session that has ended gives the rejection `SessionClosed`. The fold puts the model in the configuration, so the next call to the policy and a reopen use it (CLI_SCREEN.md, 14.4). |
 | `RecordJobEnd` | `JobEnded`, also with no open turn and in a release (10.3). For a job with an end, or a job that the session does not have, nothing. A session that has ended gives the rejection `SessionClosed`. |
 
+After the entries of each command, `decide` adds the moves of `react`: the state alone asks for them. With no open
+turn, a message that waits and that the limit of the unattended turns does not hold starts a turn (8.7). So `Activate`,
+`Send`, `Grant`, `StartLoop`, a goal check and the `TurnEnded` of a `Commit` start a turn when a message waits for it,
+and no command adds `TurnStarted` by itself.
+
 The rules for `Commit`:
 
-- `ModelChanged` and `JobEnded` never commit through `Commit`: only `ChangeModel` and `RecordJobEnd` give them.
+- A writer makes its moves with the public transitions of `Moves`. A `Commit` gives only the entries of the work of a
+  turn and of a release, and `ScopeRecorded`. `ModelChanged` and `JobEnded`, for example, come only from `ChangeModel`
+  and `RecordJobEnd`.
+- A move was legal at the state that its writer read. The journal checks each entry again at its state now, because a
+  message or a stop can come after the read.
 - After `StopRequested`, only outcomes can commit: `EffectDone`, `Observed` and `TurnEnded`.
-- `EffectStarted` needs an `EffectId` of the current cell. So a late message from an old cell cannot enter a later
-  cell.
+- The kernel gives each call its id: the cell, and the next `n` of the cell. So a late message from an old cell cannot
+  enter a later cell.
 - A late `EffectDone` of a closed effect adds nothing, because an interrupt does not wait for a commit in progress.
-- If an input waits when `TurnEnded` commits, `TurnStarted` commits with it.
 
 Two questions have one answer here. An input that no step saw gets a turn, also after a crash. An input from before a
 stop starts no turn, and the next turn shows it.
@@ -355,27 +355,27 @@ trait TurnEffects:
 
 trait Journal:
   def state: SessionState
-  def run(command: Command): Either[Rejection, SessionState]
-  final def commit(entries: Entry*): Either[Rejection, SessionState] = run(Command.Commit(entries.toVector))
+  def run(command: Command, sender: Source): Either[Rejection, SessionState]
+  final def commit(moves: Move[Life]*): Either[Rejection, SessionState] = run(Command.Commit(moves.toVector), Source.Harness)
 
 @tailrec def drive(journal: Journal, effects: TurnEffects): SessionState =
   val state = journal.state
   next(state) match
     case Next.Wait => state
-    case Next.CallPolicy(step, mustAnswer) =>
-      journal.commit(Entry.StepStarted(step)).foreach { started =>
-        val _ = effects.callPolicy(started, mustAnswer) match
-          case Right(reply) => journal.commit(Entry.Acted(reply.reasoning, reply.text, reply.code))
-          case Left(error)  => journal.commit(Entry.TurnEnded(TurnOutcome.Failed(error)))
+    case Next.CallPolicy(turn, mustAnswer) =>
+      val started = turn.startStep
+      journal.commit(started).foreach { _ =>
+        effects.callPolicy(mustAnswer) match
+          case Right(reply) => Running.of(started.after).foreach(r => journal.commit(r.act(reply.reasoning, reply.text, reply.code)))
+          case Left(error)  => journal.commit(started.after.endTurn(TurnOutcome.Failed(error)))
       }
       drive(journal, effects)
-    case Next.RunCell(cell, code) =>
-      val result = effects.runCell(cell, code)
-      val open = closing(journal.state).filter(_.isInstanceOf[Entry.EffectDone])
-      val _ = journal.commit((open :+ Entry.Observed(result.output, result.outcome, result.writes))*)
+    case Next.RunCell(turn) =>
+      val result = effects.runCell(turn.cell, turn.code)
+      journal.state.asCell.foreach(cell => journal.commit(cell.finishCell(result.output, result.outcome, result.writes)*))
       drive(journal, effects)
-    case Next.End(outcome) =>
-      val _ = journal.commit((closing(journal.state) :+ Entry.TurnEnded(outcome))*)
+    case Next.End(turn, outcome) =>
+      journal.commit(Moves.closeTurn(turn, outcome)*)
       drive(journal, effects)
 ```
 
@@ -405,11 +405,13 @@ TurnEnded(Aborted)
 |---|---|
 | Fold | `SessionState` is the fold of the journal. |
 | Homomorphism | `state(a ++ b)` is the fold of `b` from `state(a)`. |
-| Language | Each journal is a word of the language of 4.1. |
+| Language | Each journal is a word of the language of 4.1. `state(j)` is a `Right` exactly when each entry of `j` is legal at its place by the table of the transitions (SESSION_STATE.md, S1). |
+| Sound writers | Each move that a writer makes folds from its state to the state of the move (SESSION_STATE.md, S3). |
+| Reactions | After each `decide`, and after `react` itself, `react` gives nothing (SESSION_STATE.md, S4). |
 | Commit | A reader sees an entry only after its commit. |
 | Flush | After a power loss, the journal is a prefix that ends at the last flush. Each effect that changed the world has its intent in it, and so does each `Input` for which a sender got an answer. |
 | Effect | An intent commits before its effect, and the outcome commits after the effect. Each intent has exactly one outcome after a repair. |
-| Stop | After `StopRequested`, `next` starts no new work, and `decide` accepts no new intent. |
+| Stop | After `StopRequested`, `next` starts no new work, and `decide` accepts no new intent. An intent needs a `Running` turn, and a turn that stops gives none (SESSION_STATE.md, S5). |
 | One journal | One commit writes to one journal. |
 | Input | Two `Send` commands with one request id give one `Input`. |
 | Report | After the report pass of 8.6, each `TurnEnded` or `Ended` that needs a report has exactly one `Input` in the journal of an open owner. |
@@ -418,7 +420,7 @@ TurnEnded(Aborted)
 | Pending call | A pending call has no active grant that covers it. `TurnStarted` and `Ended` empty `pending`, and a journal fork starts with no pending calls. A session with no person never gets a pending call. |
 | Guard | `verdict` is a homomorphism from `Guard` to `Verdict`. A grant changes only `Ask`, and more grants never make a result stronger. |
 | Job | An `Abort` changes no job. A stop covers only the jobs with an intent before it. After `Abort` and then `StopJobs(OfLastTurn)`, no job of that turn starts or runs. `Ended` stops all jobs, and a journal fork starts with no jobs. A job has at most one `JobEnded`, after its `spawn`. A `JobEnded` changes only the end of its job, and a later stop mark keeps that end. |
-| Repair | `repair` closes each open part, and `repair(state after repair)` is empty. |
+| Repair | `repair` closes each open part, and `repair(state after repair)` is empty. After the moves of `closeTurn`, no turn is open (SESSION_STATE.md, S6). |
 | Store | The store holds only the writes of cells that completed. |
 | Names | The note after a restart lists the names of the cells that completed, and no name of a failed cell. |
 | Secret | No known secret value is in a committed entry, and a second mask changes nothing. |

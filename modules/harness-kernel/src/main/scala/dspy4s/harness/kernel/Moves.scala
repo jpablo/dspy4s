@@ -23,9 +23,9 @@ object Moves:
     def code: String = r.turn.life.phase.code
 
   /** The common part after one more entry. */
-  private[kernel] def stepped(c: Common): Common = c.copy(nextSeq = c.nextSeq + 1)
+  private[kernel] def stepped(c: SessionData): SessionData = c.copy(nextSeq = c.nextSeq + 1)
 
-  private[kernel] def turnState[P <: Phase](c: Common, live: LiveParts, phase: P, stopping: Boolean): TurnAt[P] =
+  private[kernel] def turnState[P <: Phase](c: SessionData, live: LiveParts, phase: P, stopping: Boolean): TurnAt[P] =
     At(c, Life.InTurn(live, phase, stopping))
 
   extension (s: At[Activatable])
@@ -178,7 +178,7 @@ object Moves:
   /** The end of the turn `t` with `outcome` (4.4): from a cell `finishCell` with a failure first, then `TurnEnded`. A
     * stop and a crash close a turn with the same entries.
     */
-  def finish(t: TurnAt[Phase], outcome: TurnOutcome): Vector[Move[Life]] =
+  def closeTurn(t: TurnAt[Phase], outcome: TurnOutcome): Vector[Move[Life]] =
     t.life.phase match
       case cell: Phase.InCell =>
         val (closed, last) = turnState(t.common, t.life.live, cell, t.life.stopping).closeCalls
@@ -290,7 +290,7 @@ object Moves:
   private val spawnOp = "spawn"
 
   /** The jobs with a mark on each job that `which` covers. `OfLastTurn` covers the jobs of the last `TurnStarted`. */
-  private def marked(c: Common, which: JobSelector): Map[EffectId, JobRecord] =
+  private def marked(c: SessionData, which: JobSelector): Map[EffectId, JobRecord] =
     c.jobs.map { (id, job) =>
       val covered = which match
         case JobSelector.One(target) => id == target

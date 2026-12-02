@@ -1012,7 +1012,7 @@ private final class OpenSession private (
         if !endedFlag then
           val reason = s"the activation failed: $e"
           writer.run(Command.Abort(reason), Source.Harness): Unit
-          val ends = writer.state.asTurn.fold(Vector.empty)(finish(_, TurnOutcome.Failed(reason)))
+          val ends = writer.state.asTurn.fold(Vector.empty)(closeTurn(_, TurnOutcome.Failed(reason)))
           writer.run(Command.Commit(ends), Source.Harness): Unit
         clean = true
     finally

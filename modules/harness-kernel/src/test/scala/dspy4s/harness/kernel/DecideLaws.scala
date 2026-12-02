@@ -79,7 +79,7 @@ class DecideLaws extends ScalaCheckSuite:
     assertEquals(decide(commitOf(inPolicy, read), inPolicy), Right(Vector(read)))
     assertEquals(commit(inPolicy, Vector(read)), inPolicy.edit(nextSeq = inPolicy.nextSeq + 1))
     Vector(inTurn, inCell, afterTurn, releasing).foreach { s =>
-      assertEquals(Move.checked(s, read).left.map(_.entry), Left(read))
+      assertEquals(checkedMove(s, read).left.map(_.entry), Left(read))
     }
   }
 
@@ -93,7 +93,7 @@ class DecideLaws extends ScalaCheckSuite:
     val both = Vector(Entry.DerivedRead(DerivationName.Memory, 7L), recorded)
     assertEquals(decide(commitOf(inPolicy, both*), inPolicy), Right(both))
     Vector(inTurn, inCell, afterTurn, releasing).foreach { s =>
-      assertEquals(Move.checked(s, recorded).left.map(_.entry), Left(recorded))
+      assertEquals(checkedMove(s, recorded).left.map(_.entry), Left(recorded))
     }
     assertEquals(field.texts, Vector(Vector("folder") -> "The folder."))
     // A part that does not fit in the text is left out.
@@ -104,9 +104,9 @@ class DecideLaws extends ScalaCheckSuite:
     // A second intent with one id would replace the first, and the first would get no outcome of its own.
     val started = Entry.EffectStarted(EffectId(cell, 0), "read", args)
     val open    = commit(inCell, Vector(started))
-    assertEquals(Move.checked(open, started).left.map(_.entry), Left(started))
+    assertEquals(checkedMove(open, started).left.map(_.entry), Left(started))
     val other = Entry.EffectStarted(EffectId(cell, 0), "write", args)
-    assertEquals(Move.checked(open, other).left.map(_.entry), Left(other))
+    assertEquals(checkedMove(open, other).left.map(_.entry), Left(other))
     val next = Entry.EffectStarted(EffectId(cell, 1), "write", args)
     assertEquals(decide(commitOf(open, next), open), Right(Vector(next)))
   }
@@ -115,8 +115,8 @@ class DecideLaws extends ScalaCheckSuite:
     // A replay answers each call by its id, so one id must name one call of the cell (SESSION_STATE.md, 4.3).
     def started(n: Int) = Entry.EffectStarted(EffectId(cell, n), "read", args)
     val closed          = commit(inCell, Vector(started(0), Entry.EffectDone(EffectId(cell, 0), EffectResult.Unknown)))
-    assertEquals(Move.checked(closed, started(0)).left.map(_.entry), Left(started(0)))
-    assertEquals(Move.checked(closed, started(2)).left.map(_.entry), Left(started(2)))
+    assertEquals(checkedMove(closed, started(0)).left.map(_.entry), Left(started(0)))
+    assertEquals(checkedMove(closed, started(2)).left.map(_.entry), Left(started(2)))
     assertEquals(decide(commitOf(closed, started(1)), closed), Right(Vector(started(1))))
     closed.asCell.flatMap(t => Running.of(t)) match
       case Some(running) => assertEquals(running.startCall("read", args).entry, started(1))
@@ -165,7 +165,7 @@ class DecideLaws extends ScalaCheckSuite:
   test("Decide table: a Commit of a JobEnded is refused, because only RecordJobEnd gives it") {
     // A worker commits through `Commit`, and only the host sees the end of a job.
     val end = Entry.JobEnded(job, JobEnd.Exited(0))
-    for s <- Vector(spawned, afterTurn) do assertEquals(Move.checked(s, end).left.map(_.entry), Left(end))
+    for s <- Vector(spawned, afterTurn) do assertEquals(checkedMove(s, end).left.map(_.entry), Left(end))
   }
 
   test("Decide table: a Grant with a known request id commits nothing") {
@@ -233,7 +233,7 @@ class DecideLaws extends ScalaCheckSuite:
   test("Decide table: a Commit of a ModelChanged is refused, because only ChangeModel gives it") {
     // A worker commits through `Commit`, and only a client changes the model.
     val changed = Entry.ModelChanged(withEffort("high"))
-    for s <- Vector(idle, inTurn) do assertEquals(Move.checked(s, changed).left.map(_.entry), Left(changed))
+    for s <- Vector(idle, inTurn) do assertEquals(checkedMove(s, changed).left.map(_.entry), Left(changed))
   }
 
   test("Decide table: Close commits Ended only with no open turn") {
@@ -247,7 +247,7 @@ class DecideLaws extends ScalaCheckSuite:
   test("Decide table: after StopRequested, only outcomes can commit") {
     val stopped = commit(inCell, Vector(Entry.StopRequested("stop")))
     val intent  = Entry.EffectStarted(EffectId(cell, 0), "read", args)
-    assertEquals(Move.checked(stopped, intent).left.map(_.entry), Left(intent))
+    assertEquals(checkedMove(stopped, intent).left.map(_.entry), Left(intent))
     // A move of an intent from before the stop is refused too.
     assertEquals(decide(Command.Commit(Vector(moveOf(inCell, intent))), stopped), Left(Rejection.OutOfOrder(intent)))
     val outcome = Entry.Observed("", CellOutcome.Failed("stopped"), Map.empty)
@@ -256,7 +256,7 @@ class DecideLaws extends ScalaCheckSuite:
 
   test("Decide table: EffectStarted needs an EffectId of the current cell") {
     val late = Entry.EffectStarted(EffectId(cell - 1, 0), "write", args)
-    assertEquals(Move.checked(inCell, late).left.map(_.entry), Left(late))
+    assertEquals(checkedMove(inCell, late).left.map(_.entry), Left(late))
   }
 
   test("Decide table: a late EffectDone of a closed effect adds nothing") {

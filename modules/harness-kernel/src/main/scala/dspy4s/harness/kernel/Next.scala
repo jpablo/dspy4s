@@ -14,7 +14,7 @@ enum Next derives CanEqual:
   /** The run of the cell of `turn`. */
   case RunCell(turn: Running[Phase.InCell])
 
-  /** The end of `turn` with `outcome`, with `Moves.finish`. */
+  /** The end of `turn` with `outcome`, with `Moves.closeTurn`. */
   case End(turn: TurnAt[Phase], outcome: TurnOutcome)
 
   /** The check of the goal after a turn (8.5): the goal, and the blocker of the last check or an empty text. */

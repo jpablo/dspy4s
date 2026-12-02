@@ -4,7 +4,7 @@ import dspy4s.harness.{Journal, Secrets}
 import dspy4s.harness.host.Interrupts.{uninterruptibly, uninterruptiblyWithin}
 import dspy4s.harness.kernel.{Command, Logged, Meta, Position, Rejection, SessionState, Source, Taint, TurnOutcome}
 import dspy4s.harness.kernel.{decide, evolve, needsFlush, sourceOf}
-import dspy4s.harness.kernel.Moves.finish
+import dspy4s.harness.kernel.Moves.closeTurn
 
 import java.time.Duration
 import java.util.concurrent.{ArrayBlockingQueue, CompletableFuture, ConcurrentHashMap, ExecutionException, TimeUnit}
@@ -151,7 +151,7 @@ final class Writer(
         val s = current
         if s.lastTurn == turn && s.position != Position.NoTurn && s.stopping then
           fence(ticket)
-          commit(Command.Commit(s.asTurn.fold(Vector.empty)(finish(_, TurnOutcome.Aborted))), Source.Harness)
+          commit(Command.Commit(s.asTurn.fold(Vector.empty)(closeTurn(_, TurnOutcome.Aborted))), Source.Harness)
             .foreach(closed => Try(after(closed)): Unit)
 
   /** One commit: `decide`, the rows with their `seq`, meta and mask, one transaction, then the feeds. */

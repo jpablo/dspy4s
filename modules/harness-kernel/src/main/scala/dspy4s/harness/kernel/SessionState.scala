@@ -60,7 +60,7 @@ object GoalLoop:
 /** The parts of the state that each life has (SESSION_STATE.md, 4.1). They stay after an `Ended`, so a reopen sees
   * them.
   */
-final case class Common(
+final case class SessionData(
     config     : SessionConfig,
     nextSeq    : Long,
     waiting    : Int,                      // inputs that no step has seen, since the last stop
@@ -147,7 +147,7 @@ type Endable = Phase.BeforeStep | Phase.InPolicy | Phase.Answered | Phase.Finish
   * that needs a given life or phase asks for it, for example `At[Life.Idle]` or `TurnAt[Phase.InCell]`. The methods
   * give the fields of the flat state that came before, for the readers.
   */
-final case class At[+L <: Life](common: Common, life: L) derives CanEqual:
+final case class At[+L <: Life](common: SessionData, life: L) derives CanEqual:
 
   def config: SessionConfig          = common.config
   def nextSeq: Long                  = common.nextSeq
@@ -267,7 +267,7 @@ object SessionState:
       None,
       Set.empty
     )
-    val common = Common(
+    val common = SessionData(
       unset,
       nextSeq = 0L,
       waiting = 0,
@@ -300,37 +300,10 @@ object Move:
   private[kernel] def of[L <: Life](before: SessionState, entry: Entry, after: At[L]): Move[L] =
     Move(before.common.nextSeq, entry, after)
 
-  /** The move of `entry` at `s`, when a `Commit` can give the entry and `s` takes it. The writers of the harness make
-    * their moves with the transitions of `Moves`, so the compiler checks them. This check at runtime serves the tests,
-    * and a tool that reads an entry from a text.
-    */
-  def checked(s: SessionState, entry: Entry): Either[OutOfOrder, Move[Life]] =
-    if committable(entry) then routed(s, Logged(s.nextSeq, harnessMeta, entry))
-    else Left(OutOfOrder(s.nextSeq, entry, s.life))
-
-  /** The moves of `entries` from `s`, each one from the state after the one before it. */
-  def checkedAll(s: SessionState, entries: Vector[Entry]): Either[OutOfOrder, Vector[Move[Life]]] =
-    entries
-      .foldLeft[Either[OutOfOrder, (Vector[Move[Life]], SessionState)]](Right((Vector.empty, s))) { (folded, entry) =>
-        folded.flatMap((moves, now) => checked(now, entry).map(m => (moves :+ m, m.after)))
-      }
-      .map(_._1)
-
-/** The entries that a `Commit` can give. Each other entry comes only from its own command (4.5). */
-private[kernel] def committable(entry: Entry): Boolean =
-  entry match
-    case Entry.ScopeRecorded(_, _) | Entry.Releasing(_) | Entry.Released(_) | Entry.StepStarted(_) |
-        Entry.Acted(_, _, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.EffectStarted(_, _, _) |
-        Entry.EffectDone(_, _) | Entry.Observed(_, _, _) | Entry.TurnEnded(_) => true
-    case _ => false
-
-/** The meta of an entry whose source the fold does not read. */
-private[kernel] val harnessMeta: Meta = Meta(0L, Source.Harness, Taint.Trusted, required = true)
-
 /** An entry that the state does not take: the journal is not a word of the language of 4.1 (SESSION_STATE.md, 4.5).
   * `life` is the life before the entry.
   */
-final case class OutOfOrder(seq: Long, entry: Entry, life: Life) derives CanEqual:
+final case class EntryRefused(seq: Long, entry: Entry, life: Life) derives CanEqual:
 
   /** The refusal in words, for an error of a host or a client. */
   def words: String = s"the entry $seq (${entry.productPrefix}) cannot come in the life ${lifeWords(life)}"
@@ -339,88 +312,6 @@ private def lifeWords(life: Life): String =
   life match
     case Life.InTurn(_, phase, stopping) => s"InTurn(${phase.productPrefix}${if stopping then ", stopping" else ""})"
     case other                           => other.productPrefix
-
-// ---- The fold (SESSION_STATE.md, 4.5) ----
-
-/** The only place where state changes (4.2). Pure, and partial: it sends each entry to its transition, and it refuses
-  * an entry that no transition makes. The entry gets the `seq` of its row, so a gap in the `seq` numbers changes
-  * nothing.
-  */
-def evolve(s: SessionState, logged: Logged): Either[OutOfOrder, SessionState] = routed(s, logged).map(_.after)
-
-/** The move of the transition of `logged` at `s`, or `OutOfOrder` (SESSION_STATE.md, 4.5). */
-private[kernel] def routed(s: SessionState, logged: Logged): Either[OutOfOrder, Move[Life]] =
-  import Moves.*
-  val c                        = s.common.copy(nextSeq = logged.seq)
-  val move: Option[Move[Life]] = (s.life, logged.entry) match
-    case (l: Activatable, Entry.Activated(v, config))           => Some(At[Activatable](c, l).activate(v, config))
-    case (l: Life.Idle, Entry.Releasing(plan))                  => Some(At(c, l).release(plan))
-    case (l: Life.Releasing, Entry.Released(step))              => Some(At(c, l).released(step))
-    case (l: (Life.Idle | Life.Releasing), Entry.Ended(o, why)) =>
-      Some(At[Life.Idle | Life.Releasing](c, l).end(o, why))
-    case (l: Life.Idle, Entry.TurnStarted)                                  => Some(At(c, l).startTurn)
-    case (Life.InTurn(live, p: Phase.BeforeStep, st), Entry.StepStarted(_)) =>
-      Running.of(turnState(c, live, p, st)).map(_.startStep)
-    case (Life.InTurn(live, p: Phase.InPolicy, st), e: (Entry.DerivedRead | Entry.PromptRecorded)) =>
-      Running.of(turnState(c, live, p, st)).map(_.note(e))
-    case (Life.InTurn(live, p: Phase.InPolicy, st), Entry.Acted(reasoning, text, code)) =>
-      Running.of(turnState(c, live, p, st)).map(_.act(reasoning, text, code))
-    case (Life.InTurn(live, p: Phase.InCell, st), Entry.EffectStarted(_, op, args)) =>
-      Running.of(turnState(c, live, p, st)).map(_.startCall(op, args))
-    case (Life.InTurn(live, p: Phase.InCell, st), Entry.EffectDone(id, result)) =>
-      turnState(c, live, p, st).endCall(id, result)
-    case (Life.InTurn(live, p: Phase.InCell, st), Entry.Observed(output, outcome, writes)) =>
-      turnState(c, live, p, st).observe(output, outcome, writes)
-    case (Life.InTurn(live, p, st), Entry.StopRequested(reason)) =>
-      Running.of(turnState(c, live, p, st)).map(_.stop(reason))
-    case (Life.InTurn(live, p: Endable, st), Entry.TurnEnded(outcome)) =>
-      Some(turnState(c, live, p, st).endTurn(outcome))
-    case (l: Accepting, Entry.Input(request, text, values, from)) =>
-      Some(At[Accepting](c, l).input(request, text, values, from))
-    case (l: Accepting, Entry.Granted(request, rule, lifetime)) =>
-      Some(At[Accepting](c, l).grant(request, rule, lifetime))
-    case (l: Accepting, Entry.GoalLoopStarted(limit))       => Some(At[Accepting](c, l).startLoop(limit))
-    case (l: Life.Idle, Entry.GoalChecked(check))           => At(c, l).checkGoal(check)
-    case (l: OpenLife, Entry.ModelChanged(model))           => Some(At[OpenLife](c, l).changeModel(model))
-    case (l: OpenLife, Entry.GoalChanged(goal))             => Some(At[OpenLife](c, l).changeGoal(goal))
-    case (l: OpenLife, Entry.JobEnded(job, end))            => Some(At[OpenLife](c, l).endJob(job, end))
-    case (l: OpenLife, Entry.JobsStopRequested(which, why)) => Some(At[OpenLife](c, l).stopJobs(which, why))
-    case (l: OpenLife, Entry.ScopeRecorded(head, clean))    => Some(At[OpenLife](c, l).recordScope(head, clean))
-    case (l: OpenLife, Entry.GoalLoopEnded(end))            => At[OpenLife](c, l).endLoop(end)
-    case _                                                  => None
-  // A transition computes some data of its entry: the step, and the id of a call. The entry on disk must have the same.
-  move.filter(_.entry == logged.entry).toRight(OutOfOrder(logged.seq, logged.entry, s.life))
-
-/** The state after a journal: `journal.foldLeft(SessionState.initial)(evolve)` in `Either` (4.2). A prefix folds to the
-  * same state, and the fold of the rest goes on from it.
-  */
-def state(journal: Vector[Logged]): Either[OutOfOrder, SessionState] =
-  journal.foldLeft[Either[OutOfOrder, SessionState]](Right(SessionState.initial))((s, logged) =>
-    s.flatMap(evolve(_, logged))
-  )
-
-/** The state after the longest prefix of `journal` that folds. Only a reader that shows the state uses it, for example
-  * a status line, a note or a row of the catalog. A writer, and a host that opens a session, use `state`, which refuses
-  * a journal with an entry out of order.
-  */
-def foldedPrefix(journal: Vector[Logged]): SessionState =
-  journal.iterator
-    .scanLeft[Either[OutOfOrder, SessionState]](Right(SessionState.initial))((s, logged) =>
-      s.flatMap(evolve(_, logged))
-    )
-    .takeWhile(_.isRight)
-    .foldLeft(SessionState.initial)((last, now) => now.getOrElse(last))
-
-/** The state of a journal fork at the end of a prefix of its parent (5.5). It has no grants, no pending calls, no jobs
-  * and no goal loop (8.5), and it keeps the inputs.
-  */
-def forked(prefix: Vector[Logged]): Either[OutOfOrder, SessionState] =
-  state(prefix).map { s =>
-    val life = s.life match
-      case open: OpenLife => Moves.withLive(open, LiveParts.empty)
-      case closed         => closed
-    At(s.common.copy(jobs = Map.empty), life)
-  }
 
 /** True for a `Once` grant that the call uses up. */
 private def usedUp(call: OpenCall)(grant: ActiveGrant): Boolean =

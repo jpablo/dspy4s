@@ -239,7 +239,7 @@ class GoalLaws extends FunSuite:
                    Entry.GoalChecked(check(met = true)),
                    Entry.GoalLoopEnded(LoopEnd.Off)
                  )
-    do assert(Move.checked(inTurn, entry).isLeft, entry.toString)
+    do assert(checkedMove(inTurn, entry).isLeft, entry.toString)
   }
 
   test("Loop: loopWords gives on with the turns used and N, else the last end, or off") {

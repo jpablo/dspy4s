@@ -98,9 +98,9 @@ class NextLaws extends ScalaCheckSuite:
           Entry.EffectStarted(EffectId(cellNow, 1000), "write", Json.Null)
         )
         for intent <- intents do
-          assertEquals(Move.checked(stopped, intent).left.map(_.entry), Left(intent))
+          assertEquals(checkedMove(stopped, intent).left.map(_.entry), Left(intent))
           // A move of the intent from before the stop is refused too.
-          Move.checked(s, intent).foreach { move =>
+          checkedMove(s, intent).foreach { move =>
             assertEquals(decide(Command.Commit(Vector(move)), stopped), Left(Rejection.OutOfOrder(intent)))
           }
     }

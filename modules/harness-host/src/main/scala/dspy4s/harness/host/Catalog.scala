@@ -3,7 +3,7 @@ package dspy4s.harness.host
 import dspy4s.harness.cutEnd
 import dspy4s.harness.guest.Scope
 import dspy4s.harness.guest.SessionSchemas.given
-import dspy4s.harness.kernel.{Entry, Fold, Ledger, LedgerState, Logged, OutOfOrder, Owner, SessionId, SessionOutcome}
+import dspy4s.harness.kernel.{Entry, Fold, Ledger, LedgerState, Logged, EntryRefused, Owner, SessionId, SessionOutcome}
 import dspy4s.harness.kernel.SessionState
 import dspy4s.harness.kernel.{evolve, ledger, loopWords}
 import dspy4s.harness.sandbox.SandboxedShell
@@ -121,7 +121,7 @@ private def oneLine(text: String): String =
   */
 def catalogRow(
     session: SessionId
-): Fold[Logged, (CatalogRow, LedgerState, Either[OutOfOrder, SessionState]), CatalogRow] =
+): Fold[Logged, (CatalogRow, LedgerState, Either[EntryRefused, SessionState]), CatalogRow] =
   val counting = ledger
   Fold(
     (

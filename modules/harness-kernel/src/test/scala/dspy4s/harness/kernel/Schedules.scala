@@ -315,7 +315,7 @@ object Schedules:
               if pendingStarts.nonEmpty then () // the `spawn` of this cell has not returned yet
               else if effectsLeft > 0 then call(spawn = random.nextInt(4) == 0)
               else endCell()
-            case Next.End(turn, outcome)       => host.send(Command.Commit(finish(turn, outcome)))
+            case Next.End(turn, outcome)       => host.send(Command.Commit(closeTurn(turn, outcome)))
             case Next.CheckGoal(_, _, blocker) =>
               // The answer of the goal leaf: met at times, with a blocker that is at times the last one (8.5).
               val now = Vector("", "a", "a", "a", "b")(random.nextInt(5))
@@ -417,14 +417,14 @@ object Schedules:
         case None => next(host.live) match
             case Next.Wait =>
               host.send(Command.Abort("rest"))
-              host.send(Command.Commit(host.live.asTurn.fold(Vector.empty)(finish(_, TurnOutcome.Aborted))))
+              host.send(Command.Commit(host.live.asTurn.fold(Vector.empty)(closeTurn(_, TurnOutcome.Aborted))))
             case Next.CallPolicy(turn, _) =>
               val started = turn.startStep
               if host.run(Command.Commit(Vector(started))).isRight then inFlight = Running.of(started.after)
             case Next.RunCell(_) => host.live.asCell.foreach(cell =>
                 host.send(Command.Commit(cell.finishCell("o", CellOutcome.Ok, Map.empty)))
               )
-            case Next.End(turn, outcome) => host.send(Command.Commit(finish(turn, outcome)))
+            case Next.End(turn, outcome) => host.send(Command.Commit(closeTurn(turn, outcome)))
             case Next.CheckGoal(_, _, _) => () // only with no open turn
     pendingStarts.foreach(startJob)
     Run(host.entries, host.live, host.durable, changed, answered, host.marks)

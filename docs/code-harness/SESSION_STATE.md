@@ -60,7 +60,7 @@ The laws of 4.7 of CODE_HARNESS_DESIGN.md stay. These laws are new or more exact
 | S3 Sound writers | For each `Move` `m` that a writer commits, `evolve` from the state before `m`, with the entry of `m`, gives `Right(m.after)`. | By construction: the fold calls the same transition. |
 | S4 Reactions | After each `decide`, `react` of the new state gives no move. | A test. |
 | S5 Stop | An intent needs a `Running` value, and `Running.of` gives none after `StopRequested`. | By construction. |
-| S6 Finish | After the moves of `finish`, the life is `Idle`. | A test. |
+| S6 Finish | After the moves of `closeTurn`, the life is `Idle`. | A test. |
 | S7 Migration | Each fixture journal of an old format, after its upcasts, folds to its recorded state. | A test (4.8). |
 
 S3 and S5 make the laws Language and Stop of 4.7 true by construction on the write side.
@@ -74,7 +74,7 @@ that has a meaning in it.
 
 ```scala
 /** The parts of the state that each life has. They stay after an `Ended`, so a reopen sees them. */
-final case class Common(
+final case class SessionData(
     config     : SessionConfig,
     nextSeq    : Long,
     waiting    : Int, // inputs that no step has seen, since the last stop
@@ -108,7 +108,7 @@ enum Life derives CanEqual:
   case InTurn[+P <: Phase](live: Live, phase: P, stopping: Boolean)
 
 /** A state whose life has the type `L`. The state of a session is `At[Life]`. */
-final case class At[+L <: Life](common: Common, life: L)
+final case class At[+L <: Life](common: SessionData, life: L)
 
 type SessionState = At[Life]
 
@@ -137,7 +137,7 @@ has `config`, `nextSeq`, `closed`, `open` and `position`. Step 1 adds the others
 
 ```scala
 // The class At of the block above, with some of its methods.
-final case class At[+L <: Life](common: Common, life: L):
+final case class At[+L <: Life](common: SessionData, life: L):
   def config: SessionConfig = common.config
   def closed: Boolean       = life == Life.Closed
 
@@ -154,7 +154,7 @@ Step 1 gives them the test helper `edit` (6.1).
 
 The state is a hierarchy. `Phase` is the inner machine of `InTurn`, and the open calls of `InCell` are a third level.
 The goal loop, the grants and the pending calls are regions of `Live`, so they exist only in the open lives. The jobs are
-a region of `Common`, because a record of a job stays after `Ended`.
+a region of `SessionData`, because a record of a job stays after `Ended`.
 
 ```mermaid
 stateDiagram-v2
@@ -269,9 +269,9 @@ a late outcome after a stop adds nothing, as today.
 
 ```scala
 /** An entry that the state does not accept, so the journal is not a word of the language of 4.1. */
-final case class OutOfOrder(seq: Long, entry: Entry, life: Life) derives CanEqual
+final case class EntryRefused(seq: Long, entry: Entry, life: Life) derives CanEqual
 
-def evolve(s: SessionState, logged: Logged): Either[OutOfOrder, SessionState] =
+def evolve(s: SessionState, logged: Logged): Either[EntryRefused, SessionState] =
   val c = s.common.copy(nextSeq = logged.seq)
   val move: Option[Move[Life]] = (s.life, logged.entry) match
     case (l: Activatable, Entry.Activated(v, config)) => Some(At[Activatable](c, l).activate(v, config))
@@ -283,10 +283,10 @@ def evolve(s: SessionState, logged: Logged): Either[OutOfOrder, SessionState] =
     // ... one case for each row of 4.4
     case _ => None
   // A transition computes some data of its entry (the step, the id of a call). The entry on disk must have the same data.
-  move.filter(_.entry == logged.entry).map(_.after).toRight(OutOfOrder(logged.seq, logged.entry, s.life))
+  move.filter(_.entry == logged.entry).map(_.after).toRight(EntryRefused(logged.seq, logged.entry, s.life))
 
-def state(journal: Vector[Logged]): Either[OutOfOrder, SessionState] =
-  journal.foldLeft[Either[OutOfOrder, SessionState]](Right(SessionState.initial))((s, logged) => s.flatMap(evolve(_, logged)))
+def state(journal: Vector[Logged]): Either[EntryRefused, SessionState] =
+  journal.foldLeft[Either[EntryRefused, SessionState]](Right(SessionState.initial))((s, logged) => s.flatMap(evolve(_, logged)))
 ```
 
 The fold goes into `Either`, so the law Homomorphism of 4.7 still holds: a prefix folds to the same state, and the fold
@@ -318,7 +318,7 @@ enum Work:
   case CheckGoal(idle: At[Life.Idle], goal: String, blocker: String)
 ```
 
-`finish(t, outcome)` replaces `closing(s) :+ TurnEnded(outcome)`. From a cell, it gives an `EffectDone(Unknown)` for
+`closeTurn(t, outcome)` replaces `closing(s) :+ TurnEnded(outcome)`. From a cell, it gives an `EffectDone(Unknown)` for
 each open call, an `Observed(Failed)`, and then the `TurnEnded`. The type of the move after `observe` is a turn in
 `BeforeStep` or `Finished`, so `endTurn` accepts it with no check (S6).
 
@@ -501,7 +501,7 @@ gives one line, with the first entry that the sketch refuses or the first entry 
    folds synthetic journals with both versions while the old `evolve` still exists. Built (6.1): in the kernel only
    `SessionState.scala` and `Decide.scala` changed, because the other files read the old fields through the methods.
    The readers and writers of the fold in the harness, the host and the CLI changed, and so did the tests.
-2. **Moves for the writers, and `react`.** `Commit(moves)`, `Work` in place of `Next`, `finish` in place of `closing`,
+2. **Moves for the writers, and `react`.** `Commit(moves)`, `Work` in place of `Next`, `closeTurn` in place of `closing`,
    the ids of calls from `startCall`, and `react` in place of the ten places of 4.6. The laws S3 and S4. Files: the 18
    places of section 1, `Decide.scala` and `Next.scala`. Built (6.2).
 3. **The format number and the upcasts.** The column, the reader, the fixtures (Q2), and the law S7. Files:
@@ -518,7 +518,13 @@ Step 1 is on the branch `worktree-typed-session-state`, 2026-12-02. It differs f
 
 - **Names.** The kernel uses `LiveParts` for `Live`, `TurnAt` for `Turn` and `OpenLife` for `Open`. 51 files import
   `kernel.*`, and the CLI has its own `Live`, and the guest API and the inspector have their own `Turn`. The same name
-  in two places of one file does not compile.
+  in two places of one file does not compile. After step 4, three more names changed, so that the check of the
+  blueprint (`scripts/blueprint/blueprint.py`) finds each name in one place only: `SessionData` for `Common`,
+  `closeTurn` for `finish`, and `EntryRefused` for the error of the fold, which had the name of `Rejection.OutOfOrder`.
+  This file uses the new names.
+- **The files.** `SessionState.scala` holds the types, `Moves.scala` the transitions, and `Evolve.scala` the router,
+  the folds and `checkedMove`. In the code, `Move.checked` of 6.2 is `checkedMove`, because a function of the
+  companion of `Move` and the router in another file made a cycle in the plan of the blueprint.
 - **The transitions are `private[kernel]`.** In step 1 only `evolve` calls them, so the files that import `kernel.*` do
   not see names such as `stop`, `end` and `input`. Step 2 decides how the writers reach them.
 - **The id of a call.** `startCall` takes the id of the entry, and it keeps the rule of today: the cell of the id, and an
@@ -553,7 +559,7 @@ Step 2 is on the same branch, 2026-12-02. It differs from 4.3 and 4.6 in these p
   its entry was legal at the state that its writer read. The check at the commit covers a stop or another change after
   that read.
 - **`Moves`.** The transitions are in `object Moves`. The ones that a `Commit` can give are public, and the others are
-  `private[kernel]`. A writer imports `Moves.*`. `Move.checked` and `Move.checkedAll` turn a raw entry into a move at
+  `private[kernel]`. A writer imports `Moves.*`. `checkedMove` and `checkedMoves` turn a raw entry into a move at
   runtime, for the tests and for a tool.
 - **The narrowing.** `At` has `asIdle`, `asReleasing`, `asOpen`, `asTurn`, `asPolicy` and `asCell`, so a writer gets the
   typed state that a transition needs.
@@ -561,7 +567,7 @@ Step 2 is on the same branch, 2026-12-02. It differs from 4.3 and 4.6 in these p
   before a step, `RunCell` a `Running` cell, `End` the turn, and `CheckGoal` the idle session.
 - **The ids of the calls.** `startCall` gives the id, and `evolve` refuses an `EffectStarted` with another id. The
   recorder of a cell has no counter now.
-- **The end of a turn.** `finish`, `closeCalls` and `finishCell` replace `closing`, and `repair` gives moves.
+- **The end of a turn.** `closeTurn`, `closeCalls` and `finishCell` replace `closing`, and `repair` gives moves.
 - **`react`.** One rule after each command (4.6). Q1 is decided: `Begin` follows the same rule as each other command.
   One test changed: it built a session with no goal and a loop at its limit with the raw fold, but through `decide` the
   end of that turn ends the loop with `Limit`. The test now uses a session with a goal.

@@ -266,7 +266,7 @@ class TypedStateLaws extends ScalaCheckSuite:
     }
   }
 
-  test("Fold: an entry out of order gives OutOfOrder with its seq, and foldedPrefix keeps the state before it") {
+  test("Fold: an entry out of order gives EntryRefused with its seq, and foldedPrefix keeps the state before it") {
     val good = journal(turnEntries()*)
     val bad  = append(good, Vector(Entry.Ended(SessionOutcome.Parked, "done")))
     assertEquals(state(bad).left.map(_.seq), Left(good.size.toLong))
@@ -298,7 +298,7 @@ class TypedStateLaws extends ScalaCheckSuite:
     val chains = Vector(
       s.asCell.map(_.closeCalls._1),
       s.asCell.map(_.finishCell("out", CellOutcome.Submitted(args), Map.empty)),
-      s.asTurn.map(finish(_, TurnOutcome.Aborted)),
+      s.asTurn.map(closeTurn(_, TurnOutcome.Aborted)),
       Some(repair(s))
     ).flatten.filter(_.nonEmpty)
     (single ++ work ++ policy ++ cell).map(Vector(_)) ++ chains

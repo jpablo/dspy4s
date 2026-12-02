@@ -58,7 +58,7 @@ trait Journal:
   *     fails during a stop: then `next` ends the turn `Aborted`.
   *   - `RunCell`: the cell, then `finishCell`: `EffectDone(Unknown)` for each effect that a stop left open, and
   *     `Observed`.
-  *   - `End`: the moves of `finish`.
+  *   - `End`: the moves of `closeTurn`.
   *   - `CheckGoal`: the answer of `checkGoal` as `RecordGoalCheck` (8.5). A failed check, also one that throws, gives
   *     the answer of `GoalLeaf.failed`, so three failed checks end the loop as blocked. The journal must accept the
   *     check, else `drive` throws, because a new round would ask the leaf again.
@@ -99,7 +99,7 @@ def drive(journal: Journal, effects: TurnEffects): SessionState =
         case None => throw IllegalStateException("the journal has no open cell after the run of the cell")
       drive(journal, effects)
     case Next.End(turn, outcome) =>
-      accepted(journal.commit(finish(turn, outcome)*), "the end of the turn")
+      accepted(journal.commit(closeTurn(turn, outcome)*), "the end of the turn")
       drive(journal, effects)
     case Next.CheckGoal(_, goal, blocker) =>
       // An exception of the leaf is a failed check, so a leaf that always throws ends the loop as blocked.

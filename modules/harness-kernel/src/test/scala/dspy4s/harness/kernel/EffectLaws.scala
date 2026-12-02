@@ -111,7 +111,7 @@ class EffectLaws extends ScalaCheckSuite:
     val stopped = run(run(running, Command.Abort("stop")), Command.StopJobs(JobSelector.OfLastTurn, "stop all"))
     assertEquals(stopped.jobs.get(job).map(_.stopRequested), Some(true))
     val later = Entry.EffectStarted(EffectId(cell, 1), "spawn", args)
-    assertEquals(Move.checked(stopped, later).left.map(_.entry), Left(later))
+    assertEquals(checkedMove(stopped, later).left.map(_.entry), Left(later))
   }
 
   test("Job: StopJobs(OfLastTurn) leaves the jobs of an earlier turn") {

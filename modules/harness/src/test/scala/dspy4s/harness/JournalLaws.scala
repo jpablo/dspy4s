@@ -18,7 +18,7 @@ class JournalLaws extends ScalaCheckSuite:
 
   /** The `Commit` of `entry` at `s`: its checked move, or no move when the entry does not fit at `s`. */
   private def commitAt(entry: Entry)(s: SessionState): Command =
-    Command.Commit(Move.checked(s, entry).toOption.toVector)
+    Command.Commit(checkedMove(s, entry).toOption.toVector)
 
   /** Commands in any order, so some of them are refused. A `Commit` holds a move, so it comes from the state. */
   private val commands: Gen[SessionState => Command] = Gen.oneOf(

@@ -58,9 +58,9 @@ class ControlLaws extends FunSuite:
     val inTurn = run(idle, Command.Send(RequestId("m1"), "work", Map.empty))
     val ended  = run(idle, Command.Close(SessionOutcome.Parked, "done"))
     assertEquals(decide(commitOf(idle, start), idle), Right(Vector(start)))
-    assert(Move.checked(inTurn, start).isLeft)
-    assert(Move.checked(ended, start).isLeft)
-    assert(Move.checked(releasing, start).isLeft)
+    assert(checkedMove(inTurn, start).isLeft)
+    assert(checkedMove(ended, start).isLeft)
+    assert(checkedMove(releasing, start).isLeft)
     // A move from the idle session is refused after a turn started.
     assert(decide(Command.Commit(Vector(moveOf(idle, start))), inTurn).isLeft)
     assert(needsFlush(start) && needsFlush(Entry.Released(step)))
@@ -76,7 +76,7 @@ class ControlLaws extends FunSuite:
   }
 
   test("Releasing: a Released needs its Releasing, and an Activate of a releasing session starts no turn") {
-    assert(Move.checked(idle, Entry.Released(step)).isLeft)
+    assert(checkedMove(idle, Entry.Released(step)).isLeft)
     val waiting = releasing.edit(waiting = 1)
     decide(Command.Activate(versions, config()), waiting) match
       case Right(entries) => assert(!entries.contains(Entry.TurnStarted), entries.toString)
