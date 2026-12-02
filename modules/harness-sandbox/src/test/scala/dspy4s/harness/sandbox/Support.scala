@@ -65,16 +65,14 @@ final class TestServer extends AutoCloseable:
   acceptor.start()
 
 /** A server on a UNIX socket of the host, as the D-Bus bus or docker.sock are. It answers each connection with an HTTP
-  * answer with the body `FAKE-UNIX`. The socket is in a short folder under /tmp, because a socket path has a limit of
-  * about 100 bytes.
+  * answer with the body `FAKE-UNIX`. `UnixServer()` puts the socket in its own short folder under /tmp, because a
+  * socket path has a limit of about 100 bytes. `UnixServer.at` puts it at a path of the caller.
   *
   * The server reads the head of the request before it answers, as `TestServer` does. A server that answers and closes
   * at once can close before the client sends its request. The send then fails with a broken pipe, and the client gets
   * no answer. That made the control probe of bubblewrap fail on a slow host.
   */
-final class UnixServer extends AutoCloseable:
-  private val folder = Files.createTempDirectory(Path.of("/tmp"), "dspy4s-u")
-  val path: Path     = folder.resolve("s")
+final class UnixServer private (val path: Path, folder: Option[Path]) extends AutoCloseable:
   private val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
   server.bind(UnixDomainSocketAddress.of(path)): Unit
 
@@ -103,10 +101,22 @@ final class UnixServer extends AutoCloseable:
   def close(): Unit =
     server.close()
     Files.deleteIfExists(path): Unit
-    Files.deleteIfExists(folder): Unit
+    folder.foreach(Files.deleteIfExists(_): Unit)
+
+object UnixServer:
+
+  /** A server in a new short folder under /tmp. */
+  def apply(): UnixServer =
+    val folder = Files.createTempDirectory(Path.of("/tmp"), "dspy4s-u")
+    new UnixServer(folder.resolve("s"), Some(folder))
+
+  /** A server at `path`. Its folder must exist, and the path must be short. */
+  def at(path: Path): UnixServer = new UnixServer(path, None)
 
 /** The places of one test, under a new real temporary folder: a scope with `.git` and two `.env` files, a folder
-  * outside the scope, a fake secret, a journal and the private temporary directory. Each file holds a fake value.
+  * outside the scope, a fake secret and a journal. The private temporary directory is a short folder of its own, as the
+  * one of a session is (`Layout.newTemp`), so a UNIX socket in it fits the limit of macOS. Each file holds a fake
+  * value.
   */
 final class Place extends AutoCloseable:
   val base: Path     = Files.createTempDirectory("dspy4s-sandbox-test-").toRealPath()
@@ -114,7 +124,7 @@ final class Place extends AutoCloseable:
   val outside: Path  = Files.createDirectories(base.resolve("outside"))
   val secrets: Path  = Files.createDirectories(base.resolve("home/.ssh"))
   val journals: Path = Files.createDirectories(base.resolve("journals"))
-  val temp: Path     = Files.createDirectories(base.resolve("tmp"))
+  val temp: Path     = Layout.newTemp("dspy4s-t")
   Files.createDirectories(scope.resolve(".git")): Unit
   Files.writeString(scope.resolve(".env"), "FAKE-ENV"): Unit
 
@@ -126,13 +136,45 @@ final class Place extends AutoCloseable:
 
   val layout: Layout = Layout(temp, journals, Vector(secrets), Layout.secretNames)
 
-  def close(): Unit =
-    val paths = Files.walk(base)
-    try paths.sorted(Comparator.reverseOrder[Path]()).forEach(p => Files.deleteIfExists(p): Unit)
-    finally paths.close()
+  def close(): Unit = Vector(base, temp).foreach(Support.deleteAll)
 
 /** The helpers of the tests. */
 object Support:
+
+  /** A Java program for the source launcher. It binds a UNIX socket at its argument, or with no argument at the path of
+    * the boot socket of sbt 1.12 in java.io.tmpdir, connects to it, and prints `BOUND` and the length of the path.
+    */
+  val BindSource: String = """import java.net.StandardProtocolFamily;
+      |import java.net.UnixDomainSocketAddress;
+      |import java.nio.channels.ServerSocketChannel;
+      |import java.nio.channels.SocketChannel;
+      |import java.nio.file.Files;
+      |import java.nio.file.Path;
+      |
+      |public class Bind {
+      |  public static void main(String[] args) throws Exception {
+      |    Path path = args.length > 0 ? Path.of(args[0])
+      |      : Path.of(System.getProperty("java.io.tmpdir"), ".sbt", "sbt-socket-1234567890123456789", "sbt-load.sock");
+      |    Files.createDirectories(path.getParent());
+      |    try (var server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+      |      server.bind(UnixDomainSocketAddress.of(path));
+      |      try (var client = SocketChannel.open(UnixDomainSocketAddress.of(path))) {
+      |        System.out.println("BOUND " + path.toString().length());
+      |      }
+      |    }
+      |  }
+      |}
+      |""".stripMargin
+
+  /** The java program of the JVM of the tests. In the sandbox, the `java` of /usr/bin cannot find a runtime. */
+  val java: String = Path.of(System.getProperty("java.home"), "bin", "java").toString
+
+  /** Deletes `root` and each path under it. */
+  def deleteAll(root: Path): Unit =
+    if Files.exists(root) then
+      val paths = Files.walk(root)
+      try paths.sorted(Comparator.reverseOrder[Path]()).forEach(p => Files.deleteIfExists(p): Unit)
+      finally paths.close()
 
   /** A session with the mode `mode` and the scope `scope`. The other fields do not matter for the sandbox. */
   def config(mode: Mode, scope: Path, env: Set[String] = Set.empty): SessionConfig =

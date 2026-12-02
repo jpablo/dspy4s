@@ -19,14 +19,30 @@ import scala.util.{Failure, Success, Try}
   * real: `Layout.forSession` resolves the symbolic links.
   */
 final case class Layout(
-    temp       : Path, // the private temporary directory of the session
+    temp       : Path, // the private temporary directory of the session, a short path (`Layout.newTemp`)
     journals   : Path, // the folder of the journals: closed to each profile (5.4)
     secrets    : Vector[Path], // the secret paths, for example ~/.ssh (5.6)
     secretNames: Set[String], // the names of secret files: see `Profiles.forShell`
-    hooks      : Vector[Path] = Vector.empty // the folders of `core.hooksPath` of the scope (`hooksFolder`, choice 19)
+    hooks      : Vector[Path] = Vector.empty, // the folders of `core.hooksPath` of the scope (`hooksFolder`, choice 19)
+    home       : Option[Path] = None          // the home folder of the person, when the layout knows it (`forSession`)
 )
 
 object Layout:
+
+  /** The root of the private temporary directories (`newTemp`). A UNIX socket path on macOS has at most 103 bytes, and
+    * a tool can bind a socket deep in its temporary folder. sbt 1.12 binds its boot socket 51 characters below
+    * java.io.tmpdir, and in the sandbox java.io.tmpdir of a JVM is TMPDIR. The temporary folder of the JVM on macOS is
+    * a per-user folder with a long path, for example /private/var/folders/vk/2bm43fy54m198ttttd4lk5dm0000gn/T, so the
+    * root is /tmp. Its real path on macOS is /private/tmp.
+    */
+  val TempRoot: Path = Path.of("/tmp")
+
+  /** A new folder with a name that starts with `prefix`, under `root`, or under the temporary folder of the JVM when
+    * `root` is not a writable folder. Only the owner can read, write or open the folder, as `createTempDirectory`
+    * gives. The result is a real path. Under /tmp with the prefix `dspy4s-`, the real path has at most 40 characters.
+    */
+  def newTemp(prefix: String, root: Path = TempRoot): Path =
+    Try(JFiles.createTempDirectory(root, prefix)).getOrElse(JFiles.createTempDirectory(prefix)).toRealPath()
 
   /** The secret paths under a home folder. A proposal: the design names ~/.ssh, ~/.aws and .env. */
   def secretsUnder(home: Path): Vector[Path] =
@@ -70,13 +86,21 @@ object Layout:
   def isSecretName(part: String, names: Set[String]): Boolean =
     names.exists(name => part == name || part.startsWith(name + "."))
 
-  /** The layout of a session: a new private temporary directory, the secrets of the home folder `home`, and the hooks
-    * folders `hooks` of the scope (`hooksFolder`). For each secret path that is a symbolic link, the layout holds the
-    * link and its target.
+  /** The layout of a session: a new private temporary directory with a short path (`newTemp`), the secrets of the home
+    * folder `home`, and the hooks folders `hooks` of the scope (`hooksFolder`). For each secret path that is a symbolic
+    * link, the layout holds the link and its target.
     */
   def forSession(home: Path, journals: Path, hooks: Vector[Path] = Vector.empty): Layout =
-    val temp = JFiles.createTempDirectory("dspy4s-session-").toRealPath()
-    Layout(temp, real(journals), secretsUnder(real(home)).flatMap(p => Vector(p, real(p)).distinct), secretNames, hooks)
+    val temp  = newTemp("dspy4s-")
+    val owner = real(home)
+    Layout(
+      temp,
+      real(journals),
+      secretsUnder(owner).flatMap(p => Vector(p, real(p)).distinct),
+      secretNames,
+      hooks,
+      Some(owner)
+    )
 
   /** The real path of `path` when it exists, else the absolute and normalized path. */
   def real(path: Path): Path =
@@ -213,8 +237,8 @@ object ControlPath:
         case Named(under, names, except) => path.startsWith(under) && !except.exists(path.startsWith) &&
           path.iterator.asScala.exists(part => names.contains(part.toString))
 
-/** What a child process can do (5.4). The observations `canRun`, `canRead`, `canWrite` and `canConnect` are the meaning
-  * of a profile: a backend must allow at most what they allow. Each path is absolute and normalized.
+/** What a child process can do (5.4). The observations `canRun`, `canRead`, `canWrite`, `canUseSocket` and `canConnect`
+  * are the meaning of a profile: a backend must allow at most what they allow. Each path is absolute and normalized.
   *
   * `reads` is the read access of the file calls of the session, which run in the JVM and not in a child (8.7). So a
   * mode with `Files` and no `Shell`, as the controller has, still reads its files. A child process reads only with
@@ -230,9 +254,10 @@ final case class Profile(
     controls   : Vector[ControlPath], // the parts of the scope that stay read-only in each mode (5.4, choice 19)
     hidden     : Vector[Path], // a child can neither read nor write under these: the secrets, the journals, the secret files
     net        : Net,
-    reads      : Boolean     = false,     // the file calls of the session can read, with no child process (8.7)
-    hiddenNames: Set[String] = Set.empty, // a child can neither read nor write a part with one of these names (5.4)
-    foundNames : Set[String] = Set.empty  // the secret names of the walk at the start of the shell (5.4)
+    sockets    : Vector[Path] = Vector.empty, // a child can make and reach a UNIX socket under each of these roots
+    reads      : Boolean      = false,        // the file calls of the session can read, with no child process (8.7)
+    hiddenNames: Set[String]  = Set.empty,    // a child can neither read nor write a part with one of these names (5.4)
+    foundNames : Set[String]  = Set.empty     // the secret names of the walk at the start of the shell (5.4)
 ):
 
   def isHidden(path: Path): Boolean =
@@ -243,6 +268,11 @@ final case class Profile(
 
   def canWrite(path: Path): Boolean =
     canRun && writable.exists(path.startsWith) && !controls.exists(_.covers(path)) && !isHidden(path)
+
+  /** True when a child can make a UNIX socket at `path`, listen on it and connect to it. A socket of the host can start
+    * a process outside the sandbox, so only the roots of `sockets` allow one (5.4).
+    */
+  def canUseSocket(path: Path): Boolean = canRun && sockets.exists(path.startsWith) && !isHidden(path)
 
   /** True when a child can reach `host` at the port 80 or 443. */
   def canConnect(host: String): Boolean = canRun && net.allows(host)
@@ -258,9 +288,18 @@ object Profiles:
   /** The profile of the table of 5.4, for a session with the mode `mode` and the scope `scope`. A child process needs
     * `Shell^` and `Files^`, because `exec` takes both. The network needs `Network^` too. With `closesNames`, for a
     * backend that closes a name in each folder, the profile also closes the secret names of `layout` (`hiddenNames`),
-    * so `canRead` and `canWrite` give what that backend does. The control paths (`controls`) do not depend on the mode.
+    * so `canRead` and `canWrite` give what that backend does. With `socketsInTemp`, for a backend that limits a UNIX
+    * socket to a folder, a child can make and reach a UNIX socket in the temporary folder of `layout` (`sockets`), and
+    * in no other place. The control paths (`controls`) do not depend on the mode.
     */
-  def forMode(mode: Mode, scope: Path, layout: Layout, hosts: HostList, closesNames: Boolean = false): Profile =
+  def forMode(
+      mode         : Mode,
+      scope        : Path,
+      layout       : Layout,
+      hosts        : HostList,
+      closesNames  : Boolean = false,
+      socketsInTemp: Boolean = false
+  ): Profile =
     val run = mode.shell == Access.Full && mode.files == Access.Full
     Profile(
       canRun = run,
@@ -268,6 +307,7 @@ object Profiles:
       controls = controls(scope, layout, closesNames),
       hidden = layout.secrets :+ layout.journals,
       net = if run && mode.network == Access.Full then Net.Proxy(hosts) else Net.Closed,
+      sockets = if run && socketsInTemp then Vector(layout.temp) else Vector.empty,
       reads = mode.files != Access.None,
       hiddenNames = if closesNames then layout.secretNames else Set.empty
     )
@@ -360,25 +400,42 @@ object Profiles:
     *     its words give this rule. A file with a secret name that is made after the walk is not hidden until the next
     *     activation. One walk of a scope with 61,000 folders took 5 s on macOS (2026-11-15), so a walk before each
     *     command costs too much.
+    *
+    * With `socketsInTemp`, a command can make and reach a UNIX socket in the temporary folder (`forMode`). The default
+    * is false, so a call that does not give the flag allows less.
     */
-  def forShell(mode: Mode, scope: Path, layout: Layout, hosts: HostList, closesNames: Boolean): Profile =
-    val profile = forMode(mode, scope, layout, hosts, closesNames)
+  def forShell(
+      mode         : Mode,
+      scope        : Path,
+      layout       : Layout,
+      hosts        : HostList,
+      closesNames  : Boolean,
+      socketsInTemp: Boolean = false
+  ): Profile =
+    val profile = forMode(mode, scope, layout, hosts, closesNames, socketsInTemp)
     if closesNames then profile
     else profile.hide(secretFiles(profile, layout.secretNames)).copy(foundNames = layout.secretNames)
 
   /** What a command and a file call of `profile` can do, in words for the model of a session with the scope `scope` and
     * the layout `layout` (5.4). The text comes from the profile and the layout, so it gives the same rules as the
-    * sandbox: the places that a command can write, the control paths with their notes, the closed paths, and the
-    * network. The notes are data of the control paths, so this text names no tool.
+    * sandbox: the places that a command can write, the control paths with their notes, the closed paths, the UNIX
+    * sockets and the network. The notes are data of the control paths, so this text names no tool.
+    *
+    * A tool such as sbt keeps a lock file and its own folders in the home folder (session 824430d9, 2026-12-01). So
+    * when a command can write the temporary folder and not the home folder of `layout`, the text tells the model to
+    * move them into TMPDIR. A layout with no home folder gets this text too.
     */
   def words(profile: Profile, scope: Path, layout: Layout): String =
     if !profile.canRun then "This session runs no command."
     else
-      val places = profile.writable.map { root =>
+      def place(root: Path): String =
         if root.equals(scope) then "the folder of the session"
         else if root.equals(layout.temp) then "the temporary folder in TMPDIR"
         else root.toString
-      }
+      val places = profile.writable.map(place)
+      val home   = Option.when(profile.canWrite(layout.temp) && !layout.home.exists(profile.canWrite))(
+        "So a tool that keeps its own folder or a lock file in the home folder needs an option that puts it in TMPDIR."
+      )
       val controls = Option.when(profile.controls.nonEmpty)(
         "In the folder of the session, these paths stay read-only, because a program outside the sandbox runs them " +
           s"as code or reads them as settings: ${list(profile.controls.map(_.label), "and")}."
@@ -398,17 +455,21 @@ object Profiles:
       val closed =
         Option.when(examples.nonEmpty)(s"the secret paths of the home folder (for example ${list(examples, "and")})") ++
           Option.when(profile.isHidden(layout.journals))("the journals of the harness") ++ both
+      val sockets =
+        if profile.sockets.isEmpty then "A command can make no UNIX socket."
+        else s"A command can make and reach a UNIX socket only in ${list(profile.sockets.map(place), "and")}."
       val network = profile.net match
         case Net.Closed                                 => "A command has no network."
         case Net.Proxy(hosts) if hosts.patterns.isEmpty => "A command reaches no host."
         case Net.Proxy(hosts)                           =>
           s"A command reaches only these hosts: ${hosts.patterns.toVector.sorted.mkString(", ")}."
       (Vector(s"A command and the calls write and edit can change files only under ${list(places, "and")}.") ++
+        home ++
         controls ++
         Option.when(closed.nonEmpty)(s"A command and a file call can neither read nor write ${list(closed, "or")}.") ++
         Option.when(fileOnly.nonEmpty)(s"A file call can neither read nor write ${list(fileOnly, "or")}.") ++
-        found :+
-        network).mkString(" ")
+        found ++
+        Vector(sockets, network)).mkString(" ")
 
   /** The items of `items` in one text, with `word` before the last one: "a", "a and b", or "a, b and c". */
   private def list(items: Iterable[String], word: String): String =

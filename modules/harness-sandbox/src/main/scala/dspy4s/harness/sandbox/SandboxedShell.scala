@@ -30,6 +30,10 @@ final class SandboxError(message: String) extends RuntimeException(message)
   * in each folder. bubblewrap cannot close a name, so the start of the shell walks the writable roots once, and
   * bubblewrap covers each file and folder with a secret name that the walk found. On Linux, a command can read such a
   * file that is made after the start of the shell (5.4).
+  *
+  * A backend that limits a UNIX socket to a folder (`Backend.socketsInTemp`, Seatbelt) lets a command make and reach a
+  * UNIX socket in the temporary directory, and in no other place. The seccomp filter of bubblewrap refuses each UNIX
+  * socket. The temporary directory has a short path (`Layout.newTemp`), so a socket in it fits the limit of macOS.
   */
 final class SandboxedShell(
     config        : SessionConfig,
@@ -50,7 +54,7 @@ final class SandboxedShell(
     * takes the profile of the mode, with no walk.
     */
   val profile: Profile = backend.fold(Profiles.forMode(config.mode, root, layout, hosts))(sandbox =>
-    Profiles.forShell(config.mode, root, layout, hosts, sandbox.closesNames)
+    Profiles.forShell(config.mode, root, layout, hosts, sandbox.closesNames, sandbox.socketsInTemp)
   )
 
   private var proxy: Option[HostProxy] = None

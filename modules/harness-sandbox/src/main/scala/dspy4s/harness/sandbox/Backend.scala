@@ -27,6 +27,12 @@ trait Backend:
     */
   def closesNames: Boolean = false
 
+  /** True when the backend lets a command make and reach a UNIX socket in the temporary folder of the session, and in
+    * no other place (`Profile.sockets`, 5.4). Seatbelt does it with a rule on the path of the socket. The seccomp
+    * filter of bubblewrap refuses each UNIX socket (`Seccomp`), so the default is false.
+    */
+  def socketsInTemp: Boolean = false
+
 /** The helpers that the backends share. */
 private[sandbox] object Host:
 
@@ -36,22 +42,24 @@ private[sandbox] object Host:
 
   /** True when `/bin/sh -c true` runs under `backend`, with the command line that `exec` uses. A probe with other
     * arguments can pass on a host where each command fails, for example where a container does not let bwrap mount
-    * `/proc`. The profile has a child process and one writable root, a new folder in the temporary folder of the JVM,
-    * as the private temporary directory of a session is. The seccomp filter of bubblewrap is outside that folder.
+    * `/proc`. The profile has a child process and one writable root, a new folder of `Layout.newTemp`, as the private
+    * temporary directory of a session is. On a backend with `socketsInTemp`, that folder is also the root of the UNIX
+    * sockets, so a host that cannot read the rule of a socket has no working backend. The seccomp filter of bubblewrap
+    * is outside that folder.
     */
   def probe(backend: Backend): Boolean =
-    Try(JFiles.createTempDirectory("dspy4s-probe-")).toOption.exists { folder =>
+    Try(Layout.newTemp("dspy4s-probe-")).toOption.exists { temp =>
       try
-        val temp    = Layout.real(folder)
         val profile = Profile(
           canRun = true,
           writable = Vector(temp),
           controls = Vector.empty,
           hidden = Vector.empty,
-          net = Net.Closed
+          net = Net.Closed,
+          sockets = if backend.socketsInTemp then Vector(temp) else Vector.empty
         )
         Try(backend.wrap(profile, temp, Vector("/bin/sh", "-c", "true"), None)).toOption.exists(runs)
-      finally Try(JFiles.deleteIfExists(folder)): Unit
+      finally Try(JFiles.deleteIfExists(temp)): Unit
     }
 
   /** True when the process runs. `ProcessHandle.isAlive` is also true for a zombie, a process that ended and that its

@@ -6,7 +6,8 @@ import java.nio.file.Path
   *
   * The profile denies by default, as the profile of Codex does. A child can start programs, read files and look only at
   * the processes of its own sandbox. It cannot reach launchd and the other services of the system, so it cannot start a
-  * process outside the sandbox. Apple marks `sandbox-exec` as deprecated, but Codex and deepseek-harness use it.
+  * process outside the sandbox. It can make and reach a UNIX socket only in the temporary folder of the session, so it
+  * cannot reach a socket of the host. Apple marks `sandbox-exec` as deprecated, but Codex and deepseek-harness use it.
   */
 object Seatbelt extends Backend:
   val name    = "seatbelt"
@@ -14,6 +15,12 @@ object Seatbelt extends Backend:
 
   /** Seatbelt closes a name in each folder with a rule on the path (`nameRule`), so a command needs no walk. */
   override def closesNames: Boolean = true
+
+  /** Seatbelt limits a UNIX socket to a folder with a rule on the path of the socket, so a command can make and reach a
+    * socket in the temporary folder of the session (`Profile.sockets`). A probe on macOS (2026-12-01) showed that the
+    * rule reads the real path: a symbolic link in the folder to a socket of the host stays closed.
+    */
+  override def socketsInTemp: Boolean = true
 
   def works(): Boolean = Host.os.contains("mac") && Host.isExecutable(program) && Host.probe(this)
 
@@ -23,6 +30,11 @@ object Seatbelt extends Backend:
 
   /** The SBPL text of `profile`. A later rule wins over an earlier one, so the denials come after the permissions. A
     * profile with no child process denies each operation, also the start of the command.
+    *
+    * Each root of `Profile.sockets` gets two rules: a command can bind and listen on a UNIX socket in it, and connect
+    * to one. A probe on macOS (2026-12-01) showed that a socket of the host and a TCP bind stay closed. A bind makes a
+    * file, so the denials of the files also stop a bind in a control path or a hidden path. A connection reads and
+    * writes no file, so a hidden path or a secret name in a root of the sockets gets its own denial of a connection.
     */
   def policy(profile: Profile, proxyPort: Option[Int]): String =
     if !profile.canRun then "(version 1)\n(deny default)\n"
@@ -31,14 +43,28 @@ object Seatbelt extends Backend:
         case Net.Closed   => Vector.empty
         case Net.Proxy(_) =>
           proxyPort.toVector.map(port => s"""(allow network-outbound (remote ip "localhost:$port"))""")
+      val sockets = profile.sockets.flatMap { root =>
+        Vector(
+          s"(allow network-bind network-inbound (local unix-socket ${subpath(root)}))",
+          s"(allow network-outbound (remote unix-socket ${subpath(root)}))"
+        )
+      }
+      val closedSockets =
+        if profile.sockets.isEmpty then Vector.empty
+        else
+          val inRoots = profile.hidden.filter(p => profile.sockets.exists(r => p.startsWith(r) || r.startsWith(p)))
+          (inRoots.map(subpath) ++ profile.hiddenNames.toVector.sorted.map(nameRule))
+            .map(filter => s"(deny network-outbound $filter)")
       (base ++
         Vector(
           "(allow file-read*)",
           s"(allow file-write* ${(profile.writable.map(subpath) ++ devices).mkString(" ")})"
         ) ++
+        sockets ++
         profile.controls.map(part => s"(deny file-write* ${rule(part.shape)})") ++
         profile.hidden.map(p => s"(deny file-read* file-write* ${subpath(p)})") ++
         profile.hiddenNames.toVector.sorted.map(name => s"(deny file-read* file-write* ${nameRule(name)})") ++
+        closedSockets ++
         network).mkString("", "\n", "\n")
 
   /** The start of each profile: what common programs need. `sh`, `git`, `python3` and `java` run with these rules. */

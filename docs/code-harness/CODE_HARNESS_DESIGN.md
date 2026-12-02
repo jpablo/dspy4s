@@ -863,7 +863,8 @@ clone: `git clone --shared --single-branch --branch <base>`, and then a new bran
 
 **The first version (phase 3).** `Profile.forMode(mode, scope, layout, hosts)` gives the profile. Four observations
 are its meaning: `canRun`, `canRead(path)`, `canWrite(path)` and `canConnect(host)`. The laws and the escape tests
-compare each backend with these observations.
+compare each backend with these observations. Since choice 21 (2026-12-01), a fifth observation, `canUseSocket(path)`,
+tells where a child can make and reach a UNIX socket.
 
 - The layout names the private temporary directory, the folder of the journals, the secret paths and the names of the
   secret files. The secret paths are `~/.ssh`, `~/.aws`, `~/.azure`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.netrc`,
@@ -887,7 +888,8 @@ compare each backend with these observations.
   docker.sock gives root. So bubblewrap loads a seccomp filter: `socket` for `AF_UNIX` gets `EPERM`, and so do
   `socketpair` for a datagram pair, `io_uring_setup`, and each call of another ABI. A stream pair from `socketpair`
   stays allowed. The filter exists for aarch64 and x86_64, and on another host bubblewrap does not work. Seatbelt
-  denies these connections by default.
+  denies these connections by default. Since choice 21, Seatbelt allows a UNIX socket only in the temporary folder of
+  the session (below).
 - The commands of a shell use one profile (`Profiles.forShell`), which the shell makes at its start, with no walk
   before a command. The host makes one shell for each activation. Until 2026-11-12, the shell walked the writable
   roots for secret names before each command, and it read the times of each folder. So each command waited in a large
@@ -948,6 +950,43 @@ compare each backend with these observations.
   `exec` and of `spawn`. When the folder is not there, the call fails with a text that names the folder and says that
   it does not exist. The text of the JDK names only the program, and a model read it as a missing `bash`. The live
   sessions of 2026-11-10 gave this rule.
+
+**UNIX sockets and the temporary folder (choice 21, 2026-12-01).** In the live session 824430d9, the model could not
+run sbt. Each try stopped with `Trace/BPT trap: 5` (exit code 133), with no output and no `hs_err` file. A review
+found three causes:
+
+- The launcher of sbt writes a lock in `~/.sbt/boot`, and sbt writes its own folders in `~/.sbt/1.0` and `~/.ivy2`.
+  These folders are read-only to a command, and they stay read-only, because the sbt of the person runs the code of
+  `~/.sbt/1.0/plugins`. A command can give sbt folders in TMPDIR, with `-Dsbt.global.base=$TMPDIR/sbt` and
+  `-Dsbt.ivy.home=$TMPDIR/ivy2`. Then the launcher gets sbt from the cache of Coursier, with no network. The words of
+  the task tell the model that a tool needs such an option when it keeps a folder or a lock file in the home folder.
+  The words name no tool.
+- In the sandbox, `java.io.tmpdir` of a JVM is TMPDIR, because the per-user folder of macOS needs a lookup of a system
+  service that the profile denies. sbt 1.12 binds its boot socket at `java.io.tmpdir` and
+  `/.sbt/sbt-socket-<hash>/sbt-load.sock`. The temporary folder was under `/private/var/folders`, so that path had 142
+  characters. A socket path on macOS has at most 103 bytes. For a longer path, the JNI code of ipcsocket stops the JVM
+  with SIGTRAP, also with no sandbox: a probe showed that 103 characters work and 108 characters stop the JVM. So
+  `Layout.forSession` now makes the temporary folder under `/tmp` (`Layout.newTemp`, `Layout.TempRoot`). Its real path
+  has at most 40 characters, and only the owner can open it. When `/tmp` is not a writable folder, the folder goes in
+  the temporary folder of the JVM.
+- Seatbelt denied each UNIX socket. Now a backend can limit a UNIX socket to a folder (`Backend.socketsInTemp`, true
+  for Seatbelt), and the profile then names the temporary folder of the session as the only root of the sockets
+  (`Profile.sockets`, `canUseSocket`). Seatbelt gives two rules for that root: `network-bind` and `network-inbound` on
+  a `local unix-socket`, and `network-outbound` on a `remote unix-socket`. A probe on macOS showed that a command can
+  then bind, accept and connect in that folder, and that a socket of the host, a symbolic link to it and a TCP bind
+  stay denied. A bind makes a file, so the denials of the files stop a bind in a hidden path. A connection reads and
+  writes no file, so a hidden path or a secret name in the temporary folder gets its own denial of
+  `network-outbound`. Only the programs of the session can make a socket in that folder.
+- bubblewrap keeps its seccomp filter, so on Linux a command can make no UNIX socket, and sbt does not start there.
+  The words of the task give the rule of the backend: "A command can make and reach a UNIX socket only in the
+  temporary folder in TMPDIR." on macOS, and "A command can make no UNIX socket." on Linux.
+
+The loopback address stays closed in each mode, by the choice of the person. A forked test JVM of sbt connects to sbt
+over TCP on 127.0.0.1, so a forked test fails in a session with `java.net.SocketException: Operation not permitted`.
+A rule for the loopback address would let a command reach each TCP service of the host, for example the inspector on
+port 7411, which serves the journals of each session, and the proxy of another session. A check through
+`SandboxedShell` and `Layout.forSession` (2026-12-01) ran sbt in a session with the two options: sbt compiled a small
+project and ran a test with no fork, and a forked test failed as above.
 
 ### 5.5 Approvals: a cell never waits for a person
 
@@ -3287,6 +3326,7 @@ These choices are new in this document, and all of them are confirmed:
 | 18 | Confirmed on 2026-11-04. A cell runs one call at a time. `llmQueryBatched` and `rlmBatched` are one call each, and the host runs their work at the same time. `parallel` is not in the first version (12). | |
 | 19 | Confirmed on 2026-11-13. A session can run the local git commands. In the scope, only the control paths stay read-only: a class of paths in `Layout` that does not depend on the mode, with entries for git, editors and agents. A nested `.git` is a control path. A backend that cannot close a name keeps all of `.git` read-only. A `Worktree` scope is a local clone, and after each turn the host puts its branch into the repository with a compare-and-swap (`git push --force-with-lease`). The sandbox protects containment and confidentiality, not the honesty of git history (5.4). The code has this choice since 2026-11-14. | The live session 61ee1bb2 (2026-11-12) |
 | 20 | Confirmed on 2026-11-15. One builder for each session runs its derivations in the background, on a virtual thread. A turn never waits for it: the strategy reads the store one time, at the first step of the turn, with a stand-in for each line that is not built, and the turn records the build number that it read (`DerivedRead`). The policy call comes first. A leaf line of more than 512 bytes gets one `shorten` call, and the builder makes only the merges that a view needs (7.2). This choice replaces the rule "A turn must wait for the nodes that it needs" of [CODE_HARNESS.md](CODE_HARNESS.md), 6.5. Changed on 2026-11-20: the view has a limit of 100,000 characters in place of 24 parts, with its own room on top of the budget of 40,000, and this change comes before the builder, because the large-view test showed that the size of the view decides the answers (7.2, choice 10). | The large-view test of 7.2 |
+| 21 | Confirmed on 2026-12-01. A command can make and reach a UNIX socket only in the temporary folder of its session, on a backend that can limit a socket to a folder (Seatbelt). The temporary folder is under `/tmp`, with a real path of at most 40 characters, so a socket path in it fits the limit of macOS. The loopback address stays closed in each mode, so a forked test of sbt fails in a session. On Linux, a command can make no UNIX socket (5.4). | Session 824430d9 |
 
 Open questions:
 

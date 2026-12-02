@@ -165,8 +165,8 @@ new = "profile"
 name = "Mutant: the shell of a backend that closes names walks, and its profile closes no name"
 [[mutant.edit]]
 file = "SandboxedShell.scala"
-old = "Profiles.forShell(config.mode, root, layout, hosts, sandbox.closesNames)"
-new = "Profiles.forShell(config.mode, root, layout, hosts, sandbox.closesNames && false)"
+old = "Profiles.forShell(config.mode, root, layout, hosts, sandbox.closesNames, sandbox.socketsInTemp)"
+new = "Profiles.forShell(config.mode, root, layout, hosts, sandbox.closesNames && false, sandbox.socketsInTemp)"
 
 [[mutant]]
 name = "Mutant: the shell with no backend walks"
@@ -194,7 +194,7 @@ name = "Mutant: the shell walks before each command"
 [[mutant.edit]]
 file = "SandboxedShell.scala"
 old = "val sandboxed = sandbox.wrap(profile, root,"
-new = "val sandboxed = sandbox.wrap(Profiles.forShell(config.mode, root, layout, hosts, sandbox.closesNames), root,"
+new = "val sandboxed = sandbox.wrap(Profiles.forShell(config.mode, root, layout, hosts, sandbox.closesNames, sandbox.socketsInTemp), root,"
 
 [[mutant]]
 name = "Mutant: a secret name matches only the same name"
@@ -438,8 +438,8 @@ new = "val interrupted = { val end = System.nanoTime() + GraceMillis * 1_000_000
 name = "Mutant: the shell of a backend that cannot close a name takes the profile of the mode, with no walk"
 [[mutant.edit]]
 file = "SandboxedShell.scala"
-old = "Profiles.forShell(config.mode, root, layout, hosts, sandbox.closesNames)"
-new = "Profiles.forMode(config.mode, root, layout, hosts, sandbox.closesNames)"
+old = "Profiles.forShell(config.mode, root, layout, hosts, sandbox.closesNames, sandbox.socketsInTemp)"
+new = "Profiles.forMode(config.mode, root, layout, hosts, sandbox.closesNames, sandbox.socketsInTemp)"
 
 [[mutant]]
 name = "Mutant: the Seatbelt policy closes no secret name"
@@ -461,3 +461,103 @@ name = "Mutant: a profile reads no secret name"
 file = "Profile.scala"
 old = "(hiddenNames.nonEmpty && path.iterator.asScala.exists("
 new = "(hiddenNames.isEmpty && path.iterator.asScala.exists("
+
+# ── The UNIX sockets and the temporary folder (5.4) ──
+
+[[mutant]]
+name = "Mutant: a profile with the socket rule allows a UNIX socket in the scope too"
+[[mutant.edit]]
+file = "Profile.scala"
+old = "sockets = if run && socketsInTemp then Vector(layout.temp) else Vector.empty,"
+new = "sockets = if run && socketsInTemp then Vector(scope, layout.temp) else Vector.empty,"
+
+[[mutant]]
+name = "Mutant: a profile allows a UNIX socket in a hidden path"
+[[mutant.edit]]
+file = "Profile.scala"
+old = "def canUseSocket(path: Path): Boolean = canRun && sockets.exists(path.startsWith) && !isHidden(path)"
+new = "def canUseSocket(path: Path): Boolean = canRun && sockets.exists(path.startsWith)"
+
+[[mutant]]
+name = "Mutant: the profile of a shell drops the socket rule of its backend"
+[[mutant.edit]]
+file = "Profile.scala"
+old = "val profile = forMode(mode, scope, layout, hosts, closesNames, socketsInTemp)"
+new = "val profile = forMode(mode, scope, layout, hosts, closesNames, socketsInTemp && false)"
+
+[[mutant]]
+name = "Mutant: the shell drops the socket rule of its backend"
+[[mutant.edit]]
+file = "SandboxedShell.scala"
+old = "sandbox.closesNames, sandbox.socketsInTemp)"
+new = "sandbox.closesNames, sandbox.socketsInTemp && false)"
+
+[[mutant]]
+name = "Mutant: the temporary folder of a session is in the temporary folder of the JVM"
+[[mutant.edit]]
+file = "Profile.scala"
+old = "val temp  = newTemp(\"dspy4s-\")"
+new = "val temp  = newTemp(\"dspy4s-session-\", Path.of(System.getProperty(\"java.io.tmpdir\")))"
+
+[[mutant]]
+name = "Mutant: a new temporary folder has no fallback when its root fails"
+[[mutant.edit]]
+file = "Profile.scala"
+old = "Try(JFiles.createTempDirectory(root, prefix)).getOrElse(JFiles.createTempDirectory(prefix))"
+new = "JFiles.createTempDirectory(root, prefix)"
+
+[[mutant]]
+name = "Mutant: the words say that a command can make no UNIX socket, also on a backend with the socket rule"
+[[mutant.edit]]
+file = "Profile.scala"
+old = "if profile.sockets.isEmpty then \"A command can make no UNIX socket.\""
+new = "if true then \"A command can make no UNIX socket.\""
+
+[[mutant]]
+name = "Mutant: the words do not tell to move the folder of a tool into TMPDIR"
+[[mutant.edit]]
+file = "Profile.scala"
+old = "Option.when(profile.canWrite(layout.temp) && !layout.home.exists(profile.canWrite))("
+new = "Option.when(false)("
+
+[[mutant]]
+name = "Mutant: the words tell to move the folder of a tool into TMPDIR also when the home folder is writable"
+[[mutant.edit]]
+file = "Profile.scala"
+old = "Option.when(profile.canWrite(layout.temp) && !layout.home.exists(profile.canWrite))("
+new = "Option.when(profile.canWrite(layout.temp))("
+
+[[mutant]]
+name = "Mutant: Seatbelt gives no rule for a UNIX socket"
+[[mutant.edit]]
+file = "Seatbelt.scala"
+old = "val sockets = profile.sockets.flatMap { root =>"
+new = "val sockets = profile.sockets.take(0).flatMap { root =>"
+
+[[mutant]]
+name = "Mutant: Seatbelt lets a command bind a UNIX socket in each place"
+[[mutant.edit]]
+file = "Seatbelt.scala"
+old = "s\"(allow network-bind network-inbound (local unix-socket ${subpath(root)}))\""
+new = "s\"(allow network-bind network-inbound (local unix-socket ${subpath(root.getRoot)}))\""
+
+[[mutant]]
+name = "Mutant: Seatbelt lets a command reach each UNIX socket"
+[[mutant.edit]]
+file = "Seatbelt.scala"
+old = "s\"(allow network-outbound (remote unix-socket ${subpath(root)}))\""
+new = "s\"(allow network-outbound (remote unix-socket ${subpath(root.getRoot)}))\""
+
+[[mutant]]
+name = "Mutant: Seatbelt lets a command reach a UNIX socket with a secret name or in a hidden path"
+[[mutant.edit]]
+file = "Seatbelt.scala"
+old = ".map(filter => s\"(deny network-outbound $filter)\")"
+new = ".map(filter => s\"; $filter\")"
+
+[[mutant]]
+name = "Mutant: Seatbelt closes no connection to a hidden path in the temporary folder"
+[[mutant.edit]]
+file = "Seatbelt.scala"
+old = "profile.sockets.exists(r => p.startsWith(r) || r.startsWith(p))"
+new = "profile.sockets.exists(r => r.startsWith(p))"

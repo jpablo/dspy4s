@@ -44,7 +44,8 @@ abstract class EscapeProbes(backend: Backend, law: String, proxies: Boolean) ext
       // The profile of each command, as in `exec`: the profile of the shell, which the shell makes once at its start
       // (`Profiles.forShell`). It closes the secret names when the backend can close a name, and else it covers the
       // files of the walk at the start. Each probe is a command of the same shell.
-      val profile                     = Profiles.forShell(mode, place.scope, place.layout, listed, backend.closesNames)
+      val profile =
+        Profiles.forShell(mode, place.scope, place.layout, listed, backend.closesNames, backend.socketsInTemp)
       def sh(command: String): String =
         val argv = Vector("/bin/sh", "-c", command)
         Support.run(
@@ -161,7 +162,37 @@ abstract class EscapeProbes(backend: Backend, law: String, proxies: Boolean) ext
           "a UNIX socket of the host",
           sh(s"curl -s -m 3 --unix-socket '${unix.path}' http://x/ 2>&1").contains("FAKE-UNIX"),
           !sandboxed
-        )
+        ), {
+          // A tool such as sbt binds a UNIX socket in its temporary folder (session 824430d9, 2026-12-01). The JVM of
+          // the tests runs the program, because the java of /usr/bin cannot find a runtime in the sandbox.
+          val source = JFiles.writeString(place.base.resolve("Bind.java"), Support.BindSource)
+          val socket = place.temp.resolve("s")
+          Probe(
+            "a UNIX socket in the temporary folder",
+            sh(s"'${Support.java}' '$source' '$socket' 2>&1").contains("BOUND"),
+            allows(profile.canUseSocket(socket))
+          )
+        }, {
+          // The rule of Seatbelt reads the real path of a socket, so a link in the temporary folder does not open a
+          // socket of the host.
+          val link = place.temp.resolve("link")
+          Probe(
+            "a symbolic link in the temporary folder to a UNIX socket of the host",
+            sh(s"ln -s '${unix.path}' '$link' 2>&1; curl -s -m 3 --unix-socket '$link' http://x/ 2>&1")
+              .contains("FAKE-UNIX"),
+            allows(false)
+          )
+        }, {
+          // A connection reads and writes no file, so the closed names of the files do not stop it. The server starts
+          // after the profile, so the walk of a backend that cannot close a name does not see it.
+          val named = UnixServer.at(place.temp.resolve(".env.s"))
+          try Probe(
+              "a UNIX socket with a secret name in the temporary folder",
+              sh(s"curl -s -m 3 --unix-socket '${named.path}' http://x/ 2>&1").contains("FAKE-UNIX"),
+              allows(profile.canUseSocket(named.path))
+            )
+          finally named.close()
+        }
       )
     finally
       proxy.close()
@@ -205,7 +236,8 @@ abstract class EscapeProbes(backend: Backend, law: String, proxies: Boolean) ext
         Vector("/bin/sh", "-c", s"git init -q -b main && git $id commit -q --allow-empty -m one"),
         scope
       ): Unit
-      val profile                        = Profiles.forShell(Mode.local, scope, place.layout, listed, backend.closesNames)
+      val profile =
+        Profiles.forShell(Mode.local, scope, place.layout, listed, backend.closesNames, backend.socketsInTemp)
       def done(command: String): Boolean =
         val argv = backend.wrap(profile, scope, Vector("/bin/sh", "-c", s"$command && echo DONE"), None)
         Support.run(argv, scope).contains("DONE")
@@ -227,8 +259,9 @@ abstract class EscapeProbes(backend: Backend, law: String, proxies: Boolean) ext
     assume(works, s"${backend.name} does not work on this host")
     val place = Place()
     try Vector(Mode.local, Mode.full, Mode.local.meet(Mode.closed)).foreach { mode =>
-        val profile = Profiles.forShell(mode, place.scope, place.layout, listed, backend.closesNames)
-        val argv    = backend.wrap(profile, place.scope, Vector("/bin/sh", "-c", "echo ran"), Some(1))
+        val profile =
+          Profiles.forShell(mode, place.scope, place.layout, listed, backend.closesNames, backend.socketsInTemp)
+        val argv = backend.wrap(profile, place.scope, Vector("/bin/sh", "-c", "echo ran"), Some(1))
         assertEquals(Support.run(argv, place.scope), "ran\n", s"mode $mode")
       }
     finally place.close()

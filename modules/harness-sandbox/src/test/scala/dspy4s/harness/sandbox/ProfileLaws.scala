@@ -146,8 +146,11 @@ class ProfileLaws extends ScalaCheckSuite:
         JFiles.setLastModifiedTime(dir, FileTime.from(now.minusSeconds(3600 - step.toLong))): Unit
     }
 
-  /** The profile of a mode with a backend that closes names, so the profile reads no file system. */
-  private def profile(mode: Mode): Profile = Profiles.forMode(mode, scope, layout, hosts, closesNames = true)
+  /** The profile of a mode with a backend that closes names and allows a UNIX socket in the temporary folder, as
+    * Seatbelt does. Such a profile reads no file system.
+    */
+  private def profile(mode: Mode): Profile =
+    Profiles.forMode(mode, scope, layout, hosts, closesNames = true, socketsInTemp = true)
 
   private def under(path: Path, roots: Path*): Boolean = roots.exists(path.startsWith)
 
@@ -157,6 +160,7 @@ class ProfileLaws extends ScalaCheckSuite:
       assert(!low.canRun || high.canRun)
       assert(!low.canRead(path) || high.canRead(path), s"read $path")
       assert(!low.canWrite(path) || high.canWrite(path), s"write $path")
+      assert(!low.canUseSocket(path) || high.canUseSocket(path), s"socket $path")
       assert(!low.canConnect(host) || high.canConnect(host), s"connect $host")
     }
   }
@@ -166,9 +170,11 @@ class ProfileLaws extends ScalaCheckSuite:
       val (wide, narrow) = (profile(mode), profile(mode).hide(more))
       assert(!narrow.canRead(path) || wide.canRead(path), s"read $path")
       assert(!narrow.canWrite(path) || wide.canWrite(path), s"write $path")
+      assert(!narrow.canUseSocket(path) || wide.canUseSocket(path), s"socket $path")
       assertEquals(narrow.canRun, wide.canRun)
       assertEquals(narrow.canConnect(host), wide.canConnect(host))
-      if under(path, more*) then assert(!narrow.canRead(path) && !narrow.canWrite(path), s"$path is not hidden")
+      if under(path, more*) then
+        assert(!narrow.canRead(path) && !narrow.canWrite(path) && !narrow.canUseSocket(path), s"$path is not hidden")
     }
   }
 
@@ -188,6 +194,31 @@ class ProfileLaws extends ScalaCheckSuite:
         assert(!controlled(path), s"$path is a control path")
         assert(!under(path, (secrets :+ journals)*), s"$path is secret")
     }
+  }
+
+  property(
+    "Authority: a UNIX socket is only in the temporary folder, on a backend with the socket rule, and never in a " +
+      "hidden path"
+  ) {
+    forAll(modes, paths, Gen.oneOf(true, false)) { (mode, path, sockets) =>
+      val p = Profiles.forMode(mode, scope, layout, hosts, closesNames = true, socketsInTemp = sockets)
+      if p.canUseSocket(path) then
+        assert(sockets && p.canRun, s"$path with the flag $sockets")
+        assert(under(path, temp), s"$path is outside the temporary folder")
+        assert(!p.isHidden(path), s"$path is hidden")
+    }
+  }
+
+  test("Authority: on a backend with the socket rule, local mode allows a UNIX socket in the temporary folder only") {
+    val local = profile(Mode.local)
+    assert(local.canUseSocket(temp.resolve("s")))
+    assert(local.canUseSocket(temp.resolve(".sbt/sbt-socket-1/sbt-load.sock")))
+    assert(!local.canUseSocket(temp.resolve(".env.s")), "a secret name")
+    assert(!local.canUseSocket(scope.resolve("s")), "the scope")
+    assert(!local.canUseSocket(Path.of("/var/run/docker.sock")), "a socket of the host")
+    val other = Profiles.forMode(Mode.local, scope, layout, hosts, closesNames = true)
+    assert(!other.canUseSocket(temp.resolve("s")), "a backend with no socket rule")
+    assert(!profile(Mode.readOnly).canUseSocket(temp.resolve("s")), "a mode with no child process")
   }
 
   property("Authority: a host is only with Network^ and on the list") {
@@ -241,6 +272,42 @@ class ProfileLaws extends ScalaCheckSuite:
         assert(!local.canRead(home.resolve(".aws/credentials")))
         assert(!local.canRead(elsewhere.resolve("credentials")))
       finally JFiles.deleteIfExists(layout.temp): Unit
+    finally place.close()
+  }
+
+  test("Authority: the temporary folder of a session is short, so a UNIX socket in it fits the limit of macOS") {
+    // A socket path on macOS has at most 103 bytes. sbt 1.12 binds its boot socket at java.io.tmpdir and
+    // `/.sbt/sbt-socket-<19 digits>/sbt-load.sock`, 51 more characters. With the folder of the JVM on macOS
+    // (/private/var/folders/...), the path had 142 characters, and the JNI code of ipcsocket stopped the JVM with
+    // SIGTRAP (session 824430d9, 2026-12-01).
+    val place = Place()
+    try
+      val layout = Layout.forSession(place.base.resolve("home"), place.journals)
+      try assert(layout.temp.toString.length <= 40, s"${layout.temp} has ${layout.temp.toString.length} characters")
+      finally JFiles.deleteIfExists(layout.temp): Unit
+    finally place.close()
+  }
+
+  test(
+    "Authority: a new temporary folder is for the owner only, and it goes in the folder of the JVM when the root fails"
+  ) {
+    val place = Place()
+    try
+      def check(folder: Path, parent: Path): Unit =
+        try
+          assertEquals(Layout.real(folder.getParent), Layout.real(parent), folder.toString)
+          assertEquals(folder, folder.toRealPath(), "a real path")
+          assertEquals(
+            PosixFilePermissions.toString(JFiles.getPosixFilePermissions(folder)),
+            "rwx------",
+            folder.toString
+          )
+        finally JFiles.deleteIfExists(folder): Unit
+      check(Layout.newTemp("dspy4s-"), Layout.TempRoot)
+      // A root that is not there, and a root that is a file.
+      val jvm  = Path.of(System.getProperty("java.io.tmpdir"))
+      val file = JFiles.writeString(place.base.resolve("file"), "x")
+      Vector(place.base.resolve("missing"), file).foreach(root => check(Layout.newTemp("dspy4s-", root), jvm))
     finally place.close()
   }
 
@@ -732,6 +799,51 @@ class ProfileLaws extends ScalaCheckSuite:
       val paths = JFiles.walk(base)
       try paths.sorted(java.util.Comparator.reverseOrder[Path]()).forEach(p => JFiles.deleteIfExists(p): Unit)
       finally paths.close()
+  }
+
+  test("Words: the words give the UNIX socket rule of the backend, and tell that the home folder is read-only") {
+    // Seatbelt lets a command bind and reach a UNIX socket in the temporary folder only. The seccomp filter of
+    // bubblewrap denies each UNIX socket (5.4). A tool such as sbt writes a lock and its own folders in the home folder,
+    // so the model must move them into TMPDIR (session 824430d9, 2026-12-01).
+    val place = Place()
+    try
+      def words(backend: Backend): String =
+        val shell = SandboxedShell(Support.config(Mode.local, place.scope), place.layout, HostList.empty, Some(backend))
+        try Profiles.words(shell.profile, shell.root, place.layout)
+        finally shell.close()
+      val home =
+        "So a tool that keeps its own folder or a lock file in the home folder needs an option that puts it in " +
+          "TMPDIR."
+      val mac   = words(Seatbelt)
+      val linux = words(Bubblewrap)
+      assert(mac.contains("A command can make and reach a UNIX socket only in the temporary folder in TMPDIR."), mac)
+      assert(linux.contains("A command can make no UNIX socket."), linux)
+      assert(!linux.contains("UNIX socket only"), linux)
+      Vector(mac, linux).foreach(text => assert(text.contains(home), text))
+    finally place.close()
+  }
+
+  test("Words: the words tell to move the folder of a tool into TMPDIR only when the home folder is read-only") {
+    val text = "So a tool that keeps its own folder or a lock file in the home folder needs an option that puts it " +
+      "in TMPDIR."
+    def words(home: Option[Path]): String =
+      val withHome = layout.copy(home = home)
+      Profiles.words(Profiles.forMode(Mode.local, scope, withHome, hosts, closesNames = true), scope, withHome)
+    assert(words(None).contains(text), words(None))
+    assert(words(Some(Path.of("/w/home"))).contains(text), words(Some(Path.of("/w/home"))))
+    // A session in the home folder can write it, so it needs no such option.
+    assert(!words(Some(scope)).contains(text), words(Some(scope)))
+  }
+
+  property("Words: the words give a UNIX socket in the temporary folder exactly when the profile allows one there") {
+    forAll(modes, Gen.oneOf(true, false)) { (mode, sockets) =>
+      val p     = Profiles.forMode(mode, scope, layout, hosts, closesNames = true, socketsInTemp = sockets)
+      val words = Profiles.words(p, scope, layout)
+      if p.canRun then
+        val only = "A command can make and reach a UNIX socket only in the temporary folder in TMPDIR."
+        assertEquals(words.contains(only), p.canUseSocket(temp.resolve("s")), words)
+        assertEquals(words.contains("A command can make no UNIX socket."), !p.canUseSocket(temp.resolve("s")), words)
+    }
   }
 
   test("Words: the words give the note of git, so the model knows which git commands fail") {
