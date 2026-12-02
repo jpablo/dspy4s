@@ -98,7 +98,8 @@ object Pages:
       val story   = Story.html(session, items, now, open = view == SessionView.Trajectory)
       val cols    = """<div class="r cols"><span>Kind</span><span>Summary</span><span class="n">Time</span>""" +
         """<span class="n">In → out</span><span class="n">Cached</span><span class="n">Speed</span></div>"""
-      val main = s"""<main id="story" data-session="${session.value}">$cols$story</main>""" +
+      // The row of the totals of the page comes under the head of the columns (L37).
+      val main = s"""<main id="story" data-session="${session.value}">$cols${Story.totalRow(items)}$story</main>""" +
         s"""<main id="rows" data-session="${session.value}" data-last="${lastOf(rows)}" data-size="$size" """ +
         s"""data-skipped="$skipped">""" + EntryViews.Head + tree(session, rows, exchanges, Story.turns(items), now) +
         "</main>"

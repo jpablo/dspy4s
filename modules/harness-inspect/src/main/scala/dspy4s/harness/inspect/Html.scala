@@ -202,6 +202,7 @@ main{padding:8px 16px 40px}}
 body.mode-chat #rows,body.mode-trajectory #rows,body.mode-entries #story{display:none}
 body.mode-chat .entries-only,body.mode-trajectory .entries-only{display:none}
 body:not(.mode-trajectory) #story .cols{display:none}
+body:not(.mode-trajectory) #story .totals{display:none}
 #story .item{margin:10px 0}
 .say{max-width:780px;padding:8px 12px;border-radius:10px;margin:6px 0}
 .say .who{font-size:11.5px;color:var(--muted);margin-bottom:2px}
@@ -225,6 +226,9 @@ text-align:center;background:var(--code)}
 .r .n{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;font-size:12px;white-space:nowrap}
 .r .note,.r .link{color:var(--muted);font-size:12px}
 .r.cols{color:var(--muted);font-size:11.5px}.r.cols:hover{background:none}
+.r.step-head{font-size:12px;color:var(--muted);margin:8px 0 2px}.r.step-head .kind{background:none}
+.r.totals{font-weight:600;border-bottom:1px solid var(--line);border-radius:0;margin-bottom:6px}
+.r.step-head:hover,.r.totals:hover{background:none}.k-turn .kind,.r.totals .kind{color:var(--muted)}
 .k-model .kind{color:var(--policy)}.k-cell .kind,.k-call .kind{color:var(--warn)}.k-output .kind{color:var(--good)}
 .k-memory{color:var(--muted)}.k-memory .kind{color:var(--memory)}
 .k-http .kind{color:var(--muted);background:none;border:1px solid var(--line)}
@@ -572,18 +576,39 @@ document.addEventListener('click', async ev => {
     if (item) item.scrollIntoView({block: 'start'});
   }
 });
-// The totals of the turns on the page, in the bar (5.7): the count, the time of the work, and the tokens.
+// The totals of the page (5.7, L37). The bar gives the count of the turns, the time of their work, and the tokens of
+// the requests. The TOTAL row of the trajectory gives the turns, the steps, the requests, and the totals of the
+// requests. Each item with requests holds their totals in data-t: the fields of Totals in their order.
 const span = ms => ms < 1000 ? ms + ' ms' : ms < 60000 ? (ms / 1000).toFixed(1) + ' s'
   : Math.floor(ms / 60000) + ' min ' + Math.floor(ms % 60000 / 1000) + ' s';
 const short = n => n < 1000 ? String(n) : n < 1e6 ? (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k'
   : (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+const thousands = n => n.toLocaleString('en-US');
+const plural = (n, word) => thousands(n) + ' ' + word + (n === 1 ? '' : 's');
 const totals = () => {
-  const out = document.getElementById('totals');
-  if (!out || !story) return;
+  if (!story) return;
   const turns = [...story.querySelectorAll('.item.turn')];
   const sum = key => turns.reduce((a, t) => a + Number(t.dataset[key] || 0), 0);
-  out.textContent = turns.length === 0 ? '' : ' · ' + turns.length + (turns.length === 1 ? ' turn' : ' turns') +
-    ' · ' + span(sum('ms')) + ' of work · ' + short(sum('in')) + ' → ' + short(sum('out')) + ' tokens';
+  const [requests, usages, ms, tin, tout, cached, cachedOf, decoded, decodeMs] =
+    [...story.querySelectorAll('.item[data-t]')].reduce((a, e) => {
+      const v = e.dataset.t.split(' ').map(Number);
+      return a.map((x, i) => x + (v[i] || 0));
+    }, [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const out = document.getElementById('totals');
+  if (out) out.textContent = turns.length === 0 ? '' : ' · ' + turns.length +
+    (turns.length === 1 ? ' turn' : ' turns') + ' · ' + span(sum('ms')) + ' of work · ' + short(tin) + ' → ' +
+    short(tout) + ' tokens';
+  const row = document.getElementById('page-totals');
+  if (!row) return;
+  row.querySelector('.sum').textContent =
+    plural(turns.length, 'turn') + ' · ' + plural(sum('steps'), 'step') + ' · ' + plural(requests, 'request');
+  const cells = [
+    requests > 0 ? span(ms) : '',
+    usages > 0 ? thousands(tin) + ' → ' + thousands(tout) : '',
+    cachedOf > 0 ? Math.round(100 * cached / cachedOf) + '%' : '',
+    decodeMs > 0 ? Math.round(decoded * 1000 / decodeMs) + ' tok/s' : ''
+  ];
+  row.querySelectorAll('.n').forEach((n, i) => { n.textContent = cells[i]; });
 };
 totals();
 if (!rows || !rows.dataset.session) return;

@@ -36,20 +36,23 @@ class StoryLaws extends ScalaCheckSuite:
 
   private def n(x: Long): Json = Json.Number(BigDecimal(x))
 
-  /** An exchange with a plain reply. `usage` is the prompt tokens, the completion tokens and the cached tokens. */
+  /** An exchange with a plain reply. `usage` is the prompt tokens, the completion tokens and the cached tokens. With
+    * `withCached = false`, the usage has no cached tokens.
+    */
   private def exchange(
-      id       : String,
-      after    : Long,
-      predictor: String,
-      at       : Long                       = Start,
-      ended    : Long                       = Start + 700L,
-      first    : Option[Long]               = None,
-      status   : Long                       = 200L,
-      usage    : Option[(Long, Long, Long)] = None,
-      error    : Option[String]             = None,
-      index    : Int                        = 0,
-      stream   : Boolean                    = false,
-      open     : Boolean                    = false
+      id        : String,
+      after     : Long,
+      predictor : String,
+      at        : Long                       = Start,
+      ended     : Long                       = Start + 700L,
+      first     : Option[Long]               = None,
+      status    : Long                       = 200L,
+      usage     : Option[(Long, Long, Long)] = None,
+      error     : Option[String]             = None,
+      index     : Int                        = 0,
+      stream    : Boolean                    = false,
+      open      : Boolean                    = false,
+      withCached: Boolean                    = true
   ): Exchange =
     val request = Json.Object(
       "kind"      -> Json.String("request"),
@@ -62,7 +65,8 @@ class StoryLaws extends ScalaCheckSuite:
       "url"       -> Json.String("http://test.invalid/v1/chat/completions")
     )
     val body = usage.fold("{}") { (p, c, cached) =>
-      s"""{"usage":{"prompt_tokens":$p,"completion_tokens":$c,"prompt_tokens_details":{"cached_tokens":$cached}}}"""
+      val details = if withCached then s""","prompt_tokens_details":{"cached_tokens":$cached}""" else ""
+      s"""{"usage":{"prompt_tokens":$p,"completion_tokens":$c$details}}"""
     }
     val fields = Vector(
       "kind"   -> Json.String("reply"),
@@ -88,6 +92,55 @@ class StoryLaws extends ScalaCheckSuite:
   /** A link of a row to the page of an exchange: the id, the number in the title, and the number in the label. */
   private val Xref =
     """<a class="xref" href="/s/fake-session-1/x/([^"]+)" title="Exchange (\d+): the HTTP request and its reply">#(\d+)</a>""".r
+
+  // The helpers of L37: generators of totals and of requests, the totals of the items, and the numbers of a row.
+
+  private val someTotals: Gen[Totals] =
+    for
+      requests <- Gen.choose(0, 50)
+      usages   <- Gen.choose(0, 50)
+      longs    <- Gen.listOfN(7, Gen.choose(0L, 1_000_000L))
+    yield Totals(requests, usages, longs(0), longs(1), longs(2), longs(3), longs(4), longs(5), longs(6))
+
+  /** The facts of a request of a generator: its start and its time from `Start`, the time to its first line, its prompt
+    * and completion tokens, its cached tokens, and whether it has a reply.
+    */
+  private final case class Plan(
+      at    : Long,
+      took  : Long,
+      first : Option[Long],
+      usage : Option[(Long, Long)],
+      cached: Option[Long],
+      open  : Boolean
+  ):
+    def exchange(id: String, after: Long, predictor: String, index: Int): Exchange =
+      StoryLaws.this.exchange(
+        id,
+        after,
+        predictor,
+        Start + at,
+        Start + at + took,
+        first.map(f => Start + at + f),
+        usage = usage.map((p, c) => (p, c, cached.getOrElse(0L))),
+        index = index,
+        open = open,
+        withCached = cached.isDefined
+      )
+
+  private val plans: Gen[Plan] =
+    for
+      at     <- Gen.choose(0L, 40_000L)
+      took   <- Gen.choose(0L, 3000L)
+      first  <- Gen.option(Gen.choose(0L, took))
+      usage  <- Gen.option(Gen.zip(Gen.choose(0L, 5000L), Gen.frequency(1 -> Gen.const(0L), 4 -> Gen.choose(1L, 500L))))
+      cached <- Gen.option(Gen.choose(0L, 5000L))
+      open   <- Gen.prob(0.2)
+    yield Plan(at, took, first, usage, cached, open)
+
+  private val DataT = """data-t="([0-9 ]+)"""".r
+
+  private def cells(time: String, io: String, cached: String, speed: String): String =
+    Vector(time, io, cached, speed).map(c => s"""<span class="n">$c</span>""").mkString
 
   // ── L23 ──
 
@@ -162,10 +215,9 @@ class StoryLaws extends ScalaCheckSuite:
 
   test("Story L23: the numbers of a turn are the counts and the sums of its parts") {
     val plain = Story.summary(turnOf(Story.of(rowsOf(turn), calls)))
-    assertEquals(
-      plain,
-      Summary(Some(8000L), steps = 2, cells = 1, calls = 1, prompt = 2200L, completion = 130L, errors = 0)
-    )
+    // The totals are of each request of the turn: the two policy calls and the summary call (L37).
+    val requests = Totals(3, 3, 2300L, 2500L, 180L, 2020L, 2500L, 180L, 2100L)
+    assertEquals(plain, Summary(Some(8000L), steps = 2, cells = 1, calls = 1, totals = requests, errors = 0))
     // A cell that fails, a call that gives an error, and an exchange with the status 500 are three errors.
     val bad = turn.map {
       case Entry.Observed(o, _, w) => Entry.Observed(o, CellOutcome.Failed("FAKE-BOOM"), w)
@@ -313,9 +365,9 @@ class StoryLaws extends ScalaCheckSuite:
   test("Story L29: the steps have their numbers from 1, as the status of the prompt") {
     val html = Story.html(SessionId("fake-session-1"), Story.of(rowsOf(turn), calls), Start)
     // The fixture has StepStarted(1) and StepStarted(2), so the steps are 2 and 3.
-    assert(html.contains("""<div class="step-head">Step 2 · """) &&
-      html.contains("""<div class="step-head">Step 3 · """))
-    assert(!html.contains("""<div class="step-head">Step 1 · """), html)
+    val head = """<div class="r step-head"><span class="kind"></span><div class="sum">"""
+    assert(html.contains(s"${head}Step 2 · ") && html.contains(s"${head}Step 3 · "), html)
+    assert(!html.contains(s"${head}Step 1 · "), html)
     assert(html.contains("""<div class="bstep"><span class="i">2</span>"""), html)
     assert(html.contains("""<div class="bstep"><span class="i">3</span>"""), html)
   }
@@ -415,7 +467,10 @@ class StoryLaws extends ScalaCheckSuite:
   test("Story L23: the work line of a turn opens a short list of its steps, and the turn holds its numbers") {
     val html = Story.html(SessionId("fake-session-1"), Story.of(rowsOf(turn), calls), Start)
     assert(
-      html.contains("""<section class="item turn" data-key="1" data-ms="8000" data-in="2200" data-out="130">"""),
+      html.contains(
+        """<section class="item turn" data-key="1" data-ms="8000" data-steps="2" """ +
+          """data-t="3 3 2300 2500 180 2020 2500 180 2100">"""
+      ),
       html
     )
     assert(html.contains("""<summary><span class="mk ok">✓</span>Worked 8.0 s · 2 steps · 1 cell · 1 call"""), html)
@@ -555,6 +610,102 @@ class StoryLaws extends ScalaCheckSuite:
         assert(page.contains("summary{list-style:none}summary::-webkit-details-marker{display:none}"), page.take(8000))
         assert(page.contains("""summary:not(.r)::before,summary.r .sum::before{content:"";"""), page.take(8000))
         Vector("▸", "▾").foreach(c => assert(!page.contains(s"""content:"$c"""), c))
+      finally inspector.close()
+    }
+  }
+
+  // ── L37: the totals of the trajectory ──
+
+  property("Story L37: the totals are a monoid") {
+    forAllNoShrink(someTotals, someTotals, someTotals) { (a, b, c) =>
+      assertEquals((a ++ b) ++ c, a ++ (b ++ c))
+      assertEquals(Totals.empty ++ a, a)
+      assertEquals(a ++ Totals.empty, a)
+    }
+  }
+
+  property("Story L37: the totals of one request are its facts, and a request with no reply has no other fact") {
+    forAllNoShrink(plans) { plan =>
+      val t = Totals.of(plan.exchange("x1", 0L, "policy", 0))
+      if plan.open then assertEquals(t, Totals.empty.copy(requests = 1))
+      else
+        assertEquals((t.requests, t.millis), (1, plan.took))
+        val (p, c) = plan.usage.getOrElse((0L, 0L))
+        assertEquals((t.usages, t.input, t.output), (plan.usage.size, p, c))
+        // The cached part counts only a request that gives its cached tokens.
+        val hit = plan.usage.flatMap(_ => plan.cached)
+        assertEquals((t.cached, t.cachedOf), hit.fold((0L, 0L))(h => (h, p)))
+        assertEquals(t.cachedPercent, hit.filter(_ => p > 0L).map(h => 100.0 * h / p))
+        // The speed counts the time after the first line, or the whole time of a reply with no first line.
+        val decode = plan.took - plan.first.getOrElse(0L)
+        val speedy = plan.usage.isDefined && c > 0L && decode > 0L
+        assertEquals((t.decoded, t.decodeMillis), if speedy then (c, decode) else (0L, 0L))
+        assertEquals(t.speed, Option.when(speedy)(c * 1000.0 / decode))
+    }
+  }
+
+  property("Story L37: the totals of the items, of a turn and of a step are the totals of their requests") {
+    val journal   = Gen.frequency(3 -> Gen.listOf(entry(text)).map(_.toVector), 1 -> Gen.const(turn))
+    val predictor = Gen.oneOf("policy", "compress", "merge", "shorten", "subQuery", "none")
+    forAllNoShrink(journal, Gen.listOf(Gen.zip(Gen.choose(-1L, 40L), predictor, plans))) { (entries, raw) =>
+      val exchanges = raw.toVector.zipWithIndex.map { case ((after, p, plan), i) => plan.exchange(s"x$i", after, p, i) }
+      val items     = Story.of(rowsOf(entries), exchanges)
+      val all       = Totals.sum(exchanges.map(Totals.of))
+      assertEquals(Totals.sum(items.map(_.totals)), all)
+      items.collect { case Item.OfTurn(t) => t }.foreach { t =>
+        assertEquals(t.totals, Totals.sum(t.lead.flatMap(_.exchanges).map(Totals.of) ++ t.steps.map(_.totals)))
+        assertEquals(Story.summary(t).totals, t.totals)
+        t.steps.foreach(s => assertEquals(s.totals, Totals.sum(s.parts.flatMap(_.exchanges).map(Totals.of))))
+      }
+      // The page adds up the `data-t` of its items, so their sum must be the totals of the requests.
+      val html  = Story.html(SessionId("fake-session-1"), items, Start)
+      val added = DataT.findAllMatchIn(html).map(_.group(1).split(' ').toVector.map(_.toLong))
+        .foldLeft(Vector.fill(9)(0L))((a, b) => a.zip(b).map(_ + _))
+      val parts = Vector(all.requests.toLong, all.usages.toLong, all.millis, all.input, all.output, all.cached) ++
+        Vector(all.cachedOf, all.decoded, all.decodeMillis)
+      assertEquals(added, parts)
+    }
+  }
+
+  test("Story L37: the heads of the steps, the TURN row, the MEMORY row and the TOTAL row give their totals") {
+    val items = Story.of(rowsOf(turn), calls)
+    val html  = Story.html(SessionId("fake-session-1"), items, Start)
+    // Step 2 has the policy call x1 and the summary call x2, and step 3 has the policy call x3.
+    assert(html.contains(s"""· 5.0 s · 2 requests</div>${cells("1.7 s", "1,300 → 150", "71%", "100 tok/s")}"""), html)
+    assert(html.contains(s"""· 2.0 s · 1 request</div>${cells("600 ms", "1,200 → 30", "92%", "50 tok/s")}"""), html)
+    val turnTotals = cells("2.3 s", "2,500 → 180", "81%", "86 tok/s")
+    assert(
+      html.contains(
+        s"""<div class="traj t-only"><div class="r k-turn"><span class="kind">TURN</span>""" +
+          s"""<div class="sum">2 steps · 3 requests</div>$turnTotals</div>"""
+      ),
+      html
+    )
+    // A memory row gives the totals of its requests, with the cached part and the speed.
+    assert(html.contains(s"""</span></div>${cells("500 ms", "300 → 50", "0%", "100 tok/s")}</div>"""), html)
+    // The line of the work gives the tokens of each request of the turn, and the summary call is one of them.
+    assert(html.contains("""1 call · 2.5k → 180 tokens</summary>"""), html)
+    assertEquals(
+      Story.totalRow(items),
+      s"""<div class="r totals" id="page-totals"><span class="kind">TOTAL</span>""" +
+        s"""<div class="sum">1 turn · 2 steps · 3 requests</div>$turnTotals</div>"""
+    )
+  }
+
+  test("Story L37: the trajectory has the TOTAL row, and the script adds up the totals of the items again") {
+    withRoot { root =>
+      val (session, _) = fixture(root)
+      val inspector    = Inspector.start(root, 0).fold(e => fail(e), identity)
+      try
+        val client = HttpClient.newHttpClient()
+        val uri    = URI.create(inspector.url + s"s/${session.value}/trajectory")
+        val page   = client.send(HttpRequest.newBuilder(uri).GET().build(), BodyHandlers.ofString()).body()
+        // The fixture has one turn of two steps, a stream with no usage in the turn, and an open request after it.
+        val head = """<div class="r totals" id="page-totals"><span class="kind">TOTAL</span>"""
+        assert(page.contains(s"""$head<div class="sum">1 turn · 2 steps · 2 requests</div>"""), page.take(3000))
+        assert(page.indexOf(head) > page.indexOf("""<div class="r cols">"""), page.take(3000))
+        assert(page.contains("body:not(.mode-trajectory) #story .totals{display:none}"), page.take(8000))
+        assert(page.contains("story.querySelectorAll('.item[data-t]')"), page.takeRight(10000))
       finally inspector.close()
     }
   }

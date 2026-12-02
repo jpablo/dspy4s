@@ -58,6 +58,7 @@ enum Part:
 final case class Step(start: Row, parts: Vector[Part]):
   def rows: Vector[Row]           = start +: parts.flatMap(_.rows)
   def exchanges: Vector[Exchange] = parts.flatMap(_.exchanges)
+  def totals: Totals              = Totals.all(exchanges)
 
 /** A turn: the `Input` right before its `TurnStarted`, the parts before its first step, its steps, and its `TurnEnded`.
   * A turn that runs has no end.
@@ -66,6 +67,7 @@ final case class Turn(message: Option[Row], start: Row, lead: Vector[Part], step
   def rows: Vector[Row]           = message.toVector ++ (start +: lead.flatMap(_.rows)) ++ steps.flatMap(_.rows) ++ end
   def exchanges: Vector[Exchange] = lead.flatMap(_.exchanges) ++ steps.flatMap(_.exchanges)
   def parts: Vector[Part]         = lead ++ steps.flatMap(_.parts)
+  def totals: Totals              = Totals.all(exchanges)
 
 /** An item of the chat and the trajectory of a session (5.7). */
 enum Item:
@@ -109,26 +111,113 @@ enum Item:
       case Memory(_, _) | Llm(_, _) | NewPrompt(_, _) => Vector.empty
     rows.map(_.seq).distinct.sorted
 
-  /** The id of each exchange of the item. */
-  def exchangeIds: Vector[String] =
+  /** Each exchange of the item. */
+  def exchanges: Vector[Exchange] =
     this match
-      case OfTurn(turn)     => turn.exchanges.map(_.id)
-      case Memory(calls, _) => calls.map(_.id)
-      case Llm(call, _)     => Vector(call.id)
+      case OfTurn(turn)     => turn.exchanges
+      case Memory(calls, _) => calls
+      case Llm(call, _)     => Vector(call)
       case _                => Vector.empty
 
-/** The numbers of a turn (5.7): its time, its steps, its cells, its API calls, the tokens of its policy calls, and its
-  * errors. A turn that runs has no time.
+  def exchangeIds: Vector[String] = exchanges.map(_.id)
+
+  /** The totals of the requests of the item (5.7, L37). */
+  def totals: Totals = Totals.all(exchanges)
+
+/** The numbers of a turn (5.7): its time, its steps, its cells, its API calls, the totals of its requests to the model,
+  * and its errors. A turn that runs has no time.
   */
 final case class Summary(
-    millis    : Option[Long],
-    steps     : Int,
-    cells     : Int,
-    calls     : Int,
-    prompt    : Long,
-    completion: Long,
-    errors    : Int
+    millis: Option[Long],
+    steps : Int,
+    cells : Int,
+    calls : Int,
+    totals: Totals,
+    errors: Int
 )
+
+/** The sums of the facts of some requests to the model (5.7, the totals, L37): the count of the requests, the count of
+  * the requests with a usage, their time, their tokens in and out, the cached tokens with the tokens in of the requests
+  * that give them, and the tokens out with the time after the first line of the requests that have a speed. The times
+  * are in milliseconds. `Totals.empty` and `++` make a monoid, so the totals of a step, of a turn and of a page are the
+  * sums of the totals of their requests.
+  */
+final case class Totals(
+    requests    : Int,
+    usages      : Int,
+    millis      : Long,
+    input       : Long,
+    output      : Long,
+    cached      : Long,
+    cachedOf    : Long,
+    decoded     : Long,
+    decodeMillis: Long
+) derives CanEqual:
+
+  def ++(other: Totals): Totals =
+    Totals(
+      requests + other.requests,
+      usages + other.usages,
+      millis + other.millis,
+      input + other.input,
+      output + other.output,
+      cached + other.cached,
+      cachedOf + other.cachedOf,
+      decoded + other.decoded,
+      decodeMillis + other.decodeMillis
+    )
+
+  /** The cached tokens over their tokens in, in percent, or none when no request gives its cached tokens. */
+  def cachedPercent: Option[Double] = Option.when(cachedOf > 0L)(100.0 * cached / cachedOf)
+
+  /** The tokens out over the time after the first line, in tokens each second, or none when no request has a speed. */
+  def speed: Option[Double] = Option.when(decodeMillis > 0L)(decoded * 1000.0 / decodeMillis)
+
+  /** The fields in their order, with a space between two fields, for the `data-t` of an item. The script of the page
+    * adds them up for the `TOTAL` row and the bar.
+    */
+  def data: String =
+    Vector(requests.toLong, usages.toLong, millis, input, output, cached, cachedOf, decoded, decodeMillis).mkString(" ")
+
+object Totals:
+
+  val empty: Totals = Totals(0, 0, 0L, 0L, 0L, 0L, 0L, 0L, 0L)
+
+  /** The facts of the exchange `x`. Its time goes from the request to the end of the reply. Its speed counts the time
+    * from the first line of a stream, or from the request for a reply with no first line, and only for a reply with
+    * tokens out and with time. An exchange with no reply has no fact but its count.
+    */
+  def of(x: Exchange): Totals =
+    val usage = x.usage
+    val time  = x.at.zip(x.ended).map((at, end) => end - at)
+    val hit   =
+      for
+        (p, _) <- usage
+        h      <- x.cached
+      yield (h, p)
+    val speed =
+      for
+        (_, c) <- usage
+        end    <- x.ended
+        from   <- x.first.orElse(x.at)
+        if c > 0L && end > from
+      yield (c, end - from)
+    Totals(
+      1,
+      usage.size,
+      time.getOrElse(0L),
+      usage.fold(0L)(_._1),
+      usage.fold(0L)(_._2),
+      hit.fold(0L)(_._1),
+      hit.fold(0L)(_._2),
+      speed.fold(0L)(_._1),
+      speed.fold(0L)(_._2)
+    )
+
+  def sum(all: Iterable[Totals]): Totals = all.foldLeft(empty)(_ ++ _)
+
+  /** The totals of the requests `xs`. */
+  def all(xs: Iterable[Exchange]): Totals = sum(xs.map(of))
 
 /** The chat and the trajectory of a session (5.7): the items of its journal and of its exchanges, and their HTML. */
 object Story:
@@ -273,8 +362,6 @@ object Story:
   /** The numbers of `turn` (5.7). */
   def summary(turn: Turn): Summary =
     val parts  = turn.parts
-    val policy = parts.collect { case Part.Model(calls, _) => calls }.flatten
-    val usage  = policy.flatMap(_.usage)
     val errors = parts.count {
       case Part.Output(row)         => outcomeOf(row).exists(failedOutcome)
       case Part.Call(_, Some(done)) => failedCall(done)
@@ -285,8 +372,7 @@ object Story:
       turn.steps.size,
       parts.count { case Part.Cell(_) => true; case _ => false },
       parts.count { case Part.Call(_, _) => true; case _ => false },
-      usage.map(_._1).sum,
-      usage.map(_._2).sum,
+      turn.totals,
       errors
     )
 
@@ -316,30 +402,20 @@ object Story:
 
   private[inspect] def plural(n: Long, word: String): String = s"${thousands(n)} $word${if n == 1L then "" else "s"}"
 
-  /** The cells of the numbers of a row: the time, the tokens in and out, the cached part, and the tokens per second. */
-  private def numbers(time: Option[Long], x: Option[Exchange]): String =
-    val usage  = x.flatMap(_.usage)
-    val cached =
-      for
-        call   <- x
-        (p, _) <- usage
-        hit    <- call.cached
-        if p > 0L
-      yield s"${Math.round(100.0 * hit / p)}%"
-    val speed =
-      for
-        call   <- x
-        (_, c) <- usage
-        end    <- call.ended
-        from   <- call.first.orElse(call.at)
-        if c > 0L && end > from
-      yield s"${Math.round(c * 1000.0 / (end - from))} tok/s"
+  /** The cells of the numbers of a row: the time, and the tokens in and out, the cached part and the tokens per second
+    * of `totals` (L37). The tokens show only when a request gave its usage.
+    */
+  private def numbers(time: Option[Long], totals: Option[Totals]): String =
     Vector(
       time.map(duration),
-      usage.map((p, c) => s"${thousands(p)} → ${thousands(c)}"),
-      cached,
-      speed
+      totals.filter(_.usages > 0).map(t => s"${thousands(t.input)} → ${thousands(t.output)}"),
+      totals.flatMap(_.cachedPercent).map(p => s"${Math.round(p)}%"),
+      totals.flatMap(_.speed).map(v => s"${Math.round(v)} tok/s")
     ).map(cell => s"""<span class="n">${escape(cell.getOrElse(""))}</span>""").mkString
+
+  /** The cells of a row of totals (L37): the time of the requests, when the row has requests, and their numbers. */
+  private def totalCells(totals: Totals): String =
+    numbers(Option.when(totals.requests > 0)(totals.millis), Some(totals))
 
   private def timeOf(x: Exchange): Option[Long] = x.at.zip(x.ended).map((a, b) => b - a)
 
@@ -397,7 +473,7 @@ object Story:
       "HTTP",
       s"""${xref(session, x)} <span class="note">${escape(httpWords(x))}</span>""",
       "",
-      numbers(timeOf(x), Some(x)),
+      numbers(timeOf(x), Some(Totals.of(x))),
       failedExchange(x)
     )
 
@@ -568,16 +644,14 @@ object Story:
         case Part.Note(note)    => noteRow(note)
     }.mkString
 
+  /** A `MEMORY` row (5.7): the summary calls, with their links, and the totals of their requests (L37). */
   private def memoryRow(session: SessionId, calls: Vector[Exchange]): String =
     val counts = calls.groupBy(_.predictor.getOrElse("call")).toVector.sortBy(_._1)
       .map((p, xs) => s"${xs.size} $p").mkString(", ")
-    val time  = calls.flatMap(timeOf).sum
-    val links = calls.map(xref(session, _)).mkString(" ")
-    val usage = calls.flatMap(_.usage)
-    val sum   = if usage.isEmpty then "" else s"${thousands(usage.map(_._1).sum)} → ${thousands(usage.map(_._2).sum)}"
+    val links  = calls.map(xref(session, _)).mkString(" ")
+    val totals = Totals.all(calls)
     s"""<div class="r k-memory"><span class="kind">MEMORY</span><div class="sum">${escape(counts)} """ +
-      s"""<span class="link">$links</span></div><span class="n">${escape(duration(time))}</span>""" +
-      s"""<span class="n">${escape(sum)}</span><span class="n"></span><span class="n"></span></div>"""
+      s"""<span class="link">$links</span></div>${numbers(Some(totals.millis), Some(totals))}</div>"""
 
   /** A `NOTE` row (5.7, L30): the entry in words, and the card of the entry, as the Entries view shows it, behind a
     * click. A `DerivedRead` has no row, and a row that does not decode is a bad row.
@@ -595,8 +669,9 @@ object Story:
     * the class of the body picks the parts of each view: `c-only` for the chat and `t-only` for the trajectory.
     *
     *   - A turn has the message, the line of its work, and its end. Behind a click, the line opens a short list of the
-    *     steps in the chat view (`brief`), and each part of each step in the trajectory view. The turn holds its time
-    *     and its tokens in `data-ms`, `data-in` and `data-out`, for the totals of the bar.
+    *     steps in the chat view (`brief`), and each part of each step in the trajectory view. The turn holds the time
+    *     of its work in `data-ms` and the count of its steps in `data-steps`, for the bar and the `TOTAL` row.
+    *   - Each item with requests holds their totals in `data-t` (`Totals.data`, L37), for the bar and the `TOTAL` row.
     *   - An entry outside a turn is a line of words in the chat (`event`) and a `NOTE` row in the trajectory. An entry
     *     with no words, the memory summaries and the other model calls outside a turn are `quiet`: only the trajectory
     *     shows them.
@@ -622,10 +697,11 @@ object Story:
       val (kind, attrs) = item match
         case Item.OfTurn(turn) =>
           val s = summary(turn)
-          ("turn", s""" data-ms="${s.millis.getOrElse(0L)}" data-in="${s.prompt}" data-out="${s.completion}"""")
+          ("turn", s""" data-ms="${s.millis.getOrElse(0L)}" data-steps="${s.steps}" data-t="${s.totals.data}"""")
         case Item.Message(_)                        => ("message", "")
         case Item.NewPrompt(mark, _)                => ("prompt", s""" data-prompt="${escape(mark.call.id)}"""")
         case Item.Note(row) if event(row).isDefined => ("other", "")
+        case Item.Memory(_, _) | Item.Llm(_, _)     => ("other quiet", s""" data-t="${item.totals.data}"""")
         case _                                      => ("other quiet", "")
       if body.isEmpty then "" else s"""<section class="item $kind" data-key="${item.key}"$attrs>$body</section>"""
     }.mkString
@@ -704,21 +780,37 @@ object Story:
   private[inspect] def turns(items: Vector[Item]): Map[Long, Turn] =
     items.collect { case Item.OfTurn(turn) => turn.start.seq -> turn }.toMap
 
-  /** The numbers of `turn` in words (5.7): its time, its steps, its cells, its calls, its tokens and its errors. A turn
-    * that runs is `Working`, with its time up to `now`. The trajectory and the band of the Entries view show them.
+  /** The numbers of `turn` in words (5.7): its time, its steps, its cells, its calls, the tokens of its requests and
+    * its errors. A turn that runs is `Working`, with its time up to `now`. The trajectory and the band of the Entries
+    * view show them.
     */
   private[inspect] def facts(turn: Turn, now: Long): String =
-    val s    = summary(turn)
-    val time = s.millis.orElse(at(turn.start).map(now - _)).fold("")(duration)
-    val verb = if turn.end.isEmpty then "Working" else "Worked"
+    val s      = summary(turn)
+    val time   = s.millis.orElse(at(turn.start).map(now - _)).fold("")(duration)
+    val verb   = if turn.end.isEmpty then "Working" else "Worked"
+    val tokens = s.totals
     Vector(
       Some(s"$verb $time"),
       Some(plural(s.steps, "step")),
       Some(plural(s.cells, "cell")),
       Some(plural(s.calls, "call")),
-      Option.when(s.prompt + s.completion > 0L)(s"${compact(s.prompt)} → ${compact(s.completion)} tokens"),
+      Option.when(tokens.input + tokens.output > 0L)(s"${compact(tokens.input)} → ${compact(tokens.output)} tokens"),
       Option.when(s.errors > 0)(plural(s.errors, "error"))
     ).flatten.mkString(" · ")
+
+  /** The `TOTAL` row of the trajectory (5.7, L37): the turns, the steps and the requests of `items`, and the totals of
+    * the requests. The script of the page makes the row again from `data-steps` and `data-t` after each follow.
+    */
+  def totalRow(items: Vector[Item]): String =
+    val turns  = items.collect { case Item.OfTurn(turn) => turn }
+    val totals = Totals.sum(items.map(_.totals))
+    val words  = Vector(
+      plural(turns.size, "turn"),
+      plural(turns.map(_.steps.size).sum, "step"),
+      plural(totals.requests, "request")
+    ).mkString(" · ")
+    s"""<div class="r totals" id="page-totals"><span class="kind">TOTAL</span>""" +
+      s"""<div class="sum">${escape(words)}</div>${totalCells(totals)}</div>"""
 
   /** The mark of the end of `turn`: `…` for a turn that runs, `✗` for a turn that did not end well, and else `✓`. */
   private[inspect] def mark(turn: Turn): String =
@@ -732,11 +824,18 @@ object Story:
     val message = turn.message.fold("")(m => say("person", who(m), m, Markdown.html(messageText(m))))
     val lead    = if turn.lead.isEmpty then "" else s"""<div class="step">${parts(session, turn.lead)}</div>"""
     val times   = stepTimes(turn)
-    val steps   = turn.steps.zipWithIndex.map { (step, k) =>
-      val took = times(k).fold("")(t => s" · ${duration(t)}")
-      s"""<div class="step"><div class="step-head">Step ${stepNumber(step, k)} · ${escape(clock(step.start))}""" +
-        s"""${escape(took)}</div>""" + parts(session, step.parts) + "</div>"
+    // The head of a step gives its time and the count of its requests, and its number columns their totals (L37).
+    val steps = turn.steps.zipWithIndex.map { (step, k) =>
+      val totals = step.totals
+      val took   = times(k).fold("")(t => s" · ${duration(t)}")
+      val asked  = if totals.requests == 0 then "" else s" · ${plural(totals.requests, "request")}"
+      s"""<div class="step"><div class="r step-head"><span class="kind"></span><div class="sum">""" +
+        s"""Step ${stepNumber(step, k)} · ${escape(clock(step.start))}${escape(took + asked)}</div>""" +
+        s"""${totalCells(totals)}</div>""" + parts(session, step.parts) + "</div>"
     }.mkString
+    val turnRow =
+      val words = s"${plural(turn.steps.size, "step")} · ${plural(s.totals.requests, "request")}"
+      row("TURN", escape(words), "", totalCells(s.totals))
     val end = turn.end.fold(s"""<div class="say working"><div class="text">Working</div></div>""") { e =>
       val text = e.logged.toOption.map(_.entry) match
         case Some(Entry.TurnEnded(TurnOutcome.Replied(reply))) => Markdown.html(reply)
@@ -744,6 +843,7 @@ object Story:
       val meta = Vector(at(e).map(Html.minute), s.millis.map(duration)).flatten.mkString(" · ")
       say(if bad then "reply bad" else "reply", "The reply", e, text, meta)
     }
+    val work = s"""<div class="brief c-only">${brief(turn)}</div>""" +
+      s"""<div class="traj t-only">$turnRow$lead$steps</div>"""
     s"""$message<details class="work"${if open then " open" else ""}><summary>${mark(turn)}""" +
-      s"""${escape(facts(turn, now))}</summary>""" +
-      s"""<div class="brief c-only">${brief(turn)}</div><div class="traj t-only">$lead$steps</div></details>$end"""
+      s"""${escape(facts(turn, now))}</summary>$work</details>$end"""

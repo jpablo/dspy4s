@@ -1,5 +1,5 @@
 # The mutants of the inspector. Each mutant breaks one rule of section 5 of docs/code-harness/OBSERVABILITY.md, and
-# laws L10 to L35 of its section 6 must kill it.
+# laws L10 to L37 of its section 6 must kill it.
 #
 # `python3 scripts/mutants/mutants.py modules/harness-inspect/src/test/mutants.toml` applies each mutant alone, runs the
 # tests of the module, and restores the code. At least one test must fail for each mutant.
@@ -518,8 +518,8 @@ new = "case Own(inspector) => inspector.port: Unit"
 name = "Mutant: the Input before a TurnStarted is not the message of its turn"
 [[mutant.edit]]
 file = "Story.scala"
-old = "case (None, Some(Entry.Input(_, _, _))) if startsTurn(i) => pending = Some(row)"
-new = "case (None, Some(Entry.Input(_, _, _))) if startsTurn(i) && i < 0 => pending = Some(row)"
+old = "case (None, Some(Entry.Input(_, _, _, _))) if startsTurn(i) => pending = Some(row)"
+new = "case (None, Some(Entry.Input(_, _, _, _))) if startsTurn(i) && i < 0 => pending = Some(row)"
 
 [[mutant]]
 name = "Mutant: a policy call is not a model part of its step"
@@ -536,13 +536,6 @@ old = "          if open >= 0 then"
 new = "          if open < -1 then"
 
 [[mutant]]
-name = "Mutant: the tokens of a turn count the summary calls too"
-[[mutant.edit]]
-file = "Story.scala"
-old = "val policy = parts.collect { case Part.Model(calls, _) => calls }.flatten"
-new = "val policy = turn.exchanges"
-
-[[mutant]]
 name = "Mutant: a cell that failed is not an error"
 [[mutant.edit]]
 file = "Story.scala"
@@ -553,8 +546,8 @@ new = "case CellOutcome.Ok | CellOutcome.Submitted(_) | CellOutcome.Failed(_) =>
 name = "Mutant: the cached part is not over the prompt tokens"
 [[mutant.edit]]
 file = "Story.scala"
-old = 'yield s"${Math.round(100.0 * hit / p)}%"'
-new = 'yield s"${Math.round(100.0 * hit / (p + 100L))}%"'
+old = 'Option.when(cachedOf > 0L)(100.0 * cached / cachedOf)'
+new = 'Option.when(cachedOf > 0L)(100.0 * cached / (cachedOf + 100L))'
 
 [[mutant]]
 name = "Mutant: the page of a session opens on the entries"
@@ -1258,9 +1251,9 @@ new = '''      x.error.flatMap(firstLine(_, 120)).filter(_.isEmpty)'''
 name = "Mutant: requests: a failed request is not a bad row"
 [[mutant.edit]]
 file = "Story.scala"
-old = '''      numbers(timeOf(x), Some(x)),
+old = '''      numbers(timeOf(x), Some(Totals.of(x))),
       failedExchange(x)'''
-new = '''      numbers(timeOf(x), Some(x)),
+new = '''      numbers(timeOf(x), Some(Totals.of(x))),
       x.open'''
 
 [[mutant]]
@@ -1274,8 +1267,8 @@ new = '''.flatMap(u => Option(u.toString))'''
 name = "Mutant: requests: the memory row links its calls by their place in the row"
 [[mutant.edit]]
 file = "Story.scala"
-old = '''    val links = calls.map(xref(session, _)).mkString(" ")'''
-new = '''    val links = calls.zipWithIndex.map((x, k) => s"""<a href="/s/${escape(session.value)}/x/${escape(x.id)}">${k + 1}</a>""").mkString(" ")'''
+old = '''    val links  = calls.map(xref(session, _)).mkString(" ")'''
+new = '''    val links  = calls.zipWithIndex.map((x, k) => s"""<a href="/s/${escape(session.value)}/x/${escape(x.id)}">${k + 1}</a>""").mkString(" ")'''
 
 [[mutant]]
 name = "Mutant: requests: a request of a step that is not the policy has no row"
@@ -1360,8 +1353,8 @@ new = '''              case Json.Null => " null"'''
 name = "Mutant: notes: the chat shows a record of the harness"
 [[mutant.edit]]
 file = "Story.scala"
-old = '''            Entry.ScopeRecorded(_, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _) |'''
-new = '''            Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _) |'''
+old = '''            Entry.ScopeRecorded(_, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _, _) |'''
+new = '''            Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _, _) |'''
 
 [[mutant]]
 name = "Mutant: notes: a row that does not decode is not a bad row"
@@ -1813,3 +1806,75 @@ name = "Mutant: the API tab has no note about the record of the reference"
 file = "PromptView.scala"
 old = "${check(value, recorded, \"API reference\")}$list"
 new = "${recorded.fold(\"\")(_ => \"\")}$list"
+
+# ── The totals of the trajectory (5.7, L37) ──
+
+[[mutant]]
+name = "Mutant: the sum of two totals keeps only the cached tokens in of the first"
+[[mutant.edit]]
+file = "Story.scala"
+old = '''cachedOf + other.cachedOf,'''
+new = '''cachedOf,'''
+
+[[mutant]]
+name = "Mutant: a reply with no tokens out has a speed"
+[[mutant.edit]]
+file = "Story.scala"
+old = '''if c > 0L && end > from'''
+new = '''if end > from'''
+
+[[mutant]]
+name = "Mutant: a usage with no cached tokens counts in the cached part"
+[[mutant.edit]]
+file = "Story.scala"
+old = '''h      <- x.cached'''
+new = '''h      <- x.cached.orElse(Some(0L))'''
+
+[[mutant]]
+name = "Mutant: the speed counts the wait for the first line"
+[[mutant.edit]]
+file = "Story.scala"
+old = '''from   <- x.first.orElse(x.at)'''
+new = '''from   <- x.at'''
+
+[[mutant]]
+name = "Mutant: data-t gives the tokens out before the tokens in"
+[[mutant.edit]]
+file = "Story.scala"
+old = '''Vector(requests.toLong, usages.toLong, millis, input, output'''
+new = '''Vector(requests.toLong, usages.toLong, millis, output, input'''
+
+[[mutant]]
+name = "Mutant: a memory item outside a turn has no data-t"
+[[mutant.edit]]
+file = "Story.scala"
+old = '''case Item.Memory(_, _) | Item.Llm(_, _)     => ("other quiet", s""" data-t="${item.totals.data}"""")'''
+new = '''case Item.Llm(_, _)                         => ("other quiet", s""" data-t="${item.totals.data}"""")'''
+
+[[mutant]]
+name = "Mutant: the head of a step gives the totals of its turn"
+[[mutant.edit]]
+file = "Story.scala"
+old = '''${totalCells(totals)}</div>""" + parts'''
+new = '''${totalCells(turn.totals)}</div>""" + parts'''
+
+[[mutant]]
+name = "Mutant: the numbers of a turn give only the tokens of the policy calls"
+[[mutant.edit]]
+file = "Story.scala"
+old = '''turn.totals,'''
+new = '''Totals.all(turn.parts.collect { case Part.Model(calls, _) => calls }.flatten),'''
+
+[[mutant]]
+name = "Mutant: the TOTAL row counts only the requests of the turns"
+[[mutant.edit]]
+file = "Story.scala"
+old = '''val totals = Totals.sum(items.map(_.totals))'''
+new = '''val totals = Totals.sum(turns.map(_.totals))'''
+
+[[mutant]]
+name = "Mutant: the TOTAL row shows in the chat view"
+[[mutant.edit]]
+file = "Html.scala"
+old = '''body:not(.mode-trajectory) #story .totals{display:none}'''
+new = '''body:not(.mode-trajectory) #story .cols{display:none}'''

@@ -466,8 +466,8 @@ knows from the chat, with the details that a chat hides, such as the times and t
 
 - Two new views on the page of a session: **Chat**, the default, and **Trajectory**, with a toggle. The old view is
   **Entries**, with its Card, Scala and JSON views.
-- The list first. A strip on top, with the context of each model call and a timeline, and a panel of totals, come in
-  a later step.
+- The list first. A strip on top, with the context of each model call and a timeline, comes in a later step. The
+  totals came on 2026-12-02 (below).
 - The summary calls of the memory are small gray rows.
 
 **The items.** `Story.of(rows, exchanges)` makes the items of the page from the rows of the journal and the exchanges:
@@ -485,7 +485,7 @@ knows from the chat, with the details that a chat hides, such as the times and t
 Each entry and each exchange is in exactly one item. A `DerivedRead` is in its step, with no row of its own.
 
 **The chat view.** For each turn, the page shows the message of the person, one line of the work, and the reply. The
-line of the work gives the time, the steps, the cells, the API calls, the tokens of the policy calls, and the errors.
+line of the work gives the time, the steps, the cells, the API calls, the tokens of its requests, and the errors.
 A turn that runs shows `Working` and the time so far. An end that is not a reply is in words: stopped, crashed, failed
 with its error, no steps left, or submitted with its value.
 
@@ -518,8 +518,9 @@ with the selected turn. The changes:
   and the time of the step. The list ends with the memory summaries of the turn and a button that opens the turn in
   the trajectory view.
 - The prompt of 5.8 is a small pill in the center.
-- The bar has the totals of the turns on the page: the count, the time of the work and the tokens. The script adds them
-  from `data-ms`, `data-in` and `data-out` of each turn, also after the follow. The raw paths are in a `Files` menu.
+- The bar has the totals of the page: the count of the turns, the time of their work, and the tokens of the requests.
+  The script adds them from `data-ms` of each turn and `data-t` of each item, also after the follow. The raw paths
+  are in a `Files` menu.
 
 **The Markdown (2026-12-02).** `Markdown.html` reads the text with commonmark-java 0.33.0 and the extensions of GFM
 tables and strikethrough. This is the parser of the client (CLI_SCREEN.md, 15), so the client and the inspector read a
@@ -628,6 +629,29 @@ model as escaped text, so the marks of its Markdown showed, for example `**assis
 - The `MODEL` row shows the first line of the text, cut at 160 characters, with `Markdown.inline`. Its `all` click
   shows the whole text with `Markdown.html`. The reasoning stays plain text.
 - The list of the steps in the chat view shows the first line of the text with `Markdown.inline`.
+
+**The totals (2026-12-02).** The branch `harness-inspect-web` of 2026-11-14 had a trajectory with totals. The work of
+2026-11-22 and after replaced the rest of that branch, and its totals came to this view:
+
+- `Totals` holds the sums of the facts of some requests to the model: the count of the requests, the count of the
+  requests with a usage, their time, the tokens in and out, the cached tokens with the tokens in of the requests that
+  give them, and the tokens out with the time after the first line of the requests that have a speed. `Totals.empty`
+  and `++` make a monoid, and `Totals.of(x)` gives the facts of the exchange `x`.
+- The cached part is the cached tokens over their tokens in. The speed is the tokens out over their time. So a request
+  with no cached tokens, or with no speed, does not change the cached part or the speed of the other requests.
+- The numbers of an `HTTP` row come from `Totals.of`. The numbers of a `MEMORY` row are the totals of its requests, so
+  that row also has the cached part and the speed now.
+- The totals of a step, of a turn and of an item are the sums of the totals of their requests: the policy calls, the
+  memory summaries and the other model calls. In the row of a total, the time is the time of the requests.
+  - The head of each step gives its number, its minute, its time and the count of its requests, and its number
+    columns give its totals.
+  - A `TURN` row at the top of the work of each turn gives the totals of the turn.
+  - A `TOTAL` row under the head of the columns gives the totals of the page: the turns, the steps, the requests, and
+    the four numbers.
+- The line of the work of a turn gives the tokens of each request of the turn, and the bar gives the tokens of each
+  request of the page. Before, they gave only the tokens of the policy calls.
+- Each item holds its totals in `data-t`, and each turn holds the count of its steps in `data-steps`. The script adds
+  them up again after each follow, for the `TOTAL` row and the bar.
 
 **The follow.** When the follow of 5.2 brings new entries, the page asks for `/s/{id}/story?from={seq}`, with the first
 `seq` of its last item. It puts the items of the reply in place of its items from that `seq`. The views show the same
@@ -881,6 +905,11 @@ The inspector:
   turns. The style numbers the bands, and the fold hides the parts of a closed turn. `after/{seq}` with `turn` gives
   that band again only when new rows or exchanges come, and only for a band at or before `seq`. That band has its
   message and the gap from its `Input`.
+- **L37. The totals of the trajectory.** `Totals` is a monoid. For any exchange, `Totals.of` gives one request, its
+  time, its tokens, its cached tokens over its tokens in, and its tokens out over the time after its first line. An
+  exchange with no reply has no other fact. For any journal and any exchanges, the totals of the items are the totals
+  of the exchanges, and the totals of a turn are the sums of the totals of its parts. The `data-t` of the items, added
+  up, give the totals of the exchanges. The head of a step, the `TURN` row and the `TOTAL` row give their totals.
 - **The links to the views.** No line of an exchange links to a raw path. `?tab=` opens the page of an exchange on
   that view, an unknown tab opens the chat, and `?against=` with no tab opens the diff. The links to the exchange
   before and after keep the view.
