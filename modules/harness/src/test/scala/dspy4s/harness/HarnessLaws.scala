@@ -640,7 +640,7 @@ class HarnessLaws extends FunSuite:
     // The footer of a client shows the size of the last view of the memory and its budget (10.6).
     val journal = Support.journal()
     Support.open(journal)
-    journal.commit(Entry.StepStarted(0)): Unit
+    journal.commitEntries(Entry.StepStarted(0)): Unit
     val seen     = java.util.concurrent.ConcurrentLinkedQueue[(Int, Int)]()
     val progress = new MemoryProgress:
       override def projected(chars: Int, budget: Int): Unit = seen.add((chars, budget)): Unit
@@ -711,12 +711,12 @@ class HarnessLaws extends FunSuite:
         zooms
       )
       try
-        journal.commit(Entry.StepStarted(0)): Unit
+        journal.commitEntries(Entry.StepStarted(0)): Unit
         assert(effects.callPolicy(mustAnswer = false).isRight)
         assertEquals((updates.get, reads), (1, Vector(Entry.DerivedRead(DerivationName.Memory, 3L))))
         // The second step of the turn uses the derived data of the first step.
         build.set(5L)
-        journal.commit(
+        journal.commitEntries(
           Entry.Acted("", "look", Some("println(1)")),
           Entry.Observed("1", CellOutcome.Ok, Map.empty),
           Entry.StepStarted(1)
@@ -724,9 +724,9 @@ class HarnessLaws extends FunSuite:
         assert(effects.callPolicy(mustAnswer = false).isRight)
         assertEquals((updates.get, reads.size), (1, 1))
         // The next turn updates again, and reads the new build number.
-        journal.commit(Entry.Acted("", "FAKE-ONE", None), Entry.TurnEnded(TurnOutcome.Replied("FAKE-ONE"))): Unit
+        journal.commitEntries(Entry.Acted("", "FAKE-ONE", None), Entry.TurnEnded(TurnOutcome.Replied("FAKE-ONE"))): Unit
         journal.run(Command.Send(RequestId("m2"), "more", Map.empty), Source.User): Unit
-        journal.commit(Entry.StepStarted(0)): Unit
+        journal.commitEntries(Entry.StepStarted(0)): Unit
         assert(effects.callPolicy(mustAnswer = false).isRight)
         assertEquals((updates.get, reads.map(_.build)), (2, Vector(3L, 5L)))
         // Each read comes right after the StepStarted of the first step of its turn.
@@ -769,14 +769,17 @@ class HarnessLaws extends FunSuite:
         zooms
       )
     def step(n: Int): Unit =
-      journal.commit(Entry.Acted("", "look", Some("println(1)")), Entry.Observed("1", CellOutcome.Ok, Map.empty)): Unit
-      journal.commit(Entry.StepStarted(n)): Unit
+      journal.commitEntries(
+        Entry.Acted("", "look", Some("println(1)")),
+        Entry.Observed("1", CellOutcome.Ok, Map.empty)
+      ): Unit
+      journal.commitEntries(Entry.StepStarted(n)): Unit
     val script = (1 to 4).map(_ => policy("look", Some("println(1)")))
     val model  = ScriptLm(script*)
     withModel(model) {
       val one = effects
       try
-        journal.commit(Entry.StepStarted(0)): Unit
+        journal.commitEntries(Entry.StepStarted(0)): Unit
         assert(one.callPolicy(mustAnswer = false).isRight)
         val parts = Vector(PromptPart(0, 11, Vector("folder")), PromptPart(13, 23, Vector("shell")))
         assertEquals(records.map(_.map(_.name)), Vector(Vector("task", "apiReference")))

@@ -57,10 +57,12 @@ class ControlLaws extends FunSuite:
     val start  = Entry.Releasing(Vector(step.item))
     val inTurn = run(idle, Command.Send(RequestId("m1"), "work", Map.empty))
     val ended  = run(idle, Command.Close(SessionOutcome.Parked, "done"))
-    assertEquals(decide(Command.Commit(Vector(start)), idle), Right(Vector(start)))
-    assert(decide(Command.Commit(Vector(start)), inTurn).isLeft)
-    assert(decide(Command.Commit(Vector(start)), ended).isLeft)
-    assert(decide(Command.Commit(Vector(start)), releasing).isLeft)
+    assertEquals(decide(commitOf(idle, start), idle), Right(Vector(start)))
+    assert(Move.checked(inTurn, start).isLeft)
+    assert(Move.checked(ended, start).isLeft)
+    assert(Move.checked(releasing, start).isLeft)
+    // A move from the idle session is refused after a turn started.
+    assert(decide(Command.Commit(Vector(moveOf(idle, start))), inTurn).isLeft)
     assert(needsFlush(start) && needsFlush(Entry.Released(step)))
   }
 
@@ -68,13 +70,13 @@ class ControlLaws extends FunSuite:
     val rule = GuardRule("exec", ArgMatch.AnyArgs)
     assertEquals(decide(Command.Send(RequestId("m1"), "work", Map.empty), releasing), Left(Rejection.Releasing))
     assertEquals(decide(Command.Grant(RequestId("g1"), rule, GrantLifetime.Once), releasing), Left(Rejection.Releasing))
-    assertEquals(decide(Command.Commit(Vector(Entry.Released(step))), releasing), Right(Vector(Entry.Released(step))))
+    assertEquals(decide(commitOf(releasing, Entry.Released(step)), releasing), Right(Vector(Entry.Released(step))))
     assert(decide(Command.StopJobs(JobSelector.All, "release"), releasing).isRight)
     assert(decide(Command.Close(SessionOutcome.Parked, "done"), releasing).isRight)
   }
 
   test("Releasing: a Released needs its Releasing, and an Activate of a releasing session starts no turn") {
-    assert(decide(Command.Commit(Vector(Entry.Released(step))), idle).isLeft)
+    assert(Move.checked(idle, Entry.Released(step)).isLeft)
     val waiting = releasing.edit(waiting = 1)
     decide(Command.Activate(versions, config()), waiting) match
       case Right(entries) => assert(!entries.contains(Entry.TurnStarted), entries.toString)
@@ -130,9 +132,9 @@ class ControlLaws extends FunSuite:
     val answered = commit(last, Vector(Entry.StepStarted(0), Entry.Acted("", "done", None)))
     val ended    = Vector(Entry.TurnEnded(TurnOutcome.Replied("done")))
     val fromPeer = commitFrom(answered, Command.Send(RequestId("x"), "more", Map.empty), other)
-    assertEquals(decide(Command.Commit(ended), fromPeer), Right(ended))
+    assertEquals(decide(commitOf(fromPeer, ended*), fromPeer), Right(ended))
     val fromPerson = commitFrom(answered, Command.Send(RequestId("p"), "go on", Map.empty), Source.User)
-    assertEquals(decide(Command.Commit(ended), fromPerson), Right(ended :+ Entry.TurnStarted))
+    assertEquals(decide(commitOf(fromPerson, ended*), fromPerson), Right(ended :+ Entry.TurnStarted))
   }
 
   test("Unattended: at the limit, a message of another session waits, and a message of the person starts the turn") {

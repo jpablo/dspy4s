@@ -4,12 +4,11 @@ import dspy4s.core.contracts.RuntimeContext
 import dspy4s.harness.{Budget, Draft, Harness, Journal, MemoryTree, Secrets, TurnEffects, drive, textSuffix}
 import dspy4s.harness.guest.{JobStatus, Mode, Scope}
 import dspy4s.harness.kernel.{Command, EffectId, Entry, Logged, Next, Position, ReleaseItem, ReleaseStep, RequestId}
+import dspy4s.harness.kernel.Moves.*
 import dspy4s.harness.kernel.{JobEnd, JobSelector, Owner, Rejection, ReleasePlans, ReleaseResult, ScopeState}
 import dspy4s.harness.kernel.{HostFacts, LoopEnd, irreversible, loopChildren, releasePlan}
 import dspy4s.harness.sandbox.Layout
-import dspy4s.harness.kernel.{
-  SessionConfig, SessionId, SessionOutcome, SessionState, Source, TurnOutcome, closing, next
-}
+import dspy4s.harness.kernel.{SessionConfig, SessionId, SessionOutcome, SessionState, Source, TurnOutcome, next}
 import dspy4s.harness.kernel.{repair, state as foldOf}
 
 import java.nio.channels.{FileChannel, FileLock, OverlappingFileLockException}
@@ -593,10 +592,12 @@ final class LocalHost private (
       : Either[HostError, (Vector[ReleaseStep], Vector[ReleaseItem])] =
     val s = session.state
     if s.releasing then Right(releaseOf(session.read(-1)))
-    else if s.position != Position.NoTurn then Left(HostError.Rejected(Rejection.TurnOpen))
     else
-      val plan = plans(scopeStateOf(id, s.config.scope), outcome, refOf(id), archiveOf(id))
-      session.runAs(Command.Commit(Vector(Entry.Releasing(plan))), Source.Harness).map(_ => (Vector.empty, plan))
+      s.asIdle match
+        case Some(idle) =>
+          val plan = plans(scopeStateOf(id, s.config.scope), outcome, refOf(id), archiveOf(id))
+          session.runAs(Command.Commit(Vector(idle.release(plan))), Source.Harness).map(_ => (Vector.empty, plan))
+        case None => Left(HostError.Rejected(Rejection.TurnOpen))
 
   /** Runs each item of `items` in order, and commits `Released` with its step before the next item (7.9). `before`
     * holds the steps of the release before this call. An item that `irreversible` gives, with the items whose steps are
@@ -618,7 +619,10 @@ final class LocalHost private (
           if risky && !confirm(item) then ReleaseResult.Skipped("the person gave no confirmation")
           else scopes.release(item, confirmed = risky)
         val step = ReleaseStep(item, result)
-        session.runAs(Command.Commit(Vector(Entry.Released(step))), Source.Harness).map(_ => steps :+ step)
+        session.state.asReleasing match
+          case Some(release) =>
+            session.runAs(Command.Commit(Vector(release.released(step))), Source.Harness).map(_ => steps :+ step)
+          case None => Left(HostError.Rejected(Rejection.OutOfOrder(Entry.Released(step))))
       case (stopped, _) => stopped
     }
 
@@ -1008,10 +1012,8 @@ private final class OpenSession private (
         if !endedFlag then
           val reason = s"the activation failed: $e"
           writer.run(Command.Abort(reason), Source.Harness): Unit
-          writer.run(
-            Command.Commit(closing(writer.state) :+ Entry.TurnEnded(TurnOutcome.Failed(reason))),
-            Source.Harness
-          ): Unit
+          val ends = writer.state.asTurn.fold(Vector.empty)(finish(_, TurnOutcome.Failed(reason)))
+          writer.run(Command.Commit(ends), Source.Harness): Unit
         clean = true
     finally
       guard.synchronized {
@@ -1087,7 +1089,9 @@ private final class OpenSession private (
           if turn == turnsEnded then
             publishScope(scope, turn)
             place.scopes.snapshot(scope).filter(_ => turn == turnsEnded).foreach { now =>
-              writer.run(Command.Commit(Vector(Entry.ScopeRecorded(now.head, now.clean))), Source.Harness): Unit
+              writer.state.asOpen.foreach { open =>
+                writer.run(Command.Commit(Vector(open.recordScope(now.head, now.clean))), Source.Harness): Unit
+              }
             }
         }): Unit
 

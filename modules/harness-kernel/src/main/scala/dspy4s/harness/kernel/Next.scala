@@ -1,39 +1,46 @@
 package dspy4s.harness.kernel
 
-/** The next piece of work of a session (4.3). */
+/** The next piece of work of a session (4.3). Each case holds the typed state that its work needs, so the worker makes
+  * its moves with the transitions of `Moves` (SESSION_STATE.md, 4.6).
+  */
 enum Next derives CanEqual:
 
   /** No open turn, or an effect is in progress. */
   case Wait
 
-  case CallPolicy(step: Int, mustAnswer: Boolean)
+  /** A call to the policy for the step of `turn`. */
+  case CallPolicy(turn: Running[Phase.BeforeStep], mustAnswer: Boolean)
 
-  case RunCell(cell: Long, code: String)
+  /** The run of the cell of `turn`. */
+  case RunCell(turn: Running[Phase.InCell])
 
-  case End(outcome: TurnOutcome)
+  /** The end of `turn` with `outcome`, with `Moves.finish`. */
+  case End(turn: TurnAt[Phase], outcome: TurnOutcome)
 
   /** The check of the goal after a turn (8.5): the goal, and the blocker of the last check or an empty text. */
-  case CheckGoal(goal: String, blocker: String)
+  case CheckGoal(idle: At[Life.Idle], goal: String, blocker: String)
 
 /** What comes next, from the state alone (4.3). So a session is an unfold of work and a fold of results. */
 def next(s: SessionState): Next =
-  if s.position == Position.NoTurn then checkOrWait(s)
-  else if s.stopping then Next.End(TurnOutcome.Aborted)
-  else
-    val limit = s.config.steps
-    s.position match
-      case Position.BeforeStep(i) if i < limit                                    => Next.CallPolicy(i, mustAnswer = false)
-      case Position.BeforeStep(i) if i == limit && s.config.kind == TurnKind.Chat =>
-        Next.CallPolicy(i, mustAnswer = true)
-      case Position.BeforeStep(_)                 => Next.End(TurnOutcome.Exhausted)
-      case Position.InCell(i, _, _) if i >= limit => Next.End(TurnOutcome.Exhausted)
-      case Position.InCell(_, cell, code)         => Next.RunCell(cell, code)
-      case Position.Answered(text)                => Next.End(TurnOutcome.Replied(text))
-      case Position.Finished(value)               => Next.End(TurnOutcome.Submitted(value))
-      case Position.InPolicy(_) | Position.NoTurn => Next.Wait
+  val limit = s.config.steps
+  s.life match
+    case Life.InTurn(live, phase, true)  => Next.End(At(s.common, Life.InTurn(live, phase, true)), TurnOutcome.Aborted)
+    case Life.InTurn(live, phase, false) =>
+      def ended(outcome: TurnOutcome): Next = Next.End(At(s.common, Life.InTurn(live, phase, false)), outcome)
+      phase match
+        case p: Phase.BeforeStep if p.step < limit || (p.step == limit && s.config.kind == TurnKind.Chat) =>
+          Running.of(At(s.common, Life.InTurn(live, p, false))).fold(Next.Wait)(Next.CallPolicy(_, p.step == limit))
+        case Phase.BeforeStep(_)                => ended(TurnOutcome.Exhausted)
+        case p: Phase.InCell if p.step >= limit => ended(TurnOutcome.Exhausted)
+        case p: Phase.InCell                    => Running.of(At(s.common, Life.InTurn(live, p, false))).fold(Next.Wait)(Next.RunCell(_))
+        case Phase.Answered(text)               => ended(TurnOutcome.Replied(text))
+        case Phase.Finished(value)              => ended(TurnOutcome.Submitted(value))
+        case Phase.InPolicy(_)                  => Next.Wait
+    case l: Life.Idle => checkOrWait(At(s.common, l))
+    case _            => Next.Wait
 
 /** With no open turn: the check of the goal when it is due (8.5), else `Wait`. */
-private def checkOrWait(s: SessionState): Next =
+private def checkOrWait(s: At[Life.Idle]): Next =
   (s.config.goal, s.loop) match
-    case (Some(goal), Some(loop)) if goalCheckDue(s) => Next.CheckGoal(goal, loop.blocker)
+    case (Some(goal), Some(loop)) if goalCheckDue(s) => Next.CheckGoal(s, goal, loop.blocker)
     case _                                           => Next.Wait

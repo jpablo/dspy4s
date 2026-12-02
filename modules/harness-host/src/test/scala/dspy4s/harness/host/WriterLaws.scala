@@ -2,6 +2,7 @@ package dspy4s.harness.host
 
 import dspy4s.harness.{Secrets, Support}
 import dspy4s.harness.kernel.*
+import dspy4s.harness.kernel.TestStates.*
 import dspy4s.harness.host.HostSupport.*
 
 import java.nio.file.Path
@@ -169,19 +170,17 @@ class WriterLaws extends munit.FunSuite:
         assert(w.run(activate, Source.Harness).isRight)
         assert(w.run(message("m1"), Source.User).isRight)
         val first = w.state.lastTurn
-        assert(w.run(Command.Commit(Vector(Entry.StepStarted(0))), Source.Harness, Some(one)).isRight)
+        assert(w.run(commitOf(w.state, Entry.StepStarted(0)), Source.Harness, Some(one)).isRight)
         assert(w.run(Command.Abort("FAKE-STOP"), Source.User).isRight)
         w.expire(first, one)
         assert(eventually()(w.state.position == Position.NoTurn), w.log.toString)
         assert(w.log.exists(_.entry == Entry.TurnEnded(TurnOutcome.Aborted)))
-        assertEquals(
-          w.run(Command.Commit(Vector(Entry.StepStarted(1))), Source.Harness, Some(one)),
-          Left(HostError.Fenced)
-        )
+        // The fence comes before `decide`, so each commit of the old ticket gets `Fenced`.
+        assertEquals(w.run(Command.Commit(Vector.empty), Source.Harness, Some(one)), Left(HostError.Fenced))
         // A later turn that stops too: the expire of the first turn does nothing to it, and its own expire closes it.
         assert(w.run(message("m2"), Source.User).isRight)
         val second = w.state.lastTurn
-        assert(w.run(Command.Commit(Vector(Entry.StepStarted(0))), Source.Harness, Some(two)).isRight)
+        assert(w.run(commitOf(w.state, Entry.StepStarted(0)), Source.Harness, Some(two)).isRight)
         assert(w.run(Command.Abort("FAKE-SECOND-STOP"), Source.User).isRight)
         w.expire(first, two)
         assert(w.run(message("m3"), Source.User).isRight)
@@ -208,7 +207,7 @@ class WriterLaws extends munit.FunSuite:
         assert(w.run(message("m1"), Source.User).isRight)
         // An Input needs a flush (4.1), and a StepStarted does not.
         assertEquals(file.lastSynchronous, "2")
-        assert(w.run(Command.Commit(Vector(Entry.StepStarted(0))), Source.Harness).isRight)
+        assert(w.run(commitOf(w.state, Entry.StepStarted(0)), Source.Harness).isRight)
         assertEquals(file.lastSynchronous, "1")
       finally w.close()
     }

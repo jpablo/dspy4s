@@ -48,7 +48,7 @@ class StateLaws extends ScalaCheckSuite:
 
   property("Store: the Observed entry of a repair writes nothing") {
     forAll(states) { s =>
-      val writes = repair(s).collect { case Entry.Observed(_, _, w) => w }
+      val writes = repair(s).map(_.entry).collect { case Entry.Observed(_, _, w) => w }
       assert(writes.forall(_.isEmpty), s"a repair wrote $writes")
     }
   }

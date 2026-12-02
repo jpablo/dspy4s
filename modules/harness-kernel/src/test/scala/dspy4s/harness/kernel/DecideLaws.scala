@@ -1,6 +1,7 @@
 package dspy4s.harness.kernel
 
 import TestStates.*
+import Moves.startCall
 
 import munit.ScalaCheckSuite
 import org.scalacheck.Prop.forAll
@@ -31,13 +32,16 @@ class DecideLaws extends ScalaCheckSuite:
   // ── Each row of the table of 4.5, and the rules for `Commit` ──
 
   test("Decide table: Activate commits repair(s), then Activated") {
-    assertEquals(decide(Command.Activate(versions, config()), inCell), Right(repair(inCell) :+ activated()))
+    assertEquals(
+      decide(Command.Activate(versions, config()), inCell),
+      Right(repair(inCell).map(_.entry) :+ activated())
+    )
   }
 
   test("Decide table: Activate with an input that waits also commits TurnStarted") {
     assertEquals(
       decide(Command.Activate(versions, config()), inTurn),
-      Right(repair(inTurn) ++ Vector(activated(), Entry.TurnStarted))
+      Right(repair(inTurn).map(_.entry) ++ Vector(activated(), Entry.TurnStarted))
     )
   }
 
@@ -65,17 +69,17 @@ class DecideLaws extends ScalaCheckSuite:
   }
 
   test("Decide table: a Commit of entries that are valid at their place commits them") {
-    assertEquals(decide(Command.Commit(Vector(Entry.StepStarted(0))), inTurn), Right(Vector(Entry.StepStarted(0))))
+    assertEquals(decide(commitOf(inTurn, Entry.StepStarted(0)), inTurn), Right(Vector(Entry.StepStarted(0))))
   }
 
   test("Decide table: a DerivedRead is valid only during a policy call, and it changes no part of the state") {
     // The first step of a turn records the build number of the derived data that it read (7.2, choice 3).
     val read     = Entry.DerivedRead(DerivationName.Memory, 7L)
     val inPolicy = commit(inTurn, Vector(Entry.StepStarted(0)))
-    assertEquals(decide(Command.Commit(Vector(read)), inPolicy), Right(Vector(read)))
+    assertEquals(decide(commitOf(inPolicy, read), inPolicy), Right(Vector(read)))
     assertEquals(commit(inPolicy, Vector(read)), inPolicy.edit(nextSeq = inPolicy.nextSeq + 1))
     Vector(inTurn, inCell, afterTurn, releasing).foreach { s =>
-      assertEquals(decide(Command.Commit(Vector(read)), s), Left(Rejection.OutOfOrder(read)))
+      assertEquals(Move.checked(s, read).left.map(_.entry), Left(read))
     }
   }
 
@@ -84,37 +88,39 @@ class DecideLaws extends ScalaCheckSuite:
     val field    = PromptField("task", "The folder.\n\nFAKE-SHELL", Vector(PromptPart(0, 11, Vector("folder"))))
     val recorded = Entry.PromptRecorded(Vector(field))
     val inPolicy = commit(inTurn, Vector(Entry.StepStarted(0)))
-    assertEquals(decide(Command.Commit(Vector(recorded)), inPolicy), Right(Vector(recorded)))
+    assertEquals(decide(commitOf(inPolicy, recorded), inPolicy), Right(Vector(recorded)))
     assertEquals(commit(inPolicy, Vector(recorded)), inPolicy.edit(nextSeq = inPolicy.nextSeq + 1))
     val both = Vector(Entry.DerivedRead(DerivationName.Memory, 7L), recorded)
-    assertEquals(decide(Command.Commit(both), inPolicy), Right(both))
+    assertEquals(decide(commitOf(inPolicy, both*), inPolicy), Right(both))
     Vector(inTurn, inCell, afterTurn, releasing).foreach { s =>
-      assertEquals(decide(Command.Commit(Vector(recorded)), s), Left(Rejection.OutOfOrder(recorded)))
+      assertEquals(Move.checked(s, recorded).left.map(_.entry), Left(recorded))
     }
     assertEquals(field.texts, Vector(Vector("folder") -> "The folder."))
     // A part that does not fit in the text is left out.
     assertEquals(field.copy(text = "The").texts, Vector.empty)
   }
 
-  test("Decide table: a Commit of an EffectStarted with the id of an open effect is refused") {
+  test("Decide table: an EffectStarted with the id of an open effect is refused") {
     // A second intent with one id would replace the first, and the first would get no outcome of its own.
     val started = Entry.EffectStarted(EffectId(cell, 0), "read", args)
     val open    = commit(inCell, Vector(started))
-    assertEquals(decide(Command.Commit(Vector(started)), open), Left(Rejection.OutOfOrder(started)))
+    assertEquals(Move.checked(open, started).left.map(_.entry), Left(started))
     val other = Entry.EffectStarted(EffectId(cell, 0), "write", args)
-    assertEquals(decide(Command.Commit(Vector(other)), open), Left(Rejection.OutOfOrder(other)))
+    assertEquals(Move.checked(open, other).left.map(_.entry), Left(other))
     val next = Entry.EffectStarted(EffectId(cell, 1), "write", args)
-    assertEquals(decide(Command.Commit(Vector(next)), open), Right(Vector(next)))
+    assertEquals(decide(commitOf(open, next), open), Right(Vector(next)))
   }
 
-  test("Decide table: an EffectStarted needs an id above each id that its cell started, also a closed one") {
-    // A replay answers each call by its id, so one id must name one call of the cell.
+  test("Decide table: the kernel gives each call the next id of its cell, also after a closed call") {
+    // A replay answers each call by its id, so one id must name one call of the cell (SESSION_STATE.md, 4.3).
     def started(n: Int) = Entry.EffectStarted(EffectId(cell, n), "read", args)
     val closed          = commit(inCell, Vector(started(0), Entry.EffectDone(EffectId(cell, 0), EffectResult.Unknown)))
-    assertEquals(decide(Command.Commit(Vector(started(0))), closed), Left(Rejection.OutOfOrder(started(0))))
-    assertEquals(decide(Command.Commit(Vector(started(2))), closed), Right(Vector(started(2))))
-    val later = commit(closed, Vector(started(2)))
-    assertEquals(decide(Command.Commit(Vector(started(1))), later), Left(Rejection.OutOfOrder(started(1))))
+    assertEquals(Move.checked(closed, started(0)).left.map(_.entry), Left(started(0)))
+    assertEquals(Move.checked(closed, started(2)).left.map(_.entry), Left(started(2)))
+    assertEquals(decide(commitOf(closed, started(1)), closed), Right(Vector(started(1))))
+    closed.asCell.flatMap(t => Running.of(t)) match
+      case Some(running) => assertEquals(running.startCall("read", args).entry, started(1))
+      case None          => fail("no open cell")
   }
 
   test("Decide table: an Abort in a turn commits StopRequested, which clears the inputs that wait") {
@@ -159,8 +165,7 @@ class DecideLaws extends ScalaCheckSuite:
   test("Decide table: a Commit of a JobEnded is refused, because only RecordJobEnd gives it") {
     // A worker commits through `Commit`, and only the host sees the end of a job.
     val end = Entry.JobEnded(job, JobEnd.Exited(0))
-    for s <- Vector(spawned, afterTurn) do
-      assertEquals(decide(Command.Commit(Vector(end)), s), Left(Rejection.OutOfOrder(end)))
+    for s <- Vector(spawned, afterTurn) do assertEquals(Move.checked(s, end).left.map(_.entry), Left(end))
   }
 
   test("Decide table: a Grant with a known request id commits nothing") {
@@ -228,8 +233,7 @@ class DecideLaws extends ScalaCheckSuite:
   test("Decide table: a Commit of a ModelChanged is refused, because only ChangeModel gives it") {
     // A worker commits through `Commit`, and only a client changes the model.
     val changed = Entry.ModelChanged(withEffort("high"))
-    for s <- Vector(idle, inTurn) do
-      assertEquals(decide(Command.Commit(Vector(changed)), s), Left(Rejection.OutOfOrder(changed)))
+    for s <- Vector(idle, inTurn) do assertEquals(Move.checked(s, changed).left.map(_.entry), Left(changed))
   }
 
   test("Decide table: Close commits Ended only with no open turn") {
@@ -243,19 +247,25 @@ class DecideLaws extends ScalaCheckSuite:
   test("Decide table: after StopRequested, only outcomes can commit") {
     val stopped = commit(inCell, Vector(Entry.StopRequested("stop")))
     val intent  = Entry.EffectStarted(EffectId(cell, 0), "read", args)
-    assertEquals(decide(Command.Commit(Vector(intent)), stopped), Left(Rejection.OutOfOrder(intent)))
+    assertEquals(Move.checked(stopped, intent).left.map(_.entry), Left(intent))
+    // A move of an intent from before the stop is refused too.
+    assertEquals(decide(Command.Commit(Vector(moveOf(inCell, intent))), stopped), Left(Rejection.OutOfOrder(intent)))
     val outcome = Entry.Observed("", CellOutcome.Failed("stopped"), Map.empty)
-    assertEquals(decide(Command.Commit(Vector(outcome)), stopped), Right(Vector(outcome)))
+    assertEquals(decide(commitOf(stopped, outcome), stopped), Right(Vector(outcome)))
   }
 
   test("Decide table: EffectStarted needs an EffectId of the current cell") {
     val late = Entry.EffectStarted(EffectId(cell - 1, 0), "write", args)
-    assertEquals(decide(Command.Commit(Vector(late)), inCell), Left(Rejection.OutOfOrder(late)))
+    assertEquals(Move.checked(inCell, late).left.map(_.entry), Left(late))
   }
 
   test("Decide table: a late EffectDone of a closed effect adds nothing") {
-    val late = Entry.EffectDone(EffectId(cell, 0), EffectResult.Unknown)
-    assertEquals(decide(Command.Commit(Vector(late)), inCell), Right(Vector.empty))
+    // The writer made the outcome while the call was open, and a stop closed the call before the commit.
+    val id     = EffectId(cell, 0)
+    val open   = commit(inCell, Vector(Entry.EffectStarted(id, "read", args)))
+    val late   = moveOf(open, Entry.EffectDone(id, EffectResult.Value(args, "x")))
+    val closed = commit(open, Vector(Entry.EffectDone(id, EffectResult.Unknown)))
+    assertEquals(decide(Command.Commit(Vector(late)), closed), Right(Vector.empty))
   }
 
   test("Decide table: if an input waits when TurnEnded commits, TurnStarted commits with it") {
@@ -269,7 +279,7 @@ class DecideLaws extends ScalaCheckSuite:
       )
     )
     val end = Entry.TurnEnded(TurnOutcome.Replied("an answer"))
-    assertEquals(decide(Command.Commit(Vector(end)), answered), Right(Vector(end, Entry.TurnStarted)))
+    assertEquals(decide(commitOf(answered, end), answered), Right(Vector(end, Entry.TurnStarted)))
   }
 
   // ── The laws of 4.7 ──
@@ -294,7 +304,9 @@ class DecideLaws extends ScalaCheckSuite:
   }
 
   property("Language: a journal after a repair is a word of the language of 4.1") {
-    forAll(schedules)(run => assertEquals(grammar(append(run.journal, repair(folded(run.journal)))), Vector.empty))
+    forAll(schedules)(run =>
+      assertEquals(grammar(append(run.journal, repair(folded(run.journal)).map(_.entry))), Vector.empty)
+    )
   }
 
   property(

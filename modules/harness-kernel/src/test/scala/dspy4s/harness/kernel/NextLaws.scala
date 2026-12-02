@@ -15,41 +15,41 @@ class NextLaws extends ScalaCheckSuite:
   private def after(entries: Entry*): SessionState = folded(journal((turnEntries() ++ entries)*))
 
   test("Next rules: with no open turn, next waits") {
-    assertEquals(next(idle), Next.Wait)
+    assertEquals(nextPlan(idle), Plan.Wait)
   }
 
   test("Next rules: before a step under the step limit, next calls the policy") {
-    assertEquals(next(inTurn), Next.CallPolicy(0, mustAnswer = false))
+    assertEquals(nextPlan(inTurn), Plan.CallPolicy(0, mustAnswer = false))
   }
 
   test("Next rules: a chat turn at the step limit gets one more policy call, which must answer") {
-    assertEquals(next(folded(journal(turnEntries(config(steps = 0))*))), Next.CallPolicy(0, mustAnswer = true))
+    assertEquals(nextPlan(folded(journal(turnEntries(config(steps = 0))*))), Plan.CallPolicy(0, mustAnswer = true))
   }
 
   test("Next rules: a program call at the step limit ends with Exhausted") {
     val program = folded(journal(turnEntries(config(kind = TurnKind.Program, steps = 0))*))
-    assertEquals(next(program), Next.End(TurnOutcome.Exhausted))
+    assertEquals(nextPlan(program), Plan.End(TurnOutcome.Exhausted))
   }
 
   test("Next rules: the harness runs no cell from the extra policy call of a chat turn") {
     val extra = folded(
       journal((turnEntries(config(steps = 0)) ++ Vector(Entry.StepStarted(0), Entry.Acted("", "", Some("1"))))*)
     )
-    assertEquals(next(extra), Next.End(TurnOutcome.Exhausted))
+    assertEquals(nextPlan(extra), Plan.End(TurnOutcome.Exhausted))
   }
 
   test("Next rules: during the policy call, next waits") {
-    assertEquals(next(after(Entry.StepStarted(0))), Next.Wait)
+    assertEquals(nextPlan(after(Entry.StepStarted(0))), Plan.Wait)
   }
 
   test("Next rules: after Acted with code, next runs the cell") {
-    assertEquals(next(inCell), Next.RunCell(cell, "1 + 1"))
+    assertEquals(nextPlan(inCell), Plan.RunCell(cell, "1 + 1"))
   }
 
   test("Next rules: a reply with no cell ends the turn with Replied") {
     assertEquals(
-      next(after(Entry.StepStarted(0), Entry.Acted("", "an answer", None))),
-      Next.End(TurnOutcome.Replied("an answer"))
+      nextPlan(after(Entry.StepStarted(0), Entry.Acted("", "an answer", None))),
+      Plan.End(TurnOutcome.Replied("an answer"))
     )
   }
 
@@ -60,7 +60,7 @@ class NextLaws extends ScalaCheckSuite:
       Entry.Acted("", "", Some("submit(42)")),
       Entry.Observed("", CellOutcome.Submitted(value), Map.empty)
     )
-    assertEquals(next(done), Next.End(TurnOutcome.Submitted(value)))
+    assertEquals(nextPlan(done), Plan.End(TurnOutcome.Submitted(value)))
   }
 
   test("Next rules: after a cell, next calls the policy for the next step") {
@@ -69,7 +69,7 @@ class NextLaws extends ScalaCheckSuite:
       Entry.Acted("", "", Some("1 + 1")),
       Entry.Observed("2", CellOutcome.Ok, Map.empty)
     )
-    assertEquals(next(done), Next.CallPolicy(1, mustAnswer = false))
+    assertEquals(nextPlan(done), Plan.CallPolicy(1, mustAnswer = false))
   }
 
   /** The turn of `s` after a `StopRequested`. A turn that stops already gets no second one, as from `decide`. */
@@ -78,7 +78,7 @@ class NextLaws extends ScalaCheckSuite:
 
   property("Stop: after StopRequested, next ends the turn with Aborted") {
     forAll(states) { s =>
-      if s.position != Position.NoTurn then assertEquals(next(stoppedOf(s)), Next.End(TurnOutcome.Aborted))
+      if s.position != Position.NoTurn then assertEquals(nextPlan(stoppedOf(s)), Plan.End(TurnOutcome.Aborted))
     }
   }
 
@@ -98,6 +98,10 @@ class NextLaws extends ScalaCheckSuite:
           Entry.EffectStarted(EffectId(cellNow, 1000), "write", Json.Null)
         )
         for intent <- intents do
-          assertEquals(decide(Command.Commit(Vector(intent)), stopped), Left(Rejection.OutOfOrder(intent)))
+          assertEquals(Move.checked(stopped, intent).left.map(_.entry), Left(intent))
+          // A move of the intent from before the stop is refused too.
+          Move.checked(s, intent).foreach { move =>
+            assertEquals(decide(Command.Commit(Vector(move)), stopped), Left(Rejection.OutOfOrder(intent)))
+          }
     }
   }

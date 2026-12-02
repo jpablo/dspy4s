@@ -102,8 +102,10 @@ class HandlerLaws extends FunSuite:
     def log: Vector[Logged]                                                    = inner.log
     def run(command: Command, sender: Source): Either[Rejection, SessionState] =
       val n = command match
-        case Command.Commit(Vector(Entry.EffectStarted(id, _, _))) => id.n
-        case _                                                     => -1
+        case Command.Commit(Vector(move)) => move.entry match
+            case Entry.EffectStarted(id, _, _) => id.n
+            case _                             => -1
+        case _ => -1
       if n == 0 then
         firstWaits.countDown()
         secondDone.await(500, TimeUnit.MILLISECONDS): Unit

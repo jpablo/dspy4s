@@ -1,5 +1,6 @@
 package dspy4s.harness.kernel
 
+import Moves.*
 import munit.{Assertions, Location}
 import zio.blocks.schema.json.Json
 
@@ -19,6 +20,34 @@ object TestStates:
   /** The state of the fork of `prefix`, which must fold. */
   def forkedOf(prefix: Vector[Logged])(using Location): SessionState =
     forked(prefix).fold(e => Assertions.fail(s"the prefix does not fold: ${e.words}"), identity)
+
+  /** The move of `entry` at `s` (`Move.checked`), which must fit. */
+  def moveOf(s: SessionState, entry: Entry)(using Location): Move[Life] =
+    Move.checked(s, entry).fold(e => Assertions.fail(s"the entry does not fit: ${e.words}"), identity)
+
+  /** The moves of `entries` from `s`, each one at the state after the one before it. They must fit. */
+  def movesOf(s: SessionState, entries: Entry*)(using Location): Vector[Move[Life]] =
+    Move.checkedAll(s, entries.toVector).fold(e => Assertions.fail(s"the entries do not fit: ${e.words}"), identity)
+
+  /** The `Commit` of `entries` from `s`. The entries must fit at `s`. */
+  def commitOf(s: SessionState, entries: Entry*)(using Location): Command = Command.Commit(movesOf(s, entries*))
+
+  /** The next piece of work as plain values, so a law can compare it with `assertEquals`. */
+  enum Plan derives CanEqual:
+    case Wait
+    case CallPolicy(step: Int, mustAnswer: Boolean)
+    case RunCell(cell: Long, code: String)
+    case End(outcome: TurnOutcome)
+    case CheckGoal(goal: String, blocker: String)
+
+  /** `next(s)` as a `Plan`. */
+  def nextPlan(s: SessionState): Plan =
+    next(s) match
+      case Next.Wait                         => Plan.Wait
+      case Next.CallPolicy(turn, mustAnswer) => Plan.CallPolicy(turn.step, mustAnswer)
+      case Next.RunCell(turn)                => Plan.RunCell(turn.cell, turn.code)
+      case Next.End(_, outcome)              => Plan.End(outcome)
+      case Next.CheckGoal(_, goal, blocker)  => Plan.CheckGoal(goal, blocker)
 
   extension (s: SessionState)
 

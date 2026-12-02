@@ -212,7 +212,7 @@ class GoalLeafLaws extends FunSuite:
     val model = KeptLm(reply)
     val j     = journal()
     open(j, config(kind = TurnKind.Chat), "FAKE-MESSAGE")
-    j.commit(
+    j.commitEntries(
       Entry.StepStarted(0),
       Entry.Acted("", "FAKE-STEP-TEXT", None),
       Entry.TurnEnded(TurnOutcome.Replied("x"))

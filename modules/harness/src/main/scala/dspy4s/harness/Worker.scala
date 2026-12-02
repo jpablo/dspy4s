@@ -1,7 +1,8 @@
 package dspy4s.harness
 
-import dspy4s.harness.kernel.{CellOutcome, Command, Entry, GoalCheck, Logged, Next, Rejection, SessionState, Source}
-import dspy4s.harness.kernel.{TurnOutcome, closing, next}
+import dspy4s.harness.kernel.{CellOutcome, Command, GoalCheck, Life, Logged, Move, Next, Rejection, Running}
+import dspy4s.harness.kernel.{SessionState, Source, TurnOutcome, next}
+import dspy4s.harness.kernel.Moves.*
 import zio.blocks.schema.json.Json
 
 import scala.annotation.tailrec
@@ -43,9 +44,11 @@ trait Journal:
   def log: Vector[Logged]
   def run(command: Command, sender: Source): Either[Rejection, SessionState]
 
-  /** A commit of the harness. */
-  final def commit(entries: Entry*): Either[Rejection, SessionState] =
-    run(Command.Commit(entries.toVector), Source.Harness)
+  /** A commit of the harness: moves that a writer made with the transitions of `Moves` (SESSION_STATE.md, 4.6). The
+    * journal checks each entry again at its state now, because the state can change after the read of the writer.
+    */
+  final def commit(moves: Move[Life]*): Either[Rejection, SessionState] =
+    run(Command.Commit(moves.toVector), Source.Harness)
 
 /** Runs the open turn to its end (4.6), and gives the state at `Next.Wait`. The worker holds no decision: `next` says
   * what comes, and the journal holds each result.
@@ -53,8 +56,9 @@ trait Journal:
   *   - `CallPolicy`: `StepStarted`, then the `Acted` of the reply from the policy. The policy runs only when the
   *     journal accepts the `StepStarted`. A failed call ends the turn with `TurnEnded(Failed)`, apart from a call that
   *     fails during a stop: then `next` ends the turn `Aborted`.
-  *   - `RunCell`: the cell, then `EffectDone(Unknown)` for each effect that a stop left open, and `Observed`.
-  *   - `End`: the entries of `closing`, and `TurnEnded`.
+  *   - `RunCell`: the cell, then `finishCell`: `EffectDone(Unknown)` for each effect that a stop left open, and
+  *     `Observed`.
+  *   - `End`: the moves of `finish`.
   *   - `CheckGoal`: the answer of `checkGoal` as `RecordGoalCheck` (8.5). A failed check, also one that throws, gives
   *     the answer of `GoalLeaf.failed`, so three failed checks end the loop as blocked. The journal must accept the
   *     check, else `drive` throws, because a new round would ask the leaf again.
@@ -71,28 +75,33 @@ def drive(journal: Journal, effects: TurnEffects): SessionState =
   val current = journal.state
   next(current) match
     case Next.Wait                         => current
-    case Next.CallPolicy(step, mustAnswer) =>
-      journal.commit(Entry.StepStarted(step)).foreach { _ =>
+    case Next.CallPolicy(turn, mustAnswer) =>
+      val started = turn.startStep
+      journal.commit(started).foreach { _ =>
+        // The turn after `StepStarted` has no stop request, so it is `Running`. The journal checks the `Acted` and the
+        // end at its state after the call.
+        val asked = started.after
         effects.callPolicy(mustAnswer) match
-          case Right(reply) => journal.run(
-              Command.Commit(Vector(Entry.Acted(reply.reasoning, reply.text, reply.code))),
-              Source.Policy
-            ): Unit
+          case Right(reply) => Running.of(asked).foreach { r =>
+              journal.run(Command.Commit(Vector(r.act(reply.reasoning, reply.text, reply.code))), Source.Policy): Unit
+            }
           // A call that a stop cut fails, and the stop ends the turn `Aborted` in the next round (10.3).
           case Left(error) =>
-            if !journal.state.stopping then journal.commit(Entry.TurnEnded(TurnOutcome.Failed(error))): Unit
+            if !journal.state.stopping then journal.commit(asked.endTurn(TurnOutcome.Failed(error))): Unit
       }
       drive(journal, effects)
-    case Next.RunCell(cell, code) =>
-      val result = effects.runCell(cell, code)
-      // A stop can leave effects open. The outcome of the cell comes from the cell, not from `closing`.
-      val open = closing(journal.state).collect { case done: Entry.EffectDone => done }
-      accepted(journal.commit((open :+ Entry.Observed(result.output, result.outcome, result.writes))*), "the cell")
+    case Next.RunCell(turn) =>
+      val result = effects.runCell(turn.cell, turn.code)
+      // A stop can leave effects open. The outcome of the cell comes from the cell, and each open effect gets Unknown.
+      journal.state.asCell match
+        case Some(cell) =>
+          accepted(journal.commit(cell.finishCell(result.output, result.outcome, result.writes)*), "the cell")
+        case None => throw IllegalStateException("the journal has no open cell after the run of the cell")
       drive(journal, effects)
-    case Next.End(outcome) =>
-      accepted(journal.commit((closing(journal.state) :+ Entry.TurnEnded(outcome))*), "the end of the turn")
+    case Next.End(turn, outcome) =>
+      accepted(journal.commit(finish(turn, outcome)*), "the end of the turn")
       drive(journal, effects)
-    case Next.CheckGoal(goal, blocker) =>
+    case Next.CheckGoal(_, goal, blocker) =>
       // An exception of the leaf is a failed check, so a leaf that always throws ends the loop as blocked.
       val asked =
         Try(effects.checkGoal(goal, blocker)).toEither.left.map(e => Option(e.getMessage).getOrElse(e.toString))

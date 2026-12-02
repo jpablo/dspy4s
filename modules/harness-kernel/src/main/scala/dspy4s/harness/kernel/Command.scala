@@ -13,7 +13,7 @@ enum Command derives CanEqual:
     */
   case Begin(versions: Versions, config: SessionConfig, request: RequestId, text: String, loop: Int = 0)
   case Send(request: RequestId, text: String, values: Map[String, Json])
-  case Commit(entries: Vector[Entry])
+  case Commit(moves: Vector[Move[Life]])
   case Abort(reason: String)
   case StopJobs(which: JobSelector, reason: String)
   case Grant(request: RequestId, rule: GuardRule, lifetime: GrantLifetime)

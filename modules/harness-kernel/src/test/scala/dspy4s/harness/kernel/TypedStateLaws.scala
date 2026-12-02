@@ -3,6 +3,7 @@ package dspy4s.harness.kernel
 import TestStates.*
 
 import munit.ScalaCheckSuite
+import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 import zio.blocks.schema.json.Json
 
@@ -259,7 +260,7 @@ class TypedStateLaws extends ScalaCheckSuite:
   property("S6 Finish: after the entries of repair, no turn is open") {
     forAll(schedules) { run =>
       for s <- everyState(run) do
-        commit(s, repair(s)).life match
+        commit(s, repair(s).map(_.entry)).life match
           case Life.InTurn(_, phase, _) => fail(s"a turn stays open in ${phase.productPrefix} after the repair")
           case _                        => ()
     }
@@ -272,4 +273,58 @@ class TypedStateLaws extends ScalaCheckSuite:
     assertEquals(foldedPrefix(bad), folded(good))
     // The entries after the first entry out of order do not count, also when they would fold.
     assertEquals(foldedPrefix(append(bad, Vector(Entry.TurnEnded(TurnOutcome.Aborted)))), folded(good))
+  }
+
+  /** The moves that a writer can make at `s` with the public transitions of `Moves`, each one as a chain from `s`. */
+  private def writerMoves(s: SessionState): Vector[Vector[Move[Life]]] =
+    import Moves.*
+    val step   = ReleaseStep(ReleaseItem.RemoveWorktree("repo", "path"), ReleaseResult.Done)
+    val single = Vector(
+      s.asIdle.map(_.release(Vector.empty)),
+      s.asReleasing.map(_.released(step)),
+      s.asOpen.map(_.recordScope("head", clean = true))
+    ).flatten
+    val work = next(s) match
+      case Next.CallPolicy(turn, _) => Vector(turn.startStep)
+      case Next.RunCell(turn)       => Vector(turn.startCall("op", args), turn.startCall("spawn", args))
+      case _                        => Vector.empty
+    val policy = s.asPolicy.flatMap(t => Running.of(t)).toVector.flatMap { r =>
+      Vector(r.note(Entry.DerivedRead(DerivationName.Memory, 1L)), r.act("why", "text", None), r.act("", "", Some("1")))
+    }
+    val cell = s.asCell.toVector.flatMap { t =>
+      t.life.phase.open.keys.toVector.flatMap(id => t.endCall(id, EffectResult.Value(args, "x")).toVector) ++
+        t.observe("out", CellOutcome.Ok, Map("k" -> args)).toVector
+    }
+    val chains = Vector(
+      s.asCell.map(_.closeCalls._1),
+      s.asCell.map(_.finishCell("out", CellOutcome.Submitted(args), Map.empty)),
+      s.asTurn.map(finish(_, TurnOutcome.Aborted)),
+      Some(repair(s))
+    ).flatten.filter(_.nonEmpty)
+    (single ++ work ++ policy ++ cell).map(Vector(_)) ++ chains
+
+  property("S3 Sound writers: each move of a writer folds from its state to the state of the move") {
+    forAll(schedules) { run =>
+      for s <- everyState(run); chain <- writerMoves(s) do
+        val last = chain.foldLeft(s) { (now, move) =>
+          val folded = evolve(now, Logged(now.nextSeq, meta, move.entry))
+          assertEquals(folded, Right(move.after), s"${move.entry.productPrefix} in ${now.life.productPrefix}")
+          move.after
+        }
+        assertEquals(last.nextSeq, s.nextSeq + chain.size)
+    }
+  }
+
+  property("S4 Reactions: after each decide, and after react itself, react gives nothing") {
+    forAll(schedules, commands, Gen.oneOf(Source.User, Source.Harness)) { (run, command, sender) =>
+      for s <- everyState(run) do
+        decide(command, s, sender).foreach { entries =>
+          val after = entries.foldLeft(s) { (now, entry) =>
+            evolved(now, Logged(now.nextSeq, Meta(0L, sourceOf(command, sender, entry), Taint.Trusted, true), entry))
+          }
+          assertEquals(react(after), Vector.empty, s"$command from $sender gave $entries")
+        }
+        val reacted = react(s).foldLeft(s)((now, move) => evolved(now, Logged(now.nextSeq, meta, move.entry)))
+        assertEquals(react(reacted), Vector.empty)
+    }
   }

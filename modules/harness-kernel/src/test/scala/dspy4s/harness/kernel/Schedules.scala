@@ -1,6 +1,7 @@
 package dspy4s.harness.kernel
 
 import TestStates.*
+import Moves.*
 
 import dspy4s.harness.guest.{Mode, Scope, StrategyName}
 import org.scalacheck.Gen
@@ -216,14 +217,14 @@ object Schedules:
     ).copy(goal = Option.when(random.nextBoolean())("the goal"))
     var host = Host(Vector.empty, 0, Vector.empty)
     host.send(Command.Activate(versions, config))
-    var table         = JobTableModel()
-    var request       = 0
-    var grantRequest  = 0
-    var lastGrant     = Option.empty[Command.Grant]
-    var late          = Vector.empty[Entry]
-    var lmInFlight    = false
+    var table        = JobTableModel()
+    var request      = 0
+    var grantRequest = 0
+    var lastGrant    = Option.empty[Command.Grant]
+    // A move that a cell or a policy call made, and that arrives late: after a stop, or after its cell ended.
+    var late          = Vector.empty[Move[Life]]
+    var inFlight      = Option.empty[Running[Phase.InPolicy]]
     var effectsLeft   = 0
-    var effectN       = 0
     var pendingStarts = Vector.empty[EffectId]
     var changed       = Vector.empty[EffectId]
     var answered      = Vector.empty[RequestId]
@@ -231,7 +232,7 @@ object Schedules:
     // A new process after a crash or a power loss. It reads the journal, and a new activation repairs the turn.
     def restart(kept: Vector[Logged], durable: Int): Unit =
       host = Host(kept, durable, host.marks.filter(_ <= kept.size))
-      lmInFlight = false
+      inFlight = None
       effectsLeft = 0
       late = Vector.empty
       pendingStarts = Vector.empty
@@ -248,39 +249,42 @@ object Schedules:
           changed = changed :+ id
           EffectResult.Value(value, "job")
         else EffectResult.Error("stopped")
-      host.send(Command.Commit(Vector(Entry.EffectDone(id, result))))
+      done(id, result)
 
-    def call(cell: Long, spawn: Boolean): Unit =
-      val id = EffectId(cell, effectN)
-      effectN += 1
+    // The outcome of the call `id`. A call that a stop closed takes no outcome, as from the recorder of a cell.
+    def done(id: EffectId, result: EffectResult): Unit =
+      host.live.asCell.flatMap(_.endCall(id, result)).foreach(move => host.send(Command.Commit(Vector(move))))
+
+    def call(spawn: Boolean): Unit =
       effectsLeft -= 1
-      if spawn then
-        if host.run(Command.Commit(Vector(Entry.EffectStarted(id, "spawn", value)))).isRight then
-          pendingStarts = pendingStarts :+ id
-      else
-        val args = random.nextInt(4) match
-          case 0 | 1 => value
-          case 2     => other
-          case _     => third
-        // In the runs with power losses, some calls only read. A read changes nothing, so it does not flush.
-        val op = if losses && random.nextBoolean() then "read" else "op"
-        if host.run(Command.Commit(Vector(Entry.EffectStarted(id, op, args)))).isRight then
-          guardCheck(host.live, op, args) match
-            case GuardResult.NeedsPerson(rule) =>
-              host.send(Command.Commit(Vector(Entry.EffectDone(id, EffectResult.NeedsApproval(rule)))))
-            case GuardResult.Refused(reason) =>
-              host.send(Command.Commit(Vector(Entry.EffectDone(id, EffectResult.Error(reason)))))
-            case GuardResult.Run =>
-              if op == "op" then changed = changed :+ id
-              // The calls of a cell run one at a time. A cell that an interrupt cut makes no more calls.
-              val done = Entry.EffectDone(id, EffectResult.Value(value, "x"))
-              if random.nextInt(4) == 0 then
-                late = late :+ done
-                effectsLeft = 0
-              else host.send(Command.Commit(Vector(done)))
+      host.live.asCell.flatMap(t => Running.of(t)).foreach { running =>
+        if spawn then
+          val move = running.startCall("spawn", value)
+          if host.run(Command.Commit(Vector(move))).isRight then pendingStarts = pendingStarts :+ move.callId
+        else
+          val args = random.nextInt(4) match
+            case 0 | 1 => value
+            case 2     => other
+            case _     => third
+          // In the runs with power losses, some calls only read. A read changes nothing, so it does not flush.
+          val op   = if losses && random.nextBoolean() then "read" else "op"
+          val move = running.startCall(op, args)
+          val id   = move.callId
+          if host.run(Command.Commit(Vector(move))).isRight then
+            guardCheck(host.live, op, args) match
+              case GuardResult.NeedsPerson(rule) => done(id, EffectResult.NeedsApproval(rule))
+              case GuardResult.Refused(reason)   => done(id, EffectResult.Error(reason))
+              case GuardResult.Run               =>
+                if op == "op" then changed = changed :+ id
+                // The calls of a cell run one at a time. A cell that an interrupt cut makes no more calls.
+                val result = EffectResult.Value(value, "x")
+                if random.nextInt(4) == 0 then
+                  late = late ++ host.live.asCell.flatMap(_.endCall(id, result)).toVector
+                  effectsLeft = 0
+                else done(id, result)
+      }
 
-    def endCell(cell: Long): Unit =
-      val done    = closing(host.live).collect { case entry @ Entry.EffectDone(_, _) => entry }
+    def endCell(): Unit =
       val outcome = random.nextInt(5) match
         case 0 => CellOutcome.Submitted(value)
         case 1 => CellOutcome.Failed("boom")
@@ -288,32 +292,35 @@ object Schedules:
       val writes: Map[String, Json] = outcome match
         case CellOutcome.Ok | CellOutcome.Submitted(_) => Map("k" -> value)
         case _                                         => Map.empty
-      host.send(Command.Commit(done :+ Entry.Observed("out", outcome, writes)))
-      // A late intent from the old cell must not enter a later cell.
-      if random.nextInt(4) == 0 then late = late :+ Entry.EffectStarted(EffectId(cell, 99), "op", value)
+      host.live.asCell.foreach { cell =>
+        // A late intent from the old cell must not enter a later cell.
+        val intent = Running.of(cell).map(_.startCall("op", value))
+        host.send(Command.Commit(cell.finishCell("out", outcome, writes)))
+        if random.nextInt(4) == 0 then late = late ++ intent.toVector
+      }
 
     def work(): Unit =
-      if lmInFlight then
-        lmInFlight = false
-        val code = if random.nextInt(4) == 0 then None else Some("cell")
-        host.send(Command.Commit(Vector(Entry.Acted("why", "text", code))))
-        effectsLeft = random.nextInt(3)
-        effectN = 0
-      else
-        next(host.live) match
-          case Next.Wait             => ()
-          case Next.CallPolicy(i, _) =>
-            if host.run(Command.Commit(Vector(Entry.StepStarted(i)))).isRight then lmInFlight = true
-          case Next.RunCell(cell, _) =>
-            if pendingStarts.nonEmpty then () // the `spawn` of this cell has not returned yet
-            else if effectsLeft > 0 then call(cell, spawn = random.nextInt(4) == 0)
-            else endCell(cell)
-          case Next.End(outcome)          => host.send(Command.Commit(closing(host.live) :+ Entry.TurnEnded(outcome)))
-          case Next.CheckGoal(_, blocker) =>
-            // The answer of the goal leaf: met at times, with a blocker that is at times the last one (8.5).
-            val now = Vector("", "a", "a", "a", "b")(random.nextInt(5))
-            val met = random.nextInt(4) == 0
-            host.send(Command.RecordGoalCheck(GoalCheck(met, "why", now, same = now.nonEmpty && now == blocker)))
+      inFlight match
+        case Some(policy) =>
+          inFlight = None
+          val code = if random.nextInt(4) == 0 then None else Some("cell")
+          host.send(Command.Commit(Vector(policy.act("why", "text", code))))
+          effectsLeft = random.nextInt(3)
+        case None => next(host.live) match
+            case Next.Wait                => ()
+            case Next.CallPolicy(turn, _) =>
+              val started = turn.startStep
+              if host.run(Command.Commit(Vector(started))).isRight then inFlight = Running.of(started.after)
+            case Next.RunCell(_) =>
+              if pendingStarts.nonEmpty then () // the `spawn` of this cell has not returned yet
+              else if effectsLeft > 0 then call(spawn = random.nextInt(4) == 0)
+              else endCell()
+            case Next.End(turn, outcome)       => host.send(Command.Commit(finish(turn, outcome)))
+            case Next.CheckGoal(_, _, blocker) =>
+              // The answer of the goal leaf: met at times, with a blocker that is at times the last one (8.5).
+              val now = Vector("", "a", "a", "a", "b")(random.nextInt(5))
+              val met = random.nextInt(4) == 0
+              host.send(Command.RecordGoalCheck(GoalCheck(met, "why", now, same = now.nonEmpty && now == blocker)))
 
     def grant(): Unit =
       val before                                = host.live
@@ -403,22 +410,22 @@ object Schedules:
     var rounds = 0
     while host.live.position != Position.NoTurn && rounds < 500 do
       rounds += 1
-      if lmInFlight then
-        lmInFlight = false
-        host.send(Command.Commit(Vector(Entry.Acted("why", "text", None))))
-      else
-        next(host.live) match
-          case Next.Wait =>
-            host.send(Command.Abort("rest"))
-            host.send(Command.Commit(closing(host.live) :+ Entry.TurnEnded(TurnOutcome.Aborted)))
-          case Next.CallPolicy(i, _) =>
-            host.send(Command.Commit(Vector(Entry.StepStarted(i))))
-            lmInFlight = true
-          case Next.RunCell(_, _) =>
-            val done = closing(host.live).collect { case entry @ Entry.EffectDone(_, _) => entry }
-            host.send(Command.Commit(done :+ Entry.Observed("o", CellOutcome.Ok, Map.empty)))
-          case Next.End(outcome)    => host.send(Command.Commit(closing(host.live) :+ Entry.TurnEnded(outcome)))
-          case Next.CheckGoal(_, _) => () // only with no open turn
+      inFlight match
+        case Some(policy) =>
+          inFlight = None
+          host.send(Command.Commit(Vector(policy.act("why", "text", None))))
+        case None => next(host.live) match
+            case Next.Wait =>
+              host.send(Command.Abort("rest"))
+              host.send(Command.Commit(host.live.asTurn.fold(Vector.empty)(finish(_, TurnOutcome.Aborted))))
+            case Next.CallPolicy(turn, _) =>
+              val started = turn.startStep
+              if host.run(Command.Commit(Vector(started))).isRight then inFlight = Running.of(started.after)
+            case Next.RunCell(_) => host.live.asCell.foreach(cell =>
+                host.send(Command.Commit(cell.finishCell("o", CellOutcome.Ok, Map.empty)))
+              )
+            case Next.End(turn, outcome) => host.send(Command.Commit(finish(turn, outcome)))
+            case Next.CheckGoal(_, _, _) => () // only with no open turn
     pendingStarts.foreach(startJob)
     Run(host.entries, host.live, host.durable, changed, answered, host.marks)
 

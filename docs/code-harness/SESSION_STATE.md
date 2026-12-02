@@ -1,6 +1,6 @@
 # The typed session state
 
-Status: accepted, 2026-12-02. Step 1 is built on the branch `worktree-typed-session-state` (6.1). Steps 2 to 5 wait.
+Status: accepted, 2026-12-02. Steps 1 and 2 are built on the branch `worktree-typed-session-state` (6.1, 6.2).
 
 A sketch of sections 4.1 to 4.6 compiled against the classes of `harness-kernel` before step 1, with `-Wunused:all` and
 strict equality: [session-state/TypedSessionState.scala](session-state/TypedSessionState.scala). It is not part of the
@@ -496,7 +496,7 @@ gives one line, with the first entry that the sketch refuses or the first entry 
    The readers and writers of the fold in the harness, the host and the CLI changed, and so did the tests.
 2. **Moves for the writers, and `react`.** `Commit(moves)`, `Work` in place of `Next`, `finish` in place of `closing`,
    the ids of calls from `startCall`, and `react` in place of the ten places of 4.6. The laws S3 and S4. Files: the 18
-   places of section 1, `Decide.scala` and `Next.scala`.
+   places of section 1, `Decide.scala` and `Next.scala`. Built (6.2).
 3. **The format number and the upcasts.** The column, the reader, the fixtures (Q2), and the law S7. Files:
    `SessionFile.scala` and a new file for the upcasts.
 4. **The sender.** `Input(from: Sender)` (format 2), and the command types of 4.7 (Q6).
@@ -535,6 +535,39 @@ The checks: 183 kernel tests (with 8 new laws), 334 harness tests, 249 host test
 pass, and `fmtCheck` passes. Two mutants of the router show that S1 and S2 can fail. The fold of the 84 local journals
 (3,174 entries) with the new kernel gives the fields of the oracle after each entry.
 
+### 6.2 Step 2 as built
+
+Step 2 is on the same branch, 2026-12-02. It differs from 4.3 and 4.6 in these points:
+
+- **The check of a commit.** `Command.Commit` takes moves, but the journal does not compare only the `seq` numbers. It
+  checks each entry of a move again with `evolve` at its state now, as `allowed` did. A message of the person can come
+  while a cell runs, and a check of the `seq` numbers would make each later intent of the cell stale. A move shows that
+  its entry was legal at the state that its writer read. The check at the commit covers a stop or another change after
+  that read.
+- **`Moves`.** The transitions are in `object Moves`. The ones that a `Commit` can give are public, and the others are
+  `private[kernel]`. A writer imports `Moves.*`. `Move.checked` and `Move.checkedAll` turn a raw entry into a move at
+  runtime, for the tests and for a tool.
+- **The narrowing.** `At` has `asIdle`, `asReleasing`, `asOpen`, `asTurn`, `asPolicy` and `asCell`, so a writer gets the
+  typed state that a transition needs.
+- **`Next`.** The enum keeps its name. Each case holds the typed state of its work: `CallPolicy` a `Running` turn
+  before a step, `RunCell` a `Running` cell, `End` the turn, and `CheckGoal` the idle session.
+- **The ids of the calls.** `startCall` gives the id, and `evolve` refuses an `EffectStarted` with another id. The
+  recorder of a cell has no counter now.
+- **The end of a turn.** `finish`, `closeCalls` and `finishCell` replace `closing`, and `repair` gives moves.
+- **`react`.** One rule after each command (4.6). Q1 is decided: `Begin` follows the same rule as each other command.
+  One test changed: it built a session with no goal and a loop at its limit with the raw fold, but through `decide` the
+  end of that turn ends the loop with `Limit`. The test now uses a session with a goal.
+- **The tests.** The kernel tests have `commitOf`, `moveOf`, `movesOf` and `nextPlan`, and the harness tests have
+  `commitEntries`. The run generator makes its moves with the transitions, and a late entry is a move from an old
+  state. Two laws of `decide` changed: an id must be the next id of the cell, and a late outcome is a move from the time
+  when the call was open.
+- **The laws.** S3 checks each move that a writer can make at each state of the runs, and S4 checks `react` after each
+  command and after `react` itself.
+
+The checks: 185 kernel tests, 334 harness tests, 249 host tests, 190 CLI tests and 130 inspector tests pass, and
+`fmtCheck` passes. The fold of the 85 local journals (3,190 entries) gives the fields of the oracle after each entry,
+so each real journal has the ids that the kernel gives.
+
 ## 7. What stays out
 
 - **Types for the order of a whole journal**, for example indexed monads or session types. The journal comes from disk,
@@ -548,8 +581,8 @@ pass, and `fmtCheck` passes. Two mutants of the router show that S1 and S2 can f
 
 ## 8. Open questions
 
-- **Q1.** `TurnLimit.AtMost(turns: Int)` allows 0 and negative counts, which no source makes. Make the count a positive
-  type, or keep the rule of `Begin` that starts its turn with no condition?
+- **Q1.** Decided on 2026-12-02: `Begin` follows the one rule of `react` (6.2). `TurnLimit.AtMost(turns: Int)` still
+  allows a count of 0 or less, which no source makes.
 - **Q2.** Real journals hold private text. Make the fixtures of 4.8 from test sessions, or from a scrubbed copy of real
   journals? And keep `CheckJournals.scala` as a local script that a person runs before a change of the fold?
 - **Q3.** Keep the old fields as methods for good, or move each reader to a match on `life` after step 1?

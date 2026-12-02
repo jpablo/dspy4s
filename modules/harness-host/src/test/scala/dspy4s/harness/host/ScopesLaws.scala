@@ -4,6 +4,7 @@ import dspy4s.harness.{PolicyReply, Secrets, Support}
 import dspy4s.harness.Support.answer
 import dspy4s.harness.guest.Scope
 import dspy4s.harness.kernel.*
+import dspy4s.harness.kernel.TestStates.*
 import dspy4s.harness.host.HostSupport.*
 
 import java.nio.charset.StandardCharsets.UTF_8
@@ -672,7 +673,8 @@ class ScopesLaws extends munit.FunSuite:
       val (_, plan) = host.planOf(id(1), SessionOutcome.Merged).fold(e => fail(e.toString), identity)
       val first     = ReleaseStep(ReleaseItem.Keep("fake", "done before the crash"), ReleaseResult.Done)
       val cut       = ReleaseItem.Keep("fake", "done before the crash") +: plan
-      host.runAs(id(1), Command.Commit(Vector(Entry.Releasing(cut), Entry.Released(first))), Source.Harness)
+      val open      = folded(host.journalOf(id(1)).fold(e => fail(e), identity))
+      host.runAs(id(1), commitOf(open, Entry.Releasing(cut), Entry.Released(first)), Source.Harness)
         .left.foreach(e => fail(e.toString))
       val steps = host.release(id(1), SessionOutcome.Merged, "after the crash", _ => false)
         .fold(e => fail(e.toString), identity)

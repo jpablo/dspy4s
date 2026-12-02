@@ -198,6 +198,38 @@ final case class At[+L <: Life](common: Common, life: L) derives CanEqual:
           case Phase.Finished(value)                => Position.Finished(value)
       case _ => Position.NoTurn
 
+  // The state in a given life or phase, for a writer that makes a move (SESSION_STATE.md, 4.6).
+
+  def asIdle: Option[At[Life.Idle]] =
+    life match
+      case l: Life.Idle => Some(At(common, l))
+      case _            => None
+
+  def asReleasing: Option[At[Life.Releasing]] =
+    life match
+      case l: Life.Releasing => Some(At(common, l))
+      case _                 => None
+
+  def asOpen: Option[At[OpenLife]] =
+    life match
+      case l: OpenLife => Some(At(common, l))
+      case _           => None
+
+  def asTurn: Option[TurnAt[Phase]] =
+    life match
+      case Life.InTurn(live, phase, stopping) => Some(At(common, Life.InTurn(live, phase, stopping)))
+      case _                                  => None
+
+  def asPolicy: Option[TurnAt[Phase.InPolicy]] =
+    life match
+      case Life.InTurn(live, phase: Phase.InPolicy, stopping) => Some(At(common, Life.InTurn(live, phase, stopping)))
+      case _                                                  => None
+
+  def asCell: Option[TurnAt[Phase.InCell]] =
+    life match
+      case Life.InTurn(live, phase: Phase.InCell, stopping) => Some(At(common, Life.InTurn(live, phase, stopping)))
+      case _                                                => None
+
 /** The state of a session: a fold of its journal (4.2). */
 type SessionState = At[Life]
 
@@ -268,6 +300,33 @@ object Move:
   private[kernel] def of[L <: Life](before: SessionState, entry: Entry, after: At[L]): Move[L] =
     Move(before.common.nextSeq, entry, after)
 
+  /** The move of `entry` at `s`, when a `Commit` can give the entry and `s` takes it. The writers of the harness make
+    * their moves with the transitions of `Moves`, so the compiler checks them. This check at runtime serves the tests,
+    * and a tool that reads an entry from a text.
+    */
+  def checked(s: SessionState, entry: Entry): Either[OutOfOrder, Move[Life]] =
+    if committable(entry) then routed(s, Logged(s.nextSeq, harnessMeta, entry))
+    else Left(OutOfOrder(s.nextSeq, entry, s.life))
+
+  /** The moves of `entries` from `s`, each one from the state after the one before it. */
+  def checkedAll(s: SessionState, entries: Vector[Entry]): Either[OutOfOrder, Vector[Move[Life]]] =
+    entries
+      .foldLeft[Either[OutOfOrder, (Vector[Move[Life]], SessionState)]](Right((Vector.empty, s))) { (folded, entry) =>
+        folded.flatMap((moves, now) => checked(now, entry).map(m => (moves :+ m, m.after)))
+      }
+      .map(_._1)
+
+/** The entries that a `Commit` can give. Each other entry comes only from its own command (4.5). */
+private[kernel] def committable(entry: Entry): Boolean =
+  entry match
+    case Entry.ScopeRecorded(_, _) | Entry.Releasing(_) | Entry.Released(_) | Entry.StepStarted(_) |
+        Entry.Acted(_, _, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.EffectStarted(_, _, _) |
+        Entry.EffectDone(_, _) | Entry.Observed(_, _, _) | Entry.TurnEnded(_) => true
+    case _ => false
+
+/** The meta of an entry whose source the fold does not read. */
+private[kernel] val harnessMeta: Meta = Meta(0L, Source.Harness, Taint.Trusted, required = true)
+
 /** An entry that the state does not take: the journal is not a word of the language of 4.1 (SESSION_STATE.md, 4.5).
   * `life` is the life before the entry.
   */
@@ -281,233 +340,17 @@ private def lifeWords(life: Life): String =
     case Life.InTurn(_, phase, stopping) => s"InTurn(${phase.productPrefix}${if stopping then ", stopping" else ""})"
     case other                           => other.productPrefix
 
-// ---- The transitions (SESSION_STATE.md, 4.3 and 4.4) ----
-
-/** The common part after one more entry. */
-private def stepped(c: Common): Common = c.copy(nextSeq = c.nextSeq + 1)
-
-private def inTurn[P <: Phase](c: Common, live: LiveParts, phase: P, stopping: Boolean): TurnAt[P] =
-  At(c, Life.InTurn(live, phase, stopping))
-
-extension (s: At[Activatable])
-  /** A start, a reopen or a restart. A restart removes the `Session` grants and the goal loop (5.5, 8.5), and a release
-    * goes on.
-    */
-  private[kernel] def activate(versions: Versions, config: SessionConfig): Move[Life.Idle | Life.Releasing] =
-    val life: Life.Idle | Life.Releasing = s.life match
-      case Life.Closed          => Life.Idle(LiveParts.empty)
-      case Life.Idle(live)      => Life.Idle(live.restarted)
-      case Life.Releasing(live) => Life.Releasing(live.restarted)
-    Move.of(s, Entry.Activated(versions, config), At(stepped(s.common).copy(config = config), life))
-
-extension (s: At[Life.Idle])
-  private[kernel] def release(plan: Vector[ReleaseItem]): Move[Life.Releasing] =
-    Move.of(s, Entry.Releasing(plan), At(stepped(s.common), Life.Releasing(s.life.live)))
-
-  /** A new turn closes the old questions: the model asks again if it still needs the call. A turn that a message or a
-    * grant of the person starts sets the count of the unattended turns to 0, and each other turn adds 1 (8.7). Such a
-    * turn also fills the pool of the loop again: the turns that the session gave go to 0 (8.5).
-    */
-  private[kernel] def startTurn: Move[Life.InTurn[Phase.BeforeStep]] =
-    val c      = s.common
-    val live   = s.life.live
-    val person = c.personWaits
-    val loop   = if person then live.loop.map(_.copy(gave = 0)) else live.loop
-    val common = stepped(c).copy(
-      lastTurn = c.nextSeq,
-      unattended = if person then 0 else c.unattended + 1,
-      personWaits = false,
-      afterLoop = false
-    )
-    Move.of(
-      s,
-      Entry.TurnStarted,
-      inTurn(common, live.copy(pending = Set.empty, loop = loop), Phase.BeforeStep(0), false)
-    )
-
-  /** None with no loop. */
-  private[kernel] def checkGoal(check: GoalCheck): Option[Move[Life.Idle]] =
-    s.life.live.loop.map { loop =>
-      val live = s.life.live.copy(loop = Some(afterCheck(loop, check)))
-      Move.of(s, Entry.GoalChecked(check), At(stepped(s.common), Life.Idle(live)))
-    }
-
-extension (s: At[Life.Releasing])
-  private[kernel] def released(step: ReleaseStep): Move[Life.Releasing] =
-    Move.of(s, Entry.Released(step), At(stepped(s.common), s.life))
-
-extension (s: At[Life.Idle | Life.Releasing])
-  /** The end closes a release too, so a session that opens again takes messages. */
-  private[kernel] def end(outcome: SessionOutcome, reason: String): Move[Life.Closed.type] =
-    val common = stepped(s.common).copy(jobs = marked(s.common, JobSelector.All))
-    Move.of(s, Entry.Ended(outcome, reason), At[Life.Closed.type](common, Life.Closed))
-
-extension (r: Running[Phase.BeforeStep])
-  private[kernel] def startStep: Move[Life.InTurn[Phase.InPolicy]] =
-    val t    = r.turn
-    val step = t.life.phase.step
-    val now  = stepped(t.common).copy(waiting = 0)
-    Move.of(t, Entry.StepStarted(step), inTurn(now, t.life.live, Phase.InPolicy(step), false))
-
-extension (r: Running[Phase.InPolicy])
-  /** The read of the derived data and the record of a prompt change no part of the state (7.2, choice 3). */
-  private[kernel] def note(entry: Entry.DerivedRead | Entry.PromptRecorded): Move[Life.InTurn[Phase.InPolicy]] =
-    Move.of(r.turn, entry, At(stepped(r.turn.common), r.turn.life))
-
-  /** Each cell counts its own calls, so `lastCall` starts again. */
-  private[kernel] def act(
-      reasoning: String,
-      text     : String,
-      code     : Option[String]
-  ): Move[Life.InTurn[Phase.InCell | Phase.Answered]] =
-    val t                                    = r.turn
-    val step                                 = t.life.phase.step
-    val phase: Phase.InCell | Phase.Answered = code match
-      case Some(source) => Phase.InCell(step, t.common.nextSeq, source, Map.empty, -1)
-      case None         => Phase.Answered(text)
-    Move.of(t, Entry.Acted(reasoning, text, code), inTurn(stepped(t.common), t.life.live, phase, false))
-
-extension (r: Running[Phase.InCell])
-  /** None for an id of another cell, or for an `n` at or below the `n` of a call that the cell started. A second intent
-    * with the id of an open effect would replace the first, and a replay answers each call by its id.
-    */
-  private[kernel] def startCall(id: EffectId, op: String, args: Json): Option[Move[Life.InTurn[Phase.InCell]]] =
-    val t    = r.turn
-    val cell = t.life.phase
-    Option.when(id.cell == cell.cell && id.n > cell.lastCall) {
-      val jobs =
-        if op == spawnOp then t.common.jobs + (id -> JobRecord(t.common.lastTurn, stopRequested = false))
-        else t.common.jobs
-      val phase = cell.copy(open = cell.open + (id -> OpenCall(op, args)), lastCall = id.n)
-      Move.of(
-        t,
-        Entry.EffectStarted(id, op, args),
-        inTurn(stepped(t.common).copy(jobs = jobs), t.life.live, phase, false)
-      )
-    }
-
-extension (t: TurnAt[Phase.InCell])
-  /** None for a call that is not open: a late outcome after a stop adds nothing. */
-  private[kernel] def endCall(id: EffectId, result: EffectResult): Option[Move[Life.InTurn[Phase.InCell]]] =
-    val cell = t.life.phase
-    cell.open.get(id).map { call =>
-      val live  = t.life.live.afterEffect(call, result)
-      val phase = cell.copy(open = cell.open - id)
-      Move.of(t, Entry.EffectDone(id, result), inTurn(stepped(t.common), live, phase, t.life.stopping))
-    }
-
-  /** None while a call is open. A cell that submits finishes the turn, and each other outcome goes to the next step.
-    */
-  private[kernel] def observe(
-      output : String,
-      outcome: CellOutcome,
-      writes : Map[String, Json]
-  ): Option[Move[Life.InTurn[Phase.BeforeStep | Phase.Finished]]] =
-    val cell = t.life.phase
-    Option.when(cell.open.isEmpty) {
-      val phase: Phase.BeforeStep | Phase.Finished = outcome match
-        case CellOutcome.Submitted(value) => Phase.Finished(value)
-        case _                            => Phase.BeforeStep(cell.step + 1)
-      val common = stepped(t.common).copy(store = t.common.store ++ writes)
-      Move.of(t, Entry.Observed(output, outcome, writes), inTurn(common, t.life.live, phase, t.life.stopping))
-    }
-
-extension [P <: Phase](r: Running[P])
-  /** A stop clears the inputs that wait. */
-  private[kernel] def stop(reason: String): Move[Life.InTurn[P]] =
-    val t = r.turn
-    Move.of(
-      t,
-      Entry.StopRequested(reason),
-      inTurn(stepped(t.common).copy(waiting = 0), t.life.live, t.life.phase, true)
-    )
-
-extension (t: TurnAt[Endable])
-  /** The end of a turn removes the `Turn` grants. */
-  private[kernel] def endTurn(outcome: TurnOutcome): Move[Life.Idle] =
-    val live = t.life.live
-    val kept = live.copy(grants = live.grants.filterNot(_.lifetime == GrantLifetime.Turn))
-    Move.of(t, Entry.TurnEnded(outcome), At(stepped(t.common), Life.Idle(kept)))
-
-extension [L <: Accepting](s: At[L])
-  private[kernel] def input(request: RequestId, text: String, values: Map[String, Json], from: Source): Move[L] =
-    val c      = s.common
-    val common = stepped(c).copy(
-      requests = c.requests + request,
-      waiting = c.waiting + 1,
-      inputs = c.inputs ++ values,
-      personWaits = c.personWaits || from == Source.User
-    )
-    Move.of(s, Entry.Input(request, text, values), At(common, s.life))
-
-  /** Only a client of the person sends `Grant` (5.5). */
-  private[kernel] def grant(request: RequestId, rule: GuardRule, lifetime: GrantLifetime): Move[Accepting] =
-    val live    = liveOf(s.life)
-    val granted =
-      live.copy(grants = live.grants + ActiveGrant(rule, lifetime), pending = live.pending.filterNot(rule.covers))
-    val common = stepped(s.common).copy(requests = s.common.requests + request, personWaits = true)
-    Move.of(s, Entry.Granted(request, rule, lifetime), At(common, accepting(s.life, granted)))
-
-  private[kernel] def startLoop(limit: Int): Move[Accepting] =
-    val live   = liveOf(s.life).copy(loop = Some(GoalLoop.start(limit)))
-    val common = stepped(s.common).copy(unattended = 0, afterLoop = false)
-    Move.of(s, Entry.GoalLoopStarted(limit), At(common, accepting(s.life, live)))
-
-extension [L <: OpenLife](s: At[L])
-  private[kernel] def changeModel(model: ModelChoice): Move[L] =
-    val common = stepped(s.common).copy(config = s.common.config.copy(model = model))
-    Move.of(s, Entry.ModelChanged(model), At(common, s.life))
-
-  private[kernel] def changeGoal(goal: String): Move[L] =
-    val common = stepped(s.common).copy(config = s.common.config.copy(goal = Some(goal)))
-    Move.of(s, Entry.GoalChanged(goal), At(common, s.life))
-
-  /** The end of a job that the state does not have changes no job. A stop mark stays with the end. */
-  private[kernel] def endJob(job: EffectId, end: JobEnd): Move[L] =
-    val jobs = s.common.jobs.updatedWith(job)(_.map(_.copy(end = Some(end))))
-    Move.of(s, Entry.JobEnded(job, end), At(stepped(s.common).copy(jobs = jobs), s.life))
-
-  private[kernel] def stopJobs(which: JobSelector, reason: String): Move[L] =
-    val common = stepped(s.common).copy(jobs = marked(s.common, which))
-    Move.of(s, Entry.JobsStopRequested(which, reason), At(common, s.life))
-
-  private[kernel] def recordScope(head: String, clean: Boolean): Move[L] =
-    Move.of(s, Entry.ScopeRecorded(head, clean), At(stepped(s.common), s.life))
-
-  /** None with no loop. The end of a loop starts no turn by itself: a message that waits then waits for the person
-    * (8.5).
-    */
-  private[kernel] def endLoop(end: LoopEnd): Option[Move[OpenLife]] =
-    val live = liveOf(s.life)
-    live.loop.map { _ =>
-      val common = stepped(s.common).copy(loopEnd = Some(end), afterLoop = s.common.waiting > 0)
-      Move.of(s, Entry.GoalLoopEnded(end), At(common, withLive(s.life, live.copy(loop = None))))
-    }
-
-private def liveOf(life: OpenLife): LiveParts =
-  life match
-    case Life.Idle(live)         => live
-    case Life.Releasing(live)    => live
-    case Life.InTurn(live, _, _) => live
-
-private def withLive(life: OpenLife, live: LiveParts): OpenLife =
-  life match
-    case Life.Idle(_)                    => Life.Idle(live)
-    case Life.Releasing(_)               => Life.Releasing(live)
-    case Life.InTurn(_, phase, stopping) => Life.InTurn(live, phase, stopping)
-
-private def accepting(life: Accepting, live: LiveParts): Accepting =
-  life match
-    case Life.Idle(_)                    => Life.Idle(live)
-    case Life.InTurn(_, phase, stopping) => Life.InTurn(live, phase, stopping)
-
 // ---- The fold (SESSION_STATE.md, 4.5) ----
 
 /** The only place where state changes (4.2). Pure, and partial: it sends each entry to its transition, and it refuses
   * an entry that no transition makes. The entry gets the `seq` of its row, so a gap in the `seq` numbers changes
   * nothing.
   */
-def evolve(s: SessionState, logged: Logged): Either[OutOfOrder, SessionState] =
+def evolve(s: SessionState, logged: Logged): Either[OutOfOrder, SessionState] = routed(s, logged).map(_.after)
+
+/** The move of the transition of `logged` at `s`, or `OutOfOrder` (SESSION_STATE.md, 4.5). */
+private[kernel] def routed(s: SessionState, logged: Logged): Either[OutOfOrder, Move[Life]] =
+  import Moves.*
   val c                        = s.common.copy(nextSeq = logged.seq)
   val move: Option[Move[Life]] = (s.life, logged.entry) match
     case (l: Activatable, Entry.Activated(v, config))           => Some(At[Activatable](c, l).activate(v, config))
@@ -517,21 +360,22 @@ def evolve(s: SessionState, logged: Logged): Either[OutOfOrder, SessionState] =
       Some(At[Life.Idle | Life.Releasing](c, l).end(o, why))
     case (l: Life.Idle, Entry.TurnStarted)                                  => Some(At(c, l).startTurn)
     case (Life.InTurn(live, p: Phase.BeforeStep, st), Entry.StepStarted(_)) =>
-      Running.of(inTurn(c, live, p, st)).map(_.startStep)
+      Running.of(turnState(c, live, p, st)).map(_.startStep)
     case (Life.InTurn(live, p: Phase.InPolicy, st), e: (Entry.DerivedRead | Entry.PromptRecorded)) =>
-      Running.of(inTurn(c, live, p, st)).map(_.note(e))
+      Running.of(turnState(c, live, p, st)).map(_.note(e))
     case (Life.InTurn(live, p: Phase.InPolicy, st), Entry.Acted(reasoning, text, code)) =>
-      Running.of(inTurn(c, live, p, st)).map(_.act(reasoning, text, code))
-    case (Life.InTurn(live, p: Phase.InCell, st), Entry.EffectStarted(id, op, args)) =>
-      Running.of(inTurn(c, live, p, st)).flatMap(_.startCall(id, op, args))
+      Running.of(turnState(c, live, p, st)).map(_.act(reasoning, text, code))
+    case (Life.InTurn(live, p: Phase.InCell, st), Entry.EffectStarted(_, op, args)) =>
+      Running.of(turnState(c, live, p, st)).map(_.startCall(op, args))
     case (Life.InTurn(live, p: Phase.InCell, st), Entry.EffectDone(id, result)) =>
-      inTurn(c, live, p, st).endCall(id, result)
+      turnState(c, live, p, st).endCall(id, result)
     case (Life.InTurn(live, p: Phase.InCell, st), Entry.Observed(output, outcome, writes)) =>
-      inTurn(c, live, p, st).observe(output, outcome, writes)
+      turnState(c, live, p, st).observe(output, outcome, writes)
     case (Life.InTurn(live, p, st), Entry.StopRequested(reason)) =>
-      Running.of(inTurn(c, live, p, st)).map(_.stop(reason))
-    case (Life.InTurn(live, p: Endable, st), Entry.TurnEnded(outcome)) => Some(inTurn(c, live, p, st).endTurn(outcome))
-    case (l: Accepting, Entry.Input(request, text, values))            =>
+      Running.of(turnState(c, live, p, st)).map(_.stop(reason))
+    case (Life.InTurn(live, p: Endable, st), Entry.TurnEnded(outcome)) =>
+      Some(turnState(c, live, p, st).endTurn(outcome))
+    case (l: Accepting, Entry.Input(request, text, values)) =>
       Some(At[Accepting](c, l).input(request, text, values, logged.meta.source))
     case (l: Accepting, Entry.Granted(request, rule, lifetime)) =>
       Some(At[Accepting](c, l).grant(request, rule, lifetime))
@@ -544,8 +388,8 @@ def evolve(s: SessionState, logged: Logged): Either[OutOfOrder, SessionState] =
     case (l: OpenLife, Entry.ScopeRecorded(head, clean))    => Some(At[OpenLife](c, l).recordScope(head, clean))
     case (l: OpenLife, Entry.GoalLoopEnded(end))            => At[OpenLife](c, l).endLoop(end)
     case _                                                  => None
-  // A transition computes some data of its entry, for example the step. The entry on disk must have the same data.
-  move.filter(_.entry == logged.entry).map(_.after).toRight(OutOfOrder(logged.seq, logged.entry, s.life))
+  // A transition computes some data of its entry: the step, and the id of a call. The entry on disk must have the same.
+  move.filter(_.entry == logged.entry).toRight(OutOfOrder(logged.seq, logged.entry, s.life))
 
 /** The state after a journal: `journal.foldLeft(SessionState.initial)(evolve)` in `Either` (4.2). A prefix folds to the
   * same state, and the fold of the rest goes on from it.
@@ -573,22 +417,9 @@ def foldedPrefix(journal: Vector[Logged]): SessionState =
 def forked(prefix: Vector[Logged]): Either[OutOfOrder, SessionState] =
   state(prefix).map { s =>
     val life = s.life match
-      case open: OpenLife => withLive(open, LiveParts.empty)
+      case open: OpenLife => Moves.withLive(open, LiveParts.empty)
       case closed         => closed
     At(s.common.copy(jobs = Map.empty), life)
-  }
-
-/** The operation that starts a job (10.3). */
-private val spawnOp = "spawn"
-
-/** The jobs with a mark on each job that `which` covers. `OfLastTurn` covers the jobs of the last `TurnStarted`. */
-private def marked(c: Common, which: JobSelector): Map[EffectId, JobRecord] =
-  c.jobs.map { (id, job) =>
-    val covered = which match
-      case JobSelector.One(target) => id == target
-      case JobSelector.OfLastTurn  => job.turn == c.lastTurn
-      case JobSelector.All         => true
-    id -> (if covered then job.copy(stopRequested = true) else job)
   }
 
 /** True for a `Once` grant that the call uses up. */

@@ -133,7 +133,7 @@ class DriveLaws extends ScalaCheckSuite:
     val write = Json.String("x")
     open(j)
     val stop = (cell: Long, _: String) =>
-      j.commit(Entry.EffectStarted(EffectId(cell, 0), "write", write)): Unit
+      j.commitEntries(Entry.EffectStarted(EffectId(cell, 0), "write", write)): Unit
       j.run(Command.Abort("stop"), Source.User): Unit
     drive(j, Script(Vector(code("a")), Vector(done), stop)): Unit
     val cell = j.log.map(_.entry).indexWhere {
@@ -190,9 +190,9 @@ class DriveLaws extends ScalaCheckSuite:
       val act  = (id: Long, _: String) =>
         as.lift(cell).getOrElse(0) match
           case 1 =>
-            j.commit(Entry.EffectStarted(EffectId(id, 0), "read", Json.String("a"))): Unit
-            j.commit(Entry.EffectDone(EffectId(id, 0), EffectResult.Value(Json.String("t"), "t"))): Unit
-          case 2 => j.commit(Entry.EffectStarted(EffectId(id, 0), "write", Json.String("a"))): Unit
+            j.commitEntries(Entry.EffectStarted(EffectId(id, 0), "read", Json.String("a"))): Unit
+            j.commitEntries(Entry.EffectDone(EffectId(id, 0), EffectResult.Value(Json.String("t"), "t"))): Unit
+          case 2 => j.commitEntries(Entry.EffectStarted(EffectId(id, 0), "write", Json.String("a"))): Unit
           case 3 => j.run(Command.Abort("stop"), Source.User): Unit
           case _ => ()
         cell += 1

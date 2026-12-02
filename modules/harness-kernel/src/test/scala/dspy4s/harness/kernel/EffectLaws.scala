@@ -19,14 +19,14 @@ class EffectLaws extends ScalaCheckSuite:
 
   property("Effect: after a repair, each intent of a guest API call has exactly one outcome") {
     forAll(schedules) { run =>
-      val (starts, dones) = effectIds(append(run.journal, repair(folded(run.journal))))
+      val (starts, dones) = effectIds(append(run.journal, repair(folded(run.journal)).map(_.entry)))
       for id <- starts do assertEquals(dones.count(_ == id), 1, s"the outcomes of $id")
     }
   }
 
   property("Effect: after a repair, each cell has exactly one Observed") {
     forAll(schedules) { run =>
-      val repaired = append(run.journal, repair(folded(run.journal))).map(_.entry)
+      val repaired = append(run.journal, repair(folded(run.journal)).map(_.entry)).map(_.entry)
       val cells    = repaired.count { case Entry.Acted(_, _, Some(_)) => true; case _ => false }
       val observed = repaired.count { case Entry.Observed(_, _, _) => true; case _ => false }
       assertEquals(observed, cells)
@@ -50,14 +50,14 @@ class EffectLaws extends ScalaCheckSuite:
 
   property("Repair: repair closes each open part") {
     forAll(states) { s =>
-      val repaired = commit(s, repair(s))
+      val repaired = commit(s, repair(s).map(_.entry))
       assert(repaired.open.isEmpty, s"open effects after the repair: ${repaired.open}")
       assertEquals(repaired.position, Position.NoTurn)
     }
   }
 
   property("Repair: repair of the state after a repair is empty") {
-    forAll(states)(s => assertEquals(repair(commit(s, repair(s))), Vector.empty))
+    forAll(states)(s => assertEquals(repair(commit(s, repair(s).map(_.entry))), Vector.empty))
   }
 
   property("Flush: after a power loss, each guest API call that changed the world has its intent in the journal") {
@@ -111,7 +111,7 @@ class EffectLaws extends ScalaCheckSuite:
     val stopped = run(run(running, Command.Abort("stop")), Command.StopJobs(JobSelector.OfLastTurn, "stop all"))
     assertEquals(stopped.jobs.get(job).map(_.stopRequested), Some(true))
     val later = Entry.EffectStarted(EffectId(cell, 1), "spawn", args)
-    assertEquals(decide(Command.Commit(Vector(later)), stopped), Left(Rejection.OutOfOrder(later)))
+    assertEquals(Move.checked(stopped, later).left.map(_.entry), Left(later))
   }
 
   test("Job: StopJobs(OfLastTurn) leaves the jobs of an earlier turn") {

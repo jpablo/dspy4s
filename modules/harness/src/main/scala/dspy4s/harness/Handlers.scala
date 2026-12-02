@@ -2,7 +2,8 @@ package dspy4s.harness
 
 import dspy4s.harness.guest.{Children, Data, Delivery, Files, JobId, JobStatus, Llm, Scope, SessionCard, SessionRef}
 import dspy4s.harness.guest.{Sessions, Shell, StrategyName, Store, Turn}
-import dspy4s.harness.kernel.{EffectId, EffectResult, Entry}
+import dspy4s.harness.kernel.{EffectId, EffectResult, Running}
+import dspy4s.harness.kernel.Moves.*
 import dspy4s.harness.repl.Bindings
 import dspy4s.harness.sandbox.{Layout, Profile}
 import zio.blocks.chunk.Chunk
@@ -19,17 +20,12 @@ import java.nio.file.{Files as JFiles, LinkOption, Path, StandardOpenOption}
   */
 final class Recorder(journal: Journal, ended: () => Boolean = () => false, mask: Json => Json = identity):
   private var cell   = -1L
-  private var calls  = 0
   private var closed = false
 
-  /** Starts the calls of the cell whose `Acted` has the `seq` `cell`. Its calls get the ids `EffectId(cell, 0)`,
-    * `EffectId(cell, 1)` and so on.
+  /** Starts the calls of the cell whose `Acted` has the `seq` `cell`. The kernel gives its calls the ids
+    * `EffectId(cell, 0)`, `EffectId(cell, 1)` and so on (`Moves.startCall`).
     */
-  def startCell(cell: Long): Unit =
-    synchronized {
-      this.cell = cell
-      calls = 0
-    }
+  def startCell(cell: Long): Unit = synchronized { this.cell = cell }
 
   /** Refuses each later call, also of a later cell. The harness closes the recorder when the REPL cannot run a next
     * cell safely, for example when the thread of a cell still runs. Then that thread cannot reach a handler (9).
@@ -41,9 +37,10 @@ final class Recorder(journal: Journal, ended: () => Boolean = () => false, mask:
     * `EffectDone` holds the result of the guard, and the cell gets the error of the guard. A call whose intent the
     * journal refuses does not run, and the cell gets an exception with the refusal in words (`Rejection.words`).
     *
-    * The lock of the recorder holds the choice of the id and the commit of the intent, so the journal gets the intents
-    * of a cell in the order of their ids (4.5). The call itself and its outcome are outside the lock. The lock order is
-    * the recorder, then the journal. The journal never calls the recorder.
+    * The intent comes from the open cell of this recorder, when the turn has no stop request (`Running`), and the
+    * kernel gives its id. The lock of the recorder holds the read of the state and the commit of the intent, so the
+    * journal gets the intents of a cell in the order of their ids (4.5). The call itself and its outcome are outside
+    * the lock. The lock order is the recorder, then the journal. The journal never calls the recorder.
     */
   def call[A](op: String, args: Json)(run: => A)(using data: Data[A]): A =
     val (id, intent) = synchronized {
@@ -51,9 +48,12 @@ final class Recorder(journal: Journal, ended: () => Boolean = () => false, mask:
         throw IllegalStateException(s"$op: the session refused the call, because the harness closed the calls")
       if ended() then
         throw IllegalStateException(s"$op: the session refused the call, because its program call ended")
-      val fresh = EffectId(cell, calls)
-      calls += 1
-      (fresh, journal.commit(Entry.EffectStarted(fresh, op, args)))
+      val intent =
+        journal.state.asCell.filter(_.life.phase.cell == cell).flatMap(t => Running.of(t)).map(_.startCall(op, args))
+      intent match
+        case Some(move) => (move.callId, journal.commit(move))
+        case None       =>
+          throw IllegalStateException(s"$op: the session refused the call, because it stops or the cell ended")
     }
     val after = intent.fold(
       rejection =>
@@ -65,18 +65,22 @@ final class Recorder(journal: Journal, ended: () => Boolean = () => false, mask:
     // `guarded` reads the state after the intent, so a `Once` grant stays until the outcome of its call (5.5). It
     // compares the arguments with the mask, because the journal holds the pending rule and the grant with the mask.
     guarded(after, op, mask(args)).left.foreach { stop =>
-      journal.commit(Entry.EffectDone(id, stop.result)): Unit
+      done(id, stop.result)
       throw stop.error
     }
     val value =
       try run
       catch
         case e: Exception =>
-          journal.commit(Entry.EffectDone(id, EffectResult.Error(Recorder.message(e)))): Unit
+          done(id, EffectResult.Error(Recorder.message(e)))
           throw e
     val json = data.encode(value)
-    journal.commit(Entry.EffectDone(id, EffectResult.Value(json, Recorder.rendered(json)))): Unit
+    done(id, EffectResult.Value(json, Recorder.rendered(json)))
     value
+
+  /** The outcome `result` of the call `id`. A call that a stop closed takes no outcome: a late outcome adds nothing. */
+  private def done(id: EffectId, result: EffectResult): Unit =
+    journal.state.asCell.flatMap(_.endCall(id, result)).foreach(move => journal.commit(move): Unit)
 
 object Recorder:
 

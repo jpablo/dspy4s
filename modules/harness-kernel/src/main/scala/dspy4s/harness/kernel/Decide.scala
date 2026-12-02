@@ -45,51 +45,48 @@ package dspy4s.harness.kernel
   * mark after the end keeps the end.
   *
   * The entries of each command fold from `s` (SESSION_STATE.md, the law S3). An entry that `evolve` refuses gives
-  * `Rejection.OutOfOrder` with that entry, and the command commits nothing.
+  * `Rejection.OutOfOrder` with that entry, and the command commits nothing. After the entries of the command, `react`
+  * adds the entries that the state alone asks for: the end of a goal loop at its limit, and the start of a turn for a
+  * message that waits and is not held (SESSION_STATE.md, 4.6). No command adds a `TurnStarted` by itself.
   */
 def decide(command: Command, s: SessionState, sender: Source = Source.User): Either[Rejection, Vector[Entry]] =
-  proposed(command, s, sender).flatMap(entries => folds(command, s, sender, entries))
+  for
+    entries <- proposed(command, s, sender)
+    now     <- folds(command, s, sender, entries)
+  yield entries ++ react(now).map(_.entry)
 
-/** The entries of `command` before the check of `folds`. */
+/** The entries of `command` before the check of `folds` and before `react`. */
 private def proposed(command: Command, s: SessionState, sender: Source): Either[Rejection, Vector[Entry]] =
   command match
     case Command.Activate(versions, config) =>
       // A restart takes the permission of the loop back (8.5). After `GoalLoopEnded(Restarted)`, `held` holds each
       // message that waits, apart from a message of the person (`afterLoop`).
-      val ended     = if s.loop.isDefined then Vector(Entry.GoalLoopEnded(LoopEnd.Restarted)) else Vector.empty
-      val activated = (repair(s) ++ ended) :+ Entry.Activated(versions, config)
-      val now       = after(s, activated)
-      Right(if now.waiting > 0 && !held(now) && !now.releasing then activated :+ Entry.TurnStarted else activated)
+      val ended = if s.loop.isDefined then Vector(Entry.GoalLoopEnded(LoopEnd.Restarted)) else Vector.empty
+      Right((repair(s).map(_.entry) ++ ended) :+ Entry.Activated(versions, config))
     case Command.Begin(versions, config, request, text, loop) =>
       if s.nextSeq != 0 then Left(Rejection.NotNew)
       else
         val start = if loop > 0 then Vector(Entry.GoalLoopStarted(loop)) else Vector.empty
-        Right((Entry.Activated(versions, config) +: start) ++
-          Vector(Entry.Input(request, text, Map.empty), Entry.TurnStarted))
+        Right((Entry.Activated(versions, config) +: start) :+ Entry.Input(request, text, Map.empty))
     case Command.Send(request, _, _) if s.requests(request) => Right(Vector.empty)
     case Command.Send(_, _, _) if s.closed                  => Left(Rejection.SessionClosed)
     case Command.Send(_, _, _) if s.releasing               => Left(Rejection.Releasing)
-    case Command.Send(request, text, values)                =>
-      val input = Entry.Input(request, text, values)
-      val waits = sender != Source.User && held(s)
-      Right(if s.position == Position.NoTurn && !waits then Vector(input, Entry.TurnStarted) else Vector(input))
-    case Command.Commit(entries) =>
+    case Command.Send(request, text, values)                => Right(Vector(Entry.Input(request, text, values)))
+    case Command.Commit(moves)                              =>
       // A late outcome of a closed effect adds nothing, because an interrupt does not wait for a commit in progress.
-      val fresh = entries.filter {
+      val fresh = moves.map(_.entry).filter {
         case Entry.EffectDone(id, _) => s.open.contains(id)
         case _                       => true
       }
+      // A move holds an entry that was legal at the state of its writer. The state can change after that read, for
+      // example by a stop, so each entry must also fold at its place now.
       val checked = fresh.foldLeft[Either[Rejection, SessionState]](Right(s)) {
-        case (Right(now), entry) if allowed(now, entry) => Right(after(now, Vector(entry)))
-        case (Right(_), entry)                          => Left(Rejection.OutOfOrder(entry))
-        case (refused, _)                               => refused
+        case (Right(now), entry) if committable(entry) =>
+          evolve(now, Logged(now.nextSeq, harnessMeta, entry)).left.map(_ => Rejection.OutOfOrder(entry))
+        case (Right(_), entry) => Left(Rejection.OutOfOrder(entry))
+        case (refused, _)      => refused
       }
-      checked.map { now =>
-        val ends       = limitEnd(fresh, now)
-        val last       = after(now, ends)
-        val inputWaits = last.position == Position.NoTurn && last.waiting > 0 && !held(last) && !last.releasing
-        if inputWaits && fresh.nonEmpty then (fresh ++ ends) :+ Entry.TurnStarted else fresh ++ ends
-      }
+      checked.map(_ => fresh)
     case Command.Abort(reason) =>
       val stop =
         if s.position != Position.NoTurn && !s.stopping then Vector(Entry.StopRequested(reason)) else Vector.empty
@@ -107,17 +104,11 @@ private def proposed(command: Command, s: SessionState, sender: Source): Either[
     case Command.Grant(_, _, _) if s.closed                  => Left(Rejection.SessionClosed)
     case Command.Grant(_, _, _) if s.releasing               => Left(Rejection.Releasing)
     case Command.Grant(request, rule, lifetime)              =>
+      // A grant is an act of the person, so it frees a message that waits for the person (8.7, 8.5). A grant that
+      // answers a pending call also gives the message that tells the model about it.
       val granted = Entry.Granted(request, rule, lifetime)
-      if !s.pending.exists(rule.covers) then
-        // A grant is an act of the person, so it frees a message that waits for the person, and that message starts
-        // its turn (8.7, 8.5).
-        val now    = after(s, Vector(granted))
-        val starts = now.position == Position.NoTurn && now.waiting > 0 && !held(now) && !now.releasing
-        Right(if starts then Vector(granted, Entry.TurnStarted) else Vector(granted))
-      else
-        val input = Entry.Input(request, approvedText(rule), Map.empty)
-        Right(if s.position == Position.NoTurn then Vector(granted, input, Entry.TurnStarted)
-        else Vector(granted, input))
+      if !s.pending.exists(rule.covers) then Right(Vector(granted))
+      else Right(Vector(granted, Entry.Input(request, approvedText(rule), Map.empty)))
     case Command.Close(outcome, reason) =>
       if s.closed then Right(Vector.empty)
       else if s.position != Position.NoTurn then Left(Rejection.TurnOpen)
@@ -135,18 +126,13 @@ private def proposed(command: Command, s: SessionState, sender: Source): Either[
     case Command.StartLoop(limit) if limit < 1                    => Left(Rejection.LoopLimit(limit))
     case Command.StartLoop(_) if s.closed                         => Left(Rejection.SessionClosed)
     case Command.StartLoop(_) if s.releasing                      => Left(Rejection.Releasing)
-    case Command.StartLoop(limit)                                 =>
-      // The new limit can free a message that waits, so it starts its turn (8.5).
-      val started = Entry.GoalLoopStarted(limit)
-      val now     = after(s, Vector(started))
-      val starts  = now.position == Position.NoTurn && now.waiting > 0 && !held(now) && !now.releasing
-      Right(if starts then Vector(started, Entry.TurnStarted) else Vector(started))
-    case Command.StopLoop               => Right(if s.loop.isDefined then Vector(Entry.GoalLoopEnded(LoopEnd.Off)) else Vector.empty)
-    case Command.RecordGoalCheck(check) => Right(if goalCheckDue(s) then goalChecked(s, check) else Vector.empty)
+    case Command.StartLoop(limit)                                 => Right(Vector(Entry.GoalLoopStarted(limit)))
+    case Command.StopLoop                                         => Right(if s.loop.isDefined then Vector(Entry.GoalLoopEnded(LoopEnd.Off)) else Vector.empty)
+    case Command.RecordGoalCheck(check)                           => Right(if goalCheckDue(s) then goalChecked(s, check) else Vector.empty)
 
-/** The entries of a check of the goal that is due (8.5): `GoalChecked`, then the goal message and `TurnStarted`, or the
-  * end of the loop. A met goal ends it with `Met`, the third same blocker with `Blocked`, and the limit with `Limit`.
-  * After an end, a message that waits waits for the person (`afterLoop`), so the end starts no turn.
+/** The entries of a check of the goal that is due (8.5): `GoalChecked`, then the goal message, or the end of the loop.
+  * A met goal ends it with `Met`, the third same blocker with `Blocked`, and the limit with `Limit`. After an end, a
+  * message that waits waits for the person (`afterLoop`), so the end starts no turn (`react`).
   */
 private def goalChecked(s: SessionState, check: GoalCheck): Vector[Entry] =
   val checked = Entry.GoalChecked(check)
@@ -158,26 +144,30 @@ private def goalChecked(s: SessionState, check: GoalCheck): Vector[Entry] =
     else None
   }
   ending match
-    case Some(why) =>
-      val ended  = Entry.GoalLoopEnded(why)
-      val last   = after(now, Vector(ended))
-      val starts = last.waiting > 0 && !held(last) && !last.releasing
-      Vector(checked, ended) ++ (if starts then Vector(Entry.TurnStarted) else Vector.empty)
-    case None =>
+    case Some(why) => Vector(checked, Entry.GoalLoopEnded(why))
+    case None      =>
       // The request id holds the `seq` of the `GoalChecked`, so one check gives one message.
       val text = goalText(s.config.goal.getOrElse(""), check)
-      Vector(checked, Entry.Input(RequestId(s"goal:${s.nextSeq}"), text, Map.empty), Entry.TurnStarted)
+      Vector(checked, Entry.Input(RequestId(s"goal:${s.nextSeq}"), text, Map.empty))
 
-/** The end of the loop of a session with no goal after `fresh` (8.5): `Limit` when `fresh` ends a turn and the count of
-  * the unattended turns of `now` is at the limit of the loop. A session with a goal ends it in its check.
+/** The moves that the state alone asks for (SESSION_STATE.md, 4.6), in this order:
+  *
+  *   - The end of the loop of a session with no goal at its limit (8.5). The count of the loop grows only in a turn, so
+  *     the first state at the limit comes right after a `TurnEnded`. A session with a goal ends its loop in its check.
+  *   - The start of a turn for a message that waits and is not held (8.7). A turn starts only in `Idle`, so a release
+  *     starts no turn.
+  *
+  * After the moves of `react`, `react` gives nothing more (the law S4).
   */
-private def limitEnd(fresh: Vector[Entry], now: SessionState): Vector[Entry] =
-  val turnEnds = fresh.exists {
-    case Entry.TurnEnded(_) => true
-    case _                  => false
+def react(s: SessionState): Vector[Move[Life]] =
+  import Moves.*
+  s.asIdle.fold(Vector.empty) { idle =>
+    val atLimit = idle.loop.exists(loop => idle.config.goal.isEmpty && unattendedUsed(idle) >= loop.limit)
+    val ended   = if atLimit then idle.endLoop(LoopEnd.Limit).toVector else Vector.empty
+    val now     = ended.lastOption.fold(s)(_.after)
+    val starts  = now.asIdle.filter(i => i.waiting > 0 && !held(i)).map(_.startTurn)
+    ended ++ starts
   }
-  val atLimit = now.loop.exists(loop => now.config.goal.isEmpty && unattendedUsed(now) >= loop.limit)
-  if turnEnds && atLimit then Vector(Entry.GoalLoopEnded(LoopEnd.Limit)) else Vector.empty
 
 /** True when the journal has the end of the job `job` (10.3). */
 private def ended(s: SessionState, job: EffectId): Boolean = s.jobs.get(job).exists(_.end.isDefined)
@@ -201,47 +191,27 @@ private[kernel] def held(s: SessionState): Boolean =
 def waitsForPerson(s: SessionState): Boolean =
   !s.closed && s.position == Position.NoTurn && s.waiting > 0 && !s.releasing && held(s)
 
-/** True when `entry` of a `Commit` is valid at this place of the language of 4.1: a `Commit` can give it, and `evolve`
-  * takes it (SESSION_STATE.md, 4.4). For example, an `EffectStarted` needs an `n` above the `n` of each call that its
-  * cell started, open or closed, and the read of the derived data of a step and the record of its prompt come before
-  * its `Acted` (7.2, choice 3, and docs/code-harness/PROMPT_PARTS.md, 4.3).
-  */
-private def allowed(s: SessionState, entry: Entry): Boolean =
-  committable(entry) && evolve(s, Logged(s.nextSeq, harnessMeta, entry)).isRight
-
-/** The entries that a `Commit` can give. Each other entry comes only from its own command. */
-private def committable(entry: Entry): Boolean =
-  entry match
-    case Entry.ScopeRecorded(_, _) | Entry.Releasing(_) | Entry.Released(_) | Entry.StepStarted(_) |
-        Entry.Acted(_, _, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.EffectStarted(_, _, _) |
-        Entry.EffectDone(_, _) | Entry.Observed(_, _, _) | Entry.TurnEnded(_) => true
-    case _ => false
-
-/** The entries `entries` of `command`, when they fold from `s` (SESSION_STATE.md, the law S3). Each entry gets the
-  * source that the writer gives it (`sourceOf`), because the fold of an `Input` reads its source.
+/** The state after the entries `entries` of `command`, when they fold from `s` (SESSION_STATE.md, the law S3). Each
+  * entry gets the source that the writer gives it (`sourceOf`), because the fold of an `Input` reads its source.
   */
 private def folds(
     command: Command,
     s      : SessionState,
     sender : Source,
     entries: Vector[Entry]
-): Either[Rejection, Vector[Entry]] =
-  entries
-    .foldLeft[Either[Rejection, SessionState]](Right(s)) { (folded, entry) =>
-      folded.flatMap { now =>
-        val meta = Meta(0L, sourceOf(command, sender, entry), Taint.Trusted, required = true)
-        evolve(now, Logged(now.nextSeq, meta, entry)).left.map(_ => Rejection.OutOfOrder(entry))
-      }
+): Either[Rejection, SessionState] =
+  entries.foldLeft[Either[Rejection, SessionState]](Right(s)) { (folded, entry) =>
+    folded.flatMap { now =>
+      val meta = Meta(0L, sourceOf(command, sender, entry), Taint.Trusted, required = true)
+      evolve(now, Logged(now.nextSeq, meta, entry)).left.map(_ => Rejection.OutOfOrder(entry))
     }
-    .map(_ => entries)
+  }
 
 /** The state after some entries, for the checks of `decide`. The `seq` and the meta are not known yet, and the source
   * is the harness. An entry that does not fold leaves the state as it was here, and `folds` refuses the command.
   */
 private def after(s: SessionState, entries: Vector[Entry]): SessionState =
   entries.foldLeft(s)((now, entry) => evolve(now, Logged(now.nextSeq, harnessMeta, entry)).getOrElse(now))
-
-private val harnessMeta: Meta = Meta(0L, Source.Harness, Taint.Trusted, required = true)
 
 /** The text of the `Input` after a grant that answers a pending call (5.5). The harness writes it, so a client cannot
   * put words in it.

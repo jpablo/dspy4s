@@ -3,6 +3,7 @@ package dspy4s.harness
 import dspy4s.core.contracts.DspyError
 import dspy4s.harness.guest.{Mode, Scope, StrategyName}
 import dspy4s.harness.kernel.*
+import dspy4s.harness.kernel.TestStates.*
 import dspy4s.harness.sandbox.{Backends, HostList, Layout}
 import dspy4s.lm.contracts.LanguageModel
 import zio.blocks.schema.json.Json
@@ -53,8 +54,8 @@ object Support:
   /** Opens a turn and starts a cell: `StepStarted(0)` and an `Acted` with code. Gives the `seq` of the `Acted`. */
   def inCell(journal: Journal): Long =
     open(journal)
-    journal.commit(Entry.StepStarted(0)): Unit
-    journal.run(Command.Commit(Vector(Entry.Acted("", "", Some("code")))), Source.Policy): Unit
+    journal.commitEntries(Entry.StepStarted(0)): Unit
+    journal.run(commitOf(journal.state, Entry.Acted("", "", Some("code"))), Source.Policy): Unit
     journal.log.last.seq
 
   /** The entries after the last `TurnStarted`. */

@@ -3,7 +3,10 @@ package dspy4s.harness
 import dspy4s.core.contracts.{DspyError, DynamicValues, LmUsage, ParseError, RuntimeContext}
 import dspy4s.core.runtime.{UsageScope, UsageTracker}
 import dspy4s.core.prompt.Doc
-import dspy4s.harness.kernel.{CellOutcome, Command, Entry, GoalCheck, Logged, Position, PromptField, PromptPart, Source}
+import dspy4s.harness.kernel.{
+  CellOutcome, Command, Entry, GoalCheck, Logged, Position, PromptField, PromptPart, Running, Source
+}
+import dspy4s.harness.kernel.Moves.*
 import dspy4s.harness.repl.{CellRun, ScalaRepl, lostNames, topLevelNames}
 import dspy4s.programs.strategies.Predict
 import dspy4s.signatures.Signature
@@ -86,7 +89,9 @@ final class HarnessEffects[T](
     */
   private def record(fields: Vector[PromptField]): Unit =
     if !recorded.contains(fields) then
-      journal.commit(Entry.PromptRecorded(fields)).foreach(_ => recorded = Some(fields))
+      journal.state.asPolicy.flatMap(t => Running.of(t)).foreach { policy =>
+        journal.commit(policy.note(Entry.PromptRecorded(fields))).foreach(_ => recorded = Some(fields))
+      }
 
   /** The context of a policy call: the context of the effects, with the adapter in a `PolicyAdapter` (9). */
   private val policyContext: RuntimeContext = PolicyAdapter.around(summon[RuntimeContext])
@@ -108,8 +113,11 @@ final class HarnessEffects[T](
         derived = data
         updatedFor = turn
         zooms.setReader(ref => strategy.zoom(data, ref))
-        val reads = strategy.reads.map((derivation, build) => Entry.DerivedRead(derivation, build))
-        if reads.nonEmpty then journal.commit(reads*): Unit
+        val reads = strategy.reads.map((derivation, build) => Entry.DerivedRead(derivation, build): Entry.DerivedRead)
+        if reads.nonEmpty then
+          journal.state.asPolicy.flatMap(t => Running.of(t)).foreach(policy =>
+            journal.commit(notes(policy, reads)*): Unit
+          )
         data
       }
 

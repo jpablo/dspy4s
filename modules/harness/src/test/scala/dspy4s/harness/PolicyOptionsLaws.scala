@@ -57,7 +57,7 @@ class PolicyOptionsLaws extends munit.FunSuite:
   )(body: (MemoryJournal, HarnessEffects[String]) => A): A =
     val journal = Support.journal()
     Support.open(journal, Support.config().copy(model = ModelChoice("fake-model", options)))
-    journal.commit(Entry.StepStarted(0)): Unit
+    journal.commitEntries(Entry.StepStarted(0)): Unit
     val zooms = ZoomSource()
     withModel(model) {
       val effects = HarnessEffects(

@@ -35,7 +35,7 @@ class GoalLaws extends FunSuite:
   /** The open turn of `s` to its end with a reply. */
   private def endTurn(s: SessionState): SessionState =
     val answered = commit(s, Vector(Entry.StepStarted(0), Entry.Acted("", "done", None)))
-    commitFrom(answered, Command.Commit(Vector(Entry.TurnEnded(TurnOutcome.Replied("done")))), Source.Harness)
+    commitFrom(answered, commitOf(answered, Entry.TurnEnded(TurnOutcome.Replied("done"))), Source.Harness)
 
   /** `n` turns that a message of `from` starts, each to its end. A message that waits starts no turn. */
   private def turns(start: SessionState, n: Int, from: Source): SessionState = (0 until n).foldLeft(start) { (s, i) =>
@@ -107,10 +107,10 @@ class GoalLaws extends FunSuite:
     val answered = commit(sent, Vector(Entry.StepStarted(0), Entry.Acted("", "done", None)))
     val ended    = Vector(Entry.TurnEnded(TurnOutcome.Replied("done")))
     assertEquals(
-      decide(Command.Commit(ended), answered, Source.Harness),
+      decide(commitOf(answered, ended*), answered, Source.Harness),
       Right(ended :+ Entry.GoalLoopEnded(LoopEnd.Limit))
     )
-    val after = commitFrom(answered, Command.Commit(ended), Source.Harness)
+    val after = commitFrom(answered, commitOf(answered, ended*), Source.Harness)
     assertEquals(after.loop, None)
     assertEquals(after.loopEnd, Some(LoopEnd.Limit))
     assertEquals(
@@ -239,7 +239,7 @@ class GoalLaws extends FunSuite:
                    Entry.GoalChecked(check(met = true)),
                    Entry.GoalLoopEnded(LoopEnd.Off)
                  )
-    do assert(decide(Command.Commit(Vector(entry)), inTurn).isLeft, entry.toString)
+    do assert(Move.checked(inTurn, entry).isLeft, entry.toString)
   }
 
   test("Loop: loopWords gives on with the turns used and N, else the last end, or off") {
@@ -278,13 +278,13 @@ class GoalLaws extends FunSuite:
     endTurn(commitFrom(started(withGoal, limit), Command.Send(RequestId("m"), "go", Map.empty), Source.User))
 
   test("Goal check: next gives CheckGoal after a turn with a loop and a goal, and Wait with no loop or no goal") {
-    assertEquals(next(due()), Next.CheckGoal(goal, ""))
-    assertEquals(next(started(withGoal, 10)), Next.CheckGoal(goal, ""))
-    assertEquals(next(withGoal), Next.Wait)
-    assertEquals(next(started(noGoal, 10)), Next.Wait)
+    assertEquals(nextPlan(due()), Plan.CheckGoal(goal, ""))
+    assertEquals(nextPlan(started(withGoal, 10)), Plan.CheckGoal(goal, ""))
+    assertEquals(nextPlan(withGoal), Plan.Wait)
+    assertEquals(nextPlan(started(noGoal, 10)), Plan.Wait)
     assertEquals(
-      next(endTurn(commitFrom(started(noGoal, 10), Command.Send(RequestId("m"), "go", Map.empty), other))),
-      Next.Wait
+      nextPlan(endTurn(commitFrom(started(noGoal, 10), Command.Send(RequestId("m"), "go", Map.empty), other))),
+      Plan.Wait
     )
     assert(goalCheckDue(due()))
     assert(!goalCheckDue(withGoal))
@@ -294,10 +294,10 @@ class GoalLaws extends FunSuite:
     val on     = started(withGoal, 10)
     val inTurn = commitFrom(on, Command.Send(RequestId("m"), "go", Map.empty), Source.User)
     assert(!goalCheckDue(inTurn))
-    assertEquals(next(inTurn), Next.CallPolicy(0, mustAnswer = false))
+    assertEquals(nextPlan(inTurn), Plan.CallPolicy(0, mustAnswer = false))
     val pending = due().edit(pending = Set(GuardRule("exec", ArgMatch.AnyArgs)))
     assert(!goalCheckDue(pending))
-    assertEquals(next(pending), Next.Wait)
+    assertEquals(nextPlan(pending), Plan.Wait)
     assert(!goalCheckDue(due().edit(waiting = 1)))
     assert(!goalCheckDue(due().edit(releasing = true)))
   }
@@ -330,7 +330,7 @@ class GoalLaws extends FunSuite:
       Right(Vector(Entry.GoalChecked(check(met = true)), Entry.GoalLoopEnded(LoopEnd.Met("the build passes"))))
     )
     val met = commitFrom(done, Command.RecordGoalCheck(check(met = true)), Source.Harness)
-    assertEquals((met.loop, met.position, next(met)), (None, Position.NoTurn, Next.Wait))
+    assertEquals((met.loop, met.position, nextPlan(met)), (None, Position.NoTurn, Plan.Wait))
   }
 
   test("Goal check: at the limit, a check with not met ends the loop with Limit and sends no message") {
@@ -505,7 +505,9 @@ class GoalLaws extends FunSuite:
   }
 
   test("Pool: the turns given count toward the limit, and a message of the person sets them to 0") {
-    val s    = inCellWith(10)
+    // A session with a goal: its loop stays on at the limit until the goal check. With no goal, the end of the turn
+    // at the limit ends the loop (`react`).
+    val s    = started(folded(journal(cellEntries(goalConfig())*)), 10)
     val id   = EffectId(cell, 0)
     val gave = commit(
       s,

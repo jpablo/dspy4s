@@ -1,6 +1,7 @@
 package dspy4s.harness
 
 import dspy4s.harness.kernel.{state as foldOf, *}
+import dspy4s.harness.kernel.TestStates.*
 import munit.ScalaCheckSuite
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAllNoShrink
@@ -15,31 +16,36 @@ class JournalLaws extends ScalaCheckSuite:
 
   private val sources: Gen[Source] = Gen.oneOf(Source.User, Source.Harness, Source.Policy)
 
-  /** Commands in any order, so some of them are refused. */
-  private val commands: Gen[Command] = Gen.oneOf(
-    Gen.const(Command.Activate(versions, config())),
-    Gen.oneOf("r1", "r2", "r3").map(id => Command.Send(RequestId(id), s"message $id", Map.empty)),
-    Gen.choose(0, 2).map(i => Command.Commit(Vector(Entry.StepStarted(i)))),
-    Gen.const(Command.Commit(Vector(Entry.Acted("", "an answer", None)))),
-    Gen.const(Command.Commit(Vector(Entry.TurnEnded(TurnOutcome.Exhausted)))),
-    Gen.const(Command.Abort("stop")),
-    Gen.const(Command.Close(SessionOutcome.Parked, "done"))
+  /** The `Commit` of `entry` at `s`: its checked move, or no move when the entry does not fit at `s`. */
+  private def commitAt(entry: Entry)(s: SessionState): Command =
+    Command.Commit(Move.checked(s, entry).toOption.toVector)
+
+  /** Commands in any order, so some of them are refused. A `Commit` holds a move, so it comes from the state. */
+  private val commands: Gen[SessionState => Command] = Gen.oneOf(
+    Gen.const((_: SessionState) => Command.Activate(versions, config())),
+    Gen.oneOf("r1", "r2", "r3").map(id => (_: SessionState) => Command.Send(RequestId(id), s"message $id", Map.empty)),
+    Gen.choose(0, 2).map(i => commitAt(Entry.StepStarted(i))),
+    Gen.const(commitAt(Entry.Acted("", "an answer", None))),
+    Gen.const(commitAt(Entry.TurnEnded(TurnOutcome.Exhausted))),
+    Gen.const((_: SessionState) => Command.Abort("stop")),
+    Gen.const((_: SessionState) => Command.Close(SessionOutcome.Parked, "done"))
   )
 
   // No shrink: a list of commands can have a large search for a smaller failure.
   property("Journal: the state is the fold of the log") {
     forAllNoShrink(Gen.listOf(Gen.zip(commands, sources))) { steps =>
       val j = journal()
-      steps.foreach((command, sender) => j.run(command, sender): Unit)
+      steps.foreach((command, sender) => j.run(command(j.state), sender): Unit)
       assertEquals(foldOf(j.log), Right(j.state))
     }
   }
 
   property("Journal: run commits the entries of decide with the next seq, and a refused command adds nothing") {
-    forAllNoShrink(Gen.listOf(Gen.zip(commands, sources)), commands, sources) { (before, command, sender) =>
+    forAllNoShrink(Gen.listOf(Gen.zip(commands, sources)), commands, sources) { (before, commandAt, sender) =>
       val j = journal()
-      before.foreach((c, s) => j.run(c, s): Unit)
+      before.foreach((c, s) => j.run(c(j.state), s): Unit)
       val (state, log) = (j.state, j.log)
+      val command      = commandAt(state)
       val result       = j.run(command, sender)
       decide(command, state, sender) match
         case Left(rejection) =>
@@ -57,8 +63,8 @@ class JournalLaws extends ScalaCheckSuite:
     val j = MemoryJournal(() => 4242L, Secrets.none)
     j.run(Command.Activate(versions, config()), Source.Harness): Unit
     j.run(Command.Send(RequestId("r"), "hello", Map.empty), Source.User): Unit
-    j.commit(Entry.StepStarted(0)): Unit
-    j.run(Command.Commit(Vector(Entry.Acted("", "hi", None))), Source.Policy): Unit
+    j.commitEntries(Entry.StepStarted(0)): Unit
+    j.run(commitOf(j.state, Entry.Acted("", "hi", None)), Source.Policy): Unit
     assert(j.log.forall(_.meta.atMillis == 4242L))
     val sources = j.log.map(logged => (logged.entry, logged.meta.source))
     assert(sources.contains((Entry.Input(RequestId("r"), "hello", Map.empty), Source.User)))

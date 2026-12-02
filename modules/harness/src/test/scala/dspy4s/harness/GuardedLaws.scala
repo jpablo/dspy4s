@@ -56,8 +56,8 @@ class GuardedLaws extends munit.FunSuite:
   test("Guarded: the recorder calls guarded after the commit of EffectStarted, so a Deny call does not run") {
     val journal = Support.journal()
     Support.open(journal, Support.config().copy(guard = rule(Verdict.Deny)))
-    journal.commit(Entry.StepStarted(0)): Unit
-    journal.run(Command.Commit(Vector(Entry.Acted("", "", Some("code")))), Source.Policy): Unit
+    journal.commitEntries(Entry.StepStarted(0)): Unit
+    journal.run(commitOf(journal.state, Entry.Acted("", "", Some("code"))), Source.Policy): Unit
     val recorder = Recorder(journal)
     recorder.startCell(journal.log.last.seq)
     var ran = false
@@ -71,8 +71,8 @@ class GuardedLaws extends munit.FunSuite:
   test("Guarded: an Ask call through the recorder commits EffectDone(NeedsApproval), and pending holds the rule") {
     val journal = Support.journal()
     Support.open(journal, Support.config().copy(guard = rule(Verdict.Ask), owner = Owner.User))
-    journal.commit(Entry.StepStarted(0)): Unit
-    journal.run(Command.Commit(Vector(Entry.Acted("", "", Some("code")))), Source.Policy): Unit
+    journal.commitEntries(Entry.StepStarted(0)): Unit
+    journal.run(commitOf(journal.state, Entry.Acted("", "", Some("code"))), Source.Policy): Unit
     val recorder = Recorder(journal)
     recorder.startCell(journal.log.last.seq)
     intercept[NeedsApproval](recorder.call("exec", push)("out")): Unit
@@ -86,8 +86,8 @@ class GuardedLaws extends munit.FunSuite:
     val journal = Support.journal(secrets)
     val anyExec = Guard(Vector(VerdictRule(GuardRule("exec", ArgMatch.AnyArgs), Verdict.Ask)))
     Support.open(journal, Support.config().copy(guard = anyExec, owner = Owner.User))
-    journal.commit(Entry.StepStarted(0)): Unit
-    journal.run(Command.Commit(Vector(Entry.Acted("", "", Some("code")))), Source.Policy): Unit
+    journal.commitEntries(Entry.StepStarted(0)): Unit
+    journal.run(commitOf(journal.state, Entry.Acted("", "", Some("code"))), Source.Policy): Unit
     val recorder = Recorder(journal, mask = secrets.maskJson)
     recorder.startCell(journal.log.last.seq)
     intercept[NeedsApproval](recorder.call("exec", call)("out")): Unit
