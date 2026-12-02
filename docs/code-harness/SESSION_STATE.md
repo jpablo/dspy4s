@@ -1,6 +1,7 @@
 # The typed session state
 
-Status: accepted, 2026-12-02. Steps 1 and 2 are built on the branch `worktree-typed-session-state` (6.1, 6.2).
+Status: accepted, 2026-12-02. Steps 1, 2 and the first part of step 4 are built on the branch
+`worktree-typed-session-state` (6.1 to 6.3). Steps 3 and 5, and the second part of step 4, are not built (6.3).
 
 A sketch of sections 4.1 to 4.6 compiled against the classes of `harness-kernel` before step 1, with `-Wunused:all` and
 strict equality: [session-state/TypedSessionState.scala](session-state/TypedSessionState.scala). It is not part of the
@@ -377,6 +378,8 @@ and `react` holds the message. No source makes such a limit today: the CLI chang
 
 ### 4.7 The commands and the sender
 
+Only the sender in the entry is built. The command types are not built (6.3).
+
 With 4.6, only a person, a client, another session or the host sends a command. The worker and the recorder commit
 moves. Two changes make the sender a type:
 
@@ -409,6 +412,8 @@ enum HostCommand:
 
 ### 4.8 The change of the format
 
+Not built (6.3).
+
 **A format number.** The table `journal` gets a column `format`, with the default 1 for the rows of today. The writer
 writes the current format. The reader reads the column before it decodes the row.
 
@@ -434,6 +439,8 @@ rows. The test "Journal codec" of StateLaws already checks such a change.
 journals hold private text, so the fixtures must come from test sessions or from a scrubbed copy (Q2).
 
 ### 4.9 The groups of `Entry` (optional)
+
+Not built (6.3).
 
 After 4.8, the 24 cases of `Entry` can go into groups, one for each concern:
 
@@ -498,9 +505,10 @@ gives one line, with the first entry that the sketch refuses or the first entry 
    the ids of calls from `startCall`, and `react` in place of the ten places of 4.6. The laws S3 and S4. Files: the 18
    places of section 1, `Decide.scala` and `Next.scala`. Built (6.2).
 3. **The format number and the upcasts.** The column, the reader, the fixtures (Q2), and the law S7. Files:
-   `SessionFile.scala` and a new file for the upcasts.
-4. **The sender.** `Input(from: Sender)` (format 2), and the command types of 4.7 (Q6).
-5. **The groups of `Entry`** (optional, Q5). Format 3.
+   `SessionFile.scala` and a new file for the upcasts. Not built (6.3).
+4. **The sender.** `Input(from: Sender)` (format 2), and the command types of 4.7 (Q6). The sender in the entry is
+   built, and the command types are not (6.3).
+5. **The groups of `Entry`** (optional, Q5). Format 3. Not built (6.3).
 
 Each step keeps the tests green and keeps S2 true for the local journals.
 
@@ -568,6 +576,35 @@ The checks: 185 kernel tests, 334 harness tests, 249 host tests, 190 CLI tests a
 `fmtCheck` passes. The fold of the 85 local journals (3,190 entries) gives the fields of the oracle after each entry,
 so each real journal has the ids that the kernel gives.
 
+### 6.3 Steps 3 to 5 as decided
+
+On 2026-12-02 the user said that the harness has no users, and no session worth keeping. So a change can break the
+format of the journal when it makes the system simpler. These decisions follow from that, and from a review of the
+callers:
+
+- **Step 3 is not built.** The format number and the upcasts of 4.8 exist only to read old journals. A change of the
+  format now makes an old journal unreadable, with a clear error from the reader. The first change of the format after
+  real users exist adds them.
+- **The first part of step 4 is built.** `Input` has a last field `from: Source`. `evolve` reads the sender of a
+  message from the entry, so the fold reads nothing from `Meta`. `sourceOf` gives an `Input` its own `from`, so the
+  meta and the entry agree. `decide` gives the sender to the `Input` of `Send` and `Begin`, and the harness to the
+  message of a grant and to the goal message. The readers that show who wrote a message (the CLI, the inspector, the
+  window, the memory, the goal leaf and the reports of 8.6) read `from`.
+- **The second part of step 4 is not built.** The only command that only the person can send is `StartLoop`, and only
+  the `/goal` line of the CLI makes it. A second command enum with its own path in `decide` would replace one check at
+  runtime, and it would add more code than it removes. `Rejection.NotPerson` stays.
+- **Step 5 is not built.** The groups of 4.9 change each match on `Entry` in five modules. Their main use was a reader
+  of an older version that skips the notes that it cannot decode, and no such reader exists. The router of `evolve`
+  already takes all the notes in one case.
+
+The effect on old journals: a journal from before step 4 does not decode, because each `Input` in it has no `from`. The
+reader says `missing required field "from"`. 60 of the 85 local journals have an `Input`. Move `~/.dspy4s/harness`
+away before a host of this branch starts.
+
+The checks: 185 kernel tests, 334 harness tests, 249 host tests, 190 CLI tests and 130 inspector tests pass, and
+`fmtCheck` passes. The law S2 still compares the typed fold with the frozen flat fold on the random runs, where the
+meta of each `Input` holds its sender.
+
 ## 7. What stays out
 
 - **Types for the order of a whole journal**, for example indexed monads or session types. The journal comes from disk,
@@ -583,10 +620,8 @@ so each real journal has the ids that the kernel gives.
 
 - **Q1.** Decided on 2026-12-02: `Begin` follows the one rule of `react` (6.2). `TurnLimit.AtMost(turns: Int)` still
   allows a count of 0 or less, which no source makes.
-- **Q2.** Real journals hold private text. Make the fixtures of 4.8 from test sessions, or from a scrubbed copy of real
-  journals? And keep `CheckJournals.scala` as a local script that a person runs before a change of the fold?
+- **Q2.** Decided on 2026-12-02: no fixtures, because step 3 is not built (6.3).
 - **Q3.** Keep the old fields as methods for good, or move each reader to a match on `life` after step 1?
 - **Q4.** Decided on 2026-12-02: the sketch and the check are in git, in `session-state/` next to this file.
-- **Q5.** Do step 5, or stop after step 4?
-- **Q6.** Which commands does the host send, and which does a person send? A review of each caller decides the split of
-  4.7.
+- **Q5.** Decided on 2026-12-02: step 5 is not built (6.3).
+- **Q6.** Decided on 2026-12-02: no split of the commands (6.3).

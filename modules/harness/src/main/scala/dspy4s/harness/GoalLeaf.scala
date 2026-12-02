@@ -91,8 +91,8 @@ private val TurnCut = "[The start of the turn is cut.]"
 /** The lines of one entry of a turn in `turnText`. Other entries give no line. */
 private def turnLines(logged: Logged): Vector[String] =
   logged.entry match
-    case Entry.Input(_, text, _)    => Vector(s"A message from ${senderWords(logged.meta.source)}:\n$text")
-    case Entry.Acted(_, text, code) => Vector(text).filter(_.nonEmpty).map(t => s"A step: $t") ++
+    case Entry.Input(_, text, _, from) => Vector(s"A message from ${senderWords(from)}:\n$text")
+    case Entry.Acted(_, text, code)    => Vector(text).filter(_.nonEmpty).map(t => s"A step: $t") ++
         code.map(c => s"The code of a cell:\n$c")
     case Entry.Observed(output, outcome, _) => Vector(s"The output of the cell (${outcome.words}):\n$output")
     case Entry.StopRequested(reason)        => Vector(s"A stop: $reason")

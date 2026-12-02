@@ -28,8 +28,8 @@ class StoryLaws extends ScalaCheckSuite:
   private def rowsOf(entries: Vector[Entry]): Vector[SessionFile.Row] =
     entries.zipWithIndex.map { (entry, i) =>
       val source = entry match
-        case Entry.Input(_, _, _) => Source.User
-        case _                    => Source.Harness
+        case Entry.Input(_, _, _, _) => Source.User
+        case _                       => Source.Harness
       val logged = Logged(i.toLong, Meta(Start + i * 1000L, source, Taint.Trusted, required = true), entry)
       SessionFile.Row(i.toLong, true, "", Right(logged))
     }
@@ -200,7 +200,7 @@ class StoryLaws extends ScalaCheckSuite:
 
   test("Story L23: the views escape each text of the journal") {
     val entries = Vector(
-      Entry.Input(RequestId("m1"), Markup, Map.empty),
+      Entry.Input(RequestId("m1"), Markup, Map.empty, Source.User),
       Entry.TurnStarted,
       Entry.StepStarted(1),
       Entry.Acted(Markup, Markup, Some(Markup)),
@@ -328,7 +328,7 @@ class StoryLaws extends ScalaCheckSuite:
       val html = Story.html(SessionId("fake-session-1"), Story.of(rows, Vector.empty), Start)
       e match
         // An Input alone is a message, and a TurnStarted alone is a turn, so they have no NOTE row.
-        case Entry.Input(_, _, _) | Entry.TurnStarted          => ()
+        case Entry.Input(_, _, _, _) | Entry.TurnStarted       => ()
         case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => assert(!html.contains("k-note"), html)
         case _                                                 =>
           val (title, facts) = Story.words(rows.head).getOrElse(fail(s"no words for $e"))

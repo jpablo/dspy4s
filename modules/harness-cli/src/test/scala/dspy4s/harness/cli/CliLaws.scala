@@ -551,7 +551,7 @@ class CliLaws extends munit.FunSuite:
     val report = Logged(
       1,
       Meta(1000L, Source.Child(SessionId("s9")), Taint.Trusted, true),
-      Entry.Input(RequestId("r"), "FAKE-REPORT", Map.empty)
+      Entry.Input(RequestId("r"), "FAKE-REPORT", Map.empty, Source.Child(SessionId("s9")))
     )
     val held                                       = SessionState.initial.edit(closed = false, unattended = 8, waiting = 1)
     def printed(now: SessionState): Vector[String] =
@@ -574,7 +574,7 @@ class CliLaws extends munit.FunSuite:
       Logged(
         seq,
         Meta(1000L + seq, Source.Controller, Taint.Trusted, true),
-        Entry.Input(RequestId(s"r$seq"), text, Map.empty)
+        Entry.Input(RequestId(s"r$seq"), text, Map.empty, Source.Controller)
       )
     val ran = Vector(
       input(1, "FAKE-GOAL"),
@@ -632,7 +632,11 @@ class CliLaws extends munit.FunSuite:
       val file    = dspy4s.harness.host.SessionFile.open(dspy4s.harness.host.SessionFile.pathOf(root, session), session)
         .fold(e => fail(e.toString), identity)
       try file.append(
-          Vector(Logged(0L, Meta(1000L, Source.User, Taint.Trusted, true), Entry.Input(request, "FAKE-HI", Map.empty))),
+          Vector(Logged(
+            0L,
+            Meta(1000L, Source.User, Taint.Trusted, true),
+            Entry.Input(request, "FAKE-HI", Map.empty, Source.User)
+          )),
           flush = true
         ).fold(e => fail(e.toString), identity)
       finally file.close()

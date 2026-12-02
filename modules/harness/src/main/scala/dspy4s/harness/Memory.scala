@@ -350,9 +350,9 @@ object MemoryLog:
     journal.foldLeft(Walk(Vector.empty, None, 0)) { (w, logged) =>
       val at = logged.meta.atMillis
       logged.entry match
-        case Entry.Input(_, text, _) =>
-          val heard = s"${Window.speaker(logged.meta.source)} wrote: $text"
-          w.copy(messages = w.messages :+ MemoryMessage(MessageKind.Heard(logged.meta.source), heard, at))
+        case Entry.Input(_, text, _, from) =>
+          val heard = s"${Window.speaker(from)} wrote: $text"
+          w.copy(messages = w.messages :+ MemoryMessage(MessageKind.Heard(from), heard, at))
         case Entry.Acted(_, text, Some(code)) => w.copy(cell = Some((text, code)))
         case Entry.Observed(output, _, _)     => w.cell.fold(w) { (text, code) =>
             val body = "The model ran a cell: " +

@@ -123,7 +123,7 @@ class BuilderLaws extends munit.FunSuite:
   private def chat(turns: Int): Vector[Logged] =
     val entries = (0 until turns).flatMap { n =>
       Vector(
-        Entry.Input(request, s"message $n " + ("y" * 700), Map.empty),
+        Entry.Input(request, s"message $n " + ("y" * 700), Map.empty, Source.User),
         Entry.TurnStarted,
         Entry.StepStarted(0),
         Entry.Acted("", s"reply $n", None),

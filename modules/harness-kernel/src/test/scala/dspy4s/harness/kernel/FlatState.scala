@@ -83,7 +83,7 @@ def flatEvolve(s: FlatState, logged: Logged): FlatState =
         grants = s.grants.filterNot(_.lifetime == GrantLifetime.Session),
         loop = None
       )
-    case Entry.Input(request, _, values) => base.copy(
+    case Entry.Input(request, _, values, _) => base.copy(
         requests = s.requests + request,
         waiting = s.waiting + 1,
         inputs = s.inputs ++ values,

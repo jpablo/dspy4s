@@ -161,10 +161,13 @@ class DeskLaws extends munit.FunSuite:
   }
 
   test("Desk: a message of another session names the session, and the end names its outcome and its reason once") {
-    val from = Support.logOf(1000L, Entry.Input(RequestId("r1"), "FAKE-REPORT", Map.empty)).head
-    val text = entryText(from.copy(meta = from.meta.copy(source = Source.Child(SessionId("s9")))))
+    // The message holds its sender, and its meta has the same source.
+    def from(sender: Source): Logged =
+      val row = Support.logOf(1000L, Entry.Input(RequestId("r1"), "FAKE-REPORT", Map.empty, sender)).head
+      row.copy(meta = row.meta.copy(source = sender))
+    val text = entryText(from(Source.Child(SessionId("s9"))))
     assertEquals(text, Some("[the session s9] FAKE-REPORT"))
-    val controller = entryText(from.copy(meta = from.meta.copy(source = Source.Controller)))
+    val controller = entryText(from(Source.Controller))
     assertEquals(controller, Some("[the controller] FAKE-REPORT"))
     def ended(outcome: SessionOutcome, reason: String): String =
       entryText(Support.logOf(1000L, Entry.Ended(outcome, reason)).head).getOrElse(fail("no text"))

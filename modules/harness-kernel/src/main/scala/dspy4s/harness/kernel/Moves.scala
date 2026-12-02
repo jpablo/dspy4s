@@ -223,7 +223,7 @@ object Moves:
         inputs = c.inputs ++ values,
         personWaits = c.personWaits || from == Source.User
       )
-      Move.of(s, Entry.Input(request, text, values), At(common, s.life))
+      Move.of(s, Entry.Input(request, text, values, from), At(common, s.life))
 
     /** Only a client of the person sends `Grant` (5.5). */
     private[kernel] def grant(request: RequestId, rule: GuardRule, lifetime: GrantLifetime): Move[Accepting] =

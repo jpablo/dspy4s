@@ -78,7 +78,7 @@ class RlmLaws extends ScalaCheckSuite:
     }
 
   private def inputs(log: Vector[Logged]): Vector[Map[String, Json]] =
-    log.collect { case Logged(_, _, Entry.Input(_, _, values)) => values }
+    log.collect { case Logged(_, _, Entry.Input(_, _, values, _)) => values }
 
   private def text(model: ScriptLm, k: Int): String =
     model.requests.lift(k).toVector.flatMap(_.messages).flatMap(_.text).mkString("\n")

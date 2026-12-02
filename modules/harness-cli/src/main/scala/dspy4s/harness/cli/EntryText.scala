@@ -134,19 +134,18 @@ private def rawText(logged: Logged, reasoning: ReasoningView): Option[String] =
     case Entry.EffectDone(_, EffectResult.NeedsApproval(rule)) =>
       Some(s"A call waits for your approval: ${callText(rule)}. /allow ${logged.seq} allows it, with once, turn or " +
         "session after the number. /allow allows each pending call, and a message refuses them.")
-    case Entry.TurnEnded(TurnOutcome.Replied(_))                      => None
-    case Entry.TurnEnded(outcome)                                     => Some(outcome.report)
-    case Entry.StopRequested(reason)                                  => Some(s"The turn stops: $reason.")
-    case Entry.JobsStopRequested(which, reason)                       => Some(s"${jobsWords(which)}: $reason.")
-    case Entry.Granted(_, rule, lifetime)                             => Some(s"Allowed ${lifetime.words}: ${callText(rule)}.")
-    case Entry.Ended(outcome, reason)                                 => Some(outcome.report(reason))
-    case Entry.ModelChanged(model)                                    => Some(changedText(model))
-    case Entry.GoalChanged(goal)                                      => Some(s"The goal of the session: $goal")
-    case Entry.GoalLoopStarted(limit)                                 => Some(loopStartText(limit))
-    case Entry.GoalLoopEnded(why)                                     => Some(why.report)
-    case Entry.Input(_, text, _) if logged.meta.source != Source.User =>
-      Some(s"[${sourceWords(logged.meta.source)}] $text")
-    case _ => None
+    case Entry.TurnEnded(TurnOutcome.Replied(_))              => None
+    case Entry.TurnEnded(outcome)                             => Some(outcome.report)
+    case Entry.StopRequested(reason)                          => Some(s"The turn stops: $reason.")
+    case Entry.JobsStopRequested(which, reason)               => Some(s"${jobsWords(which)}: $reason.")
+    case Entry.Granted(_, rule, lifetime)                     => Some(s"Allowed ${lifetime.words}: ${callText(rule)}.")
+    case Entry.Ended(outcome, reason)                         => Some(outcome.report(reason))
+    case Entry.ModelChanged(model)                            => Some(changedText(model))
+    case Entry.GoalChanged(goal)                              => Some(s"The goal of the session: $goal")
+    case Entry.GoalLoopStarted(limit)                         => Some(loopStartText(limit))
+    case Entry.GoalLoopEnded(why)                             => Some(why.report)
+    case Entry.Input(_, text, _, from) if from != Source.User => Some(s"[${sourceWords(from)}] $text")
+    case _                                                    => None
 
 /** The line of the start of a goal loop with the limit `limit` (8.5). The terminal shows no line for each check. */
 private[cli] def loopStartText(limit: Int): String =

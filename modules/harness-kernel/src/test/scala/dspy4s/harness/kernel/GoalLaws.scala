@@ -68,7 +68,7 @@ class GoalLaws extends FunSuite:
       Right(Vector(
         Entry.Activated(versions, goalConfig()),
         Entry.GoalLoopStarted(3),
-        Entry.Input(task, "Fix the fake build", Map.empty),
+        Entry.Input(task, "Fix the fake build", Map.empty, Source.Controller),
         Entry.TurnStarted
       ))
     )
@@ -115,7 +115,7 @@ class GoalLaws extends FunSuite:
     assertEquals(after.loopEnd, Some(LoopEnd.Limit))
     assertEquals(
       decide(Command.Send(RequestId("y"), "more", Map.empty), after, other),
-      Right(Vector(Entry.Input(RequestId("y"), "more", Map.empty)))
+      Right(Vector(Entry.Input(RequestId("y"), "more", Map.empty, other)))
     )
   }
 
@@ -265,8 +265,8 @@ class GoalLaws extends FunSuite:
     val ends    = entries.collect { case Logged(_, _, Entry.GoalLoopEnded(end)) => end.words }.toSet
     assertEquals(ends, Set("met", "blocked", "limit", "off", "stopped", "restarted"))
     val messages = entries.collect {
-      case Logged(_, Meta(_, Source.Harness, _, _), Entry.Input(request, _, _)) if request.value.startsWith("goal:") =>
-        1
+      case Logged(_, Meta(_, Source.Harness, _, _), Entry.Input(request, _, _, _))
+          if request.value.startsWith("goal:") => 1
     }
     assert(messages.nonEmpty)
   }
@@ -308,14 +308,18 @@ class GoalLaws extends FunSuite:
     val request = RequestId(s"goal:${s.nextSeq}")
     assertEquals(
       decide(Command.RecordGoalCheck(c), s, Source.Harness),
-      Right(Vector(Entry.GoalChecked(c), Entry.Input(request, goalText(goal, c), Map.empty), Entry.TurnStarted))
+      Right(Vector(
+        Entry.GoalChecked(c),
+        Entry.Input(request, goalText(goal, c), Map.empty, Source.Harness),
+        Entry.TurnStarted
+      ))
     )
     val after = commitFrom(s, Command.RecordGoalCheck(c), Source.Harness)
     assertEquals(after.position, Position.BeforeStep(0))
     assertEquals(after.unattended, 1)
     assertEquals(after.loop.flatMap(_.last), Some(c))
     assertEquals(
-      sourceOf(Command.RecordGoalCheck(c), Source.Harness, Entry.Input(request, "", Map.empty)),
+      sourceOf(Command.RecordGoalCheck(c), Source.Harness, Entry.Input(request, "", Map.empty, Source.Harness)),
       Source.Harness
     )
   }
@@ -376,7 +380,7 @@ class GoalLaws extends FunSuite:
     assert(!free.afterLoop)
     assertEquals(
       decide(Command.Send(RequestId("y"), "more", Map.empty), free, other),
-      Right(Vector(Entry.Input(RequestId("y"), "more", Map.empty), Entry.TurnStarted))
+      Right(Vector(Entry.Input(RequestId("y"), "more", Map.empty, other), Entry.TurnStarted))
     )
   }
 
@@ -421,7 +425,7 @@ class GoalLaws extends FunSuite:
       (Vector(
         Source.Harness -> activated(goalConfig(Owner.Session(SessionId("controller")))),
         owner          -> Entry.GoalLoopStarted(10),
-        owner          -> Entry.Input(RequestId("start:controller:1.0"), "Fix the fake build", Map.empty),
+        owner          -> Entry.Input(RequestId("start:controller:1.0"), "Fix the fake build", Map.empty, owner),
         owner          -> Entry.TurnStarted
       ) ++ rest)*
     )
@@ -436,7 +440,7 @@ class GoalLaws extends FunSuite:
   test("Loop report: while a loop is on, a TurnEnded gives no report, and the end of the loop gives exactly one") {
     val goOn = Vector(
       Source.Harness -> Entry.GoalChecked(check(met = false)),
-      Source.Harness -> Entry.Input(RequestId("goal:7"), "go on", Map.empty),
+      Source.Harness -> Entry.Input(RequestId("goal:7"), "go on", Map.empty, Source.Harness),
       Source.Harness -> Entry.TurnStarted
     )
     val looping =

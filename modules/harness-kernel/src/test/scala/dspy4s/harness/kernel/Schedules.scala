@@ -129,8 +129,8 @@ object Schedules:
     var endedAfterStop  = false
     for logged <- journal do
       logged.entry match
-        case Entry.Input(_, _, _) => inputsAfterStop += 1
-        case Entry.TurnStarted    =>
+        case Entry.Input(_, _, _, _) => inputsAfterStop += 1
+        case Entry.TurnStarted       =>
           if inTurn then problems :+= "a turn inside a turn"
           if endedAfterStop && inputsAfterStop == 0 then problems :+= "a stopped turn started a turn with no new input"
           endedAfterStop = false
@@ -334,7 +334,7 @@ object Schedules:
         case _                                     => fresh(rules(random.nextInt(rules.size)))
       lastGrant = Some(command)
       for list <- host.run(command, Source.User) do
-        if list.exists { case Entry.Input(_, _, _) => true; case _ => false } then
+        if list.exists { case Entry.Input(_, _, _, _) => true; case _ => false } then
           answered = answered :+ command.request
 
     def step(): Unit =
@@ -485,7 +485,7 @@ object Fixtures:
   )
 
   def input(request: String, source: Source = Source.User): (Source, Entry) =
-    source -> Entry.Input(RequestId(request), s"message $request", Map.empty)
+    source -> Entry.Input(RequestId(request), s"message $request", Map.empty, source)
 
   /** A journal with these entries in this order, each from its sender. */
   def journalFrom(entries: (Source, Entry)*): Vector[Logged] =
@@ -512,7 +512,7 @@ object Fixtures:
 
   /** The entries of an active session with an open turn before its first step. One input waits. */
   def turnEntries(c: SessionConfig = config()): Vector[Entry] =
-    Vector(activated(c), Entry.Input(RequestId("r1"), "hi", Map.empty), Entry.TurnStarted)
+    Vector(activated(c), Entry.Input(RequestId("r1"), "hi", Map.empty, Source.User), Entry.TurnStarted)
 
   /** The entries of a session in a cell. The `Acted` entry has the `seq` 4, so the cell is 4. */
   def cellEntries(c: SessionConfig = config()): Vector[Entry] =

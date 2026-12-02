@@ -69,14 +69,14 @@ class EffectLaws extends ScalaCheckSuite:
 
   property("Flush: after a power loss, each Input for which a sender got an answer is in the journal") {
     forAll(schedules) { run =>
-      val kept = run.journal.take(run.durable).collect { case Logged(_, _, Entry.Input(r, _, _)) => r }.toSet
+      val kept = run.journal.take(run.durable).collect { case Logged(_, _, Entry.Input(r, _, _, _)) => r }.toSet
       for request <- run.answered do assert(kept(request), s"the input of $request is gone")
     }
   }
 
   test("Flush: Input, Activated and an EffectStarted that is not read-only need a flush") {
     val id = EffectId(cell, 0)
-    assert(needsFlush(Entry.Input(RequestId("r"), "hi", Map.empty)))
+    assert(needsFlush(Entry.Input(RequestId("r"), "hi", Map.empty, Source.User)))
     assert(needsFlush(activated()))
     assert(needsFlush(Entry.EffectStarted(id, "write", args)))
     assert(!needsFlush(Entry.EffectStarted(id, "read", args)))
@@ -124,7 +124,7 @@ class EffectLaws extends ScalaCheckSuite:
           Entry.EffectDone(earlier, EffectResult.Value(args, "job")),
           Entry.Observed("", CellOutcome.Ok, Map.empty),
           Entry.TurnEnded(TurnOutcome.Replied("started")),
-          Entry.Input(RequestId("r2"), "more", Map.empty),
+          Entry.Input(RequestId("r2"), "more", Map.empty, Source.User),
           Entry.TurnStarted,
           Entry.StepStarted(0),
           Entry.Acted("", "", Some("spawn()")),

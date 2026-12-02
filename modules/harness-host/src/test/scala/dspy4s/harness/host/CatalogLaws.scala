@@ -46,7 +46,11 @@ class CatalogLaws extends munit.FunSuite:
     }
 
   private def firstMessageOf(text: String): String =
-    catalogRow(id(1))(Support.logOf(1000L, activated, Entry.Input(RequestId("r1"), text, Map.empty))).firstMessage
+    catalogRow(id(1))(Support.logOf(
+      1000L,
+      activated,
+      Entry.Input(RequestId("r1"), text, Map.empty, Source.User)
+    )).firstMessage
 
   /** A row with a folder, no time and no first message. */
   private def stub(n: Int, status: SessionStatus, lastSeq: Long): CatalogRow =
@@ -56,7 +60,7 @@ class CatalogLaws extends munit.FunSuite:
     val log = Support.logOf(
       1000L,
       activated,
-      Entry.Input(RequestId("r1"), "x", Map.empty),
+      Entry.Input(RequestId("r1"), "x", Map.empty, Source.User),
       Entry.TurnStarted,
       Entry.StopRequested("FAKE"),
       Entry.TurnEnded(TurnOutcome.Aborted),
@@ -122,8 +126,16 @@ class CatalogLaws extends munit.FunSuite:
     val long = "fix the build\nand then " + "y" * 200
     val log  = Vector(
       Logged(0L, Meta(1000L, Source.Harness, Taint.Trusted, true), activated),
-      Logged(1L, Meta(2000L, Source.User, Taint.Trusted, true), Entry.Input(RequestId("r1"), long, Map.empty)),
-      Logged(2L, Meta(3000L, Source.User, Taint.Trusted, true), Entry.Input(RequestId("r2"), "later", Map.empty))
+      Logged(
+        1L,
+        Meta(2000L, Source.User, Taint.Trusted, true),
+        Entry.Input(RequestId("r1"), long, Map.empty, Source.User)
+      ),
+      Logged(
+        2L,
+        Meta(3000L, Source.User, Taint.Trusted, true),
+        Entry.Input(RequestId("r2"), "later", Map.empty, Source.User)
+      )
     )
     val row = catalogRow(id(1))(log)
     assertEquals(row.folder, SandboxedShell.pathOf(config().scope))
@@ -149,7 +161,8 @@ class CatalogLaws extends munit.FunSuite:
     "Catalog: rebuild folds each journal whose row differs: a row that lags after a crash, or is ahead after a power loss"
   ) {
     withRoot { root =>
-      val one = Support.logOf(1000L, activated, Entry.Input(RequestId("r1"), "x", Map.empty), Entry.TurnStarted)
+      val one =
+        Support.logOf(1000L, activated, Entry.Input(RequestId("r1"), "x", Map.empty, Source.User), Entry.TurnStarted)
       val two = Support.logOf(1000L, activated)
       write(root, id(1), one)
       write(root, id(2), two)
@@ -206,7 +219,7 @@ class CatalogLaws extends munit.FunSuite:
 
   test("Catalog: a row of an earlier catalog, with no folder, time or first message, is folded again at rebuild") {
     withRoot { root =>
-      val log = Support.logOf(1000L, activated, Entry.Input(RequestId("r1"), "FAKE-FIRST", Map.empty))
+      val log = Support.logOf(1000L, activated, Entry.Input(RequestId("r1"), "FAKE-FIRST", Map.empty, Source.User))
       write(root, id(1), log)
       // The row as the earlier version wrote it: the same fields, with no folder, time and first message.
       val old =
@@ -223,7 +236,8 @@ class CatalogLaws extends munit.FunSuite:
 
   test("Catalog: the first message never ends inside a character, so the catalog can write its row") {
     val text = "a" * 78 + "\uD83D\uDE00" + "bcd"
-    val row  = catalogRow(id(1))(Support.logOf(1000L, activated, Entry.Input(RequestId("r1"), text, Map.empty)))
+    val row  =
+      catalogRow(id(1))(Support.logOf(1000L, activated, Entry.Input(RequestId("r1"), text, Map.empty, Source.User)))
     // `codePoints` gives a surrogate with no pair as a code point of its own, in the range of the surrogates.
     assert(row.firstMessage.codePoints().allMatch(cp => cp < 0xd800 || cp > 0xdfff), row.firstMessage)
     assert(row.firstMessage.codePointCount(0, row.firstMessage.length) <= FirstMessageLength, row.firstMessage)
@@ -236,7 +250,8 @@ class CatalogLaws extends munit.FunSuite:
 
   test("Catalog: a first message of one megabyte gives one short line from its start") {
     val text = "FAKE-START " + ("word " * 200_000)
-    val row  = catalogRow(id(1))(Support.logOf(1000L, activated, Entry.Input(RequestId("r1"), text, Map.empty)))
+    val row  =
+      catalogRow(id(1))(Support.logOf(1000L, activated, Entry.Input(RequestId("r1"), text, Map.empty, Source.User)))
     assert(row.firstMessage.startsWith("FAKE-START word word"), row.firstMessage)
     assert(row.firstMessage.codePointCount(0, row.firstMessage.length) <= FirstMessageLength, row.firstMessage)
   }
@@ -251,7 +266,7 @@ class CatalogLaws extends munit.FunSuite:
 
   test("Catalog: rebuild keeps the row of a good journal when the catalog cannot write the row") {
     withRoot { root =>
-      val log = Support.logOf(1000L, activated, Entry.Input(RequestId("r1"), "FAKE-FIRST", Map.empty))
+      val log = Support.logOf(1000L, activated, Entry.Input(RequestId("r1"), "FAKE-FIRST", Map.empty, Source.User))
       write(root, id(1), log)
       catalog(root).close()
       val file = Catalog.pathOf(root).toFile

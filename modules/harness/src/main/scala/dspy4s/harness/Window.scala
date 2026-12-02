@@ -217,8 +217,8 @@ object Window extends ContextStrategy:
     val done = journal.foldLeft(Walk(Vector.empty, Vector.empty, Vector.empty, Vector.empty, "")) { (w, logged) =>
       val at = logged.meta.atMillis
       logged.entry match
-        case Entry.Input(_, text, _) =>
-          val line = s"${speaker(logged.meta.source)} wrote: $text"
+        case Entry.Input(_, text, _, from) =>
+          val line = s"${speaker(from)} wrote: $text"
           w.copy(pending = w.pending :+ line, heard = w.heard :+ line)
         case Entry.StepStarted(_) =>
           w.copy(steps = w.steps :+ ChatStep(w.pending, acted = false, "", None, None, at), pending = Vector.empty)

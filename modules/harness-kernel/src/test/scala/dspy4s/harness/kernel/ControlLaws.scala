@@ -23,7 +23,7 @@ class ControlLaws extends FunSuite:
       decide(task, SessionState.initial, Source.Controller),
       Right(Vector(
         Entry.Activated(versions, config()),
-        Entry.Input(RequestId("start:controller:3.0"), "Fix the fake build", Map.empty),
+        Entry.Input(RequestId("start:controller:3.0"), "Fix the fake build", Map.empty, Source.Controller),
         Entry.TurnStarted
       ))
     )
@@ -142,7 +142,7 @@ class ControlLaws extends FunSuite:
     assertEquals(full.unattended, SessionState.UnattendedTurns)
     assertEquals(
       decide(Command.Send(RequestId("x"), "more", Map.empty), full, other),
-      Right(Vector(Entry.Input(RequestId("x"), "more", Map.empty)))
+      Right(Vector(Entry.Input(RequestId("x"), "more", Map.empty, other)))
     )
     val waits = commitFrom(full, Command.Send(RequestId("x"), "more", Map.empty), other)
     assertEquals(waits.position, Position.NoTurn)
@@ -180,7 +180,7 @@ class ControlLaws extends FunSuite:
 
   test("Unattended: the limit of the activation holds a message of another session after its own count of turns") {
     val two = turnsFrom(idleWith(Some(TurnLimit.AtMost(2))), 2, other)
-    assertEquals(decide(more, two, other), Right(Vector(Entry.Input(RequestId("x"), "more", Map.empty))))
+    assertEquals(decide(more, two, other), Right(Vector(Entry.Input(RequestId("x"), "more", Map.empty, other))))
     assert(starts(decide(more, turnsFrom(idleWith(Some(TurnLimit.AtMost(2))), 1, other), other)))
   }
 
@@ -197,7 +197,7 @@ class ControlLaws extends FunSuite:
     assertEquals(configWith(Some(TurnLimit.AtMost(3))).unattendedLimit, TurnLimit.AtMost(3))
     assertEquals(configWith(Some(TurnLimit.NoLimit)).unattendedLimit, TurnLimit.NoLimit)
     val old = turnsFrom(idleWith(None), 8, other)
-    assertEquals(decide(more, old, other), Right(Vector(Entry.Input(RequestId("x"), "more", Map.empty))))
+    assertEquals(decide(more, old, other), Right(Vector(Entry.Input(RequestId("x"), "more", Map.empty, other))))
   }
 
   test("Unattended: a restart with a higher limit or no limit starts the turn of the waiting message") {

@@ -181,8 +181,12 @@ class ViewLaws extends munit.FunSuite:
       TurnOutcome.Failed("no model")
     )
     outcomes.foreach { outcome =>
-      val log    = Support.logOf(1000L, Entry.Input(RequestId("m1"), "work", Map.empty), Entry.StepStarted(0))
-      val owned  = log.head.copy(meta = log.head.meta.copy(source = Source.Controller)) +: log.tail
+      val log   = Support.logOf(1000L, Entry.Input(RequestId("m1"), "work", Map.empty, Source.User), Entry.StepStarted(0))
+      val owned = Logged(
+        log.head.seq,
+        log.head.meta.copy(source = Source.Controller),
+        Entry.Input(RequestId("m1"), "work", Map.empty, Source.Controller)
+      ) +: log.tail
       val ended  = Logged(2L, log.head.meta, Entry.TurnEnded(outcome))
       val report = reports(SessionId("s1"), Source.Controller, owned :+ ended).lastOption.map(_.text)
       assert(report.nonEmpty, outcome.toString)

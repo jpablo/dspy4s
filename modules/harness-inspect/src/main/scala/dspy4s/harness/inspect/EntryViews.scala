@@ -38,7 +38,10 @@ object EntryViews:
     */
   def depth(entry: Entry): Int =
     entry match
-      case Entry.Activated(_, _) | Entry.Input(_, _, _) | Entry.TurnStarted | Entry.TurnEnded(_) | Entry.Ended(_, _) |
+      case Entry.Activated(_, _) | Entry.Input(_, _, _, _) | Entry.TurnStarted | Entry.TurnEnded(_) | Entry.Ended(
+            _,
+            _
+          ) |
           Entry.Releasing(_) | Entry.Released(_) => 0
       case Entry.StepStarted(_) | Entry.StopRequested(_) | Entry.JobsStopRequested(_, _) | Entry.Granted(_, _, _) |
           Entry.ScopeRecorded(_, _) | Entry.ModelChanged(_) | Entry.JobEnded(_, _) | Entry.GoalChanged(_) |
@@ -73,7 +76,7 @@ object EntryViews:
           "compiler"  -> versions.compiler,
           "guest API" -> versions.guestApi
         ) + host + folded("The preamble", Highlight.sourceHtml(config.preamble))
-      case Entry.Input(request, text, values) => paragraph(text) +
+      case Entry.Input(request, text, values, _) => paragraph(text) +
           (if values.isEmpty then "" else facts(values.toVector.map((k, v) => k -> v.print)*)) +
           note(s"request ${request.value}")
       case Entry.TurnStarted                  => "<h2>Turn</h2>"
@@ -200,7 +203,7 @@ object EntryViews:
     entry match
       case Entry.Activated(_, config) =>
         text(s"${modelWords(config.model)} · ${config.kind} · ${config.strategy} · ${config.steps} steps a turn")
-      case Entry.Input(_, said, _)    => markdown(said)
+      case Entry.Input(_, said, _, _) => markdown(said)
       case Entry.TurnStarted          => ""
       case Entry.StepStarted(step)    => text(s"Step ${step + 1}")
       case Entry.Acted(_, said, code) => markdown(said) + code.fold("")(c =>

@@ -42,7 +42,9 @@ class HarnessGepaRun extends FunSuite:
   private val stepsByQuestion = ConcurrentHashMap[String, java.lang.Integer]()
 
   private def keep(log: Vector[Logged]): Unit =
-    val question = log.collectFirst { case Logged(_, _, Entry.Input(_, _, values)) => values.get("question") }.flatten
+    val question = log.collectFirst { case Logged(_, _, Entry.Input(_, _, values, _)) =>
+      values.get("question")
+    }.flatten
     question.collect { case Json.String(text) => text }.foreach { text =>
       stepsByQuestion.put(text, log.count { case Logged(_, _, Entry.StepStarted(_)) => true; case _ => false }): Unit
     }

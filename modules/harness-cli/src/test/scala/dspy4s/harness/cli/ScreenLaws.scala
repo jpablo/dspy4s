@@ -252,8 +252,8 @@ class ScreenLaws extends munit.FunSuite:
   test("Screen: a message during a turn, a job message and the other events print one line each") {
     val log = Vector(
       at(1, 0, Entry.TurnStarted),
-      at(2, 0, Entry.Input(RequestId("r1"), "also check the tax", Map.empty), Source.User),
-      at(3, 0, Entry.Input(RequestId("r2"), "The job 3.0 ended with the exit code 0.", Map.empty)),
+      at(2, 0, Entry.Input(RequestId("r1"), "also check the tax", Map.empty, Source.User), Source.User),
+      at(3, 0, Entry.Input(RequestId("r2"), "The job 3.0 ended with the exit code 0.", Map.empty, Source.Harness)),
       at(4, 0, Entry.JobsStopRequested(JobSelector.One(EffectId(3, 0)), "the person")),
       at(5, 0, Entry.TurnEnded(TurnOutcome.Aborted))
     )
@@ -272,7 +272,7 @@ class ScreenLaws extends munit.FunSuite:
   test("Screen: the end of a job prints no line, because /jobs shows it and a job with report sends a message") {
     val log = Vector(
       at(1, 0, Entry.JobEnded(EffectId(3, 0), JobEnd.Exited(0))),
-      at(2, 0, Entry.Input(RequestId("r2"), "The job 3.0 exited with the code 0.", Map.empty)),
+      at(2, 0, Entry.Input(RequestId("r2"), "The job 3.0 exited with the code 0.", Map.empty, Source.Harness)),
       at(3, 0, Entry.JobEnded(EffectId(3, 1), JobEnd.Stopped))
     )
     assertEquals(printed(log), Vector("● The job 3.0 exited with the code 0."))
@@ -543,7 +543,8 @@ class ScreenLaws extends munit.FunSuite:
     ))
     assert(submitted.contains("● x done"), submitted.mkString("\n"))
     val told =
-      printed(Vector(at(1, 0, Entry.Input(RequestId("r"), "**hi** `there`", Map.empty), Source.Child(SessionId("s9")))))
+      val child = Source.Child(SessionId("s9"))
+      printed(Vector(at(1, 0, Entry.Input(RequestId("r"), "**hi** `there`", Map.empty, child), child)))
     assertEquals(told, Vector("● [the session s9] **hi** `there`"))
   }
 

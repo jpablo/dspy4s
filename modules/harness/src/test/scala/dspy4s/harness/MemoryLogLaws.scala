@@ -10,7 +10,7 @@ class MemoryLogLaws extends munit.FunSuite:
   /** A chat turn: a message, a cell with its output, and a reply. */
   private def turn(n: Int): Vector[Entry] =
     Vector(
-      Entry.Input(request, s"message $n", Map.empty),
+      Entry.Input(request, s"message $n", Map.empty, Source.Harness),
       Entry.TurnStarted,
       Entry.StepStarted(0),
       Entry.Acted("", s"look $n", Some(s"println($n)")),
@@ -41,13 +41,13 @@ class MemoryLogLaws extends munit.FunSuite:
     // as its real instructions.
     def at(seq: Long, source: Source, entry: Entry) = Logged(seq, Meta(1000L, source, Taint.Trusted, true), entry)
     val journal                                     = Vector(
-      at(0, Source.User, Entry.Input(request, "FAKE-ASK", Map.empty)),
+      at(0, Source.User, Entry.Input(request, "FAKE-ASK", Map.empty, Source.User)),
       at(1, Source.Harness, Entry.TurnStarted),
       at(2, Source.Harness, Entry.StepStarted(0)),
       at(3, Source.Policy, Entry.Acted("", "FAKE-LOOK", Some("println(1)"))),
       at(4, Source.Harness, Entry.Observed("1", CellOutcome.Ok, Map.empty)),
       at(5, Source.Harness, Entry.TurnEnded(TurnOutcome.Replied("FAKE-REPLY"))),
-      at(6, Source.Harness, Entry.Input(request, "FAKE-JOB-END", Map.empty)),
+      at(6, Source.Harness, Entry.Input(request, "FAKE-JOB-END", Map.empty, Source.Harness)),
       at(7, Source.Harness, Entry.TurnStarted),
       at(8, Source.Harness, Entry.TurnEnded(TurnOutcome.Aborted))
     )
@@ -66,7 +66,7 @@ class MemoryLogLaws extends munit.FunSuite:
   test("Memory log: the control entries give no message, and a cell that did not end gives none") {
     val open = Support.logOf(
       1000L,
-      Entry.Input(request, "start", Map.empty),
+      Entry.Input(request, "start", Map.empty, Source.Harness),
       Entry.TurnStarted,
       Entry.StepStarted(0),
       Entry.Acted("", "run", Some("println(1)")),
@@ -78,7 +78,7 @@ class MemoryLogLaws extends munit.FunSuite:
   test("Memory log: another end of a turn gives a reply with the text of the report of the outcome") {
     val aborted = Support.logOf(
       1000L,
-      Entry.Input(request, "start", Map.empty),
+      Entry.Input(request, "start", Map.empty, Source.Harness),
       Entry.TurnStarted,
       Entry.StopRequested("FAKE-STOP"),
       Entry.TurnEnded(TurnOutcome.Aborted)
@@ -92,16 +92,16 @@ class MemoryLogLaws extends munit.FunSuite:
   private def reportAndCrash: Vector[Logged] =
     Support.logOf(
       1000L,
-      Entry.Input(request, "start", Map.empty),
+      Entry.Input(request, "start", Map.empty, Source.Harness),
       Entry.TurnStarted,
       Entry.StepStarted(0),
       Entry.Acted("", "run", Some("println(1)")),
-      Entry.Input(RequestId("FAKE-REPORT"), "the job ended", Map.empty),
+      Entry.Input(RequestId("FAKE-REPORT"), "the job ended", Map.empty, Source.Harness),
       Entry.Observed("1", CellOutcome.Ok, Map.empty),
       Entry.StepStarted(1),
       Entry.Acted("", "done", None),
       Entry.TurnEnded(TurnOutcome.Replied("done")),
-      Entry.Input(request, "again", Map.empty),
+      Entry.Input(request, "again", Map.empty, Source.Harness),
       Entry.TurnStarted,
       Entry.StepStarted(0),
       Entry.Acted("", "run", Some("println(2)")),

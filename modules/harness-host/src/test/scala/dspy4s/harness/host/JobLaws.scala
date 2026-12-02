@@ -275,7 +275,7 @@ class JobLaws extends munit.FunSuite:
     val log = Support.logOf(
       1000L,
       Entry.Activated(Support.versions, config()),
-      Entry.Input(RequestId("m1"), "FAKE-START", Map.empty),
+      Entry.Input(RequestId("m1"), "FAKE-START", Map.empty, Source.User),
       Entry.TurnStarted,
       Entry.StepStarted(0),
       Entry.Acted("", "", Some("spawn(\"FAKE\")")),

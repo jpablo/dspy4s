@@ -67,7 +67,7 @@ class JournalLaws extends ScalaCheckSuite:
     j.run(commitOf(j.state, Entry.Acted("", "hi", None)), Source.Policy): Unit
     assert(j.log.forall(_.meta.atMillis == 4242L))
     val sources = j.log.map(logged => (logged.entry, logged.meta.source))
-    assert(sources.contains((Entry.Input(RequestId("r"), "hello", Map.empty), Source.User)))
+    assert(sources.contains((Entry.Input(RequestId("r"), "hello", Map.empty, Source.User), Source.User)))
     assert(sources.contains((Entry.StepStarted(0), Source.Harness)))
     assert(sources.contains((Entry.Acted("", "hi", None), Source.Policy)))
   }
@@ -80,7 +80,12 @@ class JournalLaws extends ScalaCheckSuite:
     val inputs = j.log.collect { case Logged(_, _, input: Entry.Input) => input }
     assertEquals(
       inputs,
-      Vector(Entry.Input(RequestId("r"), "use «secret:FAKE_KEY» now", Map("k" -> Json.String("«secret:FAKE_KEY»"))))
+      Vector(Entry.Input(
+        RequestId("r"),
+        "use «secret:FAKE_KEY» now",
+        Map("k" -> Json.String("«secret:FAKE_KEY»")),
+        Source.User
+      ))
     )
     assert(!j.log.toString.contains(secret))
   }
@@ -101,7 +106,7 @@ class JournalLaws extends ScalaCheckSuite:
     finally
       pool.shutdown()
       pool.awaitTermination(30, TimeUnit.SECONDS): Unit
-    val inputs = j.log.collect { case Logged(_, _, Entry.Input(id, _, _)) => id }
+    val inputs = j.log.collect { case Logged(_, _, Entry.Input(id, _, _, _)) => id }
     assertEquals(inputs.distinct.size, 200)
     assertEquals(j.log.map(_.seq), j.log.indices.toVector.map(_.toLong))
     assertEquals(foldOf(j.log), Right(j.state))

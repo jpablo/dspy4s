@@ -27,7 +27,7 @@ class ReportPassLaws extends munit.FunSuite:
   /** The reports in the journal of an owner: each `Input` from a child. */
   private def reportsOf(owner: SessionHandle): Vector[Logged] =
     owner.read(-1).filter {
-      case Logged(_, meta, Entry.Input(_, _, _)) => meta.source match
+      case Logged(_, meta, Entry.Input(_, _, _, _)) => meta.source match
           case Source.Child(_) => true
           case _               => false
       case _ => false
@@ -46,7 +46,7 @@ class ReportPassLaws extends munit.FunSuite:
         val report = reportsOf(owner).head
         assertEquals(report.meta.source, Source.Child(id(2)))
         report.entry match
-          case Entry.Input(request, text, _) =>
+          case Entry.Input(request, text, _, _) =>
             assert(request.value.startsWith(s"report:${id(2).value}:"), request.value)
             assert(text.contains("done"), text)
           case other => fail(other.toString)

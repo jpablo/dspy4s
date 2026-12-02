@@ -499,7 +499,7 @@ class ControllerLaws extends munit.FunSuite:
       val started = host.rows.find(_.owner == Owner.Session(Controller.id)).getOrElse(fail("no session")).session
       val journal = host.journalOf(started).fold(e => fail(e), identity)
       journal.take(3).map(_.entry) match
-        case Vector(Entry.Activated(_, config), Entry.Input(request, text, _), Entry.TurnStarted) =>
+        case Vector(Entry.Activated(_, config), Entry.Input(request, text, _, _), Entry.TurnStarted) =>
           assertEquals(
             (config.owner, config.goal, config.mode),
             (Owner.Session(Controller.id), Some(goal), WorkRuntime.workMode)
@@ -544,8 +544,8 @@ class ControllerLaws extends munit.FunSuite:
       val started = host.rows.find(_.owner == Owner.Session(Controller.id)).getOrElse(fail("no session")).session
       val entries = host.journalOf(started).fold(e => fail(e), identity).map(_.entry)
       val at      = entries.lastIndexWhere {
-        case Entry.Input(_, text, _) => text == "FAKE-MORE"
-        case _                       => false
+        case Entry.Input(_, text, _, _) => text == "FAKE-MORE"
+        case _                          => false
       }
       assert(at >= 0, entries.toString)
       assert(!entries.drop(at).contains(Entry.TurnStarted), entries.toString)

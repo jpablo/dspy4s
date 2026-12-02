@@ -189,12 +189,12 @@ object Screen:
       case Entry.TurnEnded(outcome) =>
         val (flushed, rows) = flush(screen, look)
         (flushed.copy(turn = None), rows ++ endRows(flushed.turn, outcome, at, look))
-      case Entry.Input(_, _, _) if logged.meta.source == Source.User =>
+      case Entry.Input(_, _, _, Source.User) =>
         val notice = Row.of(s"  ${g.arrow} The next step reads your message.", Tone.Dim)
         (screen, if screen.turn.isDefined then Vector(notice) else Vector.empty)
-      case Entry.Input(_, text, _) =>
+      case Entry.Input(_, text, _, sender) =>
         // A message of the harness, as at the end of a job, speaks for itself. Another sender shows its name.
-        val from = if logged.meta.source == Source.Harness then "" else s"[${sourceWords(logged.meta.source)}] "
+        val from = if sender == Source.Harness then "" else s"[${sourceWords(sender)}] "
         (screen, marked(g.reply, Tone.Accent, from + text))
       case Entry.JobsStopRequested(which, reason) => (
           screen,

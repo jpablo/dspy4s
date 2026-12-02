@@ -55,7 +55,7 @@ class StateLaws extends ScalaCheckSuite:
 
   property("Inputs: inputs is the fold of the values of the Input entries") {
     forAll(schedules) { run =>
-      val values = run.journal.collect { case Logged(_, _, Entry.Input(_, _, v)) => v }
+      val values = run.journal.collect { case Logged(_, _, Entry.Input(_, _, v, _)) => v }
       assertEquals(folded(run.journal).inputs, values.foldLeft(Map.empty[String, Json])(_ ++ _))
     }
   }

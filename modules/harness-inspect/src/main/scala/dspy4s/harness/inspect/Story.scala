@@ -198,10 +198,10 @@ object Story:
           pendingCalls.clear()
           pending = None
           turn = Some(opened)
-        case (None, Some(Entry.Input(_, _, _))) if startsTurn(i) => pending = Some(row)
-        case (None, Some(Entry.Input(_, _, _)))                  => out += Item.Message(row): Unit
-        case (None, _)                                           => out += Item.Note(row): Unit
-        case (Some(t), Some(Entry.TurnEnded(_)))                 =>
+        case (None, Some(Entry.Input(_, _, _, _))) if startsTurn(i) => pending = Some(row)
+        case (None, Some(Entry.Input(_, _, _, _)))                  => out += Item.Message(row): Unit
+        case (None, _)                                              => out += Item.Note(row): Unit
+        case (Some(t), Some(Entry.TurnEnded(_)))                    =>
           emit(Item.OfTurn(t.close(Some(row))))
           turn = None
         case (Some(t), Some(Entry.StepStarted(_)))                        => t.steps += ((row, ArrayBuffer[Part]())): Unit
@@ -440,7 +440,7 @@ object Story:
   private[inspect] def event(row: Row): Option[(String, String)] =
     row.logged.toOption.map(_.entry) match
       case Some(
-            Entry.ScopeRecorded(_, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _) |
+            Entry.ScopeRecorded(_, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _, _) |
             Entry.TurnStarted |
             Entry.StepStarted(_) | Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | Entry.EffectDone(_, _) |
             Entry.Observed(_, _, _) | Entry.TurnEnded(_)
@@ -477,7 +477,7 @@ object Story:
           case Entry.Released(step)             => Some(("Released", s"$minute · ${ScalaText.line(step)}"))
           case Entry.ScopeRecorded(head, clean) =>
             Some(("Scope", s"$minute · git head ${head.take(12)} · ${if clean then "no change" else "with changes"}"))
-          case Entry.Input(_, text, _)       => Some(("Message", s"$minute · ${who(row)}: ${first(text)}"))
+          case Entry.Input(_, text, _, _)    => Some(("Message", s"$minute · ${who(row)}: ${first(text)}"))
           case Entry.TurnStarted             => Some(("Turn started", minute))
           case Entry.StepStarted(step)       => Some((s"Step ${step + 1}", minute))
           case Entry.Acted(_, text, _)       => Some(("Model text", s"$minute · ${first(text)}"))
@@ -631,7 +631,7 @@ object Story:
     }.mkString
 
   private[inspect] def messageText(row: Row): String =
-    row.logged.toOption.map(_.entry).collect { case Entry.Input(_, text, _) => text }.getOrElse("")
+    row.logged.toOption.map(_.entry).collect { case Entry.Input(_, text, _, _) => text }.getOrElse("")
 
   /** The time of each step of `turn`: from its `StepStarted` to the next one, or to the end of the turn. */
   private def stepTimes(turn: Turn): Vector[Option[Long]] =

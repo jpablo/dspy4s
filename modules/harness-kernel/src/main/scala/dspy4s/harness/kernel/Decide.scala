@@ -67,11 +67,11 @@ private def proposed(command: Command, s: SessionState, sender: Source): Either[
       if s.nextSeq != 0 then Left(Rejection.NotNew)
       else
         val start = if loop > 0 then Vector(Entry.GoalLoopStarted(loop)) else Vector.empty
-        Right((Entry.Activated(versions, config) +: start) :+ Entry.Input(request, text, Map.empty))
+        Right((Entry.Activated(versions, config) +: start) :+ Entry.Input(request, text, Map.empty, sender))
     case Command.Send(request, _, _) if s.requests(request) => Right(Vector.empty)
     case Command.Send(_, _, _) if s.closed                  => Left(Rejection.SessionClosed)
     case Command.Send(_, _, _) if s.releasing               => Left(Rejection.Releasing)
-    case Command.Send(request, text, values)                => Right(Vector(Entry.Input(request, text, values)))
+    case Command.Send(request, text, values)                => Right(Vector(Entry.Input(request, text, values, sender)))
     case Command.Commit(moves)                              =>
       // A late outcome of a closed effect adds nothing, because an interrupt does not wait for a commit in progress.
       val fresh = moves.map(_.entry).filter {
@@ -108,7 +108,7 @@ private def proposed(command: Command, s: SessionState, sender: Source): Either[
       // answers a pending call also gives the message that tells the model about it.
       val granted = Entry.Granted(request, rule, lifetime)
       if !s.pending.exists(rule.covers) then Right(Vector(granted))
-      else Right(Vector(granted, Entry.Input(request, approvedText(rule), Map.empty)))
+      else Right(Vector(granted, Entry.Input(request, approvedText(rule), Map.empty, Source.Harness)))
     case Command.Close(outcome, reason) =>
       if s.closed then Right(Vector.empty)
       else if s.position != Position.NoTurn then Left(Rejection.TurnOpen)
@@ -148,7 +148,7 @@ private def goalChecked(s: SessionState, check: GoalCheck): Vector[Entry] =
     case None      =>
       // The request id holds the `seq` of the `GoalChecked`, so one check gives one message.
       val text = goalText(s.config.goal.getOrElse(""), check)
-      Vector(checked, Entry.Input(RequestId(s"goal:${s.nextSeq}"), text, Map.empty))
+      Vector(checked, Entry.Input(RequestId(s"goal:${s.nextSeq}"), text, Map.empty, Source.Harness))
 
 /** The moves that the state alone asks for (SESSION_STATE.md, 4.6), in this order:
   *
@@ -238,6 +238,6 @@ private val ApprovedArgsChars = 600
   */
 def sourceOf(command: Command, sender: Source, entry: Entry): Source =
   (command, entry) match
-    case (Command.Grant(_, _, _), Entry.Input(_, _, _))        => Source.Harness
+    case (_, Entry.Input(_, _, _, from))                       => from
     case (Command.Begin(_, _, _, _, _), Entry.Activated(_, _)) => Source.Harness
     case _                                                     => sender

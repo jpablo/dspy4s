@@ -56,8 +56,8 @@ class SecretLaws extends ScalaCheckSuite:
     val json  = Json.Object(Chunk((v, Json.Array(Chunk(Json.String(s"a $v"), Json.Boolean(true))))))
     val clean = Json.Object(Chunk((m, Json.Array(Chunk(Json.String(s"a $m"), Json.Boolean(true))))))
     assertEquals(
-      known.mask(Entry.Input(RequestId("r"), s"say $v", Map(v -> json))),
-      Entry.Input(RequestId("r"), s"say $m", Map(m -> clean))
+      known.mask(Entry.Input(RequestId("r"), s"say $v", Map(v -> json), Source.User)),
+      Entry.Input(RequestId("r"), s"say $m", Map(m -> clean), Source.User)
     )
     assertEquals(known.mask(Entry.Acted(v, v, Some(v))), Entry.Acted(m, m, Some(m)))
     assertEquals(

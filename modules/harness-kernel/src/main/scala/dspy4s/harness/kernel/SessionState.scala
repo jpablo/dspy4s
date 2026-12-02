@@ -375,8 +375,8 @@ private[kernel] def routed(s: SessionState, logged: Logged): Either[OutOfOrder, 
       Running.of(turnState(c, live, p, st)).map(_.stop(reason))
     case (Life.InTurn(live, p: Endable, st), Entry.TurnEnded(outcome)) =>
       Some(turnState(c, live, p, st).endTurn(outcome))
-    case (l: Accepting, Entry.Input(request, text, values)) =>
-      Some(At[Accepting](c, l).input(request, text, values, logged.meta.source))
+    case (l: Accepting, Entry.Input(request, text, values, from)) =>
+      Some(At[Accepting](c, l).input(request, text, values, from))
     case (l: Accepting, Entry.Granted(request, rule, lifetime)) =>
       Some(At[Accepting](c, l).grant(request, rule, lifetime))
     case (l: Accepting, Entry.GoalLoopStarted(limit))       => Some(At[Accepting](c, l).startLoop(limit))

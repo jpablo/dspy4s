@@ -10,7 +10,7 @@ class MemoryTaskLaws extends munit.FunSuite:
   private def turns(task: MemoryTask): Vector[Vector[String]] =
     task.journal.map(_.entry).foldLeft(Vector(Vector.empty[String])) { (acc, entry) =>
       entry match
-        case Entry.Input(_, text, _)                    => acc.init :+ (acc.last :+ text)
+        case Entry.Input(_, text, _, _)                 => acc.init :+ (acc.last :+ text)
         case Entry.Observed(output, _, _)               => acc.init :+ (acc.last :+ output)
         case Entry.TurnEnded(TurnOutcome.Replied(text)) => (acc.init :+ (acc.last :+ text)) :+ Vector.empty
         case Entry.TurnEnded(_)                         => acc :+ Vector.empty
@@ -20,7 +20,7 @@ class MemoryTaskLaws extends munit.FunSuite:
   /** Where the fact of `task` is: "cell", "message" or "reply". */
   private def place(task: MemoryTask): Set[String] =
     task.journal.map(_.entry).collect {
-      case Entry.Input(_, text, _) if text.contains(task.expected)                    => "message"
+      case Entry.Input(_, text, _, _) if text.contains(task.expected)                 => "message"
       case Entry.Observed(output, _, _) if output.contains(task.expected)             => "cell"
       case Entry.TurnEnded(TurnOutcome.Replied(text)) if text.contains(task.expected) => "reply"
     }.toSet

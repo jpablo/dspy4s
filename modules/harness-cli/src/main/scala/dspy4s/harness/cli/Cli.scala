@@ -674,7 +674,7 @@ private final class View(
         case Entry.TurnEnded(TurnOutcome.Aborted) =>
           val h = now.handle
           stopNotice(h.state, now.turn.get, jobStarts(h.read(now.turn.get)), h.jobStatus).foreach(print)
-        case Entry.Input(_, _, _) if fresh.meta.source != Source.User =>
+        case Entry.Input(_, _, _, from) if from != Source.User =>
           val state = now.handle.state
           heldText(state)
             .filter(_ => fresh.seq > state.lastTurn && now.noticed.getAndSet(state.lastTurn) != state.lastTurn)

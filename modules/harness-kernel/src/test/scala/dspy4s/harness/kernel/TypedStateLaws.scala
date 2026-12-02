@@ -137,12 +137,12 @@ class TypedStateLaws extends ScalaCheckSuite:
       case Entry.StepStarted(_)                                                     => inPhase(isBeforeStep, intent = true)
       case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Acted(_, _, _) =>
         inPhase(isInPolicy, intent = true)
-      case Entry.EffectStarted(_, _, _)                                             => inPhase(isInCell, intent = true)
-      case Entry.EffectDone(_, _) | Entry.Observed(_, _, _)                         => inPhase(isInCell, intent = false)
-      case Entry.StopRequested(_)                                                   => inPhase(_ => true, intent = true)
-      case Entry.TurnEnded(_)                                                       => inPhase(!isInCell(_), intent = false)
-      case Entry.Input(_, _, _) | Entry.Granted(_, _, _) | Entry.GoalLoopStarted(_) => idle || inTurn
-      case Entry.GoalChecked(_)                                                     => idle
+      case Entry.EffectStarted(_, _, _)                                                => inPhase(isInCell, intent = true)
+      case Entry.EffectDone(_, _) | Entry.Observed(_, _, _)                            => inPhase(isInCell, intent = false)
+      case Entry.StopRequested(_)                                                      => inPhase(_ => true, intent = true)
+      case Entry.TurnEnded(_)                                                          => inPhase(!isInCell(_), intent = false)
+      case Entry.Input(_, _, _, _) | Entry.Granted(_, _, _) | Entry.GoalLoopStarted(_) => idle || inTurn
+      case Entry.GoalChecked(_)                                                        => idle
       case Entry.ModelChanged(_) | Entry.GoalChanged(_) | Entry.JobEnded(_, _) | Entry.JobsStopRequested(_, _) |
           Entry.ScopeRecorded(_, _) | Entry.GoalLoopEnded(_) => !closed
 
@@ -156,7 +156,7 @@ class TypedStateLaws extends ScalaCheckSuite:
       case _                                      => 0
     Vector(
       activated(),
-      Entry.Input(RequestId("probe"), "probe", Map.empty),
+      Entry.Input(RequestId("probe"), "probe", Map.empty, Source.User),
       Entry.TurnStarted,
       Entry.StepStarted(step),
       Entry.Acted("", "", None),

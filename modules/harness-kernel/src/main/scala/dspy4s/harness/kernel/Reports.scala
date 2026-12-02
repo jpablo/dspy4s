@@ -77,7 +77,7 @@ private def debtAfter(owner: Source, journal: Vector[Logged]): ReportDebt =
   val start = ReportDebt(unseen = false, open = false, due = Vector.empty, looping = false, last = None, folder = "")
   journal.foldLeft(start) { (debt, logged) =>
     logged.entry match
-      case Entry.Input(_, _, _)                          => debt.copy(unseen = debt.unseen || logged.meta.source == owner)
+      case Entry.Input(_, _, _, from)                    => debt.copy(unseen = debt.unseen || from == owner)
       case Entry.StepStarted(_) | Entry.StopRequested(_) => debt.copy(unseen = false, open = debt.open || debt.unseen)
       case Entry.TurnEnded(outcome) if debt.looping      =>
         debt.copy(open = debt.open && !ends(outcome), last = Some(outcome))

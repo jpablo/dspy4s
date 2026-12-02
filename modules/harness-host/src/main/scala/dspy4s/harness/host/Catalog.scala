@@ -143,8 +143,8 @@ def catalogRow(
         case Entry.Activated(_, config) => (config.owner, SandboxedShell.pathOf(config.scope))
         case _                          => (row.owner, row.folder)
       val first = logged.entry match
-        case Entry.Input(_, text, _) if row.firstMessage.isEmpty => oneLine(text)
-        case _                                                   => row.firstMessage
+        case Entry.Input(_, text, _, _) if row.firstMessage.isEmpty => oneLine(text)
+        case _                                                      => row.firstMessage
       val updated = row.copy(
         owner = owner,
         status = status,

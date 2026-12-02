@@ -13,7 +13,7 @@ class SessionFileLaws extends munit.FunSuite:
 
   /** `n` inputs with `seq` from 0. */
   private def inputs(n: Int): Vector[Logged] =
-    Support.logOf(1000L, (0 until n).map(i => Entry.Input(RequestId(s"r$i"), s"text $i", Map.empty))*)
+    Support.logOf(1000L, (0 until n).map(i => Entry.Input(RequestId(s"r$i"), s"text $i", Map.empty, Source.User))*)
 
   private def open(path: Path, session: SessionId = id(1)): SessionFile =
     SessionFile.open(path, session).fold(e => fail(e), identity)
@@ -176,10 +176,10 @@ class SessionFileLaws extends munit.FunSuite:
     val log  = Support.logOf(
       1000L,
       Entry.Activated(Versions("FAKE-1", "1"), Support.config()),
-      Entry.Input(RequestId("r1"), fake, Map.empty),
+      Entry.Input(RequestId("r1"), fake, Map.empty, Source.User),
       Entry.TurnStarted,
       Entry.Activated(Versions("FAKE-2", "1"), Support.config()),
-      Entry.Input(RequestId("r2"), fake, Map.empty)
+      Entry.Input(RequestId("r2"), fake, Map.empty, Source.User)
     )
     withRoot { root =>
       val file = open(SessionFile.pathOf(root, id(1)))

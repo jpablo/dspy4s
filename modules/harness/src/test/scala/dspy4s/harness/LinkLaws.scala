@@ -43,7 +43,7 @@ class LinkLaws extends munit.FunSuite:
     val (parent, top) = all.find((_, log) => owner(log).contains(Owner.Optimizer)).getOrElse(fail("no top journal"))
     val (_, child)    = all.find((_, log) => owner(log).contains(Owner.Cell)).getOrElse(fail("no child journal"))
     val effect        = top.collectFirst { case Logged(_, _, Entry.EffectStarted(id, "rlm", _)) => id }
-    val source        = child.collectFirst { case Logged(_, meta, Entry.Input(_, _, _)) => meta.source }
+    val source        = child.collectFirst { case Logged(_, meta, Entry.Input(_, _, _, _)) => meta.source }
     assertEquals(source, effect.map(Source.Parent(parent, _)))
   }
 

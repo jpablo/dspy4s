@@ -42,8 +42,11 @@ class ListLaws extends munit.FunSuite:
 
   private def journal(root: Path, session: SessionId, first: String): Unit =
     val file = SessionFile.open(SessionFile.pathOf(root, session), session).fold(e => fail(e), identity)
-    val log  =
-      Support.logOf(1000L, Entry.Activated(Support.versions, config()), Entry.Input(RequestId("r1"), first, Map.empty))
+    val log  = Support.logOf(
+      1000L,
+      Entry.Activated(Support.versions, config()),
+      Entry.Input(RequestId("r1"), first, Map.empty, Source.User)
+    )
     try assertEquals(file.append(log, flush = true), Right(()))
     finally file.close()
 

@@ -503,7 +503,7 @@ class ScopesLaws extends munit.FunSuite:
       val theirs = commitIn(r, "theirs.txt")
       gitOk(r, "update-ref", "refs/heads/feature", theirs): Unit
       commitIn(Path.of(scope.path), "b.txt"): Unit
-      def notes = entries(handle).collect { case Entry.Input(_, text, _) if text.contains("did not update") => text }
+      def notes = entries(handle).collect { case Entry.Input(_, text, _, _) if text.contains("did not update") => text }
       handle.send(message("m1")).left.foreach(e => fail(e.toString))
       // The message starts a turn, and the end of that turn finds the same branch.
       assert(eventually(30)(notes.size == 1 && outcomes(handle).size >= 2), entries(handle).toString)

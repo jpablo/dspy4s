@@ -57,14 +57,14 @@ class DecideLaws extends ScalaCheckSuite:
     val values = Map("x" -> Json.String("1"))
     assertEquals(
       decide(Command.Send(RequestId("r2"), "hi", values), idle),
-      Right(Vector(Entry.Input(RequestId("r2"), "hi", values), Entry.TurnStarted))
+      Right(Vector(Entry.Input(RequestId("r2"), "hi", values, Source.User), Entry.TurnStarted))
     )
   }
 
   test("Decide table: a Send in a turn commits only the Input") {
     assertEquals(
       decide(Command.Send(RequestId("r2"), "more", Map.empty), inTurn),
-      Right(Vector(Entry.Input(RequestId("r2"), "more", Map.empty)))
+      Right(Vector(Entry.Input(RequestId("r2"), "more", Map.empty, Source.User)))
     )
   }
 
@@ -195,7 +195,7 @@ class DecideLaws extends ScalaCheckSuite:
       Right(
         Vector(
           Entry.Granted(request, rule, GrantLifetime.Once),
-          Entry.Input(request, approvedText(rule), Map.empty),
+          Entry.Input(request, approvedText(rule), Map.empty, Source.Harness),
           Entry.TurnStarted
         )
       )
@@ -274,7 +274,7 @@ class DecideLaws extends ScalaCheckSuite:
         (turnEntries() ++ Vector(
           Entry.StepStarted(0),
           Entry.Acted("", "an answer", None),
-          Entry.Input(RequestId("r2"), "one more", Map.empty)
+          Entry.Input(RequestId("r2"), "one more", Map.empty, Source.User)
         ))*
       )
     )
@@ -290,7 +290,7 @@ class DecideLaws extends ScalaCheckSuite:
       decide(send, s) match
         case Left(_)      => ()
         case Right(first) =>
-          assertEquals(first.count { case Entry.Input(_, _, _) => true; case _ => false }, 1)
+          assertEquals(first.count { case Entry.Input(_, _, _, _) => true; case _ => false }, 1)
           assertEquals(decide(send, commit(s, first)), Right(Vector.empty))
     }
   }

@@ -10,7 +10,10 @@ import scala.collection.mutable.ArrayBuffer
 class FeedLaws extends munit.FunSuite:
 
   private def inputs(from: Int, n: Int): Vector[Logged] =
-    Support.logOf(1000L, (0 until from + n).map(i => Entry.Input(RequestId(s"r$i"), "x", Map.empty))*).drop(from)
+    Support.logOf(
+      1000L,
+      (0 until from + n).map(i => Entry.Input(RequestId(s"r$i"), "x", Map.empty, Source.User))*
+    ).drop(from)
 
   /** Each entry that `feed` has now. */
   private def drain(feed: Feed): Vector[Either[Behind, Logged]] =

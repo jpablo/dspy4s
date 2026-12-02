@@ -21,7 +21,7 @@ class WindowLaws extends ScalaCheckSuite:
   private def steps(outputs: Vector[String]): Vector[Entry] =
     Vector(
       Entry.Activated(versions, config(steps = 50)),
-      Entry.Input(RequestId("task"), "the task", Map.empty),
+      Entry.Input(RequestId("task"), "the task", Map.empty, Source.User),
       Entry.TurnStarted
     ) ++ outputs.zipWithIndex.flatMap { (output, k) =>
       Vector(
@@ -74,7 +74,7 @@ class WindowLaws extends ScalaCheckSuite:
   test("Window: the last step stays in the history, also with a long text and a long code") {
     val entries = Vector(
       Entry.Activated(versions, config(steps = 50)),
-      Entry.Input(RequestId("task"), "the task", Map.empty),
+      Entry.Input(RequestId("task"), "the task", Map.empty, Source.User),
       Entry.TurnStarted,
       Entry.StepStarted(0),
       Entry.Acted("", "text-0 " + "t" * 30_000, Some("c" * 30_000)),
@@ -111,7 +111,7 @@ class WindowLaws extends ScalaCheckSuite:
     val log = logOf(
       1L,
       Entry.Activated(versions, config(steps = 5)),
-      Entry.Input(RequestId("task"), "the task", Map.empty),
+      Entry.Input(RequestId("task"), "the task", Map.empty, Source.User),
       Entry.TurnStarted,
       Entry.StepStarted(0),
       Entry.Acted("", "", Some("a")),
@@ -140,7 +140,7 @@ class WindowLaws extends ScalaCheckSuite:
     // come from the journal alone, so the projection stays a pure function of the journal (7).
     val log = timed(
       0L      -> Entry.Activated(versions, config(steps = 5)),
-      0L      -> Entry.Input(RequestId("task"), "the task", Map.empty),
+      0L      -> Entry.Input(RequestId("task"), "the task", Map.empty, Source.Harness),
       1_000L  -> Entry.TurnStarted,
       1_000L  -> Entry.StepStarted(0),
       4_000L  -> Entry.Acted("", "text-0", Some("code-0")),
@@ -169,7 +169,7 @@ class WindowLaws extends ScalaCheckSuite:
   private def twoCells(kind: TurnKind, first: String, second: String): Vector[(Long, Entry)] =
     Vector(
       0L      -> Entry.Activated(versions, config(kind, steps = 5)),
-      0L      -> Entry.Input(RequestId("task"), "the task", Map.empty),
+      0L      -> Entry.Input(RequestId("task"), "the task", Map.empty, Source.Harness),
       1_000L  -> Entry.TurnStarted,
       1_000L  -> Entry.StepStarted(0),
       4_000L  -> Entry.Acted("", "text-0", Some("code-0")),
@@ -236,7 +236,7 @@ class WindowLaws extends ScalaCheckSuite:
     val rule  = GuardRule("start", ArgMatch.Exact(Json.Object(zio.blocks.chunk.Chunk(("kind", Json.String("Dir"))))))
     val asked = Vector(
       Source.Harness -> Entry.Activated(versions, config(TurnKind.Chat, steps = 5)),
-      Source.User    -> Entry.Input(RequestId("m1"), "start it", Map.empty),
+      Source.User    -> Entry.Input(RequestId("m1"), "start it", Map.empty, Source.User),
       Source.Harness -> Entry.TurnStarted,
       Source.Harness -> Entry.StepStarted(0),
       Source.Policy  -> Entry.Acted("", "I start it.", Some("start()")),
@@ -253,7 +253,7 @@ class WindowLaws extends ScalaCheckSuite:
       }
     val refused = logOf(
       asked ++ Vector(
-        Source.User    -> Entry.Input(RequestId("m2"), "What happens to the request now?", Map.empty),
+        Source.User    -> Entry.Input(RequestId("m2"), "What happens to the request now?", Map.empty, Source.User),
         Source.Harness -> Entry.TurnStarted,
         Source.Harness -> Entry.StepStarted(0)
       )
@@ -266,7 +266,7 @@ class WindowLaws extends ScalaCheckSuite:
     // Only the first step of the turn has the note.
     val second = logOf(
       asked ++ Vector(
-        Source.User    -> Entry.Input(RequestId("m2"), "What happens to the request now?", Map.empty),
+        Source.User    -> Entry.Input(RequestId("m2"), "What happens to the request now?", Map.empty, Source.User),
         Source.Harness -> Entry.TurnStarted,
         Source.Harness -> Entry.StepStarted(0),
         Source.Policy  -> Entry.Acted("", "I look.", Some("1")),
@@ -280,7 +280,7 @@ class WindowLaws extends ScalaCheckSuite:
     val granted = logOf(
       asked ++ Vector(
         Source.User    -> Entry.Granted(RequestId("g1"), rule, GrantLifetime.Once),
-        Source.User    -> Entry.Input(RequestId("g1"), "The person approved a call of `start`.", Map.empty),
+        Source.User    -> Entry.Input(RequestId("g1"), "The person approved a call of `start`.", Map.empty, Source.User),
         Source.Harness -> Entry.TurnStarted,
         Source.Harness -> Entry.StepStarted(0)
       )
@@ -292,11 +292,11 @@ class WindowLaws extends ScalaCheckSuite:
   test("Window: in a chat, the time note comes right after the output, before the messages that came during the cell") {
     val log = timed(
       0L     -> Entry.Activated(versions, config(TurnKind.Chat, steps = 5)),
-      0L     -> Entry.Input(RequestId("m1"), "FAKE-QUESTION", Map.empty),
+      0L     -> Entry.Input(RequestId("m1"), "FAKE-QUESTION", Map.empty, Source.Harness),
       1_000L -> Entry.TurnStarted,
       1_000L -> Entry.StepStarted(0),
       4_000L -> Entry.Acted("", "text-0", Some("code-0")),
-      5_000L -> Entry.Input(RequestId("m2"), "FAKE-MESSAGE", Map.empty),
+      5_000L -> Entry.Input(RequestId("m2"), "FAKE-MESSAGE", Map.empty, Source.Harness),
       6_500L -> Entry.Observed("out-0", CellOutcome.Ok, Map.empty),
       6_500L -> Entry.StepStarted(1)
     )
@@ -308,7 +308,7 @@ class WindowLaws extends ScalaCheckSuite:
     val ended = twoCells(TurnKind.Chat, "out-0", "out-1") ++ Vector(
       21_000L -> Entry.Acted("", "FAKE-REPLY", None),
       21_000L -> Entry.TurnEnded(TurnOutcome.Replied("FAKE-REPLY")),
-      30_000L -> Entry.Input(RequestId("m2"), "FAKE-SECOND", Map.empty),
+      30_000L -> Entry.Input(RequestId("m2"), "FAKE-SECOND", Map.empty, Source.Harness),
       30_000L -> Entry.TurnStarted,
       30_000L -> Entry.StepStarted(0)
     )

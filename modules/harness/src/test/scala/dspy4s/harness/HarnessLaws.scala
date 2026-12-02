@@ -87,7 +87,7 @@ class HarnessLaws extends FunSuite:
     call(model) { (_, result, journal) =>
       assertEquals(result, Right(Answer("42")))
       val input =
-        journal.collectFirst { case Logged(_, _, Entry.Input(_, text, _)) => text }.getOrElse(fail("no input"))
+        journal.collectFirst { case Logged(_, _, Entry.Input(_, text, _, _)) => text }.getOrElse(fail("no input"))
       val system = model.requests.head.messages.find(_.role == dspy4s.lm.contracts.MessageRole.System)
         .flatMap(_.text).getOrElse("")
       // The fixed fields come after `FixedHeader`, at the end of the system message (PROMPT_PARTS.md, 4.4).

@@ -84,8 +84,8 @@ class GoalLeafLaws extends FunSuite:
     j.log.count(l =>
       l.meta.source == Source.User &&
         (l.entry match
-          case Entry.Input(_, _, _) => true
-          case _                    => false)
+          case Entry.Input(_, _, _, _) => true
+          case _                       => false)
     )
 
   test("Goal leaf: a loop of more than 8 turns with no message of the person reaches its goal") {
@@ -100,7 +100,7 @@ class GoalLeafLaws extends FunSuite:
     assertEquals(effect.asked.toVector.map(_._1).distinct, Vector(goal))
     // Each goal message comes from the harness and gives the reason of its check.
     val goalMessages = j.log.collect {
-      case Logged(_, meta, Entry.Input(id, text, _)) if id.value.startsWith("goal:") => (meta.source, text)
+      case Logged(_, meta, Entry.Input(id, text, _, _)) if id.value.startsWith("goal:") => (meta.source, text)
     }
     assertEquals(goalMessages.size, 11)
     assert(
@@ -157,13 +157,13 @@ class GoalLeafLaws extends FunSuite:
   private def twoTurns: Vector[Logged] =
     Vector(
       at(0, Source.Harness, Entry.Activated(versions, config())),
-      at(1, Source.User, Entry.Input(RequestId("a"), "FAKE-FIRST-MESSAGE", Map.empty)),
+      at(1, Source.User, Entry.Input(RequestId("a"), "FAKE-FIRST-MESSAGE", Map.empty, Source.User)),
       at(2, Source.User, Entry.TurnStarted),
       at(3, Source.Harness, Entry.StepStarted(0)),
       at(4, Source.Policy, Entry.Acted("", "FAKE-FIRST-STEP", None)),
       at(5, Source.Harness, Entry.TurnEnded(TurnOutcome.Replied("FAKE-FIRST-STEP"))),
       at(6, Source.Harness, Entry.GoalChecked(GoalCheck(met = false, "FAKE-CHECK", "", same = false))),
-      at(7, Source.Harness, Entry.Input(RequestId("goal:6"), "FAKE-GOAL-MESSAGE", Map.empty)),
+      at(7, Source.Harness, Entry.Input(RequestId("goal:6"), "FAKE-GOAL-MESSAGE", Map.empty, Source.Harness)),
       at(8, Source.Harness, Entry.TurnStarted),
       at(9, Source.Harness, Entry.StepStarted(0)),
       at(10, Source.Policy, Entry.Acted("", "FAKE-SECOND-STEP", Some("FAKE-CODE"))),

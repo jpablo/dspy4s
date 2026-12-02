@@ -118,7 +118,7 @@ object MemoryTasks:
     val output = Vector(filler(40), at(Place.Cell)).filter(_.nonEmpty).mkString(" ")
     val reply  = Vector(s"Done with turn $turn.", filler(80), at(Place.Reply)).filter(_.nonEmpty).mkString(" ")
     Vector(
-      Entry.Input(RequestId(s"turn-$turn"), message, Map.empty),
+      Entry.Input(RequestId(s"turn-$turn"), message, Map.empty, Source.User),
       Entry.TurnStarted,
       Entry.StepStarted(0),
       Entry.Acted("", s"I read the data of turn $turn.", Some(s"""println(read("data-$turn.txt"))""")),

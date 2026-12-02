@@ -348,7 +348,11 @@ class ExchangeFileLaws extends ScalaCheckSuite:
 
   private def journal: Vector[Logged] =
     Vector(
-      Logged(0L, meta(Source.User), Entry.Input(RequestId("m1"), "the fake question of the person", Map.empty)),
+      Logged(
+        0L,
+        meta(Source.User),
+        Entry.Input(RequestId("m1"), "the fake question of the person", Map.empty, Source.User)
+      ),
       Logged(1L, meta(Source.Harness), Entry.TurnStarted),
       Logged(2L, meta(Source.Harness), Entry.TurnEnded(TurnOutcome.Replied("the fake reply")))
     )

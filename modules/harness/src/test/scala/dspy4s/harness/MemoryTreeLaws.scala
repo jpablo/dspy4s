@@ -37,7 +37,7 @@ class MemoryTreeLaws extends munit.FunSuite:
   /** A chat turn: a message, a cell with an output of `output` characters, and a reply. */
   private def turn(n: Int, output: Int): Vector[Entry] =
     Vector(
-      Entry.Input(request, s"message $n", Map.empty),
+      Entry.Input(request, s"message $n", Map.empty, Source.User),
       Entry.TurnStarted,
       Entry.StepStarted(0),
       Entry.Acted("", s"look $n", Some(s"println($n)")),
@@ -361,8 +361,11 @@ class MemoryTreeLaws extends munit.FunSuite:
     )
     Models.withModel(summaries()) {
       val tree    = MemoryTree.withLeaves(LineStore.inMemory(), viewChars = SmallView)
-      val journal =
-        withOpen(chat(12, output = 700), Entry.Input(request, "long", Map.empty) +: Entry.TurnStarted +: steps, 38)
+      val journal = withOpen(
+        chat(12, output = 700),
+        Entry.Input(request, "long", Map.empty, Source.User) +: Entry.TurnStarted +: steps,
+        38
+      )
       val d = updated(tree, journal, tree.empty)
       val p = tree.project(journal, d, budget = 20_000)
       assert(Window.openTurn(journal, 40_000).size > 20_000, "the open turn of the law fits the budget")
@@ -420,8 +423,11 @@ class MemoryTreeLaws extends munit.FunSuite:
           Entry.Observed("z" * 3000, CellOutcome.Ok, Map.empty)
         )
       )
-      val journal =
-        withOpen(chat(60, output = 700), Entry.Input(request, "long", Map.empty) +: Entry.TurnStarted +: steps, 92)
+      val journal = withOpen(
+        chat(60, output = 700),
+        Entry.Input(request, "long", Map.empty, Source.User) +: Entry.TurnStarted +: steps,
+        92
+      )
       val d      = updated(tree, journal, tree.empty)
       val budget = HarnessLimits().budget
       val p      = tree.project(journal, d, budget)

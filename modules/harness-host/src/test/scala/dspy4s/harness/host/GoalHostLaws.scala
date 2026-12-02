@@ -34,8 +34,8 @@ class GoalHostLaws extends munit.FunSuite:
 
   private def isInput(entry: Entry): Boolean =
     entry match
-      case Entry.Input(_, _, _) => true
-      case _                    => false
+      case Entry.Input(_, _, _, _) => true
+      case _                       => false
 
   /** Runs `check` with a host whose runtime is `WorkRuntime.forHost` with `model`, at a new root, with a folder. */
   private def withWork(model: RequestLm)(check: (LocalHost, Path) => Unit): Unit =
@@ -160,8 +160,8 @@ class GoalHostLaws extends munit.FunSuite:
         case _                    => false
     def isGoalMessage(entry: Entry): Boolean =
       entry match
-        case Entry.Input(request, _, _) => request.value.startsWith("goal:")
-        case _                          => false
+        case Entry.Input(request, _, _, _) => request.value.startsWith("goal:")
+        case _                             => false
     def slowClose(closing: CountDownLatch): SessionRuntime =
       new SessionRuntime:
         def activate(session: SessionId, config: SessionConfig, journal: Journal, jobs: JobTable): Activation =

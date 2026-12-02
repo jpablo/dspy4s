@@ -13,14 +13,14 @@ class ChatWindowLaws extends munit.FunSuite:
   private def chat(n: Int): Vector[Logged] =
     val turns = (1 to n).flatMap { k =>
       Vector(
-        Entry.Input(RequestId(s"m$k"), s"question <$k>", Map.empty),
+        Entry.Input(RequestId(s"m$k"), s"question <$k>", Map.empty, Source.User),
         Entry.TurnStarted,
         Entry.StepStarted(0),
         Entry.Acted("", s"reply <$k>", None),
         Entry.TurnEnded(TurnOutcome.Replied(s"reply <$k>"))
       )
     }
-    val open = Vector(Entry.Input(RequestId("open"), "open-question", Map.empty), Entry.TurnStarted)
+    val open = Vector(Entry.Input(RequestId("open"), "open-question", Map.empty, Source.User), Entry.TurnStarted)
     Support.logOf(1000L, (Entry.Activated(Support.versions, Support.config(TurnKind.Chat)) +: turns ++: open)*)
 
   /** The text of a projection. */
@@ -50,8 +50,9 @@ class ChatWindowLaws extends munit.FunSuite:
 
   test("Chat window: a message of another session names that session, so the controller can answer it (8.7)") {
     val log = chat(0).map {
-      case Logged(seq, meta, e @ Entry.Input(_, _, _)) =>
-        Logged(seq, meta.copy(source = Source.Child(SessionId("s7"))), e)
+      case Logged(seq, meta, Entry.Input(request, text, values, _)) =>
+        val child = Source.Child(SessionId("s7"))
+        Logged(seq, meta.copy(source = child), Entry.Input(request, text, values, child))
       case other => other
     }
     val text = shown(Window.project(log, (), 40_000))
@@ -77,11 +78,11 @@ class ChatWindowLaws extends munit.FunSuite:
     val log = Support.logOf(
       1000L,
       Entry.Activated(Support.versions, Support.config(TurnKind.Chat)),
-      Entry.Input(RequestId("m1"), "FIRST-QUESTION", Map.empty),
+      Entry.Input(RequestId("m1"), "FIRST-QUESTION", Map.empty, Source.User),
       Entry.TurnStarted,
       Entry.StepStarted(0),
       // The person types again while the model writes its first reply.
-      Entry.Input(RequestId("m2"), "SECOND-QUESTION", Map.empty),
+      Entry.Input(RequestId("m2"), "SECOND-QUESTION", Map.empty, Source.User),
       Entry.Acted("", "FIRST-REPLY", None),
       Entry.TurnEnded(TurnOutcome.Replied("FIRST-REPLY")),
       Entry.TurnStarted,
@@ -112,11 +113,11 @@ class ChatWindowLaws extends munit.FunSuite:
         Entry.StepStarted(k),
         Entry.Acted("", s"look $k", Some(s"println($k)")),
         Entry.Observed(s"out-$k " + ("x" * output), CellOutcome.Ok, Map.empty)
-      ) ++ Option.when(lateAt.contains(k))(Entry.Input(RequestId(s"late$k"), late(k), Map.empty))
+      ) ++ Option.when(lateAt.contains(k))(Entry.Input(RequestId(s"late$k"), late(k), Map.empty, Source.User))
     }
     val start = Vector(
       Entry.Activated(Support.versions, Support.config(TurnKind.Chat)),
-      Entry.Input(RequestId("q"), longQuestion, Map.empty),
+      Entry.Input(RequestId("q"), longQuestion, Map.empty, Source.User),
       Entry.TurnStarted
     )
     Support.logOf(1000L, (start ++ work :+ Entry.StepStarted(steps))*)
@@ -146,11 +147,11 @@ class ChatWindowLaws extends munit.FunSuite:
         Entry.StepStarted(k),
         Entry.Acted("", s"look $k", Some(s"println($k)")),
         Entry.Observed(s"out-$k " + ("x" * outputs(k)), CellOutcome.Ok, Map.empty)
-      ) ++ late(k).map(text => Entry.Input(RequestId(s"late$k"), text, Map.empty))
+      ) ++ late(k).map(text => Entry.Input(RequestId(s"late$k"), text, Map.empty, Source.User))
     }
     val start = Vector(
       Entry.Activated(Support.versions, Support.config(TurnKind.Chat)),
-      Entry.Input(RequestId("q"), question, Map.empty),
+      Entry.Input(RequestId("q"), question, Map.empty, Source.User),
       Entry.TurnStarted
     )
     Support.logOf(1000L, (start ++ work :+ Entry.StepStarted(outputs.size))*)

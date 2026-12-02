@@ -44,7 +44,7 @@ final case class Secrets(values: Map[String, String]) derives CanEqual:
             versions,
             config.copy(preamble = maskText(config.preamble), goal = config.goal.map(maskText), model = model)
           )
-        case Entry.Input(request, text, inputs)       => Entry.Input(request, maskText(text), fields(inputs))
+        case Entry.Input(request, text, inputs, from) => Entry.Input(request, maskText(text), fields(inputs), from)
         case Entry.Acted(reasoning, text, code)       => Entry.Acted(maskText(reasoning), maskText(text), code.map(maskText))
         case Entry.EffectStarted(id, op, args)        => Entry.EffectStarted(id, op, json(args))
         case Entry.EffectDone(id, result)             => Entry.EffectDone(id, effect(result))

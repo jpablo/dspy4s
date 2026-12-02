@@ -286,7 +286,7 @@ class InspectorLaws extends ScalaCheckSuite:
       // The JSON and Scala views escape a quote as \", so only a card that shows the text as it is has its escape.
       val shown = value match
         case Entry.Acted(_, text, _)      => Some(text)
-        case Entry.Input(_, text, _)      => Some(text)
+        case Entry.Input(_, text, _, _)   => Some(text)
         case Entry.StopRequested(reason)  => Some(reason)
         case Entry.Observed(output, _, _) => Some(output)
         case _                            => None
@@ -670,7 +670,10 @@ class InspectorLaws extends ScalaCheckSuite:
       val session = SessionId("fake-session-2")
       val path    = SessionFile.pathOf(root, session)
       val file    = SessionFile.open(path, session).fold(e => fail(e), identity)
-      val log     = Support.logOf(1000L, (0 until 3000).map(i => Entry.Input(RequestId(s"r$i"), s"FAKE $i", Map.empty))*)
+      val log     = Support.logOf(
+        1000L,
+        (0 until 3000).map(i => Entry.Input(RequestId(s"r$i"), s"FAKE $i", Map.empty, Source.User))*
+      )
       try assertEquals(file.append(log, flush = true), Right(()))
       finally file.close()
       // A page in the middle of the file with no valid header. The open does not read it, and the read fails at it.
@@ -844,7 +847,7 @@ object InspectorLaws:
   /** The entries of a short turn: a cell that reads a file, and a reply. */
   val turn: Vector[Entry] = Vector(
     Entry.Activated(Versions("3.10.0", "1"), Support.config(TurnKind.Chat, 3)),
-    Entry.Input(RequestId("m1"), FirstMessage, Map.empty),
+    Entry.Input(RequestId("m1"), FirstMessage, Map.empty, Source.User),
     Entry.TurnStarted,
     Entry.StepStarted(1),
     Entry.Acted("I read the file.", "Reading notes.txt.", Some("""val n = api.read("notes.txt").linesIterator.size""")),
@@ -892,7 +895,7 @@ object InspectorLaws:
         Vector(Logged(
           0L,
           Meta(Start, Source.User, Taint.Trusted, true),
-          Entry.Input(RequestId("p1"), "the fake question of the probe", Map.empty)
+          Entry.Input(RequestId("p1"), "the fake question of the probe", Map.empty, Source.User)
         )),
         flush = true
       ).fold(e => throw AssertionError(e), identity)
@@ -962,7 +965,7 @@ object InspectorLaws:
     val rule = GuardRule("exec", ArgMatch.AnyArgs)
     Gen.oneOf(
       Gen.const(Entry.Activated(Versions("3.10.0", "1"), Support.config(TurnKind.Chat, 3))),
-      for t <- text; v <- json(text) yield Entry.Input(RequestId("m1"), t, Map("value" -> v)),
+      for t <- text; v <- json(text) yield Entry.Input(RequestId("m1"), t, Map("value" -> v), Source.User),
       Gen.const(Entry.TurnStarted),
       Gen.choose(1, 9).map(Entry.StepStarted(_)),
       for r <- text; t <- text; c <- Gen.option(text) yield Entry.Acted(r, t, c),

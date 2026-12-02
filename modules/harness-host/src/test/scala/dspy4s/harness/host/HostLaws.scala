@@ -117,10 +117,10 @@ class HostLaws extends munit.FunSuite:
       val crashed = Support.logOf(
         1000L,
         Entry.Activated(Support.versions, config(steps = 5)),
-        Entry.Input(RequestId("m1"), "x", Map.empty),
+        Entry.Input(RequestId("m1"), "x", Map.empty, Source.User),
         Entry.TurnStarted,
         Entry.StepStarted(0),
-        Entry.Input(RequestId("m2"), "y", Map.empty)
+        Entry.Input(RequestId("m2"), "y", Map.empty, Source.User)
       )
       val file = SessionFile.open(SessionFile.pathOf(root, id(1)), id(1)).fold(e => fail(e), identity)
       assertEquals(file.append(crashed, flush = true), Right(()))
@@ -184,7 +184,7 @@ class HostLaws extends munit.FunSuite:
       val crashed = Support.logOf(
         1000L,
         Entry.Activated(Support.versions, config()),
-        Entry.Input(RequestId("m1"), "x", Map.empty),
+        Entry.Input(RequestId("m1"), "x", Map.empty, Source.User),
         Entry.TurnStarted,
         Entry.StepStarted(0),
         Entry.Acted("", "", Some("exec(\"make\")")),

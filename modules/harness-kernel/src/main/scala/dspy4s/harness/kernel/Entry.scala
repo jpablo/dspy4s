@@ -204,8 +204,10 @@ enum Entry derives Schema, CanEqual:
   /** A start, a reopen, or the first entry after a crash. */
   case Activated(versions: Versions, config: SessionConfig)
 
-  /** A message. `meta.source` is the sender. */
-  case Input(request: RequestId, text: String, values: Map[String, Json])
+  /** A message from the sender `from` (SESSION_STATE.md, 6.3). The fold reads the sender from the entry, and `sourceOf`
+    * gives the entry the same source.
+    */
+  case Input(request: RequestId, text: String, values: Map[String, Json], from: Source)
 
   case TurnStarted
 
@@ -339,7 +341,7 @@ val readOnlyOps: Set[String] = Set(
   */
 def needsFlush(entry: Entry): Boolean =
   entry match
-    case Entry.EffectStarted(_, op, _)                => !readOnlyOps(op)
-    case Entry.Input(_, _, _) | Entry.Activated(_, _) => true
-    case Entry.Releasing(_) | Entry.Released(_)       => true
-    case _                                            => false
+    case Entry.EffectStarted(_, op, _)                   => !readOnlyOps(op)
+    case Entry.Input(_, _, _, _) | Entry.Activated(_, _) => true
+    case Entry.Releasing(_) | Entry.Released(_)          => true
+    case _                                               => false

@@ -41,7 +41,10 @@ class ReportLaws extends ScalaCheckSuite:
 
   /** The owner after the commit of each report as an `Input`. */
   private def received(sends: Vector[Command.Send]): SessionState =
-    commit(folded(journal(activated())), sends.map(send => Entry.Input(send.request, send.text, send.values)))
+    commit(
+      folded(journal(activated())),
+      sends.map(send => Entry.Input(send.request, send.text, send.values, Source.User))
+    )
 
   /** The text of the report of `entry`, after a message of the owner and a step. */
   private def textOf(entry: Entry): String =
@@ -99,8 +102,8 @@ class ReportLaws extends ScalaCheckSuite:
     def unseen(log: Vector[Logged]): Boolean =
       log.reverseIterator.takeWhile(l => !seen(l.entry)).exists { l =>
         l.entry match
-          case Entry.Input(_, _, _) => l.meta.source == owner
-          case _                    => false
+          case Entry.Input(_, _, _, _) => l.meta.source == owner
+          case _                       => false
       }
     forAll(schedules) { run =>
       run.journal.indices.forall { i =>

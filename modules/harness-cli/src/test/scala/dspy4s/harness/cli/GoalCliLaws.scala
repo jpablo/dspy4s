@@ -20,7 +20,7 @@ class GoalCliLaws extends munit.FunSuite:
     Vector(
       at(0, Source.Harness, Entry.Activated(Support.versions, config)),
       at(1, Source.User, Entry.GoalLoopStarted(50)),
-      at(2, Source.Harness, Entry.Input(RequestId("goal:x"), "go on", Map.empty)),
+      at(2, Source.Harness, Entry.Input(RequestId("goal:x"), "go on", Map.empty, Source.Harness)),
       at(3, Source.Harness, Entry.TurnStarted),
       at(4, Source.Harness, Entry.TurnEnded(TurnOutcome.Replied("working"))),
       at(5, Source.Harness, Entry.GoalChecked(GoalCheck(met = false, "FAKE-REASON", "FAKE-BLOCKER", same = false)))

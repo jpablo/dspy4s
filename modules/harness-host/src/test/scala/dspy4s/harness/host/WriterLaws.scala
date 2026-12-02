@@ -38,7 +38,7 @@ class WriterLaws extends munit.FunSuite:
       threads.foreach(_.join())
       val log = w.log
       assertEquals(log.map(_.seq), log.indices.map(_.toLong).toVector)
-      assertEquals(log.collect { case Logged(_, _, Entry.Input(_, _, _)) => () }.size, 160)
+      assertEquals(log.collect { case Logged(_, _, Entry.Input(_, _, _, _)) => () }.size, 160)
       assertEquals(state(log), Right(w.state))
       w.close()
       assertEquals(rows(root), log)
@@ -51,7 +51,7 @@ class WriterLaws extends munit.FunSuite:
       try
         assert(w.run(activate, Source.Harness).isRight)
         assert(w.run(message("r1", "FAKE-SEEN"), Source.User).isRight)
-        assert(rows(root).exists(_.entry == Entry.Input(RequestId("r1"), "FAKE-SEEN", Map.empty)))
+        assert(rows(root).exists(_.entry == Entry.Input(RequestId("r1"), "FAKE-SEEN", Map.empty, Source.User)))
       finally w.close()
     }
   }
