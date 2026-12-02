@@ -38,7 +38,7 @@ class FeedLaws extends munit.FunSuite:
     withRoot { root =>
       val file  = SessionFile.open(SessionFile.pathOf(root, id(1)), id(1)).fold(e => fail(e), identity)
       val feeds = Feeds()
-      val w     = Writer(file, Vector.empty, () => 1000L, Secrets.none, feeds, 64, _ => ())
+      val w     = Writer(file, Vector.empty, SessionState.initial, () => 1000L, Secrets.none, feeds, 64, _ => ())
       try
         var feed         = feeds.subscribe(3)
         val seen         = ArrayBuffer.empty[Long]
@@ -64,7 +64,7 @@ class FeedLaws extends munit.FunSuite:
     withRoot { root =>
       val file  = SessionFile.open(SessionFile.pathOf(root, id(1)), id(1)).fold(e => fail(e), identity)
       val feeds = Feeds()
-      val w     = Writer(file, Vector.empty, () => 1000L, Secrets.none, feeds, 64, _ => ())
+      val w     = Writer(file, Vector.empty, SessionState.initial, () => 1000L, Secrets.none, feeds, 64, _ => ())
       try
         val feed = feeds.subscribe(16)
         assert(w.run(Command.Activate(Support.versions, config()), Source.Harness).isRight)

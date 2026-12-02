@@ -17,7 +17,7 @@ class WriterLaws extends munit.FunSuite:
   /** A writer of a new file for `session` under `root`, with the secrets `secrets`. */
   private def writer(root: Path, session: SessionId = id(1), secrets: Secrets = Secrets.none): (Writer, SessionFile) =
     val file = SessionFile.open(SessionFile.pathOf(root, session), session).fold(e => fail(e), identity)
-    (Writer(file, Vector.empty, () => 1000L, secrets, Feeds(), 64, _ => ()), file)
+    (Writer(file, Vector.empty, SessionState.initial, () => 1000L, secrets, Feeds(), 64, _ => ()), file)
 
   /** The rows of the file of `session`, from a new connection. */
   private def rows(root: Path, session: SessionId = id(1)): Vector[Logged] =
@@ -38,7 +38,7 @@ class WriterLaws extends munit.FunSuite:
       val log = w.log
       assertEquals(log.map(_.seq), log.indices.map(_.toLong).toVector)
       assertEquals(log.collect { case Logged(_, _, Entry.Input(_, _, _)) => () }.size, 160)
-      assertEquals(w.state, state(log))
+      assertEquals(state(log), Right(w.state))
       w.close()
       assertEquals(rows(root), log)
     }
@@ -218,7 +218,17 @@ class WriterLaws extends munit.FunSuite:
     withRoot { root =>
       val file   = SessionFile.open(SessionFile.pathOf(root, id(1)), id(1)).fold(e => fail(e), identity)
       val errors = java.util.concurrent.ConcurrentLinkedQueue[String]()
-      val w      = Writer(file, Vector.empty, () => 1000L, Secrets.none, Feeds(), 64, _ => (), e => errors.add(e): Unit)
+      val w      = Writer(
+        file,
+        Vector.empty,
+        SessionState.initial,
+        () => 1000L,
+        Secrets.none,
+        Feeds(),
+        64,
+        _ => (),
+        e => errors.add(e): Unit
+      )
       try
         assert(w.run(activate, Source.Harness).isRight)
         file.close()

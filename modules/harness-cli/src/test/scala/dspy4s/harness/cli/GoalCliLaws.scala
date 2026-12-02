@@ -3,6 +3,7 @@ package dspy4s.harness.cli
 import dspy4s.harness.Support
 import dspy4s.harness.guest.{SessionCard, SessionRef}
 import dspy4s.harness.kernel.*
+import dspy4s.harness.kernel.TestStates.*
 
 /** The client laws of the goal loop (CODE_HARNESS_DESIGN.md, 8.5): the `/goal` lines, their commands, `/status`, a bare
   * `/goal`, `/config`, the lines of the terminal, and the card of `/sessions`.
@@ -36,7 +37,7 @@ class GoalCliLaws extends munit.FunSuite:
   }
 
   test("Goal client: each /goal line gives its command, and a bare /goal gives none") {
-    val s              = state(looping)
+    val s              = folded(looping)
     def of(line: Line) = commandsFor(line, s, RequestId("r"))
     assertEquals(of(Line.Goal(GoalLine.On(7))), Right(Vector(Command.StartLoop(7))))
     assertEquals(of(Line.Goal(GoalLine.Off)), Right(Vector(Command.StopLoop)))
@@ -45,7 +46,7 @@ class GoalCliLaws extends munit.FunSuite:
   }
 
   test("Goal client: /status and a bare /goal give the goal, the turns used of N, the last check and the blocker") {
-    val s    = state(looping)
+    val s    = folded(looping)
     val text = loopText(s)
     for part <- Vector(
                   "The goal: FAKE-GOAL",
@@ -55,15 +56,15 @@ class GoalCliLaws extends munit.FunSuite:
                 )
     do assert(text.contains(part), s"$part is not in:\n$text")
     assert(statusText(s, Map.empty, Vector.empty).contains(text))
-    val ended = state(looping :+ at(6, Source.User, Entry.GoalLoopEnded(LoopEnd.Off)))
+    val ended = folded(looping :+ at(6, Source.User, Entry.GoalLoopEnded(LoopEnd.Off)))
     assert(loopText(ended).contains("The goal loop is off. " + LoopEnd.Off.report), loopText(ended))
-    val none = state(Vector(at(0, Source.Harness, Entry.Activated(Support.versions, config.copy(goal = None)))))
+    val none = folded(Vector(at(0, Source.Harness, Entry.Activated(Support.versions, config.copy(goal = None)))))
     assert(!statusText(none, Map.empty, Vector.empty).contains("goal"), statusText(none, Map.empty, Vector.empty))
   }
 
   test("Goal client: /config gives the goal and the limit of the loop, or off") {
-    val on  = configText(SessionId("s1"), state(looping), ClientFacts.unknown, ModelFacts.unknown, "")
-    val off = configText(SessionId("s1"), state(looping.take(1)), ClientFacts.unknown, ModelFacts.unknown, "")
+    val on  = configText(SessionId("s1"), folded(looping), ClientFacts.unknown, ModelFacts.unknown, "")
+    val off = configText(SessionId("s1"), folded(looping.take(1)), ClientFacts.unknown, ModelFacts.unknown, "")
     assert(on.contains("goal: FAKE-GOAL") && on.contains("goal loop: on, at most 50 turns with no person"), on)
     assert(off.contains("goal loop: off"), off)
   }

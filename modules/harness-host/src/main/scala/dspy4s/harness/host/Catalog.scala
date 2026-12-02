@@ -3,7 +3,8 @@ package dspy4s.harness.host
 import dspy4s.harness.cutEnd
 import dspy4s.harness.guest.Scope
 import dspy4s.harness.guest.SessionSchemas.given
-import dspy4s.harness.kernel.{Entry, Fold, Ledger, LedgerState, Logged, Owner, SessionId, SessionOutcome, SessionState}
+import dspy4s.harness.kernel.{Entry, Fold, Ledger, LedgerState, Logged, OutOfOrder, Owner, SessionId, SessionOutcome}
+import dspy4s.harness.kernel.SessionState
 import dspy4s.harness.kernel.{evolve, ledger, loopWords}
 import dspy4s.harness.sandbox.SandboxedShell
 import zio.blocks.schema.Schema
@@ -115,15 +116,18 @@ private def oneLine(text: String): String =
   * entry, and the first message from the first `Input` with a text. The ledger is the fold `ledger` of the same entries
   * (8.7), so the state of the fold holds the state of the ledger. Before the first entry, the row has the owner `Cell`,
   * the status `Idle`, the last `seq` -1, no goal, no scope and an empty ledger. The loop is `loopWords` of the state of
-  * the same entries (8.5), so the state of the fold holds the state of the session too.
+  * the same entries (8.5), so the state of the fold holds the state of the session too. A row only shows the state, so
+  * after an entry out of order the loop stays as the last state that folded gave it (`foldedPrefix`).
   */
-def catalogRow(session: SessionId): Fold[Logged, (CatalogRow, LedgerState, SessionState), CatalogRow] =
+def catalogRow(
+    session: SessionId
+): Fold[Logged, (CatalogRow, LedgerState, Either[OutOfOrder, SessionState]), CatalogRow] =
   val counting = ledger
   Fold(
     (
       CatalogRow(session, Owner.Cell, None, SessionStatus.Idle, -1L, "", 0L, ""),
       LedgerState.empty,
-      SessionState.initial
+      Right(SessionState.initial)
     ),
     (acc, logged) =>
       val (row, kept, folded) = acc
@@ -153,8 +157,8 @@ def catalogRow(session: SessionId): Fold[Logged, (CatalogRow, LedgerState, Sessi
         case Entry.Activated(_, config) => updated.copy(goal = config.goal, scope = Some(config.scope))
         case _                          => updated
       val tally = counting.step(kept, logged)
-      val now   = evolve(folded, logged)
-      (named.copy(ledger = counting.done(tally), loop = loopWords(now)), tally, now)
+      val now   = folded.flatMap(evolve(_, logged))
+      (named.copy(ledger = counting.done(tally), loop = now.fold(_ => row.loop, loopWords)), tally, now)
     ,
     _._1
   )

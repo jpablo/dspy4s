@@ -3,7 +3,7 @@ package dspy4s.harness
 import dspy4s.core.contracts.{DspyError, DynamicValues, History, Reflects, RuntimeContext}
 import dspy4s.core.prompt.Code
 import dspy4s.harness.guest.StrategyName
-import dspy4s.harness.kernel.{Entry, Logged, Source, TurnKind, TurnOutcome, state}
+import dspy4s.harness.kernel.{Entry, Logged, Source, TurnKind, TurnOutcome, foldedPrefix}
 import dspy4s.signatures.Shape
 import zio.blocks.schema.{DynamicValue, Schema}
 
@@ -48,7 +48,7 @@ object Window extends ContextStrategy:
     * program call get the same status, with the times of the open turn.
     */
   private def projection(journal: Vector[Logged], budget: Int, earlier: Boolean): Projection =
-    val now    = state(journal)
+    val now    = foldedPrefix(journal)
     val status = Status.of(now, journal).render
     if now.config.kind == TurnKind.Chat then chat(journal, status, budget, earlier)
     else program(journal, status, budget)

@@ -2,6 +2,7 @@ package dspy4s.harness
 
 import dspy4s.harness.guest.NeedsApproval
 import dspy4s.harness.kernel.*
+import dspy4s.harness.kernel.TestStates.*
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.json.Json
 
@@ -15,7 +16,11 @@ class GuardedLaws extends munit.FunSuite:
 
   /** A state with `guard`, the owner `owner` and `grants`. */
   private def stateWith(guard: Guard, owner: Owner = Owner.User, grants: Set[ActiveGrant] = Set.empty): SessionState =
-    SessionState.initial.copy(config = Support.config().copy(guard = guard, owner = owner), grants = grants)
+    SessionState.initial.edit(
+      config = Support.config().copy(guard = guard, owner = owner),
+      closed = false,
+      grants = grants
+    )
 
   test("Guarded: an Allow call runs, and a Deny call stops with EffectResult.Error and an error with the reason") {
     assertEquals(guarded(stateWith(rule(Verdict.Allow)), "exec", push), Right(()))

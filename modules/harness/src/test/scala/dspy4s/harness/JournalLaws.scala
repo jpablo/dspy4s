@@ -31,7 +31,7 @@ class JournalLaws extends ScalaCheckSuite:
     forAllNoShrink(Gen.listOf(Gen.zip(commands, sources))) { steps =>
       val j = journal()
       steps.foreach((command, sender) => j.run(command, sender): Unit)
-      assertEquals(j.state, foldOf(j.log))
+      assertEquals(foldOf(j.log), Right(j.state))
     }
   }
 
@@ -98,5 +98,5 @@ class JournalLaws extends ScalaCheckSuite:
     val inputs = j.log.collect { case Logged(_, _, Entry.Input(id, _, _)) => id }
     assertEquals(inputs.distinct.size, 200)
     assertEquals(j.log.map(_.seq), j.log.indices.toVector.map(_.toLong))
-    assertEquals(j.state, foldOf(j.log))
+    assertEquals(foldOf(j.log), Right(j.state))
   }

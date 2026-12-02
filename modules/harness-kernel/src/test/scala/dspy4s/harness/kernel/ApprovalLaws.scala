@@ -1,5 +1,7 @@
 package dspy4s.harness.kernel
 
+import TestStates.*
+
 import munit.ScalaCheckSuite
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
@@ -31,14 +33,14 @@ class ApprovalLaws extends ScalaCheckSuite:
 
   test("Grant: a Once grant covers one call") {
     val first  = EffectId(cell, 0)
-    val during = state(journal((granted(GrantLifetime.Once) :+ Entry.EffectStarted(first, "exec", args))*))
+    val during = folded(journal((granted(GrantLifetime.Once) :+ Entry.EffectStarted(first, "exec", args))*))
     assertEquals(guardCheck(during, "exec", args), GuardResult.Run)
     val after = commit(during, Vector(Entry.EffectDone(first, EffectResult.Error("failed"))))
     assertEquals(guardCheck(after, "exec", args), asked)
   }
 
   test("Grant: a Turn grant ends at the next TurnEnded") {
-    val inTheTurn = state(journal(granted(GrantLifetime.Turn)*))
+    val inTheTurn = folded(journal(granted(GrantLifetime.Turn)*))
     assertEquals(guardCheck(inTheTurn, "exec", args), GuardResult.Run)
     val closed = commit(
       inTheTurn,
@@ -48,11 +50,17 @@ class ApprovalLaws extends ScalaCheckSuite:
   }
 
   property("Grant: no grant stays after Ended") {
-    forAll(states)(s => assert(commit(s, Vector(Entry.Ended(SessionOutcome.Parked, "done"))).grants.isEmpty))
+    // `Ended` comes only with no open turn (`Close`).
+    forAll(states) { s =>
+      s.life match
+        case _: (Life.Idle | Life.Releasing) =>
+          assert(commit(s, Vector(Entry.Ended(SessionOutcome.Parked, "done"))).grants.isEmpty)
+        case _ => ()
+    }
   }
 
   test("Grant: a Session grant stays after its turn and ends at the next activation") {
-    val inTheTurn = state(journal(granted(GrantLifetime.Session)*))
+    val inTheTurn = folded(journal(granted(GrantLifetime.Session)*))
     val idle      = commit(
       inTheTurn,
       Vector(Entry.Observed("", CellOutcome.Ok, Map.empty), Entry.TurnEnded(TurnOutcome.Replied("done")))
@@ -65,10 +73,14 @@ class ApprovalLaws extends ScalaCheckSuite:
   }
 
   property("Grant: an Activated ends each Session grant and keeps the other grants") {
+    // A grant needs an open session, and `Activate` repairs an open turn before its `Activated`.
     forAll(states) { s =>
-      val all   = s.copy(grants = s.grants ++ GrantLifetime.values.map(lifetime => ActiveGrant(exec, lifetime)))
-      val after = commit(all, Vector(activated()))
-      assertEquals(after.grants, all.grants.filterNot(_.lifetime == GrantLifetime.Session))
+      s.life match
+        case _: (Life.Idle | Life.Releasing) =>
+          val all   = s.edit(grants = s.grants ++ GrantLifetime.values.map(lifetime => ActiveGrant(exec, lifetime)))
+          val after = commit(all, Vector(activated()))
+          assertEquals(after.grants, all.grants.filterNot(_.lifetime == GrantLifetime.Session))
+        case _ => ()
     }
   }
 
@@ -88,7 +100,7 @@ class ApprovalLaws extends ScalaCheckSuite:
   }
 
   property("Grant: a journal fork starts with no grants") {
-    forAll(schedules)(run => assert(forked(run.journal).grants.isEmpty))
+    forAll(schedules)(run => assert(forkedOf(run.journal).grants.isEmpty))
   }
 
   property("Grant: a repeat of a Grant commits nothing") {
@@ -111,19 +123,25 @@ class ApprovalLaws extends ScalaCheckSuite:
 
   property("Pending call: TurnStarted and Ended empty pending") {
     forAll(schedules) { run =>
+      // A turn starts only in `Idle`, and `Ended` comes only with no open turn.
       for s <- everyState(run) do
-        assert(commit(s, Vector(Entry.TurnStarted)).pending.isEmpty)
-        assert(commit(s, Vector(Entry.Ended(SessionOutcome.Parked, "done"))).pending.isEmpty)
+        s.life match
+          case _: Life.Idle => assert(commit(s, Vector(Entry.TurnStarted)).pending.isEmpty)
+          case _            => ()
+        s.life match
+          case _: (Life.Idle | Life.Releasing) =>
+            assert(commit(s, Vector(Entry.Ended(SessionOutcome.Parked, "done"))).pending.isEmpty)
+          case _ => ()
     }
   }
 
   property("Pending call: a journal fork starts with no pending calls") {
-    forAll(schedules)(run => assert(forked(run.journal).pending.isEmpty))
+    forAll(schedules)(run => assert(forkedOf(run.journal).pending.isEmpty))
   }
 
   property("Pending call: a session with no person never gets a pending call") {
     forAll(schedules, calls) { (run, call) =>
-      val s = state(run.journal)
+      val s = folded(run.journal)
       if !s.config.owner.hasPerson then
         assert(s.pending.isEmpty)
         assert(strength(guardCheck(s, call._1, call._2)) != 1, "NeedsPerson in a session with no person")
@@ -201,9 +219,10 @@ class ApprovalLaws extends ScalaCheckSuite:
   }
 
   property("Guard: a grant changes only Ask, and more grants never make a result stronger") {
-    forAll(states, calls) { (s, call) =>
+    // A closed session has no grant.
+    forAll(states.suchThat(!_.closed), calls) { (s, call) =>
       val (op, callArgs) = call
-      val wider          = s.copy(grants = s.grants + ActiveGrant(GuardRule(op, ArgMatch.AnyArgs), GrantLifetime.Session))
+      val wider          = s.edit(grants = s.grants + ActiveGrant(GuardRule(op, ArgMatch.AnyArgs), GrantLifetime.Session))
       val before         = guardCheck(s, op, callArgs)
       val after          = guardCheck(wider, op, callArgs)
       assert(strength(after) <= strength(before), s"$after is stronger than $before")

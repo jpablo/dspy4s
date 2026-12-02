@@ -1,5 +1,7 @@
 package dspy4s.harness.kernel
 
+import TestStates.*
+
 import dspy4s.harness.guest.{Mode, Scope, StrategyName}
 import org.scalacheck.Gen
 import zio.blocks.schema.json.Json
@@ -75,13 +77,13 @@ object Schedules:
     for
       run <- schedules
       at  <- Gen.oneOf(run.marks)
-    yield state(run.journal.take(at))
+    yield folded(run.journal.take(at))
 
   /** Each state of a run between two commits, in order. A law about a rare case, for example a pending call, checks all
     * of them, because one random state of a run seldom has that case.
     */
   def everyState(run: Run): Vector[SessionState] =
-    val after = run.journal.scanLeft(SessionState.initial)(evolve)
+    val after = run.journal.scanLeft(SessionState.initial)(evolved)
     run.marks.map(after)
 
   /** Random commands from a client, a worker and a person. */
@@ -168,7 +170,7 @@ object Schedules:
 
   /** The host of one run. It sends commands through `decide`, and it commits each result. */
   private final class Host(var entries: Vector[Logged], var durable: Int, var marks: Vector[Int]):
-    var live: SessionState = state(entries)
+    var live: SessionState = folded(entries)
 
     def run(command: Command, sender: Source = Source.Harness): Either[Rejection, Vector[Entry]] =
       val decided = decide(command, live, sender)
@@ -176,7 +178,7 @@ object Schedules:
         for entry <- list do
           val logged = Logged(live.nextSeq, Fixtures.meta.copy(source = sourceOf(command, sender, entry)), entry)
           entries = entries :+ logged
-          live = evolve(live, logged)
+          live = evolved(live, logged)
         if list.exists(needsFlush) then durable = entries.size
         marks = marks :+ entries.size
       decided
@@ -493,7 +495,7 @@ object Fixtures:
 
   /** The state after the commit of these entries. */
   def commit(s: SessionState, entries: Vector[Entry]): SessionState =
-    entries.foldLeft(s)((now, entry) => evolve(now, Logged(now.nextSeq, meta, entry)))
+    entries.foldLeft(s)((now, entry) => evolved(now, Logged(now.nextSeq, meta, entry)))
 
   /** The state after a command that `decide` accepts. */
   def run(s: SessionState, command: Command): SessionState =
@@ -511,7 +513,7 @@ object Fixtures:
 
   val cell: Long = 4L
 
-  def idle: SessionState   = state(journal(activated()))
-  def inTurn: SessionState = state(journal(turnEntries()*))
-  def inCell: SessionState = state(journal(cellEntries()*))
-  def ended: SessionState  = state(journal(activated(), Entry.Ended(SessionOutcome.Parked, "done")))
+  def idle: SessionState   = folded(journal(activated()))
+  def inTurn: SessionState = folded(journal(turnEntries()*))
+  def inCell: SessionState = folded(journal(cellEntries()*))
+  def ended: SessionState  = folded(journal(activated(), Entry.Ended(SessionOutcome.Parked, "done")))

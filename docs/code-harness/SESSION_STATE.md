@@ -1,10 +1,11 @@
 # The typed session state
 
-Status: proposed, 2026-12-02. It waits for the decision of the user. No code of the kernel changed.
+Status: accepted, 2026-12-02. Step 1 is built on the branch `worktree-typed-session-state` (6.1). Steps 2 to 5 wait.
 
-A sketch of sections 4.1 to 4.6 compiles against the classes of `harness-kernel` with `-Wunused:all` and strict
-equality: [session-state/TypedSessionState.scala](session-state/TypedSessionState.scala). It is not part of the build.
-The code in this file comes from that sketch, apart from the blocks that say "not compiled".
+A sketch of sections 4.1 to 4.6 compiled against the classes of `harness-kernel` before step 1, with `-Wunused:all` and
+strict equality: [session-state/TypedSessionState.scala](session-state/TypedSessionState.scala). It is not part of the
+build, and after step 1 it does not compile, because it calls the old total `evolve`. The code in this file comes from
+that sketch, apart from the blocks that say "not compiled". Section 6.1 gives the names that step 1 uses in the kernel.
 
 This proposal changes sections 4.1 to 4.5 of CODE_HARNESS_DESIGN.md: the journal, the fold, the next piece of work, the
 repair and the guard.
@@ -144,9 +145,9 @@ final case class At[+L <: Life](common: Common, life: L):
     case _                                     => Map.empty
 ```
 
-A method cannot be a field of `copy`. Outside the main code of the kernel, 6 places write a state with `copy`, and all of
-them are tests: StateLaws.scala:24, EffectLaws.scala:186, ApprovalLaws.scala:69 and 206, ViewLaws.scala:347 and
-ScreenLaws.scala:447.
+A method cannot be a field of `copy`. Outside the main code of the kernel, about 60 places write a state with `copy`, and
+all of them are tests in the kernel, the harness, the host and the CLI. (An earlier count of 6 matched only some names.)
+Step 1 gives them the test helper `edit` (6.1).
 
 ### 4.2 The diagram
 
@@ -490,8 +491,9 @@ gives one line, with the first entry that the sketch refuses or the first entry 
 
 1. **The typed state and the fold.** The types of 4.1, the transitions of 4.3, and `evolve` as in 4.5. `allowed` calls
    `evolve`. The old fields stay as methods. `state` returns an `Either`. The laws S1, S2, S5 and S6, and a test that
-   folds synthetic journals with both versions while the old `evolve` still exists. Files: the 9 main files of the
-   kernel, and the 6 tests that use `copy`.
+   folds synthetic journals with both versions while the old `evolve` still exists. Built (6.1): in the kernel only
+   `SessionState.scala` and `Decide.scala` changed, because the other files read the old fields through the methods.
+   The readers and writers of the fold in the harness, the host and the CLI changed, and so did the tests.
 2. **Moves for the writers, and `react`.** `Commit(moves)`, `Work` in place of `Next`, `finish` in place of `closing`,
    the ids of calls from `startCall`, and `react` in place of the ten places of 4.6. The laws S3 and S4. Files: the 18
    places of section 1, `Decide.scala` and `Next.scala`.
@@ -501,6 +503,37 @@ gives one line, with the first entry that the sketch refuses or the first entry 
 5. **The groups of `Entry`** (optional, Q5). Format 3.
 
 Each step keeps the tests green and keeps S2 true for the local journals.
+
+### 6.1 Step 1 as built
+
+Step 1 is on the branch `worktree-typed-session-state`, 2026-12-02. It differs from sections 4.1 to 4.5 in these points:
+
+- **Names.** The kernel uses `LiveParts` for `Live`, `TurnAt` for `Turn` and `OpenLife` for `Open`. 51 files import
+  `kernel.*`, and the CLI has its own `Live`, and the guest API and the inspector have their own `Turn`. The same name
+  in two places of one file does not compile.
+- **The transitions are `private[kernel]`.** In step 1 only `evolve` calls them, so the files that import `kernel.*` do
+  not see names such as `stop`, `end` and `input`. Step 2 decides how the writers reach them.
+- **The id of a call.** `startCall` takes the id of the entry, and it keeps the rule of today: the cell of the id, and an
+  `n` above `lastCall`. Step 2 makes the kernel give the id.
+- **`decide` checks its entries.** `decide` folds the entries of each command from the state, and an entry that does not
+  fold gives `Rejection.OutOfOrder` (S3 for `decide`). `allowed` is a check of the kinds that a `Commit` can give, then
+  `evolve`.
+- **The writers.** `Writer` and `MemoryJournal` fold the masked rows before they write them, so a row that does not fold
+  is never on disk. The host folds the journal when it opens a session, refuses a journal that does not fold, and gives
+  the fold to the `Writer`.
+- **The readers that only show the state.** `foldedPrefix(journal)` gives the state after the longest prefix that
+  folds. `Window`, `Context` and the row of the catalog use it.
+- **The tests.** `TestStates` in the kernel tests has `folded`, `evolved`, `forkedOf` and `edit`. `edit` builds a state
+  from the fields of the flat state, and it fails the test for a combination that no journal makes. The harness depends
+  on the kernel tests (`test->test`), so the harness, the host and the CLI use the same helpers. 11 kernel laws applied
+  an entry where no journal has it, for example `Ended` in a turn, and now apply it only where `decide` can give it. 2
+  CLI tests built a closed session with a pending call, and now build an open one.
+- **The oracle.** `FlatState.scala` in the kernel tests is a frozen copy of the flat state and its total `evolve`. The
+  law S2 compares the two folds after each entry of the random runs.
+
+The checks: 183 kernel tests (with 8 new laws), 334 harness tests, 249 host tests, 190 CLI tests and 130 inspector tests
+pass, and `fmtCheck` passes. Two mutants of the router show that S1 and S2 can fail. The fold of the 84 local journals
+(3,174 entries) with the new kernel gives the fields of the oracle after each entry.
 
 ## 7. What stays out
 

@@ -4,6 +4,7 @@ import dspy4s.harness.{HarnessLimits, Support}
 import dspy4s.harness.guest.{JobStatus, Scope}
 import dspy4s.harness.host.{Behind, Controller, Feed, HostError, Manual, SessionHandle, WorkRuntime, jobName}
 import dspy4s.harness.kernel.*
+import dspy4s.harness.kernel.TestStates.*
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.json.Json
 
@@ -50,7 +51,7 @@ class ViewLaws extends munit.FunSuite:
   private val first  = EffectId(2L, 0)
   private val second = EffectId(2L, 1)
   private val later  = EffectId(12L, 0)
-  private val jobs   = SessionState.initial.copy(
+  private val jobs   = SessionState.initial.edit(
     closed = false,
     lastTurn = 10L,
     jobs = Map(later -> JobRecord(10L, false), second -> JobRecord(0L, false), first -> JobRecord(0L, false))
@@ -136,9 +137,9 @@ class ViewLaws extends munit.FunSuite:
     val log  = Support.logOf(1000L, Entry.TurnStarted, asked(1L, pushRule), asked(2L, rmRule), asked(3L, lsRule))
     val find = (seq: Long) =>
       log.find(_.seq == seq).collect { case Logged(_, _, Entry.EffectDone(_, EffectResult.NeedsApproval(r))) => r }
-    val all = SessionState.initial.copy(closed = false, pending = Set(pushRule, rmRule, lsRule))
+    val all = SessionState.initial.edit(closed = false, pending = Set(pushRule, rmRule, lsRule))
     // The call 1 was granted, so the calls 2 and 3 keep their numbers.
-    val after = all.copy(pending = Set(rmRule, lsRule))
+    val after = all.edit(pending = Set(rmRule, lsRule))
     commandsFor(Line.Allow(GrantLifetime.Session, Some(3L)), after, request, find) match
       case Right(Vector(Command.Grant(_, rule, GrantLifetime.Session))) => assertEquals(rule, lsRule)
       case other                                                        => fail(other.toString)
@@ -159,7 +160,7 @@ class ViewLaws extends munit.FunSuite:
     val other = exact("exec", "FAKE-NOT-PENDING")
     val log   = Support.logOf(1000L, Entry.TurnStarted, asked(1L, pushRule), asked(2L, rmRule), asked(3L, other))
       :+ Logged(4L, Meta(1000L, Source.Harness, Taint.Trusted, true), asked(4L, pushRule))
-    val state = SessionState.initial.copy(closed = false, pending = Set(pushRule, rmRule))
+    val state = SessionState.initial.edit(closed = false, pending = Set(pushRule, rmRule))
     assertEquals(pendingCalls(state, log), Vector(2L -> rmRule, 4L -> pushRule))
   }
 
@@ -271,7 +272,7 @@ class ViewLaws extends munit.FunSuite:
     assert(notice.contains("/stopjob ID") && !notice.contains("/stopall"), notice)
     assert(!notice.contains("python serve.py"), "a job of another turn is in the notice: " + notice)
     // A job with a stop mark, or a job that ended, is not in the notice.
-    val marked = jobs.copy(jobs = jobs.jobs.updated(second, JobRecord(0L, true)))
+    val marked = jobs.edit(jobs = jobs.jobs.updated(second, JobRecord(0L, true)))
     assertEquals(stopNotice(marked, 0L, starts, running.updated(first, JobStatus.Exited(0))), None)
     assertEquals(stopNotice(jobs, 0L, starts, Map.empty), None)
     val one = stopNotice(marked, 0L, starts, running).getOrElse(fail("no notice"))
@@ -281,7 +282,7 @@ class ViewLaws extends munit.FunSuite:
   test("CLI: the views quote the command of a job and of a call, so a model cannot change the terminal") {
     val bad     = Map(first -> JobStart(hostile, ran))
     val running = Map(first -> JobStatus.Running)
-    val state   = jobs.copy(jobs = Map(first -> JobRecord(0L, false)), pending = Set(exact("exec", hostile)))
+    val state   = jobs.edit(jobs = Map(first -> JobRecord(0L, false)), pending = Set(exact("exec", hostile)))
     Vector(
       jobsText(state, bad, running),
       stopNotice(state, 0L, bad, running).getOrElse(fail("no notice")),
@@ -329,7 +330,7 @@ class ViewLaws extends munit.FunSuite:
   }
 
   test("CLI: statusText gives the folder, where the turn stands, the pending calls with their numbers, and the jobs") {
-    val state = jobs.copy(
+    val state = jobs.edit(
       config = jobs.config.copy(steps = 30, scope = Scope.Directory("/fake/work")),
       position = Position.InCell(1, 5L, "FAKE-CODE"),
       pending = Set(rmRule, pushRule)
@@ -343,8 +344,8 @@ class ViewLaws extends munit.FunSuite:
     assert(text.contains("Step 2 of 30") && text.contains("cell"), text)
     assert(text.contains("4. exec \"rm -rf build\"") && text.contains("7. exec \"git push\""), text)
     assert(text.contains("1 of 3 jobs"), text)
-    assert(statusText(SessionState.initial.copy(closed = false), Map.empty, Vector.empty).contains("No turn"))
-    val model = statusText(state.copy(position = Position.InPolicy(1)), Map.empty, Vector.empty)
+    assert(statusText(SessionState.initial.edit(closed = false), Map.empty, Vector.empty).contains("No turn"))
+    val model = statusText(state.edit(position = Position.InPolicy(1)), Map.empty, Vector.empty)
     assert(model.contains("Step 2 of 30.") && !model.contains("model") && !model.contains("works"), model)
   }
 
@@ -362,7 +363,7 @@ class ViewLaws extends munit.FunSuite:
       Entry.StopRequested("FAKE-STOP"),
       Entry.TurnEnded(TurnOutcome.Aborted)
     )
-    val state  = SessionState.initial.copy(jobs = Map(EffectId(2L, 0) -> JobRecord(0L, false)))
+    val state  = SessionState.initial.edit(jobs = Map(EffectId(2L, 0) -> JobRecord(0L, false)))
     val handle = LogHandle(log, state, Map(EffectId(2L, 0) -> JobStatus.Running))
     val out    = ByteArrayOutputStream()
     Cli.loop(handle, BufferedReader(PipedReader(PipedWriter())), PrintStream(out, true, UTF_8)): Unit
@@ -377,7 +378,7 @@ class ViewLaws extends munit.FunSuite:
       Entry.EffectStarted(first, "spawn", spawned(hostile)),
       asked(2L, pushRule)
     )
-    val state = jobs.copy(
+    val state = jobs.edit(
       position = Position.NoTurn,
       jobs = Map(first -> JobRecord(0L, false)),
       pending = Set(pushRule),
@@ -399,13 +400,13 @@ class ViewLaws extends munit.FunSuite:
   }
 
   test("CLI: Ctrl-C during a turn sends Abort, and with no turn it prints a hint and sends nothing") {
-    val inTurn = LogHandle(Vector.empty, jobs.copy(position = Position.InPolicy(0)), Map.empty, endAfter = false)
+    val inTurn = LogHandle(Vector.empty, jobs.edit(position = Position.InPolicy(0)), Map.empty, endAfter = false)
     val one    = FakeConsole(Typed.Interrupt)
     assert(Cli.loop(inTurn, one, script = false))
     inTurn.sent.asScala.toVector match
       case Vector(Command.Abort(_)) => ()
       case other                    => fail(s"sent: $other")
-    val idle = LogHandle(Vector.empty, jobs.copy(position = Position.NoTurn), Map.empty, endAfter = false)
+    val idle = LogHandle(Vector.empty, jobs.edit(position = Position.NoTurn), Map.empty, endAfter = false)
     val two  = FakeConsole(Typed.Interrupt)
     assert(Cli.loop(idle, two, script = false))
     assertEquals(idle.sent.asScala.toVector ++ idle.ran.asScala, Vector.empty)
@@ -413,7 +414,7 @@ class ViewLaws extends munit.FunSuite:
   }
 
   test("CLI: the loop gives the console its Ctrl-C action, so a Ctrl-C outside a read also sends Abort") {
-    val inTurn  = LogHandle(Vector.empty, jobs.copy(position = Position.InPolicy(0)), Map.empty, endAfter = false)
+    val inTurn  = LogHandle(Vector.empty, jobs.edit(position = Position.InPolicy(0)), Map.empty, endAfter = false)
     val console = FakeConsole(Typed.Text("/jobs"))
     // The person presses Ctrl-C after the first line, on a thread of its own, as a signal comes.
     console.whenRead(1)(() => console.interrupt())

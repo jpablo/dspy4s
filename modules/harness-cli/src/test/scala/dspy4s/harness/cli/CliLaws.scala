@@ -4,6 +4,7 @@ import dspy4s.harness.{Draft, HarnessLimits, Support}
 import dspy4s.harness.guest.JobStatus
 import dspy4s.harness.host.{Behind, Feed, HostError, SessionHandle}
 import dspy4s.harness.kernel.*
+import dspy4s.harness.kernel.TestStates.*
 import dspy4s.lm.providers.OpenAiLanguageModel
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.json.Json
@@ -25,7 +26,7 @@ class CliLaws extends munit.FunSuite:
   private val request = RequestId("fake-request")
 
   private val pushRule = GuardRule("exec", ArgMatch.Exact(Json.Object(Chunk(("command", Json.String("git push"))))))
-  private val pending  = SessionState.initial.copy(pending = Set(pushRule))
+  private val pending  = SessionState.initial.edit(closed = false, pending = Set(pushRule))
 
   test("CLI: parse gives the folder, the root and the session, with the defaults") {
     assertEquals(CliArgs.parse(Vector.empty, home, cwd), Right(CliArgs(cwd, home.resolve(".dspy4s/harness"), None)))
@@ -552,7 +553,7 @@ class CliLaws extends munit.FunSuite:
       Meta(1000L, Source.Child(SessionId("s9")), Taint.Trusted, true),
       Entry.Input(RequestId("r"), "FAKE-REPORT", Map.empty)
     )
-    val held                                       = SessionState.initial.copy(closed = false, unattended = 8, waiting = 1)
+    val held                                       = SessionState.initial.edit(closed = false, unattended = 8, waiting = 1)
     def printed(now: SessionState): Vector[String] =
       val console = RecordingConsole()
       try
@@ -561,7 +562,7 @@ class CliLaws extends munit.FunSuite:
       finally console.release()
     val notice = heldText(held).getOrElse(fail("no notice for a message that waits"))
     assert(printed(held).contains(notice), printed(held).mkString("\n"))
-    val running = held.copy(position = Position.BeforeStep(0))
+    val running = held.edit(position = Position.BeforeStep(0))
     assertEquals(heldText(running), None)
     assert(!printed(running).exists(_.contains("waits for you")), printed(running).mkString("\n"))
   }
@@ -583,7 +584,7 @@ class CliLaws extends munit.FunSuite:
       at(5, 1005, Entry.TurnEnded(TurnOutcome.Replied("FAKE-DONE")))
     )
 
-    val now = SessionState.initial.copy(closed = false, unattended = 8, waiting = 2, lastTurn = 2L)
+    val now = SessionState.initial.edit(closed = false, unattended = 8, waiting = 2, lastTurn = 2L)
 
     def notices(log: Vector[Logged]): Int =
       val console = RecordingConsole()
@@ -729,7 +730,7 @@ private final class FakeHandle(endAfterFirst: Boolean = false, closed: Boolean =
   def run(command: Command): Either[HostError, SessionState] =
     ran.add(command): Unit
     Left(HostError.Rejected(Rejection.TurnOpen))
-  def state: SessionState                 = SessionState.initial.copy(closed = closed)
+  def state: SessionState                 = SessionState.initial.edit(closed = closed)
   def jobStatus: Map[EffectId, JobStatus] = Map.empty
   def read(after: Long): Vector[Logged]   = Vector(reply).filter(_.seq > after)
   def subscribe(capacity: Int): Feed      =
@@ -762,7 +763,7 @@ private final class TurnHandle(open: Boolean = false, refuse: Boolean = false) e
       case _ if refuse => Left(HostError.Rejected(Rejection.TurnOpen))
       case _           => Right(state)
   def state: SessionState =
-    SessionState.initial.copy(closed = false, position = if inTurn then Position.BeforeStep(0) else Position.NoTurn)
+    SessionState.initial.edit(closed = false, position = if inTurn then Position.BeforeStep(0) else Position.NoTurn)
   def jobStatus: Map[EffectId, JobStatus] = Map.empty
   def read(after: Long): Vector[Logged]   = Vector.empty
   def subscribe(capacity: Int): Feed      =
@@ -829,7 +830,7 @@ private final class EntriesHandle(
     log     : Vector[Logged],
     feedEnds: Boolean       = true,
     drafted : Option[Draft] = None,
-    now     : SessionState  = SessionState.initial.copy(closed = true)
+    now     : SessionState  = SessionState.initial.edit(closed = true)
 ) extends SessionHandle:
   override def draft: Option[Draft]                          = drafted
   def id: SessionId                                          = SessionId("fake-session")

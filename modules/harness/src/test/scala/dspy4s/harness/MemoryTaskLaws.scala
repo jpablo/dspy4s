@@ -1,6 +1,7 @@
 package dspy4s.harness
 
-import dspy4s.harness.kernel.{Entry, TurnOutcome, state}
+import dspy4s.harness.kernel.{Entry, TurnOutcome}
+import dspy4s.harness.kernel.TestStates.*
 
 /** The laws of the planted facts of the memory metric (CODE_HARNESS_DESIGN.md, 7.1), with no model. */
 class MemoryTaskLaws extends munit.FunSuite:
@@ -40,7 +41,7 @@ class MemoryTaskLaws extends munit.FunSuite:
       assertEquals(task.distance, 60 - holding.head, task.name)
       assert(holding.head < 60 / 4 || task.distance <= 3, s"${task.name}: the fact is in turn ${holding.head}")
       assert(!task.question.contains(task.expected), task.question)
-      assert(state(task.journal).open.isEmpty, task.name)
+      assert(folded(task.journal).open.isEmpty, task.name)
     }
     assert(tasks.count(_.distance <= 3) >= 1 && tasks.count(_.distance > 3) >= 1)
     assertEquals(tasks.flatMap(place).toSet, Set("cell", "message", "reply"))

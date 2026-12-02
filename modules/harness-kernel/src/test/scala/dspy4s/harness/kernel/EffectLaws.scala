@@ -1,5 +1,7 @@
 package dspy4s.harness.kernel
 
+import TestStates.*
+
 import munit.ScalaCheckSuite
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
@@ -17,14 +19,14 @@ class EffectLaws extends ScalaCheckSuite:
 
   property("Effect: after a repair, each intent of a guest API call has exactly one outcome") {
     forAll(schedules) { run =>
-      val (starts, dones) = effectIds(append(run.journal, repair(state(run.journal))))
+      val (starts, dones) = effectIds(append(run.journal, repair(folded(run.journal))))
       for id <- starts do assertEquals(dones.count(_ == id), 1, s"the outcomes of $id")
     }
   }
 
   property("Effect: after a repair, each cell has exactly one Observed") {
     forAll(schedules) { run =>
-      val repaired = append(run.journal, repair(state(run.journal))).map(_.entry)
+      val repaired = append(run.journal, repair(folded(run.journal))).map(_.entry)
       val cells    = repaired.count { case Entry.Acted(_, _, Some(_)) => true; case _ => false }
       val observed = repaired.count { case Entry.Observed(_, _, _) => true; case _ => false }
       assertEquals(observed, cells)
@@ -92,7 +94,7 @@ class EffectLaws extends ScalaCheckSuite:
   }
 
   test("Job: a stop covers only the jobs with an intent before it") {
-    val spawned = state(
+    val spawned = folded(
       journal(
         (cellEntries() ++ Vector(
           Entry.JobsStopRequested(JobSelector.OfLastTurn, "stop"),
@@ -105,7 +107,7 @@ class EffectLaws extends ScalaCheckSuite:
 
   test("Job: after Abort and then StopJobs(OfLastTurn), no job of that turn starts or runs") {
     val job     = EffectId(cell, 0)
-    val running = state(journal((cellEntries() :+ Entry.EffectStarted(job, "spawn", args))*))
+    val running = folded(journal((cellEntries() :+ Entry.EffectStarted(job, "spawn", args))*))
     val stopped = run(run(running, Command.Abort("stop")), Command.StopJobs(JobSelector.OfLastTurn, "stop all"))
     assertEquals(stopped.jobs.get(job).map(_.stopRequested), Some(true))
     val later = Entry.EffectStarted(EffectId(cell, 1), "spawn", args)
@@ -115,7 +117,7 @@ class EffectLaws extends ScalaCheckSuite:
   test("Job: StopJobs(OfLastTurn) leaves the jobs of an earlier turn") {
     val earlier = EffectId(cell, 0)
     val later   = EffectId(12, 0)
-    val s       = state(
+    val s       = folded(
       journal(
         (cellEntries() ++ Vector(
           Entry.EffectStarted(earlier, "spawn", args),
@@ -136,8 +138,9 @@ class EffectLaws extends ScalaCheckSuite:
   }
 
   property("Job: StopJobs(OfLastTurn) marks only the jobs of the last turn") {
+    // `StopJobs` of a session that has ended gets `SessionClosed`.
     forAll(schedules) { run =>
-      for s <- everyState(run) do
+      for s <- everyState(run) if !s.closed do
         val stopped = commit(s, Vector(Entry.JobsStopRequested(JobSelector.OfLastTurn, "stop")))
         for (id, job) <- stopped.jobs do
           val expected = s.jobs.get(id).exists(_.stopRequested) || job.turn == s.lastTurn
@@ -146,20 +149,33 @@ class EffectLaws extends ScalaCheckSuite:
   }
 
   property("Job: Ended stops all jobs") {
+    // `Ended` comes only with no open turn (`Close`).
     forAll(states, Gen.oneOf(SessionOutcome.Merged, SessionOutcome.Parked)) { (s, outcome) =>
-      val closed = commit(s, Vector(Entry.Ended(outcome, "done")))
-      assert(closed.jobs.values.forall(_.stopRequested), s"jobs after Ended: ${closed.jobs}")
+      s.life match
+        case _: (Life.Idle | Life.Releasing) =>
+          val closed = commit(s, Vector(Entry.Ended(outcome, "done")))
+          assert(closed.jobs.values.forall(_.stopRequested), s"jobs after Ended: ${closed.jobs}")
+        case _ => ()
     }
   }
 
   test("Job: after JobEnded the record of the job holds its end, and a later stop mark keeps the end") {
     // A later host gives the end as the status of the job, and not Lost (10.3).
     val job     = EffectId(cell, 0)
-    val spawned = state(journal((cellEntries() :+ Entry.EffectStarted(job, "spawn", args))*))
+    val spawned = folded(journal((cellEntries() :+ Entry.EffectStarted(job, "spawn", args))*))
     assertEquals(spawned.jobs.get(job).map(_.end), Some(None))
     val ended = commit(spawned, Vector(Entry.JobEnded(job, JobEnd.Exited(3))))
     assertEquals(ended.jobs.get(job), Some(JobRecord(spawned.lastTurn, stopRequested = false, Some(JobEnd.Exited(3)))))
-    val marked = commit(ended, Vector(Entry.Ended(SessionOutcome.Parked, "done")))
+    // The spawn gets its outcome and the turn ends, because `Ended` comes only with no open turn.
+    val idle = commit(
+      ended,
+      Vector(
+        Entry.EffectDone(job, EffectResult.Value(args, "")),
+        Entry.Observed("", CellOutcome.Ok, Map.empty),
+        Entry.TurnEnded(TurnOutcome.Replied("done"))
+      )
+    )
+    val marked = commit(idle, Vector(Entry.Ended(SessionOutcome.Parked, "done")))
     assertEquals(marked.jobs.get(job), Some(JobRecord(spawned.lastTurn, stopRequested = true, Some(JobEnd.Exited(3)))))
   }
 
@@ -167,7 +183,7 @@ class EffectLaws extends ScalaCheckSuite:
   // that the job stops, and /jobs then showed it as stopped.
   test("Job: a stop of one job that has ended is refused with words that say so, and a stop of a running job is not") {
     val job     = EffectId(cell, 0)
-    val spawned = state(journal((cellEntries() :+ Entry.EffectStarted(job, "spawn", args))*))
+    val spawned = folded(journal((cellEntries() :+ Entry.EffectStarted(job, "spawn", args))*))
     val ended   = commit(spawned, Vector(Entry.JobEnded(job, JobEnd.Exited(0))))
     decide(Command.StopJobs(JobSelector.One(job), "stop"), ended) match
       case Left(rejection) => assert(rejection.words.contains("has ended"), rejection.words)
@@ -178,12 +194,13 @@ class EffectLaws extends ScalaCheckSuite:
   property("Job: a JobEnded changes only the end of its job, and nothing for a job that the state does not have") {
     val end = JobEnd.Exited(7)
     forAll(schedules) { run =>
-      for s <- everyState(run); job <- s.jobs.keys.toVector.take(1) :+ EffectId(-1L, 0) do
+      // `RecordJobEnd` of a session that has ended gets `SessionClosed`.
+      for s <- everyState(run) if !s.closed; job <- s.jobs.keys.toVector.take(1) :+ EffectId(-1L, 0) do
         val after = commit(s, Vector(Entry.JobEnded(job, end)))
         assertEquals(after.jobs.keySet, s.jobs.keySet)
         for (id, record) <- s.jobs do
           assertEquals(after.jobs(id), if id == job then record.copy(end = Some(end)) else record, s"the job $id")
-        assertEquals(after.copy(jobs = s.jobs), s.copy(nextSeq = s.nextSeq + 1))
+        assertEquals(after.edit(jobs = s.jobs), s.edit(nextSeq = s.nextSeq + 1))
     }
   }
 
@@ -213,5 +230,5 @@ class EffectLaws extends ScalaCheckSuite:
   }
 
   property("Job: a journal fork starts with no jobs") {
-    forAll(schedules)(run => assert(forked(run.journal).jobs.isEmpty))
+    forAll(schedules)(run => assert(forkedOf(run.journal).jobs.isEmpty))
   }

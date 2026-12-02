@@ -4,6 +4,7 @@ import dspy4s.harness.{Journal, Support}
 import dspy4s.harness.Support.answer
 import dspy4s.harness.guest.JobStatus
 import dspy4s.harness.kernel.*
+import dspy4s.harness.kernel.TestStates.*
 import dspy4s.harness.host.HostSupport.*
 import dspy4s.harness.sandbox.ProcessWrapper
 import zio.blocks.schema.json.Json
@@ -27,7 +28,7 @@ class JobLaws extends munit.FunSuite:
 
   /** A state with the job `id`, with a stop mark or not. */
   private def withJob(id: EffectId, marked: Boolean): SessionState =
-    SessionState.initial.copy(jobs = Map(id -> JobRecord(2L, stopRequested = marked)))
+    SessionState.initial.edit(jobs = Map(id -> JobRecord(2L, stopRequested = marked)))
 
   /** A table with a grace period of 1 second, whose reports go into `reports`. */
   private def table(reports: ConcurrentLinkedQueue[(EffectId, JobStatus)] = ConcurrentLinkedQueue()): JobTable =
@@ -130,7 +131,7 @@ class JobLaws extends munit.FunSuite:
   test("Jobs: the status of a job with no row in the table is the end that its host recorded, also with a stop mark") {
     // A later host gives the end of the journal, and not Lost (the live scenario store-reopen of 2026-11-10).
     def ended(end: JobEnd, marked: Boolean): SessionState =
-      SessionState.initial.copy(jobs = Map(job -> JobRecord(2L, stopRequested = marked, Some(end))))
+      SessionState.initial.edit(jobs = Map(job -> JobRecord(2L, stopRequested = marked, Some(end))))
     val jobs = table()
     try
       assertEquals(jobs.status(job, ended(JobEnd.Exited(3), marked = false)), JobStatus.Exited(3))

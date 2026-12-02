@@ -4,6 +4,7 @@ import dspy4s.harness.Support
 import dspy4s.harness.guest.{JobStatus, Scope}
 import dspy4s.harness.host.{Behind, ContextUse, Controller, Feed, HostError, MemoryUse, SessionHandle, WorkRuntime}
 import dspy4s.harness.kernel.*
+import dspy4s.harness.kernel.TestStates.*
 import zio.blocks.schema.json.Json
 
 import java.io.{BufferedReader, ByteArrayOutputStream, PrintStream, StringReader}
@@ -21,7 +22,7 @@ class EffortLaws extends munit.FunSuite:
   /** A work session in `/home/a/code/shop` whose model has the options `options`. */
   private def work(options: Map[String, Json]): SessionState =
     val base = SessionState.initial
-    base.copy(
+    base.edit(
       closed = false,
       config = base.config.copy(
         mode = WorkRuntime.workMode,
@@ -152,7 +153,7 @@ class EffortLaws extends munit.FunSuite:
   /** A work session in `folder` with the model `model` and the effort `low`. */
   private def at(folder: String, model: String): SessionState =
     val base = work(effort("low"))
-    base.copy(config = base.config.copy(scope = Scope.Directory(folder), model = ModelChoice(model, effort("low"))))
+    base.edit(config = base.config.copy(scope = Scope.Directory(folder), model = ModelChoice(model, effort("low"))))
 
   /** The footer of `state` at `width`, with a memory of 12k of 48k characters, 1 job, and a context of 18k. */
   private def footerAt(state: SessionState, width: Int, glyphs: Glyphs = Glyphs.unicode): String =
@@ -324,7 +325,7 @@ class EffortLaws extends munit.FunSuite:
   // Mode.controller, and the controller runs Controller.mode, which has no Children.
   test("Footer: the controller shows controller mode, and a work session shows work mode") {
     val base       = work(Map.empty)
-    val controller = base.copy(config = base.config.copy(mode = Controller.mode, scope = Scope.Home("/home/a")))
+    val controller = base.edit(config = base.config.copy(mode = Controller.mode, scope = Scope.Home("/home/a")))
     val shown      = Screen.footer(controller, None, 0, "/home/a", Glyphs.unicode, None).plain
     assert(shown.contains(" · controller mode · "), shown)
     assert(Screen.footer(base, None, 0, "/home/a", Glyphs.unicode, None).plain.contains(" · work mode · "))

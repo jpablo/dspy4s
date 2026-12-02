@@ -39,9 +39,9 @@ final class HostDesk(host: LocalHost, config: SessionConfig) extends Desk:
 
   def open(id: SessionId): Either[HostError, SessionHandle] =
     host.journalOf(id) match
-      case Left(error)                             => Left(HostError.Refused(error))
-      case Right(journal) if state(journal).closed => Left(HostError.Ended)
-      case Right(_)                                => host.open(id, None)
+      case Left(error)                                       => Left(HostError.Refused(error))
+      case Right(journal) if state(journal).exists(_.closed) => Left(HostError.Ended)
+      case Right(_)                                          => host.open(id, None)
 
   def reopen(id: SessionId): Either[HostError, SessionHandle] =
     host.journalOf(id).left.map(HostError.Refused(_)).flatMap(_ => host.open(id, None))

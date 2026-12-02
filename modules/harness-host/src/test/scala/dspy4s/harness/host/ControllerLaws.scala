@@ -8,6 +8,7 @@ import dspy4s.harness.Models.policy
 import dspy4s.harness.Support.answer
 import dspy4s.harness.guest.{Data, Delivery, Llm, Scope, SessionCard, SessionRef, Sessions, StrategyName}
 import dspy4s.harness.kernel.*
+import dspy4s.harness.kernel.TestStates.*
 import dspy4s.harness.host.HostSupport.*
 import dspy4s.harness.repl.Bindings
 import dspy4s.harness.sandbox.{HostList, Layout, Profiles}
@@ -276,9 +277,9 @@ class ControllerLaws extends munit.FunSuite:
     def withLimit(limit: TurnLimit): SessionConfig =
       config.copy(host = Some(limits.copy(unattendedTurns = limit).facts(None, HostList.empty, home, Set.empty)))
 
-    val idle = SessionState.initial.copy(config = config, closed = false, waiting = 1)
-    val two  = idle.copy(config = withLimit(TurnLimit.AtMost(2)))
-    val none = idle.copy(config = withLimit(TurnLimit.NoLimit))
+    val idle = SessionState.initial.edit(config = config, closed = false, waiting = 1)
+    val two  = idle.edit(config = withLimit(TurnLimit.AtMost(2)))
+    val none = idle.edit(config = withLimit(TurnLimit.NoLimit))
 
     def told(after: SessionState): (Delivery, Json) =
       val (sessions, journal) = handler(FakePeers(Vector(row(1)), after = after))
@@ -287,23 +288,23 @@ class ControllerLaws extends munit.FunSuite:
 
     val cases = Vector(
       // An activation with no facts has the limit of an older host: 8.
-      idle.copy(unattended = 8) -> Delivery.WaitsForPerson(8, 8),
+      idle.edit(unattended = 8) -> Delivery.WaitsForPerson(8, 8),
       // A restart with a lower limit: the count is above the limit.
-      idle.copy(unattended = 9) -> Delivery.WaitsForPerson(9, 8),
-      two.copy(unattended = 2)  -> Delivery.WaitsForPerson(2, 2),
+      idle.edit(unattended = 9) -> Delivery.WaitsForPerson(9, 8),
+      two.edit(unattended = 2)  -> Delivery.WaitsForPerson(2, 2),
       // The message started a turn, or the open turn reads it.
-      idle.copy(unattended = 8, position = Position.BeforeStep(0)) -> Delivery.InTurn,
-      idle.copy(unattended = 9, position = Position.InPolicy(0))   -> Delivery.InTurn,
+      idle.edit(unattended = 8, position = Position.BeforeStep(0)) -> Delivery.InTurn,
+      idle.edit(unattended = 9, position = Position.InPolicy(0))   -> Delivery.InTurn,
       // A second send of the same request after a turn read the message.
-      idle.copy(unattended = 8, waiting = 0) -> Delivery.InTurn,
-      none.copy(unattended = 20)             -> Delivery.InTurn,
+      idle.edit(unattended = 8, waiting = 0) -> Delivery.InTurn,
+      none.edit(unattended = 20)             -> Delivery.InTurn,
       // A goal loop gives its N, and its count holds the turns that it gave (8.5).
-      idle.copy(unattended = 5, loop = Some(GoalLoop.start(5)))                -> Delivery.WaitsForPerson(5, 5),
-      idle.copy(unattended = 2, loop = Some(GoalLoop.start(5).copy(gave = 3))) -> Delivery.WaitsForPerson(5, 5),
-      idle.copy(unattended = 9, loop = Some(GoalLoop.start(20)))               -> Delivery.InTurn,
+      idle.edit(unattended = 5, loop = Some(GoalLoop.start(5)))                -> Delivery.WaitsForPerson(5, 5),
+      idle.edit(unattended = 2, loop = Some(GoalLoop.start(5).copy(gave = 3))) -> Delivery.WaitsForPerson(5, 5),
+      idle.edit(unattended = 9, loop = Some(GoalLoop.start(20)))               -> Delivery.InTurn,
       // After the end of a loop, a message waits also below the limit, and also with no limit.
-      idle.copy(unattended = 3, afterLoop = true) -> Delivery.WaitsForPerson(3, 8),
-      none.copy(unattended = 3, afterLoop = true) -> Delivery.WaitsForPerson(3, 3)
+      idle.edit(unattended = 3, afterLoop = true) -> Delivery.WaitsForPerson(3, 8),
+      none.edit(unattended = 3, afterLoop = true) -> Delivery.WaitsForPerson(3, 3)
     )
     cases.foreach { (after, expected) =>
       assertEquals(told(after), (expected, summon[Data[Delivery]].encode(expected)), after.toString)

@@ -1,5 +1,7 @@
 package dspy4s.harness.kernel
 
+import TestStates.*
+
 import munit.FunSuite
 import org.scalacheck.Gen
 import org.scalacheck.rng.Seed
@@ -19,15 +21,15 @@ class GoalLaws extends FunSuite:
   private def goalConfig(owner: Owner = Owner.User): SessionConfig = config(owner = owner).copy(goal = Some(goal))
 
   /** A session with no turn, with a goal. */
-  private def withGoal: SessionState = state(journal(activated(goalConfig())))
+  private def withGoal: SessionState = folded(journal(activated(goalConfig())))
 
   /** A session with no turn and no goal. */
-  private def noGoal: SessionState = state(journal(activated()))
+  private def noGoal: SessionState = folded(journal(activated()))
 
   /** The state after `command` from `sender`, with the sources that `sourceOf` gives. */
   private def commitFrom(s: SessionState, command: Command, sender: Source): SessionState =
     decide(command, s, sender).fold(e => fail(s"decide refused $command: $e"), identity).foldLeft(s) { (now, entry) =>
-      evolve(now, Logged(now.nextSeq, Meta(0L, sourceOf(command, sender, entry), Taint.Trusted, true), entry))
+      evolved(now, Logged(now.nextSeq, Meta(0L, sourceOf(command, sender, entry), Taint.Trusted, true), entry))
     }
 
   /** The open turn of `s` to its end with a reply. */
@@ -131,15 +133,15 @@ class GoalLaws extends FunSuite:
     assertEquals(decide(Command.Activate(versions, goalConfig()), withGoal).map(_.size), Right(1))
     assertEquals(run(on, Command.Close(SessionOutcome.Parked, "done")).loop, None)
     val log = journal(activated(goalConfig()), Entry.GoalLoopStarted(10))
-    assertEquals(state(log).loop.map(_.limit), Some(10))
-    assertEquals(forked(log).loop, None)
+    assertEquals(folded(log).loop.map(_.limit), Some(10))
+    assertEquals(forkedOf(log).loop, None)
   }
 
   test("Loop: after a restart that ends a loop, a message waits for the person, and a message or /goal on starts it") {
     // A host closed during a loop: the goal message waits in an open turn, which the repair closes.
     val on      = started(withGoal, 10)
     val sent    = commitFrom(on, Command.Send(RequestId("goal:9"), "Go on with the work.", Map.empty), Source.Harness)
-    val crashed = sent.copy(position = Position.BeforeStep(0))
+    val crashed = sent.edit(position = Position.BeforeStep(0))
     decide(Command.Activate(versions, goalConfig()), crashed) match
       case Right(entries) => assert(!entries.contains(Entry.TurnStarted), entries.toString)
       case Left(error)    => fail(error.toString)
@@ -158,7 +160,7 @@ class GoalLaws extends FunSuite:
       Right(Vector(Entry.GoalLoopStarted(5), Entry.TurnStarted))
     )
     // With no loop, a restart starts the turn of a message that waits, as before.
-    decide(Command.Activate(versions, goalConfig()), crashed.copy(loop = None)) match
+    decide(Command.Activate(versions, goalConfig()), crashed.edit(loop = None)) match
       case Right(entries) => assertEquals(entries.lastOption, Some(Entry.TurnStarted))
       case Left(error)    => fail(error.toString)
   }
@@ -225,12 +227,12 @@ class GoalLaws extends FunSuite:
     assertEquals(changed.config.goal, Some("Prove it"))
     assertEquals(decide(Command.ChangeGoal("Prove it"), changed), Right(Vector.empty))
     assertEquals(decide(Command.ChangeGoal("Prove it"), ended), Left(Rejection.SessionClosed))
-    val inTurn = state(journal(turnEntries()*))
+    val inTurn = folded(journal(turnEntries()*))
     assertEquals(decide(Command.ChangeGoal("Prove it"), inTurn), Right(Vector(Entry.GoalChanged("Prove it"))))
   }
 
   test("Loop: only the commands give the entries of the loop, so a Commit of them is refused") {
-    val inTurn = started(state(journal(turnEntries(goalConfig())*)), 10)
+    val inTurn = started(folded(journal(turnEntries(goalConfig())*)), 10)
     for entry <- Vector(
                    Entry.GoalChanged("x"),
                    Entry.GoalLoopStarted(3),
@@ -293,11 +295,11 @@ class GoalLaws extends FunSuite:
     val inTurn = commitFrom(on, Command.Send(RequestId("m"), "go", Map.empty), Source.User)
     assert(!goalCheckDue(inTurn))
     assertEquals(next(inTurn), Next.CallPolicy(0, mustAnswer = false))
-    val pending = due().copy(pending = Set(GuardRule("exec", ArgMatch.AnyArgs)))
+    val pending = due().edit(pending = Set(GuardRule("exec", ArgMatch.AnyArgs)))
     assert(!goalCheckDue(pending))
     assertEquals(next(pending), Next.Wait)
-    assert(!goalCheckDue(due().copy(waiting = 1)))
-    assert(!goalCheckDue(due().copy(releasing = true)))
+    assert(!goalCheckDue(due().edit(waiting = 1)))
+    assert(!goalCheckDue(due().edit(releasing = true)))
   }
 
   test("Goal check: a check with not met gives the goal message from the harness, which starts a turn") {
@@ -480,7 +482,7 @@ class GoalLaws extends FunSuite:
 
   /** A controller in a cell with a loop of `limit`. */
   private def inCellWith(limit: Int): SessionState =
-    started(state(journal(cellEntries()*)), limit)
+    started(folded(journal(cellEntries()*)), limit)
 
   test("Pool: the turns that a session gave count after the outcome of a start with a loop") {
     val s      = inCellWith(10)
@@ -523,7 +525,7 @@ class GoalLaws extends FunSuite:
 
   test("Pool: loopLeft is 0 with no loop and never below 0") {
     assertEquals(loopLeft(withGoal), 0)
-    val over = started(withGoal, 3).copy(unattended = 7)
+    val over = started(withGoal, 3).edit(unattended = 7)
     assertEquals(loopLeft(over), 0)
   }
 

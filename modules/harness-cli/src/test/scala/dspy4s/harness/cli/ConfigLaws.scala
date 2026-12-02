@@ -3,6 +3,7 @@ package dspy4s.harness.cli
 import dspy4s.harness.HarnessLimits
 import dspy4s.harness.host.{Controller, WorkRuntime}
 import dspy4s.harness.kernel.*
+import dspy4s.harness.kernel.TestStates.*
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.json.Json
 
@@ -45,14 +46,14 @@ class ConfigLaws extends munit.FunSuite:
     val config = WorkRuntime
       .config(Path.of("/home/u/shop"), "example-model", HarnessLimits(), Map("reasoning_effort" -> Json.String("low")))
       .copy(host = host)
-    SessionState.initial.copy(config = config, closed = false)
+    SessionState.initial.edit(config = config, closed = false)
 
   private def lines(text: String): Vector[String] = text.linesIterator.toVector
 
   test("CLI: /status lists the active grants with their lifetimes, and no grant gives no part") {
     val turn  = GuardRule("exec", ArgMatch.Exact(Json.Object(Chunk(("command", Json.String("git push"))))))
     val state =
-      work().copy(grants = Set(ActiveGrant(start, GrantLifetime.Session), ActiveGrant(turn, GrantLifetime.Turn)))
+      work().edit(grants = Set(ActiveGrant(start, GrantLifetime.Session), ActiveGrant(turn, GrantLifetime.Turn)))
     val text = lines(statusText(state, Map.empty, Vector.empty))
     val from = text.indexOf("Active grants:")
     assert(from >= 0, text.mkString("\n"))
@@ -66,7 +67,7 @@ class ConfigLaws extends munit.FunSuite:
   test(
     "CLI: /config gives the session, the model, the mode, the guard, the grants, the limits, the sandbox and the files"
   ) {
-    val state = work().copy(grants = Set(ActiveGrant(start, GrantLifetime.Session)))
+    val state = work().edit(grants = Set(ActiveGrant(start, GrantLifetime.Session)))
     val text  = configText(SessionId("abc"), state, client, ModelFacts(Some(128_000L), Vector.empty), "/home/u")
     val all   = lines(text)
     Vector("Session", "Model", "Mode", "Guard", "Grants", "Limits", "Sandbox", "Files")
@@ -104,7 +105,7 @@ class ConfigLaws extends munit.FunSuite:
   }
 
   test("CLI: /config gives the rules of the guard with their verdicts, and the ceiling of the controller") {
-    val controller = SessionState.initial.copy(config = Controller.config(Path.of("/home/u"), "m", HarnessLimits()))
+    val controller = SessionState.initial.edit(config = Controller.config(Path.of("/home/u"), "m", HarnessLimits()))
     val text       = configText(SessionId("c"), controller, client, ModelFacts.unknown, "/home/u")
     val rules      = lines(text).filter(_.startsWith("  Ask: "))
     assert(rules.nonEmpty && rules.forall(_.contains("start")), text)
@@ -131,12 +132,12 @@ class ConfigLaws extends munit.FunSuite:
   test("CLI: /status gives the turns with no person, and the notice of a message that waits for the person (8.7)") {
     assertEquals(heldText(work()), None)
     assert(!statusText(work(), Map.empty, Vector.empty).contains("with no message of yours"))
-    val three = lines(statusText(work().copy(unattended = 3), Map.empty, Vector.empty))
+    val three = lines(statusText(work().edit(unattended = 3), Map.empty, Vector.empty))
     assert(three.contains("Turns in a row with no message of yours: 3 of 8."), three.mkString("\n"))
     val free = work(Some(facts.copy(limits = facts.limits.copy(unattendedTurns = Some(TurnLimit.NoLimit)))))
-    val any  = lines(statusText(free.copy(unattended = 3), Map.empty, Vector.empty))
+    val any  = lines(statusText(free.edit(unattended = 3), Map.empty, Vector.empty))
     assert(any.contains("Turns in a row with no message of yours: 3 (no limit)."), any.mkString("\n"))
-    val waits  = work().copy(unattended = 8, waiting = 1)
+    val waits  = work().edit(unattended = 8, waiting = 1)
     val notice = heldText(waits).getOrElse(fail("no notice for a message that waits"))
     Vector("A message waits for you", "8 turns in a row", "Type a message", "--unattended-turns")
       .foreach(part => assert(notice.contains(part), s"no [$part] in $notice"))
@@ -145,7 +146,7 @@ class ConfigLaws extends munit.FunSuite:
     assert(lines(status).contains("Turns in a row with no message of yours: 8 of 8."), status)
     // After a restart with a lower limit, the count is above the limit, and the notice gives both numbers.
     val lower = work(Some(facts.copy(limits = facts.limits.copy(unattendedTurns = Some(TurnLimit.AtMost(2))))))
-    val after = heldText(lower.copy(unattended = 9, waiting = 1)).getOrElse(fail("no notice after a lower limit"))
+    val after = heldText(lower.edit(unattended = 9, waiting = 1)).getOrElse(fail("no notice after a lower limit"))
     Vector("ran 9 turns in a row", "the limit is 2").foreach(part =>
       assert(after.contains(part), s"no [$part] in $after")
     )
@@ -155,10 +156,10 @@ class ConfigLaws extends munit.FunSuite:
   test("CLI: the notice says 1 turn for one turn, and turns for more") {
     def limit(n: Int) = work(Some(facts.copy(limits = facts.limits.copy(unattendedTurns = Some(TurnLimit.AtMost(n))))))
 
-    val one = heldText(limit(1).copy(unattended = 1, waiting = 1)).getOrElse(fail("no notice for the limit 1"))
+    val one = heldText(limit(1).edit(unattended = 1, waiting = 1)).getOrElse(fail("no notice for the limit 1"))
     assert(one.contains("the session ran 1 turn in a row"), one)
     assert(!one.contains("1 turns"), one)
-    val two = heldText(limit(2).copy(unattended = 2, waiting = 1)).getOrElse(fail("no notice for the limit 2"))
+    val two = heldText(limit(2).edit(unattended = 2, waiting = 1)).getOrElse(fail("no notice for the limit 2"))
     assert(two.contains("the session ran 2 turns in a row"), two)
   }
 

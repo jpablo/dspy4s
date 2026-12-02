@@ -1,5 +1,7 @@
 package dspy4s.harness.kernel
 
+import TestStates.*
+
 import munit.ScalaCheckSuite
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
@@ -13,33 +15,34 @@ import Schedules.*
 class StateLaws extends ScalaCheckSuite:
 
   property("Fold: the live state of a run is the state of its journal") {
-    forAll(schedules)(run => assertEquals(state(run.journal), run.live))
+    forAll(schedules)(run => assertEquals(folded(run.journal), run.live))
   }
 
   property("Model: a ModelChanged changes only the model of the configuration, at each place of a run") {
     // The effort of the next call to the policy comes from this model (CLI_SCREEN.md, 14.4).
     val model = ModelChoice("other", Map("reasoning_effort" -> Json.String("high")))
-    forAll(states) { s =>
-      val after = evolve(s, Logged(s.nextSeq, meta, Entry.ModelChanged(model)))
-      assertEquals(after, s.copy(nextSeq = s.nextSeq + 1, config = s.config.copy(model = model)))
+    // `ChangeModel` of a session that has ended gets `SessionClosed`.
+    forAll(states.suchThat(!_.closed)) { s =>
+      val after = evolved(s, Logged(s.nextSeq, meta, Entry.ModelChanged(model)))
+      assertEquals(after, s.edit(nextSeq = s.nextSeq + 1, config = s.config.copy(model = model)))
     }
   }
 
   property("Fold: state is the fold of evolve from the initial state") {
-    forAll(schedules)(run => assertEquals(state(run.journal), run.journal.foldLeft(SessionState.initial)(evolve)))
+    forAll(schedules)(run => assertEquals(folded(run.journal), run.journal.foldLeft(SessionState.initial)(evolved)))
   }
 
-  property("Homomorphism: state(a ++ b) is the fold of b from state(a)") {
+  property("Homomorphism: folded(a ++ b) is the fold of b from folded(a)") {
     forAll(schedules, Gen.choose(0.0, 1.0)) { (run, at) =>
       val (a, b) = run.journal.splitAt((run.journal.size * at).toInt)
-      assertEquals(state(a ++ b), b.foldLeft(state(a))(evolve))
+      assertEquals(folded(a ++ b), b.foldLeft(folded(a))(evolved))
     }
   }
 
   property("Store: the store is the fold of the writes of the Observed entries") {
     forAll(schedules) { run =>
       val writes = run.journal.collect { case Logged(_, _, Entry.Observed(_, _, w)) => w }
-      assertEquals(state(run.journal).store, writes.foldLeft(Map.empty[String, Json])(_ ++ _))
+      assertEquals(folded(run.journal).store, writes.foldLeft(Map.empty[String, Json])(_ ++ _))
     }
   }
 
@@ -53,7 +56,7 @@ class StateLaws extends ScalaCheckSuite:
   property("Inputs: inputs is the fold of the values of the Input entries") {
     forAll(schedules) { run =>
       val values = run.journal.collect { case Logged(_, _, Entry.Input(_, _, v)) => v }
-      assertEquals(state(run.journal).inputs, values.foldLeft(Map.empty[String, Json])(_ ++ _))
+      assertEquals(folded(run.journal).inputs, values.foldLeft(Map.empty[String, Json])(_ ++ _))
     }
   }
 
@@ -69,7 +72,7 @@ class StateLaws extends ScalaCheckSuite:
   }
 
   property("Inputs: a fork keeps the inputs") {
-    forAll(schedules)(run => assertEquals(forked(run.journal).inputs, state(run.journal).inputs))
+    forAll(schedules)(run => assertEquals(forkedOf(run.journal).inputs, folded(run.journal).inputs))
   }
 
   test("Journal codec: an Activated with no host facts decodes with none, and each fact of the host is in the text") {

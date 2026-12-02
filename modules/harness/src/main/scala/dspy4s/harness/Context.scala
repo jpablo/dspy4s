@@ -3,7 +3,7 @@ package dspy4s.harness
 import dspy4s.core.contracts.{DspyError, DynamicValues, History, Reasoning, RuntimeContext}
 import dspy4s.core.prompt.Code
 import dspy4s.harness.guest.StrategyName
-import dspy4s.harness.kernel.{DerivationName, Entry, GuardRule, Logged, Position, SessionState, TurnKind, state}
+import dspy4s.harness.kernel.{DerivationName, Entry, GuardRule, Logged, Position, SessionState, TurnKind, foldedPrefix}
 import dspy4s.harness.repl.lostNames
 import zio.blocks.schema.{DynamicValue, PrimitiveValue, Schema}
 
@@ -261,5 +261,5 @@ object RefusedCallNote:
   def afterTurnStart(journal: Vector[Logged]): Option[String] =
     val turn  = journal.lastIndexWhere(_.entry == Entry.TurnStarted)
     val first = turn >= 0 && !journal.iterator.drop(turn + 1).exists(logged => NewReplNote.acted(logged.entry))
-    val calls = if first then state(journal.take(turn)).pending.toVector else Vector.empty
+    val calls = if first then foldedPrefix(journal.take(turn)).pending.toVector else Vector.empty
     Option.when(calls.nonEmpty)(text(calls))

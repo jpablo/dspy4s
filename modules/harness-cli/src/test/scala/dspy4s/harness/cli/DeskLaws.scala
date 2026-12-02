@@ -4,6 +4,7 @@ import dspy4s.harness.Support
 import dspy4s.harness.guest.{Scope, SessionCard, SessionRef}
 import dspy4s.harness.host.{Behind, Feed, HostError, SessionHandle}
 import dspy4s.harness.kernel.*
+import dspy4s.harness.kernel.TestStates.*
 
 import java.io.{BufferedReader, ByteArrayOutputStream, PrintStream, StringReader}
 import java.nio.charset.StandardCharsets.UTF_8
@@ -277,7 +278,7 @@ private final class NamedHandle(name: String) extends SessionHandle:
   /** The end of the session: its feed ends, and its state is closed. */
   def end(): Unit = closedFlag = true
 
-  def state: SessionState                                                            = SessionState.initial.copy(closed = closedFlag)
+  def state: SessionState                                                            = SessionState.initial.edit(closed = closedFlag)
   def jobStatus: Map[dspy4s.harness.kernel.EffectId, dspy4s.harness.guest.JobStatus] = Map.empty
   def read(after: Long): Vector[Logged]                                              = Vector(reply).filter(_.seq > after)
   def subscribe(capacity: Int): Feed                                                 =

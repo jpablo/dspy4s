@@ -5,7 +5,7 @@ import dspy4s.harness.host.Interrupts.{uninterruptibly, uninterruptiblyWithin}
 import dspy4s.harness.kernel.{
   Command, Entry, Logged, Meta, Position, Rejection, SessionState, Source, Taint, TurnOutcome
 }
-import dspy4s.harness.kernel.{closing, decide, evolve, needsFlush, sourceOf, state as foldOf}
+import dspy4s.harness.kernel.{closing, decide, evolve, needsFlush, sourceOf}
 
 import java.time.Duration
 import java.util.concurrent.{ArrayBlockingQueue, CompletableFuture, ConcurrentHashMap, ExecutionException, TimeUnit}
@@ -30,11 +30,13 @@ import scala.util.Try
   *   - The end of a session (`close`) sets a flag, and then fails each message in the mailbox with `HostError.Ended`. A
   *     caller checks the flag after its put, so a message after the last drain also fails, and no call waits for ever.
   *
-  * `start` is the journal in the file at the open, and the state is its fold.
+  * `start` is the journal in the file at the open, and `folded` is its fold. The host checks that `start` folds before
+  * it makes the writer.
   */
 final class Writer(
     file    : SessionFile,
     start   : Vector[Logged],
+    folded  : SessionState,
     clock   : () => Long,
     secrets : Secrets,
     feeds   : Feeds,
@@ -48,7 +50,7 @@ final class Writer(
   private val fenced  = ConcurrentHashMap.newKeySet[WorkerTicket]()
 
   // Only the writer thread changes these. The other threads read the last committed values.
-  @volatile private var current: SessionState   = foldOf(start)
+  @volatile private var current: SessionState   = folded
   @volatile private var entries: Vector[Logged] = start
   @volatile private var failure: Option[String] = None
   @volatile private var stopped                 = false
@@ -160,28 +162,33 @@ final class Writer(
       decide(command, current, sender).left.map(HostError.Rejected(_)).flatMap { added =>
         if added.isEmpty then Right(current)
         else
-          var s    = current
           val rows = added.zipWithIndex.map { (entry, i) =>
-            val meta   = Meta(clock(), sourceOf(command, sender, entry), Taint.Trusted, required = true)
-            val logged = Logged(next + i, meta, secrets.mask(entry))
-            s = evolve(s, logged)
-            logged
+            val meta = Meta(clock(), sourceOf(command, sender, entry), Taint.Trusted, required = true)
+            Logged(next + i, meta, secrets.mask(entry))
           }
-          file.append(rows, flush = added.exists(needsFlush)) match
-            case Left(error) =>
-              failure = Some(error)
-              stopped = true
-              feeds.close()
-              // The host ends the session on this hook: its activation, its jobs and its lock (10.2).
-              Try(failed(error)): Unit
-              Left(HostError.WriteFailed(error))
-            case Right(()) =>
-              next += rows.size
-              entries = entries ++ rows
-              current = s
-              feeds.publish(rows)
-              Right(s)
+          // The fold of the masked rows comes before the write, so a row that does not fold is never on disk.
+          val folded = rows.foldLeft[Either[HostError, SessionState]](Right(current)) { (now, logged) =>
+            now.flatMap(evolve(_, logged).left.map(_ => HostError.Rejected(Rejection.OutOfOrder(logged.entry))))
+          }
+          folded.flatMap(s => write(rows, s, flush = added.exists(needsFlush)))
       }
+
+  /** The write of the rows `rows` of one commit, whose fold is `s`, then the feeds. */
+  private def write(rows: Vector[Logged], s: SessionState, flush: Boolean): Either[HostError, SessionState] =
+    file.append(rows, flush = flush) match
+      case Left(error) =>
+        failure = Some(error)
+        stopped = true
+        feeds.close()
+        // The host ends the session on this hook: its activation, its jobs and its lock (10.2).
+        Try(failed(error)): Unit
+        Left(HostError.WriteFailed(error))
+      case Right(()) =>
+        next += rows.size
+        entries = entries ++ rows
+        current = s
+        feeds.publish(rows)
+        Right(s)
 
 object Writer:
 

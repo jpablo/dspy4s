@@ -1,5 +1,7 @@
 package dspy4s.harness.kernel
 
+import TestStates.*
+
 import munit.FunSuite
 
 import Fixtures.*
@@ -11,7 +13,7 @@ class ControlLaws extends FunSuite:
 
   private val task  = Command.Begin(versions, config(), RequestId("start:controller:3.0"), "Fix the fake build")
   private val step  = ReleaseStep(ReleaseItem.Keep("/home/p/work", "a folder of the person"), ReleaseResult.Done)
-  private def idle  = state(journal(activated()))
+  private def idle  = folded(journal(activated()))
   private def other = Source.Child(SessionId("s2"))
 
   // ── Begin ──
@@ -73,7 +75,7 @@ class ControlLaws extends FunSuite:
 
   test("Releasing: a Released needs its Releasing, and an Activate of a releasing session starts no turn") {
     assert(decide(Command.Commit(Vector(Entry.Released(step))), idle).isLeft)
-    val waiting = releasing.copy(waiting = 1)
+    val waiting = releasing.edit(waiting = 1)
     decide(Command.Activate(versions, config()), waiting) match
       case Right(entries) => assert(!entries.contains(Entry.TurnStarted), entries.toString)
       case Left(error)    => fail(error.toString)
@@ -102,7 +104,7 @@ class ControlLaws extends FunSuite:
   /** The state after `command` from `sender`, with the sources that `sourceOf` gives. */
   private def commitFrom(s: SessionState, command: Command, sender: Source): SessionState =
     decide(command, s, sender).fold(e => fail(e.toString), identity).foldLeft(s) { (now, entry) =>
-      evolve(
+      evolved(
         now,
         Logged(now.nextSeq, Meta(0L, sourceOf(command, sender, entry), Taint.Trusted, required = true), entry)
       )
@@ -167,7 +169,7 @@ class ControlLaws extends FunSuite:
       )
   }
 
-  private def idleWith(limit: Option[TurnLimit]): SessionState = state(journal(activated(configWith(limit))))
+  private def idleWith(limit: Option[TurnLimit]): SessionState = folded(journal(activated(configWith(limit))))
 
   private def more = Command.Send(RequestId("x"), "more", Map.empty)
 
@@ -213,7 +215,7 @@ class ControlLaws extends FunSuite:
     val below = commitFrom(turns(SessionState.UnattendedTurns - 1, other), more, other)
     assert(below.position != Position.NoTurn)
     assert(!waitsForPerson(below))
-    assert(!waitsForPerson(waits.copy(closed = true)))
+    assert(!waitsForPerson(waits.edit(closed = true)))
   }
 
   // ── The words of a refusal ──

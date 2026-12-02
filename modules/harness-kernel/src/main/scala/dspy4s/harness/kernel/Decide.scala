@@ -43,8 +43,15 @@ package dspy4s.harness.kernel
   * The rule of the stop of one job (10.3): `StopJobs(One(job))` of a job with an end gives `Rejection.JobEnded`, so the
   * person or the cell learns that the job has ended. `OfLastTurn` and `All` stay valid for each job, because a stop
   * mark after the end keeps the end.
+  *
+  * The entries of each command fold from `s` (SESSION_STATE.md, the law S3). An entry that `evolve` refuses gives
+  * `Rejection.OutOfOrder` with that entry, and the command commits nothing.
   */
 def decide(command: Command, s: SessionState, sender: Source = Source.User): Either[Rejection, Vector[Entry]] =
+  proposed(command, s, sender).flatMap(entries => folds(command, s, sender, entries))
+
+/** The entries of `command` before the check of `folds`. */
+private def proposed(command: Command, s: SessionState, sender: Source): Either[Rejection, Vector[Entry]] =
   command match
     case Command.Activate(versions, config) =>
       // A restart takes the permission of the loop back (8.5). After `GoalLoopEnded(Restarted)`, `held` holds each
@@ -194,49 +201,47 @@ private[kernel] def held(s: SessionState): Boolean =
 def waitsForPerson(s: SessionState): Boolean =
   !s.closed && s.position == Position.NoTurn && s.waiting > 0 && !s.releasing && held(s)
 
-/** True when `entry` of a `Commit` is valid at this place of the language of 4.1. An `EffectStarted` needs an `n` above
-  * the `n` of each call that its cell started, open or closed. A second intent with the id of an open effect would
-  * replace the first, and the first would get no outcome of its own. A replay answers each call by its id, so one id
-  * must name one call of the cell.
+/** True when `entry` of a `Commit` is valid at this place of the language of 4.1: a `Commit` can give it, and `evolve`
+  * takes it (SESSION_STATE.md, 4.4). For example, an `EffectStarted` needs an `n` above the `n` of each call that its
+  * cell started, open or closed, and the read of the derived data of a step and the record of its prompt come before
+  * its `Acted` (7.2, choice 3, and docs/code-harness/PROMPT_PARTS.md, 4.3).
   */
 private def allowed(s: SessionState, entry: Entry): Boolean =
+  committable(entry) && evolve(s, Logged(s.nextSeq, harnessMeta, entry)).isRight
+
+/** The entries that a `Commit` can give. Each other entry comes only from its own command. */
+private def committable(entry: Entry): Boolean =
   entry match
-    case Entry.ScopeRecorded(_, _)                      => !s.closed
-    case Entry.Releasing(_)                             => !s.closed && s.position == Position.NoTurn && !s.releasing
-    case Entry.Released(_)                              => !s.closed && s.position == Position.NoTurn && s.releasing
-    case _ if s.closed || s.position == Position.NoTurn => false
-    case Entry.StepStarted(i)                           => !s.stopping && s.position == Position.BeforeStep(i)
-    case Entry.Acted(_, _, _)                           => !s.stopping &&
-      (s.position match
-        case Position.InPolicy(_) => true
-        case _                    => false)
-    // The read of the derived data of a step and the record of its prompt come before its `Acted` (7.2, choice 3, and
-    // docs/code-harness/PROMPT_PARTS.md, 4.3).
-    case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => !s.stopping &&
-      (s.position match
-        case Position.InPolicy(_) => true
-        case _                    => false)
-    case Entry.EffectStarted(id, _, _) => !s.stopping && id.n > s.lastCall &&
-      (s.position match
-        case Position.InCell(_, cell, _) => id.cell == cell
-        case _                           => false)
-    case Entry.EffectDone(id, _) => s.open.contains(id)
-    case Entry.Observed(_, _, _) => s.open.isEmpty &&
-      (s.position match
-        case Position.InCell(_, _, _) => true
-        case _                        => false)
-    case Entry.TurnEnded(_) => s.open.isEmpty &&
-      (s.position match
-        case Position.InCell(_, _, _) => false
-        case _                        => true)
+    case Entry.ScopeRecorded(_, _) | Entry.Releasing(_) | Entry.Released(_) | Entry.StepStarted(_) |
+        Entry.Acted(_, _, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.EffectStarted(_, _, _) |
+        Entry.EffectDone(_, _) | Entry.Observed(_, _, _) | Entry.TurnEnded(_) => true
     case _ => false
 
-/** The state after some entries, for the checks of `decide`. The `seq` and the meta are not known yet, and `evolve`
-  * reads only the `seq` of them.
+/** The entries `entries` of `command`, when they fold from `s` (SESSION_STATE.md, the law S3). Each entry gets the
+  * source that the writer gives it (`sourceOf`), because the fold of an `Input` reads its source.
+  */
+private def folds(
+    command: Command,
+    s      : SessionState,
+    sender : Source,
+    entries: Vector[Entry]
+): Either[Rejection, Vector[Entry]] =
+  entries
+    .foldLeft[Either[Rejection, SessionState]](Right(s)) { (folded, entry) =>
+      folded.flatMap { now =>
+        val meta = Meta(0L, sourceOf(command, sender, entry), Taint.Trusted, required = true)
+        evolve(now, Logged(now.nextSeq, meta, entry)).left.map(_ => Rejection.OutOfOrder(entry))
+      }
+    }
+    .map(_ => entries)
+
+/** The state after some entries, for the checks of `decide`. The `seq` and the meta are not known yet, and the source
+  * is the harness. An entry that does not fold leaves the state as it was here, and `folds` refuses the command.
   */
 private def after(s: SessionState, entries: Vector[Entry]): SessionState =
-  val meta = Meta(0L, Source.Harness, Taint.Trusted, required = true)
-  entries.foldLeft(s)((now, entry) => evolve(now, Logged(now.nextSeq, meta, entry)))
+  entries.foldLeft(s)((now, entry) => evolve(now, Logged(now.nextSeq, harnessMeta, entry)).getOrElse(now))
+
+private val harnessMeta: Meta = Meta(0L, Source.Harness, Taint.Trusted, required = true)
 
 /** The text of the `Input` after a grant that answers a pending call (5.5). The harness writes it, so a client cannot
   * put words in it.

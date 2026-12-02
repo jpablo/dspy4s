@@ -4,6 +4,7 @@ import dspy4s.harness.Draft
 import dspy4s.harness.guest.{Mode, Scope}
 import dspy4s.harness.host.{Activity, MemoryUse, WorkRuntime}
 import dspy4s.harness.kernel.*
+import dspy4s.harness.kernel.TestStates.*
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.json.Json
 
@@ -42,7 +43,7 @@ class ScreenLaws extends munit.FunSuite:
 
   private val state: SessionState =
     val base = SessionState.initial
-    base.copy(config = base.config.copy(steps = 10, scope = Scope.Directory("/home/a/code/shop")))
+    base.edit(config = base.config.copy(steps = 10, scope = Scope.Directory("/home/a/code/shop")))
 
   // A turn of two steps: a cell with a failed test command, then the reply.
   private val turn = Vector(
@@ -436,15 +437,16 @@ class ScreenLaws extends munit.FunSuite:
 
   test("Screen: the footer gives the folder, the mode, the model, the memory, the jobs and the calls that wait") {
     val rule = GuardRule("exec", ArgMatch.AnyArgs)
-    val work = state.copy(
+    val work = state.edit(
       config = state.config.copy(mode = WorkRuntime.workMode, model = ModelChoice("example-model", Map.empty)),
+      closed = false,
       pending = Set(rule)
     )
     assertEquals(
       Screen.footer(work, Some(MemoryUse(12_300, 48_000)), 1, "/home/a", Glyphs.unicode).plain,
       "  ~/code/shop · work mode · example-model · memory 12k of 48k chars · 1 job · 1 call waits"
     )
-    val plain = state.copy(config = state.config.copy(mode = Mode.readOnly, model = ModelChoice("m", Map.empty)))
+    val plain = state.edit(config = state.config.copy(mode = Mode.readOnly, model = ModelChoice("m", Map.empty)))
     assertEquals(
       Screen.footer(plain, None, 0, "/elsewhere", Glyphs.unicode).plain,
       "  /home/a/code/shop · read-only mode · m"

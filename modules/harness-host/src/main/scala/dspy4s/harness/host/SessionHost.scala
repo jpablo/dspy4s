@@ -366,7 +366,9 @@ final class LocalHost private (
           case None          =>
             // The row of the catalog can lag, so the journal says whether the session has ended.
             journalOf(id).left.map(HostError.Refused(_)).flatMap { journal =>
-              if foldOf(journal).closed then Left(HostError.Ended) else openLive(id, None)
+              foldOf(journal).left.map(e => HostError.Refused(e.words)).flatMap { s =>
+                if s.closed then Left(HostError.Ended) else openLive(id, None)
+              }
             }
       }
       target.map { (session, fresh) =>
@@ -479,7 +481,9 @@ final class LocalHost private (
       val target = synchronized(sessions.get(owner)).filter(_.live) match
         case Some(session) => Right(Some(session))
         case None          => journalOf(owner).left.map(HostError.Refused(_)).flatMap { journal =>
-            if foldOf(journal).closed then Right(None) else openLive(owner, None).map((session, _) => Some(session))
+            foldOf(journal).left.map(e => HostError.Refused(e.words)).flatMap { s =>
+              if s.closed then Right(None) else openLive(owner, None).map((session, _) => Some(session))
+            }
           }
       target.flatMap(_.fold(Right(0))(session => pass(owner, session)))
 
@@ -538,11 +542,12 @@ final class LocalHost private (
   def planOf(id: SessionId, outcome: SessionOutcome, plans: ReleasePlans = releasePlan)
       : Either[HostError, (ScopeState, Vector[ReleaseItem])] =
     journalOf(id).left.map(HostError.Refused(_)).flatMap { journal =>
-      val s = foldOf(journal)
-      if s.closed then Left(HostError.Ended)
-      else
-        val scope = scopeStateOf(id, s.config.scope)
-        Right((scope, if s.releasing then releaseOf(journal)._2 else plans(scope, outcome, refOf(id), archiveOf(id))))
+      foldOf(journal).left.map(e => HostError.Refused(e.words)).flatMap { s =>
+        if s.closed then Left(HostError.Ended)
+        else
+          val scope = scopeStateOf(id, s.config.scope)
+          Right((scope, if s.releasing then releaseOf(journal)._2 else plans(scope, outcome, refOf(id), archiveOf(id))))
+      }
     }
 
   /** Ends the session `id` with `outcome` and its release plan of `plans` (7.9, 8.7).
@@ -1162,10 +1167,11 @@ private object OpenSession:
               for
                 file    <- SessionFile.open(path, id).left.map(HostError.OpenFailed(_))
                 start   <- file.readFrom(0).left.map(e => failed(file, e))
-                setting <- chosen(config, start).left.map(e => failed(file, e))
+                folded  <- foldOf(start).left.map(e => failed(file, s"the journal does not fold: ${e.words}"))
+                setting <- chosen(config, start, folded).left.map(e => failed(file, e))
                 // The lock of the session holds, so no other host moves the folder at the same time.
                 _       = unarchive(place.root, id, setting.scope, start)
-                session = made(id, place, file, start, channel, lock)
+                session = made(id, place, file, start, folded, channel, lock)
                 // `opened` comes before the `Activate` or the `Begin`, because each can start a turn at once, and the
                 // activation of that turn needs the result of `opened`.
                 _ <- session.keepOpened(setting).left.map { e =>
@@ -1242,6 +1248,7 @@ private object OpenSession:
       place  : Place,
       file   : SessionFile,
       start  : Vector[Logged],
+      folded : SessionState,
       channel: FileChannel,
       lock   : FileLock
   ): OpenSession =
@@ -1253,6 +1260,7 @@ private object OpenSession:
     val writer    = Writer(
       file,
       start,
+      folded,
       place.clock,
       place.secrets,
       feeds,
@@ -1279,10 +1287,14 @@ private object OpenSession:
   /** The configuration of this open: `config`, or the last one of the journal. A new session needs `config`, and a mode
     * or a ceiling above the ceiling of the session fails.
     */
-  private def chosen(config: Option[SessionConfig], start: Vector[Logged]): Either[String, SessionConfig] =
+  private def chosen(
+      config: Option[SessionConfig],
+      start : Vector[Logged],
+      folded: SessionState
+  ): Either[String, SessionConfig] =
     if start.isEmpty then config.toRight("a new session needs a configuration")
     else
-      val last = foldOf(start).config
+      val last = folded.config
       config match
         case None                                                                       => Right(last)
         case Some(c) if within(c.mode, last.ceiling) && within(c.ceiling, last.ceiling) => Right(c)

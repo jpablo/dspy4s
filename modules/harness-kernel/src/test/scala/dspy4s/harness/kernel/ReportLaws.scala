@@ -1,5 +1,7 @@
 package dspy4s.harness.kernel
 
+import TestStates.*
+
 import dspy4s.harness.guest.Scope
 import munit.ScalaCheckSuite
 import org.scalacheck.Gen
@@ -39,7 +41,7 @@ class ReportLaws extends ScalaCheckSuite:
 
   /** The owner after the commit of each report as an `Input`. */
   private def received(sends: Vector[Command.Send]): SessionState =
-    commit(state(journal(activated())), sends.map(send => Entry.Input(send.request, send.text, send.values)))
+    commit(folded(journal(activated())), sends.map(send => Entry.Input(send.request, send.text, send.values)))
 
   /** The text of the report of `entry`, after a message of the owner and a step. */
   private def textOf(entry: Entry): String =
@@ -106,7 +108,7 @@ class ReportLaws extends ScalaCheckSuite:
           case Entry.TurnEnded(_) =>
             val before  = run.journal.take(i)
             val sent    = reports(session, owner, run.journal.take(i + 1)).size > reports(session, owner, before).size
-            val looping = state(before).loop.isDefined
+            val looping = folded(before).loop.isDefined
             unseen(before) || sent == (owes(owner, before) && !looping)
           case _ => true
       }

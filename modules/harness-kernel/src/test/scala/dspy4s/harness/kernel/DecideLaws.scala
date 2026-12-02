@@ -1,5 +1,7 @@
 package dspy4s.harness.kernel
 
+import TestStates.*
+
 import munit.ScalaCheckSuite
 import org.scalacheck.Prop.forAll
 import zio.blocks.schema.json.Json
@@ -71,7 +73,7 @@ class DecideLaws extends ScalaCheckSuite:
     val read     = Entry.DerivedRead(DerivationName.Memory, 7L)
     val inPolicy = commit(inTurn, Vector(Entry.StepStarted(0)))
     assertEquals(decide(Command.Commit(Vector(read)), inPolicy), Right(Vector(read)))
-    assertEquals(commit(inPolicy, Vector(read)), inPolicy.copy(nextSeq = inPolicy.nextSeq + 1))
+    assertEquals(commit(inPolicy, Vector(read)), inPolicy.edit(nextSeq = inPolicy.nextSeq + 1))
     Vector(inTurn, inCell, afterTurn, releasing).foreach { s =>
       assertEquals(decide(Command.Commit(Vector(read)), s), Left(Rejection.OutOfOrder(read)))
     }
@@ -83,7 +85,7 @@ class DecideLaws extends ScalaCheckSuite:
     val recorded = Entry.PromptRecorded(Vector(field))
     val inPolicy = commit(inTurn, Vector(Entry.StepStarted(0)))
     assertEquals(decide(Command.Commit(Vector(recorded)), inPolicy), Right(Vector(recorded)))
-    assertEquals(commit(inPolicy, Vector(recorded)), inPolicy.copy(nextSeq = inPolicy.nextSeq + 1))
+    assertEquals(commit(inPolicy, Vector(recorded)), inPolicy.edit(nextSeq = inPolicy.nextSeq + 1))
     val both = Vector(Entry.DerivedRead(DerivationName.Memory, 7L), recorded)
     assertEquals(decide(Command.Commit(both), inPolicy), Right(both))
     Vector(inTurn, inCell, afterTurn, releasing).foreach { s =>
@@ -172,7 +174,7 @@ class DecideLaws extends ScalaCheckSuite:
   test(
     "Decide table: a Grant that answers a pending call commits Granted, an Input and, with no open turn, TurnStarted"
   ) {
-    val asked = state(
+    val asked = folded(
       journal(
         (cellEntries(config(guard = Guard(Vector(VerdictRule(rule, Verdict.Ask))))) ++ Vector(
           Entry.EffectStarted(EffectId(cell, 0), "exec", args),
@@ -257,7 +259,7 @@ class DecideLaws extends ScalaCheckSuite:
   }
 
   test("Decide table: if an input waits when TurnEnded commits, TurnStarted commits with it") {
-    val answered = state(
+    val answered = folded(
       journal(
         (turnEntries() ++ Vector(
           Entry.StepStarted(0),
@@ -292,7 +294,7 @@ class DecideLaws extends ScalaCheckSuite:
   }
 
   property("Language: a journal after a repair is a word of the language of 4.1") {
-    forAll(schedules)(run => assertEquals(grammar(append(run.journal, repair(state(run.journal)))), Vector.empty))
+    forAll(schedules)(run => assertEquals(grammar(append(run.journal, repair(folded(run.journal)))), Vector.empty))
   }
 
   property(

@@ -1,7 +1,8 @@
 package dspy4s.harness
 
 import dspy4s.core.contracts.{DynamicValues, RuntimeContext}
-import dspy4s.harness.kernel.{state as foldOf, *}
+import dspy4s.harness.kernel.*
+import dspy4s.harness.kernel.TestStates.*
 import munit.ScalaCheckSuite
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAllNoShrink
@@ -119,7 +120,7 @@ class WindowLaws extends ScalaCheckSuite:
       Entry.Acted("", "", Some("b")),
       Entry.Observed("", CellOutcome.Ok, Map.empty)
     )
-    val status = Status.of(foldOf(log))
+    val status = Status.of(folded(log))
     assertEquals(status, Status(2, 5, Vector("a", "b"), TurnKind.Program))
     assert(status.render.contains("Step 3 of 5"), status.render)
     assert(status.render.contains("a, b"), status.render)
@@ -343,8 +344,9 @@ class WindowLaws extends ScalaCheckSuite:
   /** The status text before the step `step` of a turn of the kind `kind` with the step limit 10. */
   private def statusAt(kind: TurnKind, step: Int): String =
     val base = SessionState.initial
-    Status.of(base.copy(
+    Status.of(base.edit(
       config = base.config.copy(kind = kind, steps = 10),
+      closed = false,
       position = Position.BeforeStep(step)
     )).render
 
