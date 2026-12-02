@@ -48,13 +48,20 @@ class WorkTaskLaws extends munit.FunSuite:
 
     private def grouped(n: Int): String = "%,d".formatLocal(java.util.Locale.ROOT, n)
 
-    def chatTask(scope: Path, shell: String, project: String = "", asks: Boolean = false): String =
+    def chatTask(
+        scope  : Path,
+        shell  : String,
+        project: String  = "",
+        asks   : Boolean = false,
+        manual : Boolean = true
+    ): String =
       val files    = if project.isEmpty then "" else s"\n\n$project"
       val approval = if asks then s" ${Controller.approvalRule}" else ""
-      s"The folder of the session: $scope.$approval\n\n$shell$files"
+      val commands = if manual then s"\n\n${Manual.forWork}" else ""
+      s"The folder of the session: $scope.$approval\n\n$shell$files$commands"
 
     def controllerTask(home: Path): String =
-      s"The home of the person: $home. ${Controller.approvalRule}\n\n${Controller.commands}"
+      s"The home of the person: $home. ${Controller.approvalRule}\n\n${Manual.forController}"
 
     def taskOf(
         session: SessionId,
@@ -67,7 +74,10 @@ class WorkTaskLaws extends munit.FunSuite:
     ): String =
       if session == Controller.id then controllerTask(scope)
       else
-        val chat = chatTask(scope, shell, project, asks = config.guard.rules.exists(_.verdict == Verdict.Ask))
+        val ofPerson = config.owner match
+          case Owner.Session(_) => false
+          case _                => true
+        val chat = chatTask(scope, shell, project, config.guard.rules.exists(_.verdict == Verdict.Ask), ofPerson)
         (config.owner, config.goal) match
           case (Owner.Session(_), Some(goal)) if looping =>
             val owner =
@@ -193,7 +203,34 @@ class WorkTaskLaws extends munit.FunSuite:
   test("WorkTask: a task with no approval, no files and no goal has no span for them") {
     val scope = scopes.head
     val task  = WorkRuntime.taskParts(SessionId("fake-1"), configs(scope).head, scope, shells.head)
-    assertEquals(WorkTask.render.render(task).outline.map(_.path), Vector(Vector("folder"), Vector("shell")))
+    assertEquals(
+      WorkTask.render.render(task).outline.map(_.path),
+      Vector(Vector("folder"), Vector("shell"), Vector("commands"))
+    )
+  }
+
+  // The request of 2026-12-01 (session 824430d9): the model explains the harness to the person. The person talks to
+  // the controller and to a work session of the person, and the manual tells the model which kind of session it is. A
+  // session of another session gets no manual, so its calls do not pay for it.
+  test(
+    "WorkTask: a session of the person has the manual of a work session, and a session of another session has none"
+  ) {
+    for
+      scope   <- scopes
+      config  <- configs(scope)
+      session <- sessions
+      looping <- Vector(true, false)
+    do
+      val text = WorkRuntime.taskOf(session, config, scope, "FAKE-SHELL", looping = looping)
+      if session == Controller.id then
+        assert(text.contains(Manual.forController) && text.contains("This session is the controller."), text)
+      else
+        val ofPerson = config.owner match
+          case Owner.Session(_) => false
+          case _                => true
+        assertEquals(text.contains(Manual.forWork), ofPerson, text)
+        assert(!text.contains(Manual.forController), text)
+    assert(Manual.forWork.contains("This session is a work session"), Manual.forWork)
   }
 
   test("WorkTask: the outline of the task of the controller names the home, the approval rule and the commands") {
@@ -203,7 +240,7 @@ class WorkTaskLaws extends munit.FunSuite:
       Map(
         Vector("home")     -> s"The home of the person: ${scopes.head}.",
         Vector("approval") -> Controller.approvalRule,
-        Vector("commands") -> Controller.commands
+        Vector("commands") -> Manual.forController
       )
     )
   }

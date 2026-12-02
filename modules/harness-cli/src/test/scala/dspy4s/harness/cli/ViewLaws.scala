@@ -1,8 +1,8 @@
 package dspy4s.harness.cli
 
-import dspy4s.harness.Support
+import dspy4s.harness.{HarnessLimits, Support}
 import dspy4s.harness.guest.{JobStatus, Scope}
-import dspy4s.harness.host.{Behind, Controller, Feed, HostError, SessionHandle, jobName}
+import dspy4s.harness.host.{Behind, Controller, Feed, HostError, Manual, SessionHandle, WorkRuntime, jobName}
 import dspy4s.harness.kernel.*
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.json.Json
@@ -438,33 +438,55 @@ class ViewLaws extends munit.FunSuite:
     assert(console.printed.asScala.exists(_ == helpText), console.printed.toString)
   }
 
+  /** The tasks of the two kinds of session that the person talks to in the client: the controller, and a work session
+    * of the person.
+    */
+  private def personTasks: Vector[(String, String)] =
+    val scope = Path.of("/tmp/fake-scope")
+    val mine  = WorkRuntime.config(scope, "fake-model", HarnessLimits())
+    Vector(
+      "the controller" -> Controller.task(Path.of("/tmp/fake-home")),
+      "a work session" -> WorkRuntime.taskOf(SessionId("fake-1"), mine, scope, "FAKE-SHELL"),
+      "a goal session" -> WorkRuntime.taskOf(SessionId("fake-2"), mine.copy(goal = Some("FAKE-GOAL")), scope, "S")
+    )
+
   // In a live session of 2026-11-16, the person asked the controller how to change the reasoning effort. The prompt of
-  // the controller named no command of the client, so the model described config files that do not exist.
-  test("CLI: the task of the controller names each command of /help, so the model can tell the person what to type") {
-    val task = Controller.task(Path.of("/tmp/fake-home"))
-    // A command counts only as a whole word, so `/reopen` does not count for `/open`, nor `/stopall` for `/stop`.
-    def named(command: String): Boolean =
-      s"(?<![A-Za-z])${java.util.regex.Pattern.quote(command)}(?![A-Za-z])".r
-        .findFirstIn(task)
-        .nonEmpty
-    val missing = commandHelp.map(_._1.takeWhile(_ != ' ')).distinct.filterNot(named)
-    assertEquals(missing, Vector.empty[String], task)
+  // the controller named no command of the client, so the model described config files that do not exist. The person
+  // also talks to a work session in the client, so its task names the commands too (the request of 2026-12-01).
+  test("CLI: the task of each session of the person names each command of /help, so the model can say what to type") {
+    personTasks.foreach { (kind, task) =>
+      // A command counts only as a whole word, so `/reopen` does not count for `/open`, nor `/stopall` for `/stop`.
+      def named(command: String): Boolean =
+        s"(?<![A-Za-z])${java.util.regex.Pattern.quote(command)}(?![A-Za-z])".r
+          .findFirstIn(task)
+          .nonEmpty
+      val missing = commandHelp.map(_._1.takeWhile(_ != ' ')).distinct.filterNot(named)
+      assertEquals(missing, Vector.empty[String], s"$kind:\n$task")
+    }
   }
 
   // The request of the person of 2026-12-01 (session 824430d9): the model explains the harness itself, also the flags
-  // of the command line. The task of the controller names the flags of `CliArgs.usage`, and this law keeps the two in
-  // step.
-  test("CLI: the task of the controller names each flag of the command line, so the model can explain a start") {
-    val task = Controller.task(Path.of("/tmp/fake-home"))
-    // The same whole-word rule as the law of the commands, so `--root` does not count for `--root-of`.
-    def named(flag: String): Boolean =
-      s"(?<![A-Za-z-])${java.util.regex.Pattern.quote(flag)}(?![A-Za-z-])".r
-        .findFirstIn(task)
-        .nonEmpty
-    val flags = "--[a-z][a-z-]*".r.findAllIn(CliArgs.usage).toVector.distinct
-    assert(flags.nonEmpty, CliArgs.usage)
-    val missing = flags.filterNot(named)
-    assertEquals(missing, Vector.empty[String], task)
+  // of the command line, with the help text that the client prints for --help.
+  test("CLI: the task of each session of the person holds the help text of --help, as the client prints it") {
+    personTasks.foreach((kind, task) => assert(task.contains(CliArgs.usage), s"$kind:\n$task"))
+  }
+
+  // A live check of 2026-12-02: the controller told the person to run `--controller --session ID`, and the client
+  // refuses it. So the manual gives each way to start the client, and the two rules that refuse a mix of flags.
+  test("CLI: each way to start the client in the manual parses, and each task of the person names each way") {
+    val home = Path.of("/tmp/fake-home")
+    Manual.Ways.foreach { (line, _) =>
+      val args = line.split(' ').toVector.drop(1).map {
+        case "FOLDER" => "/tmp/fake-folder"
+        case "ID"     => "fake-1"
+        case word     => word
+      }
+      assert(CliArgs.parse(args, home, Path.of("/tmp")).isRight, line)
+      personTasks.foreach((kind, task) => assert(task.contains(line), s"$kind:\n$task"))
+    }
+    Vector("--controller --session fake-1", "--inspect --controller").foreach(line =>
+      assert(CliArgs.parse(line.split(' ').toVector, home, Path.of("/tmp")).isLeft, line)
+    )
   }
 
 /** A console that gives `items` and then `End`, and keeps each text that the loop prints. `whenRead(n)` runs an action

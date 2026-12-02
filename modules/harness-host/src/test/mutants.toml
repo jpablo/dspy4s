@@ -371,8 +371,31 @@ new = 'Render.text.contramap[Goal](g => ruleText(g.rule))'
 name = "Mutant: the task of the controller has the approval rule after the commands"
 [[mutant.edit]]
 file = "WorkTask.scala"
-old = 'Render.text.contramap[Control](_ => Controller.commands).label("commands")'
-new = 'Render.text.contramap[Control](_ => Controller.commands).label("commands") ++ Render.text.contramap[Control](_ => Controller.approvalRule)'
+old = 'Render.text.contramap[Control](_ => Manual.forController).label("commands")'
+new = 'Render.text.contramap[Control](_ => Manual.forController).label("commands") ++ Render.text.contramap[Control](_ => Controller.approvalRule)'
+
+# ── The manual of the client (the request of 2026-12-01, session 824430d9) ──
+
+[[mutant]]
+name = "Mutant: the task of a work session of the person has no manual"
+[[mutant.edit]]
+file = "WorkTask.scala"
+old = 'if c.person then Manual.forWork else ""'
+new = 'if c.person then "" else ""'
+
+[[mutant]]
+name = "Mutant: a session of another session gets the manual"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "case Owner.Session(_) => false"
+new = "case Owner.Session(_) => true"
+
+[[mutant]]
+name = "Mutant: the manual of a work session says that the session is the controller"
+[[mutant.edit]]
+file = "Manual.scala"
+old = "val forWork: String = text(controller = false)"
+new = "val forWork: String = text(controller = true)"
 
 # ── The build numbers of the lines of the memory (CODE_HARNESS_DESIGN.md, 7.2, choice 3) ──
 

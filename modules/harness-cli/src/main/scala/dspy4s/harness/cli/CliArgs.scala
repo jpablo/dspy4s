@@ -1,6 +1,7 @@
 package dspy4s.harness.cli
 
 import dspy4s.harness.HarnessLimits
+import dspy4s.harness.host.Manual
 import dspy4s.harness.inspect.Inspector
 import dspy4s.harness.kernel.{SessionId, TurnLimit}
 
@@ -72,33 +73,10 @@ final case class CliArgs(
 
 object CliArgs:
 
-  /** The text that an error of the arguments gives. */
-  val usage
-      : String = "Usage: dspy4s-harness [--root DIR] [--session ID | --controller] [--script] [--no-memory-calls]\n" +
-    "                      [--cell-wall-minutes N] [--unattended-turns N] [--port N] [FOLDER]\n" +
-    "       dspy4s-harness [--root DIR] --list\n" +
-    "       dspy4s-harness [--root DIR] --inspect [--port N]\n" +
-    "  --root DIR     the root of the host, by default ~/.dspy4s/harness\n" +
-    "  --session ID   open the session ID again, with its own configuration. A part at the start of the id is\n" +
-    "                 enough when only one session has it\n" +
-    "  --controller   open the controller of the root, which starts and follows the work sessions\n" +
-    "  --list         list the sessions of the root, the newest first\n" +
-    "  --inspect      serve the inspector of the journals and the exchange files of the root on 127.0.0.1\n" +
-    s"  --port N       the port of the inspector of --inspect and of /inspect, by default ${Inspector.DefaultPort}; 0 takes a\n" +
-    "                 free port. When /inspect finds the port taken, it takes a free port\n" +
-    "  --script       run one line at a time: each line waits for the end of the turn before it, and the end of\n" +
-    "                 the input waits for the open turn\n" +
-    "  --no-memory-calls\n" +
-    "                 make no compress or merge call of the memory tree: each message of the memory shows its\n" +
-    "                 first 512 bytes. It applies to each session of the host, also to a session that opens again\n" +
-    "  --cell-wall-minutes N\n" +
-    "                 stop a cell after N minutes of wall time, with its guest API calls, by default 15; 0 gives\n" +
-    "                 no wall limit. It applies to each session of the host, also to a session that opens again\n" +
-    "  --unattended-turns N\n" +
-    "                 after N turns in a row with no message of yours, a message of another session, of a job or\n" +
-    "                 of the harness waits for you, by default 8; 0 gives no limit. It applies to each session of\n" +
-    "                 the host, also to a session that opens again\n" +
-    "  FOLDER         the folder of a new session, by default the current folder"
+  /** The text that `--help` and an error of the arguments give. The manual of the model holds the same text
+    * (`Manual.usage`).
+    */
+  val usage: String = Manual.usage
 
   /** The arguments from the command line: `[--root DIR] [--session ID | --controller] [--script] [--no-memory-calls]
     * [--cell-wall-minutes N] [--unattended-turns N] [--list] [FOLDER]`. The folder is `cwd` by default, and the root is

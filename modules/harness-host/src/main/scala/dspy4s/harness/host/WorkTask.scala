@@ -16,14 +16,16 @@ enum WorkTask derives CanEqual:
 
   /** The task of a chat turn of a work session in the folder `folder` (`WorkRuntime.chatTask`). `asks` is true when a
     * rule of the guard of the session can ask, `shell` is the words of its shell, `project` the files of the project,
-    * and `goal` the goal of the session with the rule of its owner.
+    * and `goal` the goal of the session with the rule of its owner. `person` is true when the owner of the session is
+    * the person, who talks to it in the client. Then the task has the manual of a work session (`Manual.forWork`).
     */
   case Chat(
       folder : String,
       asks   : Boolean,
       shell  : String,
       project: Vector[ProjectFiles.Part],
-      goal   : Option[WorkTask.Goal]
+      goal   : Option[WorkTask.Goal],
+      person : Boolean
   )
 
 object WorkTask:
@@ -76,19 +78,22 @@ object WorkTask:
     Render.text.contramap[Chat](c => if c.asks then Controller.approvalRule else "").label("approval")
   )
 
-  /** A chat task: the folder line, the shell, the files of the project and the goal. An empty part leaves no blank
-    * line. The words of the shell are never empty (`WorkRuntime.shellWords`).
+  /** A chat task: the folder line, the shell, the files of the project, the manual for a session of the person, and the
+    * goal. An empty part leaves no blank line. The words of the shell are never empty (`WorkRuntime.shellWords`). The
+    * goal comes last, because `/goal set` can change it during an activation, and the parts before it stay in the
+    * prompt cache.
     */
   private val chat: Render[Chat] = folderLine ++
     Render.text.contramap[Chat](_.shell).label("shell") ++
     ProjectFiles.render.contramap[Chat](_.project).label("project") ++
+    Render.text.contramap[Chat](c => if c.person then Manual.forWork else "").label("commands") ++
     Render.option(goal).contramap[Chat](_.goal).label("goal")
 
-  /** The task of the controller: the home with `Controller.approvalRule`, then `Controller.commands`. */
+  /** The task of the controller: the home with `Controller.approvalRule`, then `Manual.forController`. */
   private val control: Render[Control] = Render.join(" ")(
     Render.text.contramap[Control](c => s"The home of the person: ${c.home}.").label("home"),
     Render.text.contramap[Control](_ => Controller.approvalRule).label("approval")
-  ) ++ Render.text.contramap[Control](_ => Controller.commands).label("commands")
+  ) ++ Render.text.contramap[Control](_ => Manual.forController).label("commands")
 
   /** The text and the outline of a task. */
   val render: Render[WorkTask] = Render {

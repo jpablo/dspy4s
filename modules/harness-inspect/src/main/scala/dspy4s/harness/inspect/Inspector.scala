@@ -1,6 +1,6 @@
 package dspy4s.harness.inspect
 
-import dspy4s.harness.host.{ExchangeFile, SessionFile}
+import dspy4s.harness.host.{ExchangeFile, Manual, SessionFile}
 import dspy4s.harness.kernel.SessionId
 import zio.blocks.schema.json.Json
 
@@ -31,8 +31,10 @@ final class Inspector private (server: HttpServer, executor: ExecutorService, va
 
 object Inspector:
 
-  /** The port of the inspector when `--port` does not give one (9.2, choice 3). */
-  val DefaultPort = 7411
+  /** The port of the inspector when `--port` does not give one (9.2, choice 3). The help text of the command line
+    * (`Manual.usage`) names it, so it is in harness-host.
+    */
+  val DefaultPort: Int = Manual.InspectorPort
 
   /** Starts the inspector of the root `root` on `127.0.0.1:port`. The port 0 takes a free port. */
   def start(root: Path, port: Int = DefaultPort): Either[String, Inspector] =

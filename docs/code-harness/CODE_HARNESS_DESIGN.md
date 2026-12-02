@@ -2894,6 +2894,16 @@ These points are proposals for the review:
   characters, cut at a line end, with a note that gives its size and names `read(path)`. The text tells the model to
   do what `AGENTS.md` says when it agrees with the rules above it. The controller gets no files, because it works in
   the home folder. In a live session (2026-11-12), the model used one more step to read the README with a cell.
+- The task of each session that the person talks to holds the manual of the client (`Manual`, the request of
+  2026-12-01, session 824430d9): the commands of the client, how the controller and the work sessions work, and the
+  help text of the command line, as the client prints it for `--help` (`Manual.usage`, which `CliArgs.usage` is). The
+  model explains the harness from it, and tells the person what to type or which flag to pass. Only the person types a
+  command or passes a flag; a later step can let the model run some commands. The controller gets
+  `Manual.forController`, and a work session of the person gets `Manual.forWork`, after the files of the project and
+  before the goal. Each one starts by telling the model which kind of session it is. A session of another session
+  gets no manual, because the person does not talk to it, and each of its calls would pay for about 5,500 characters.
+  harness-cli depends on harness-host, so `ViewLaws` checks that each manual names each command of `/help` and holds
+  the help text.
 - The request of a call to the policy (2026-11-12). A measured request had no description of a field, the memory as a
   fake first step of the history with an empty reply, and the large fields after the history. So each later step
   reused only 256 of about 3,200 tokens from the cache of the endpoint.
