@@ -244,6 +244,12 @@ final class JournalTurn(journal: Journal, clock: () => Long, zooms: ZoomSource =
   def zoom(ref: String): String =
     zooms.zoom(ref).fold(error => throw IllegalArgumentException(s"zoom: $error"), identity)
 
+  /** The topic `topic` of the manual of the harness (`HarnessManual`). An unknown topic fails the cell with an error
+    * that names the topics.
+    */
+  def manual(topic: String): String =
+    HarnessManual.read(topic).fold(error => throw IllegalArgumentException(s"manual: $error"), identity)
+
 /** `recorded(h)` of 5.3 for each handler of `bindings`: each call of the guest API goes through `recorder`. `input`
   * reads the journal, so it is not an effect. With `root`, the path of a file call is absolute and normal in the
   * arguments, as a path rule of a guard needs (5.5).
@@ -265,9 +271,10 @@ def recorded(bindings: Bindings, recorder: Recorder, root: Option[Path] = None):
   val turn                               = bindings.turn
   Bindings(
     turn = new Turn:
-      def now(): Long                       = recorder.call("now", Json.Null)(turn.now())
-      def input(name: String): Option[Json] = turn.input(name)
-      def zoom(ref  : String): String       = recorder.call("zoom", args("ref" -> text(ref)))(turn.zoom(ref))
+      def now(): Long                         = recorder.call("now", Json.Null)(turn.now())
+      def input(name  : String): Option[Json] = turn.input(name)
+      def zoom(ref    : String): String       = recorder.call("zoom", args("ref" -> text(ref)))(turn.zoom(ref))
+      def manual(topic: String): String       = recorder.call("manual", args("topic" -> text(topic)))(turn.manual(topic))
     ,
     files = bindings.files.map { inner =>
       new Files:

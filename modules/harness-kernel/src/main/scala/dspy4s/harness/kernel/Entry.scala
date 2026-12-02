@@ -329,6 +329,7 @@ val readOnlyOps: Set[String] = Set(
   "waitJob",
   "now",
   "zoom",
+  "manual",
   "observe",
   "llmQuery",
   "llmQueryBatched"

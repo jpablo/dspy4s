@@ -93,6 +93,11 @@ import caps.assumeSafe
     */
   def zoom(ref: String): String
 
+  /** A page or a part of a page of the manual of the harness. The empty topic gives the list of the topics, and an
+    * unknown topic gives an error.
+    */
+  def manual(topic: String): String
+
 /** A command that continues after its cell ends. The id is plain data, so it stays valid in a later cell, and the
   * store can hold it.
   */
@@ -222,6 +227,15 @@ final case class NeedsApproval(op: String, argument: String)
     * session.
     */
   def zoom(ref: String)(using t: Turn): String = t.zoom(ref)
+
+  /** The manual of the harness, for a question of the person about the harness: its parts, its words, the commands
+    * and the keys of the client, the sessions, the sandbox, the limits and the setup. The empty topic gives the list of
+    * the pages and their parts. A page, for example `memory`, gives the start of the page and the list of its parts. A
+    * page and the title of one of its parts, for example `sessions/Scopes`, gives that part. A long text comes in
+    * pieces: its end names the next piece, for example `sessions/Scopes#2`. Print the text to read it. It needs no
+    * capability.
+    */
+  def manual(topic: String = "")(using t: Turn): String = t.manual(topic)
 
   /** Starts a session in the background with `goal` in `scope` and the context strategy `strategy`. The report of the
     * session comes back as a message that starts a turn. `start` takes these scopes:

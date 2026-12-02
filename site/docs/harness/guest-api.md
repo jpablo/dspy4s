@@ -11,7 +11,7 @@ mode of the session gives. Thus a call that the mode does not give does not comp
 
 There are seven capabilities: `Files`, `Shell`, `Network`, `Llm`, `Store`, `Sessions` and `Children`. The bare type of
 a capability can only read. The type `T^` can also change something. For example, the bare `Files` gives `read`, and
-`Files^` also gives `write` and `edit`. Five calls need no capability, and each cell can use them.
+`Files^` also gives `write` and `edit`. Six calls need no capability, and each cell can use them.
 
 | Call | Needs | What it does |
 |---|---|---|
@@ -20,6 +20,7 @@ a capability can only read. The type `T^` can also change something. For example
 | `input[A: Data](name: String): A` | nothing | Gives the value of an input field of the session. The sessions of the terminal client have no input field. |
 | `submit(value: String): Nothing` | nothing | Ends the cell and the turn with the value. See [submit](#submit). |
 | `zoom(ref: String): String` | nothing | Gives a part of the memory of this session. See [Memory](memory.md). |
+| `manual(topic: String = ""): String` | nothing | Gives a part of this manual, for a question of the person about the harness. The empty topic gives the list of the pages and their parts. A page, for example `memory`, gives the start of the page and the list of its parts. A page and the title of one of its parts, for example `sessions/Scopes`, gives that part. A text that is longer than the output of a cell comes in pieces, and the end of each piece names the next one, for example `sessions/Scopes#2`. An unknown topic gives an error. |
 | `read(path: String): String` | `Files` | Gives the text of a file in UTF-8. A path is relative to the folder of the session. A file that does not exist, a path outside the folder, or a closed file such as `.env` gives an error. |
 | `write(path: String, content: String): Unit` | `Files^` | Replaces the whole file, and makes the folders of the path. A read-only part such as `.git` gives an error. |
 | `edit(path: String, oldText: String, newText: String): Unit` | `Files^` | Replaces the one place of `oldText`. No place, or more than one place, gives an error, and the file does not change. |
@@ -38,7 +39,7 @@ a capability can only read. The type `T^` can also change something. For example
 | `observe(session: SessionRef, question: String): String` | `Sessions`, `Llm^` | See [Sessions and the controller](sessions.md). |
 | `zoom(session: SessionRef, ref: String): String` | `Sessions` | See [Sessions and the controller](sessions.md). |
 | `tell(session: SessionRef, message: String): Delivery` | `Sessions^` | See [Sessions and the controller](sessions.md). |
-| `start(goal: String, scope: Scope, strategy: StrategyName): SessionRef` | `Sessions^` | See [Sessions and the controller](sessions.md). |
+| `start(goal: String, scope: Scope, strategy: StrategyName, loop: Int = 0): SessionRef` | `Sessions^` | See [Sessions and the controller](sessions.md). |
 | `rlm[A: Data](task: String, inputs: Map[String, String] = Map.empty): A` | `Children^` | Runs a child with the task, and gives the value of its `submit`. |
 | `rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[A]` | `Children^` | Runs one child for each task, some at the same time, and gives the values in the order of the tasks. |
 

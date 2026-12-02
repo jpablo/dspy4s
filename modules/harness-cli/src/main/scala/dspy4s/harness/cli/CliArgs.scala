@@ -73,8 +73,8 @@ final case class CliArgs(
 
 object CliArgs:
 
-  /** The text that `--help` and an error of the arguments give. The manual of the model holds the same text
-    * (`Manual.usage`).
+  /** The text that an error of the arguments gives, also for `--help`, which is not a flag. The manual of the model
+    * holds the same text (`Manual.usage`).
     */
   val usage: String = Manual.usage
 

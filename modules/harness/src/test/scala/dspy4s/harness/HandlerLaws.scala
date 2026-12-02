@@ -260,9 +260,27 @@ class HandlerLaws extends FunSuite:
       }
       bound.turn.now(): Unit
       bound.turn.input("q"): Unit
+      bound.turn.manual("index"): Unit
       val ops = effects(j).collect { case Entry.EffectStarted(_, op, _) => op }
-      assertEquals(ops, Vector("write", "read", "edit", "store", "load", "keys", "now"))
+      assertEquals(ops, Vector("write", "read", "edit", "store", "load", "keys", "now", "manual"))
     }
+  }
+
+  // The request of 2026-12-02: the model reads the manual of the harness when the person asks about the harness. A read
+  // of the manual changes nothing, so its intent needs no flush (4.1).
+  test("Recorded: manual records its topic and the text, and it is a read-only operation") {
+    val j        = journal()
+    val recorder = Recorder(j)
+    recorder.startCell(inCell(j))
+    val bound = recorded(Bindings(turn = JournalTurn(j, () => 5L)), recorder)
+    assertEquals(bound.turn.manual("sessions/Scopes"), HarnessManual.read("sessions/Scopes").fold(fail(_), identity))
+    val started = effects(j).collect { case Entry.EffectStarted(_, op, args) => (op, args) }
+    assertEquals(started.map(_._1), Vector("manual"))
+    assert(started.head._2.toString.contains("sessions/Scopes"), started.toString)
+    assert(readOnlyOps.contains("manual"))
+    // An unknown topic fails the call, so the cell fails with the error, which names the list of the topics.
+    val error = intercept[IllegalArgumentException](bound.turn.manual("no-such-page"))
+    assert(error.getMessage.contains("manual()"), error.getMessage)
   }
 
   // ── Files.local ──

@@ -82,7 +82,15 @@ Ctrl-O switches between the summary line and the full form. The full form shows 
 first 3 lines of its result (id `#3.0`). Then it shows the outcome with at most 20 lines of output. The switch applies to the live block
 and to each cell that ends after it. The history keeps each cell as the client printed it.
 
-The reply of the model starts with `●`. The last line of a turn gives the outcome, the steps, the cells and the time,
+The reply of the model starts with `●`. The model writes Markdown, and the line editor shows it as formatted text
+(commonmark-java, with the tables and the strikethrough of GitHub): bold, italic and strikethrough, inline code in
+magenta, a bold heading, a bullet for each item of a list, code blocks and quotes after a bar, and a table in columns
+when it fits. The rows wrap at the width of the terminal minus 1. The format applies to the reply, to the text of a
+step before its cell, to the draft and to a text that a cell submits. The code and the output of a cell, the
+reasoning, the notices and the messages of other senders stay as they are. The plain console (`--script`, or a pipe)
+shows the Markdown source.
+
+The last line of a turn gives the outcome, the steps, the cells and the time,
 for example `Done · 2 steps · 1 cell · 12 s`. The other outcomes give `Done · submitted`, `■ Stopped`, `Step limit`,
 `✗ Failed: <error>` and `✗ The turn crashed` (the host stopped during the turn). A message that you send during a turn
 prints `↳ The next step reads your message.`

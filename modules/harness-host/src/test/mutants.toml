@@ -451,3 +451,10 @@ name = "Mutant: a work task has the type name WorkTask in the field list"
 file = "WorkTask.scala"
 old = "given InputType[WorkTask] = InputType.text(render)"
 new = "given InputType[WorkTask] = InputType(\"WorkTask\", None, render)"
+
+[[mutant]]
+name = "Mutant: the manual in the task does not name the pages of the full manual"
+[[mutant.edit]]
+file = "Manual.scala"
+old = 'Vector(s"$Lead\n$Core", Commands, sessions(controller), CommandLine, Pages).mkString("\n\n")'
+new = 'Vector(s"$Lead\n$Core", Commands, sessions(controller), CommandLine).mkString("\n\n")'

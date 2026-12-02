@@ -369,7 +369,18 @@ lazy val harness = (project in file("modules/harness"))
     excludeDependencies += ExclusionRule("org.scala-lang", "scaladoc_3"),
     // A test of a harness runs a REPL and a sandbox, and the heap guard of the REPL is one for the JVM.
     Test / fork              := true,
-    Test / parallelExecution := false
+    Test / parallelExecution := false,
+    // The manual that a cell reads with `manual(topic)` (HarnessManual): the pages of site/docs/harness and the files
+    // of the cells that they include, as resources under harness-manual. HarnessManual resolves each include.
+    Compile / resourceGenerators += Def.task {
+      val root  = (ThisBuild / baseDirectory).value
+      val out   = (Compile / resourceManaged).value / "harness-manual"
+      val pages = (root / "site" / "docs" / "harness" * "*.md").get()
+      val cells = (root / "modules" / "harness-repl" / "src" / "test" / "resources" / "doc-cells" * "*.scala").get()
+      val pairs = pages.map(page => page -> out / page.getName) ++
+        cells.map(cell => cell -> out / "doc-cells" / cell.getName)
+      IO.copy(pairs, CopyOptions().withOverwrite(true)).toSeq
+    }.taskValue
   )
 
 // The session host (10.1 to 10.3): one writer for each session, a SQLite file for each journal, the feeds, the timers,

@@ -1,5 +1,7 @@
 package dspy4s.harness.host
 
+import dspy4s.harness.{HarnessLimits, HarnessManual}
+
 /** The manual of the terminal client, in the task of each session that the person talks to: the controller, and a work
   * session of the person (the request of 2026-12-01, session 824430d9). It gives the commands, how the controller and
   * the work sessions work, and the help text of the command line. So the model explains the harness, and tells the
@@ -11,8 +13,8 @@ package dspy4s.harness.host
   * each of its calls would pay for the text.
   *
   * harness-cli depends on harness-host, so the manual cannot read `commandHelp` of the client. A law of the client
-  * (`ViewLaws`) checks that the manual names each command of `commandHelp`. The client prints `usage` for `--help`, so
-  * the manual holds the same help text.
+  * (`ViewLaws`) checks that the manual names each command of `commandHelp`. The client prints `usage` after an argument
+  * that is not right, for example `--help`, so the manual holds the same text.
   */
 object Manual:
 
@@ -21,8 +23,8 @@ object Manual:
     */
   val InspectorPort: Int = 7411
 
-  /** The help text of the command line. The client prints it for `--help` and for an error of the arguments
-    * (`CliArgs.usage`).
+  /** The usage text of the command line. The client prints it after an error of the arguments (`CliArgs.usage`), also
+    * for `--help`, which is not a flag of the client.
     */
   val usage
       : String = "Usage: dspy4s-harness [--root DIR] [--session ID | --controller] [--script] [--no-memory-calls]\n" +
@@ -53,9 +55,49 @@ object Manual:
 
   /** What the model does with the manual. */
   val Lead: String =
-    "The manual of the client. When the person asks how the harness works, about the controller and the sessions, " +
-      "or about a command or a flag of the command line, explain it from this manual, and tell the person what to " +
-      "type or which flag to pass. Only the person types a command or passes a flag."
+    "The manual of the harness. When the person asks how the harness works, what makes it different, its limits, its " +
+      "setup, the controller and the sessions, or a command or a flag of the client, explain it from this manual, and " +
+      "tell the person what to type or which flag to pass. Only the person types a command or passes a flag."
+
+  /** The core of the manual (the request of 2026-12-02): what the harness is, what makes it different from other agent
+    * harnesses, its words, its limits and its setup. The full manual is in the pages that a cell reads with
+    * `manual(topic)` (`Pages`). The step limit comes from `HarnessLimits`, so the text stays true.
+    */
+  val Core
+      : String = "The harness. This harness is an agent for software work, and a part of the dspy4s repository. It is " +
+    "pre-release: the person builds it from the source with sbt, and runs it on JDK 21.\n" +
+    "What makes it different. Many agent harnesses give the model a list of tools, and each tool call is one step. " +
+    "Here the model acts only through Scala 3 code: at each step it writes one cell, and a REPL runs the cell " +
+    "against a typed API. One cell can do the work of many tool calls, and its values stay in the REPL, outside " +
+    "the context of the model. Three levels limit what a session can do: the mode of the session decides which " +
+    "calls compile (capture checking and safe mode), a guard can make a call wait for the approval of the person, " +
+    "and an OS sandbox limits each command. A session is a journal: each message, step, cell and call is an entry " +
+    "in a SQLite file, so a session stays after the client ends, and the inspector shows all of it. The model sees " +
+    "a view of the journal (the last steps, or a memory tree of summaries), and zoom(ref) gets a detail back. All " +
+    "work is a session: the controller starts work sessions and gets their reports. Each call to the model is a " +
+    "dspy4s Predict call, so the optimizers of dspy4s can tune the prompts of the harness.\n" +
+    "The words. A turn starts with a message (of the person, of another session, of a job or of the harness) and " +
+    s"ends with a reply. A step is one call to the model, with the code of one cell or only a text. A turn has at " +
+    s"most ${HarnessLimits().steps} steps by default, and then the model gets one more call, which must reply. A job " +
+    "is a command that continues after its cell. The store keeps values that survive a restart of the host, and " +
+    "the values of the REPL do not survive it. The root, ~/.dspy4s/harness by default, holds the journals " +
+    "(sessions/<id>.db) and the HTTP exchanges with the model (sessions/<id>.http.jsonl).\n" +
+    "The limits. A command of a work session has no network, also not on 127.0.0.1, so a test run that forks a " +
+    "JVM, as sbt does, fails in a session. A command writes only in the folder of the session and in TMPDIR. On " +
+    "Linux, a command can make no UNIX socket. The part \"index/Not built yet\" lists the parts of the design that " +
+    "the code does not have yet.\n" +
+    "The setup. The client reads the model, the endpoint and the key when it starts, from ~/.dspy4s/harness/.env " +
+    "and from its environment: OPENAI_BASE_URL, OPENAI_API_KEY, DSPY_MODEL and some DSPY_ options. To use another " +
+    "model, the person changes the file and starts the client again (the part \"first-run/The model variables\")."
+
+  /** The pages of the full manual, and how the model reads one. */
+  val Pages: String =
+    val pages = HarnessManual.pages.map(page => s"${page.name}: ${page.title}").mkString("; ")
+    "The full manual. When the person asks a question that this manual does not answer, read the part of the manual " +
+      "that answers it first, with a cell, and answer from it. manual() gives the list of the pages and their parts, " +
+      "manual(\"memory\") gives the start of a page and its parts, and println(manual(\"sessions/Scopes\")) prints " +
+      "one part. The end of a long part names its next piece, for example manual(\"sessions/Scopes#2\"). The pages: " +
+      s"$pages."
 
   /** The commands of the client, in words for the model: what the person can type, and what each command does. In the
     * live session of 2026-11-16, the person asked how to change the reasoning effort. The prompt named no command, so
@@ -128,8 +170,9 @@ object Manual:
     val ways = Ways.map((line, does) => s"$line $does").mkString("; ")
     s"The command line. The person starts the client in one of these ways: $ways. Each way takes --root DIR, and " +
       "the flags of the usage below. --session and --controller do not go together. --list needs no other flag " +
-      "apart from --root, and --inspect takes only --root and --port. The client prints this text for " +
-      s"dspy4s-harness --help:\n$usage"
+      "apart from --root, and --inspect takes only --root and --port. The client has no --help flag: for an " +
+      "argument that is not right, for example --help, it prints an error and this text, and it ends with the exit " +
+      s"code 2:\n$usage"
 
   /** The manual of the controller. */
   val forController: String = text(controller = true)
@@ -138,4 +181,4 @@ object Manual:
   val forWork: String = text(controller = false)
 
   private def text(controller: Boolean): String =
-    Vector(s"$Lead\n$Commands", sessions(controller), CommandLine).mkString("\n\n")
+    Vector(s"$Lead\n$Core", Commands, sessions(controller), CommandLine, Pages).mkString("\n\n")

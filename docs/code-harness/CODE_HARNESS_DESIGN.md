@@ -2896,16 +2896,29 @@ These points are proposals for the review:
   characters, cut at a line end, with a note that gives its size and names `read(path)`. The text tells the model to
   do what `AGENTS.md` says when it agrees with the rules above it. The controller gets no files, because it works in
   the home folder. In a live session (2026-11-12), the model used one more step to read the README with a cell.
-- The task of each session that the person talks to holds the manual of the client (`Manual`, the request of
-  2026-12-01, session 824430d9): the commands of the client, how the controller and the work sessions work, and the
-  help text of the command line, as the client prints it for `--help` (`Manual.usage`, which `CliArgs.usage` is). The
-  model explains the harness from it, and tells the person what to type or which flag to pass. Only the person types a
-  command or passes a flag; a later step can let the model run some commands. The controller gets
-  `Manual.forController`, and a work session of the person gets `Manual.forWork`, after the files of the project and
-  before the goal. Each one starts by telling the model which kind of session it is. A session of another session
-  gets no manual, because the person does not talk to it, and each of its calls would pay for about 5,500 characters.
-  harness-cli depends on harness-host, so `ViewLaws` checks that each manual names each command of `/help` and holds
-  the help text.
+- The task of each session that the person talks to holds the manual of the harness (`Manual`, the requests of
+  2026-12-01 and 2026-12-02, session 824430d9). It has a core: what the harness is, what makes it different from
+  other agent harnesses, its words, its limits and its setup (`Manual.Core`). Then it has the commands of the client,
+  how the controller and the work sessions work, the ways to start the client and the usage text of the command line
+  (`Manual.usage`, which `CliArgs.usage` is; the client prints it after an argument that is not right, also for
+  `--help`, which is not a flag). Last, it names the pages of the full manual (`Manual.Pages`). The model explains
+  the harness from it, and tells the person what to type or which flag to pass. Only the person types a command or
+  passes a flag; a later step can let the model run some commands. The controller gets `Manual.forController`, and a
+  work session of the person gets `Manual.forWork`, after the files of the project and before the goal. Each one
+  starts by telling the model which kind of session it is. A session of another session gets no manual, because the
+  person does not talk to it, and each of its calls would pay for the text. harness-cli depends on harness-host, so
+  `ViewLaws` checks that each manual names each command of `/help`, holds the usage text and names each way to start
+  the client.
+- The full manual is the pages of site/docs/harness. The build puts them in the resources of the harness module, with
+  the files of the cells that they include, and a cell reads a page or one part of a page with `manual(topic)`, a
+  call of `Turn` that needs no capability (`HarnessManual`). The empty topic gives the list of the pages and their
+  parts, a page (for example `memory`) gives the start of the page and the list of its parts, and a page and the title
+  of a part (for example `sessions/Scopes`) gives that part. The model sees at most `HarnessLimits.maxObservation`
+  characters (4,000) of the output of a cell, so a longer text comes in pieces (`sessions/Scopes#2`), and the end of
+  each piece names the next one. In a live check of 2026-12-02, `manual("memory")` gave all of the page, and the
+  model saw only its first 4,000 characters. A law keeps each answer below the limit. The journal records each call as
+  a read-only operation. An audit of the pages against the code (2026-12-02)
+  found 13 stale or false facts, which were fixed before the model read the pages.
 - The request of a call to the policy (2026-11-12). A measured request had no description of a field, the memory as a
   fake first step of the history with an empty reply, and the large fields after the history. So each later step
   reused only 256 of about 3,200 tokens from the cache of the endpoint.

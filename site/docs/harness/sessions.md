@@ -19,8 +19,18 @@ A work session that you open has the scope `Directory(FOLDER)`, the owner `the p
 `Home`). It can read files, ask the model, use its store and use the other sessions. It has no shell, so `write`,
 `edit` and `exec` do not compile in its cells.
 
-The task of the controller lists the commands of the client. So you can ask the controller which command to type,
-for example to change the reasoning effort. Only you can type a command.
+The task of each session that you talk to holds a manual of the harness: the controller, and a work session that you
+started. The manual tells what the harness is, what makes it different, its words, its limits and its setup, the
+commands of the client, how the controller and the work sessions work, and the usage text of the command line. So you
+can ask the model which command to type, for example to change the reasoning effort, or which flag to pass. Only you
+can type a command or pass a flag. For a question that the manual in the task does not answer, the model reads a page
+of this manual with `manual(topic)` (see [The guest API](guest-api.md)). A session that another session started gets
+no manual, because you do not talk to it.
+
+The task of a work session also holds the files of the project: `AGENTS.md`, and the first of `README.md`, `README`,
+`README.rst` and `README.txt`, from the top of its folder. Each file has at most 8,000 characters. The session reads
+the files once at each open, so a change of a file shows after the next open. A file with a secret name, or a closed
+file, gives no part.
 
 One client process holds the controller and each session that it starts. The reports reach the controller while the
 client runs. When the client ends, the host closes each open session and stops its jobs. The journals stay.
@@ -253,7 +263,7 @@ controller.
 |---|---|
 | `/sessions` | It prints one line for each session: `<id>  <status>  <goal or scope>  (<N> files made)`. A session with a goal loop also shows `goal loop <loop>` after the status. |
 | `/goal`, `/goal on [N]`, `/goal off`, `/goal set TEXT` | They show and change the goal and the goal loop of the session that the client shows. See [The goal loop](#the-goal-loop). |
-| `/open ID` | It shows the session `ID`. Give the full id. |
+| `/open ID` | It shows the session `ID`. The start of the id is enough when only one session has it. |
 | `/controller` | It shows the controller again. |
 | `/reopen ID` | It opens again the session `ID`, which has ended, and shows it. |
 | `/close [parked]`, `/close merged`, `/close abandoned REASON`, `/close replaced ID` | It prints the release plan, runs it, and ends the session. |
@@ -278,6 +288,12 @@ After a restart, the session has a new REPL:
 - The store comes back from the journal. Keep a value for a later run with `store`, and read it with `load`. See
   [The guest API](guest-api.md).
 - The context of the model still holds the earlier turns, because the host makes it from the journal.
+
+The format of the journal can change before the first release. A journal of an older format does not open: the host
+refuses it with `the journal does not fold`, and `--list` can show `Not listed: <file>: <reason>` for its file. The
+journals before 2026-12-02 have an older format. To start with an empty root, move the old root away, and copy its
+file `.env` back: `mv ~/.dspy4s/harness ~/.dspy4s/harness-old`, then `mkdir ~/.dspy4s/harness` and
+`cp ~/.dspy4s/harness-old/.env ~/.dspy4s/harness/`.
 
 ## Try it
 

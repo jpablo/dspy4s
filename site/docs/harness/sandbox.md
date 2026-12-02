@@ -28,13 +28,23 @@ The terminal client gives each session the work mode. In this mode a cell has `F
 | Write | Only under the folder of the session (the scope) and under the private temporary folder of the session. The control paths stay read-only. |
 | Read | Each path of the host, apart from the closed paths. |
 | Closed paths | The secret paths of the home folder, the folder of the journals (`~/.dspy4s/harness`, or the `--root` folder), and each file or folder with a secret name. A command can neither read nor write them. |
-| Network | None. |
+| Network | None, also not on the loopback address `127.0.0.1`. So a program that talks to a child process over TCP fails, for example a test run of sbt with `Test / fork := true`. |
+| UNIX sockets | On macOS, a command can make, listen on and connect to a UNIX socket only in the private temporary folder of the session. A socket of the host, and a symbolic link to one, stay closed. On Linux, a command can make no UNIX socket. |
 | Processes | A command sees only the processes of its own sandbox. |
 | Time and output | A command stops after 600 s. The output keeps at most 200 000 bytes of the standard output and the standard error. A last line tells about a cut, the time limit, or an exit code that is not 0, for example `[exit code 1]`. |
 | File calls | Only under the folder of the session, with the same closed and read-only paths. The errors are `<path> is outside the workspace`, `<path> is closed to this session` and `<path> is read-only or closed`. |
 
 `TMPDIR`, `TMP` and `TEMP` give the private temporary folder. The host makes a new temporary folder each time that the
-session opens. It deletes the folder when the session ends or when the client ends.
+session opens: `/tmp/dspy4s-<number>`, with a real path of at most 40 characters (`/private/tmp/...` on macOS), and
+only the owner can open it. When `/tmp` is not a writable folder, the folder goes in the temporary folder of the JVM.
+The host deletes the folder when the session ends or when the client ends.
+
+The path is short because a path of a UNIX socket on macOS has at most 103 bytes. In the sandbox, `java.io.tmpdir` of
+a JVM is TMPDIR, and a tool can bind a socket deep in it: sbt 1.12 binds its boot socket 51 characters below
+`java.io.tmpdir`. The home folder is read-only to a command, so a tool that keeps its own folder or a lock file in the
+home folder needs an option that puts it in TMPDIR. For sbt:
+`sbt -Dsbt.global.base="$TMPDIR/sbt" -Dsbt.ivy.home="$TMPDIR/ivy2" compile`. sbt then compiles and runs a test with no
+fork, and a test with a fork fails (the network row above).
 
 ### Control paths
 
@@ -141,10 +151,12 @@ with `.git` and no other control path, and for a guard with no `Ask` rule ([Appr
     The folder of the session: <folder>.
 
     A command and the calls write and edit can change files only under the folder of the session and the temporary folder in TMPDIR.
+    So a tool that keeps its own folder or a lock file in the home folder needs an option that puts it in TMPDIR.
     In the folder of the session, these paths stay read-only, because a program outside the sandbox runs them as code or reads them as settings: .git itself, .git/hooks, .git/config, .git/config.worktree, .git/commondir, the hooks and the configuration of each submodule in .git/modules, commondir, gitdir and config.worktree in each folder of .git/worktrees, a file or a folder with the name .git below the top of the folder, .vscode/settings.json, .vscode/tasks.json, .idea, .claude/settings.json and .claude/settings.local.json.
     Git cannot change its configuration. Three commands print an error about .git/config: a new branch that tracks a remote branch, a rename of a branch and a removal of a branch. The change of the branch still happens.
     So git init, git clone and git submodule add fail in the folder of the session. A command can make a repository in the temporary folder.
     A command and a file call can neither read nor write the secret paths of the home folder (for example .ssh, .aws and .azure), the journals of the harness or a file or a folder whose name is .env or starts with ".env." (for example .env.local).
+    A command can make and reach a UNIX socket only in the temporary folder in TMPDIR.
     A command has no network.
     A write in another place fails, for example with "Operation not permitted". When a task needs such a write, stop, tell the person that this session cannot do it, and give the command that the person can run.
     ```
@@ -155,11 +167,13 @@ with `.git` and no other control path, and for a guard with no `Ask` rule ([Appr
     The folder of the session: <folder>.
 
     A command and the calls write and edit can change files only under the folder of the session and the temporary folder in TMPDIR.
+    So a tool that keeps its own folder or a lock file in the home folder needs an option that puts it in TMPDIR.
     In the folder of the session, these paths stay read-only, because a program outside the sandbox runs them as code or reads them as settings: .git.
     The sandbox of this host cannot close only the parts of git that run code, so all of .git stays read-only. A git command that changes the repository fails, for example commit, branch, switch, stash or worktree add.
     A command and a file call can neither read nor write the secret paths of the home folder (for example .ssh, .aws and .azure) or the journals of the harness.
     A file call can neither read nor write a file or a folder whose name is .env or starts with ".env." (for example .env.local).
     A command can neither read nor write such a file or folder when it was there at the open of the session. A command can read and write such a file or folder that is made after the open, until the session opens again.
+    A command can make no UNIX socket.
     A command has no network.
     A write in another place fails, for example with "Operation not permitted". When a task needs such a write, stop, tell the person that this session cannot do it, and give the command that the person can run.
     ```

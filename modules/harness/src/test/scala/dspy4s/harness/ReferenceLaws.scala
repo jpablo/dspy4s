@@ -143,9 +143,10 @@ object ReferenceLaws:
   /** Handlers for each capability. Each call throws, because a probe only compiles. */
   val bindings: Bindings = Bindings(
     turn = new Turn:
-      def now(): Long                       = 0L
-      def input(name: String): Option[Json] = None
-      def zoom(ref  : String): String       = ???
+      def now(): Long                         = 0L
+      def input(name  : String): Option[Json] = None
+      def zoom(ref    : String): String       = ???
+      def manual(topic: String): String       = ???
     ,
     files = Some(new Files:
       def read(path : String): String                                 = ???

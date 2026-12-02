@@ -94,7 +94,6 @@ Each module is a folder in `modules/`. The table starts with the guest API and e
 
 The design documents in `docs/code-harness/` also describe parts that the code does not have yet:
 
-- the goal check after a turn (section 8.5 of the design)
 - the graph of phase 10 of the plan
 - the replay of a session from its recorded results
 - the reviewer

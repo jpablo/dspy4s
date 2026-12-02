@@ -45,9 +45,10 @@ final class FakeFiles(delayMillis: Long = 0L) extends Files:
 
 /** The `Turn` of a test, with fixed inputs and a fixed clock. */
 final class FakeTurn(inputs: Map[String, Json] = Map.empty) extends Turn:
-  def now(): Long                       = 1000L
-  def input(name: String): Option[Json] = inputs.get(name)
-  def zoom(ref  : String): String       = s"the part $ref of the memory"
+  def now(): Long                         = 1000L
+  def input(name  : String): Option[Json] = inputs.get(name)
+  def zoom(ref    : String): String       = s"the part $ref of the memory"
+  def manual(topic: String): String       = s"the topic [$topic] of the manual"
 
 /** The files of a test in memory: a read sees each earlier write and edit. A read of a missing file fails, and an edit
   * fails, and changes nothing, when the old text is not in the file one time.
@@ -242,6 +243,22 @@ class ScalaReplLaws extends munit.FunSuite:
     for mode <- Vector(nothing, readFiles, writeFiles) do
       val r = ScalaRepl(mode, Bindings(FakeTurn(), files = Option.when(mode.files != Access.None)(FakeFiles())))
       try assertEquals(r.run("""println(zoom("3.5"))""").output, "the part 3.5 of the memory")
+      finally r.close()
+  }
+
+  // The request of 2026-12-02: the model reads the manual of the harness when the person asks about the harness, in
+  // each kind of session, also in the controller, which has no shell.
+  test(
+    "Mode givens: manual(topic) needs no capability, so it compiles in each mode, and the empty topic is the default"
+  ) {
+    for mode <- Vector(nothing, readFiles, writeFiles) do
+      val r = ScalaRepl(mode, Bindings(FakeTurn(), files = Option.when(mode.files != Access.None)(FakeFiles())))
+      try
+        assertEquals(
+          r.run("""println(manual("sessions/Scopes"))""").output,
+          "the topic [sessions/Scopes] of the manual"
+        )
+        assertEquals(r.run("""println(manual())""").output, "the topic [] of the manual")
       finally r.close()
   }
 

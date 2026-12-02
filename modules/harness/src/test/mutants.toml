@@ -1377,3 +1377,47 @@ name = "Mutant: a file of the reference has no label"
 file = "ApiText.scala"
 old = "items(file.items)._2.label(file.name)"
 new = "items(file.items)._2.label(file.name).label(\"files\")"
+
+# ── The manual of the harness, read with manual(topic) (the request of 2026-12-02) ──
+
+[[mutant]]
+name = "Mutant: a part of a page of the manual goes on to the end of the page"
+[[mutant.edit]]
+file = "HarnessManual.scala"
+old = "val end   = found.lift(at + 1).fold(lines.length)(_._1)"
+new = "val end   = found.lift(at + 1).fold(lines.length)(_ => lines.length)"
+
+[[mutant]]
+name = "Mutant: the title of a part of the manual must have the same case"
+[[mutant.edit]]
+file = "HarnessManual.scala"
+old = "found.indexWhere(_._2.toLowerCase(Locale.ROOT) == title.toLowerCase(Locale.ROOT))"
+new = "found.indexWhere(_._2.toLowerCase(Locale.ROOT) == title)"
+
+[[mutant]]
+name = "Mutant: an include of a cell in a list item loses the indent of its line"
+[[mutant.edit]]
+file = "HarnessManual.scala"
+old = "case Some(lines) => lines.map(line => if line.isEmpty then line else indent + line).mkString(\"\\n\")"
+new = "case Some(lines) => lines.map(line => if line.isEmpty then line else line).mkString(\"\\n\")"
+
+[[mutant]]
+name = "Mutant: manual runs with no record in the journal"
+[[mutant.edit]]
+file = "Handlers.scala"
+old = 'def manual(topic: String): String       = recorder.call("manual", args("topic" -> text(topic)))(turn.manual(topic))'
+new = 'def manual(topic: String): String       = turn.manual(topic)'
+
+[[mutant]]
+name = "Mutant: a page of the manual gives all of its text and not its start and its parts"
+[[mutant.edit]]
+file = "HarnessManual.scala"
+old = "part.fold(Right(outline(page)))"
+new = "part.fold(Right(outline(page) + page.text))"
+
+[[mutant]]
+name = "Mutant: a long text of the manual comes in one answer and not in pieces"
+[[mutant.edit]]
+file = "HarnessManual.scala"
+old = "if text.length <= PieceChars then Vector(text)"
+new = "if text.length >= 0 then Vector(text)"

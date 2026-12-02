@@ -2,7 +2,9 @@ package dspy4s.harness.host
 
 import dspy4s.core.contracts.{History, RuntimeContext}
 import dspy4s.core.prompt.Doc
-import dspy4s.harness.{ApiText, Harness, HarnessLimits, PolicyAdapter, PolicyInput, PolicyStep, ProjectFiles}
+import dspy4s.harness.{
+  ApiText, Harness, HarnessLimits, HarnessManual, PolicyAdapter, PolicyInput, PolicyStep, ProjectFiles
+}
 import dspy4s.harness.ScriptLm
 import dspy4s.harness.Models.{policy, withModel}
 import dspy4s.lm.contracts.LmRequest
@@ -231,6 +233,17 @@ class WorkTaskLaws extends munit.FunSuite:
         assertEquals(text.contains(Manual.forWork), ofPerson, text)
         assert(!text.contains(Manual.forController), text)
     assert(Manual.forWork.contains("This session is a work session"), Manual.forWork)
+  }
+
+  // The request of 2026-12-02: the manual in the task is a short core, and the model reads a page of the full manual
+  // with manual(topic) when the person asks. So the core names each page.
+  test("WorkTask: the manual of each kind of session names each page of the full manual and how to read it") {
+    Vector(Manual.forController, Manual.forWork).foreach { text =>
+      assert(text.contains("manual()") && text.contains("manual(\"sessions/Scopes\")"), text)
+      HarnessManual.pages.foreach(page =>
+        assert(text.contains(s"${page.name}: ${page.title}"), s"${page.name}:\n$text")
+      )
+    }
   }
 
   test("WorkTask: the outline of the task of the controller names the home, the approval rule and the commands") {

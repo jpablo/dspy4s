@@ -113,8 +113,9 @@ first message, with a link to the journal of each probe.
 **The `Chat` view** opens first. It shows the session as you saw it in the client, in one column in the center:
 
 - Your message is a bubble on the right, with its minute. Hover over the minute to see the time to the millisecond.
-- The reply has no bubble. It shows its Markdown: code blocks with a `Copy` button, inline code, bold, lists, tables
-  and links. A Scala code block has the colors of Scala. A line under the reply gives its minute and the time of the
+- The reply has no bubble. It shows its Markdown: code blocks with a `Copy` button, inline code, bold, strikethrough,
+  headings, quotes, lists, tables and links. A bare URL is a link. An image shows as a link to the image, so the page
+  loads nothing from a URL of the model. A Scala code block has the colors of Scala. A line under the reply gives its minute and the time of the
   turn.
 - Between the message and the reply, one line gives the work of the turn: a mark, the time, the steps, the cells, the
   API calls, the tokens of the model calls and the errors, for example `✓ Worked 6.2 s · 4 steps · 3 cells · 2 calls ·
@@ -161,7 +162,7 @@ with these tabs:
 | Tab | What it shows |
 |---|---|
 | `Instructions` | the objective, a table of the input and output fields, and the order of the markers. Click `Raw` to see the text, with the marker lines such as `[[ ## task ## ]]` in color. |
-| `Task` | the field `task` as Markdown. Click `Raw` to see the exact text, and `Markdown` to go back. When the journal records the parts of the task, the tab opens on `Parts`: each part of the task (the folder, the shell rules, each file of the project, the goal), with its text behind a click. A note says whether the recorded text is the task of the request. |
+| `Task` | the field `task` as Markdown. Click `Raw` to see the exact text, and `Markdown` to go back. When the journal records the parts of the task, the tab opens on `Parts`: each part of the task (the folder, the shell rules, each file of the project, the manual of the harness, the goal), with its text behind a click. A note says whether the recorded text is the task of the request. |
 | `API (N)` | each call of `object api`, with its first sentence. Click a call for its signature and its comment. The Scala source is folded. The signatures and the source have the colors of Scala. A note says whether the journal has a record of the reference, and whether the request has its text. |
 | `Settings` | the exchange of the request, the URL, each option, the place of the fixed fields, the size of each part, and the configuration of the last `Activated`, with its preamble in the colors of Scala |
 | `Changes` | only for a prompt that changed: the line diff of each part that changed. When the two calls have a record, it also names the parts of the task that changed, for example `goal / rule`. The box opens on this tab. |
@@ -264,9 +265,9 @@ An example of `exchanges.py --width 60`, with values for this page:
 2. Run `dspy4s-harness --inspect`, and open `http://127.0.0.1:7411/`. You must see the session, with your message in
    the column `First message`.
 
-3. Open the session. Find the first `StepStarted` row (its card says `Step 0`). Under it, the next exchange row has
-   the predictor `policy`. Click `request`. You must see the URL, the header `Authorization` with the value
-   `«secret:Authorization»`, and the body of the first policy call.
+3. Open the session, and click `Entries`. Find the first `StepStarted` row (its card says `Step 1`). Under it, the
+   next `HTTP` line has the predictor `policy`. Click its link `#N`, and then `Request`. You must see the URL, the
+   header `Authorization` with the value `«secret:Authorization»`, and the body of the first policy call.
 
 4. Click `later` until the title says `policy` again, and click `Diff`. You must see the lines that the second step
    added, for example the output of the cell. Then run `exchanges.py` on the exchange file of the session. You must see

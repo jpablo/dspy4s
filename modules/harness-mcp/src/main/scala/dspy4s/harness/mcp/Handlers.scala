@@ -60,3 +60,5 @@ object SystemTurn extends Turn:
   def input(name: String): Option[Json] = None
   def zoom(ref: String): String         =
     throw IllegalArgumentException(s"zoom($ref): the MCP server has no memory tree, so zoom has nothing to read")
+  def manual(topic: String): String =
+    throw IllegalArgumentException(s"manual($topic): the MCP server has no manual of the harness")
