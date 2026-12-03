@@ -2919,6 +2919,21 @@ These points are proposals for the review:
   model saw only its first 4,000 characters. A law keeps each answer below the limit. The journal records each call as
   a read-only operation. An audit of the pages against the code (2026-12-02)
   found 13 stale or false facts, which were fixed before the model read the pages.
+- Phase 2 of the manual (the request of 2026-12-02): a cell runs some commands of the client with `command(line)`, a
+  call of `Turn` with no capability. The person chose the set and the approval. `/status`, `/config`, `/jobs`,
+  `/effort` and `/goal` show a state, so they run at once. `/effort LEVEL`, `/goal set TEXT`, `/goal off` and
+  `/inspect` change something, so they wait for the person: the guard of a session of the person and the guard of the
+  controller have the rule `ClientCommand.AskRule` (`WorkRuntime.personGuard`, `Controller.guard`). The person keeps
+  `/goal on` and `/close`, because the kernel starts a goal loop only for the person (`Rejection.NotPerson`) and
+  refuses `/close` while a turn is open; the person keeps `/allow`, `/stop`, `/stopall`, `/stopjob` (a cell has
+  `stopJob`), the navigation and the commands that change only the client. `ClientCommand.kindOf` sorts a line, and
+  the recorder gives each call the arguments `line` and `kind` (`view` or `change`), so the guard tells them apart. A
+  line that a cell cannot run fails with the reason and leaves no record. Only a session that the person owns (owner
+  `User`: a work session of the person, or the controller) can run a change (`JournalTurn.command`). A session of
+  another session keeps `defaultGuard`, so its task has no text about `/allow`, and it runs only the views; the kernel
+  counts it as a session with a person (`Owner.hasPerson`), so a guard rule alone would not stop its change. The client runs the line with its own parser, views and `commandsFor` (`ModelCommands`), and gives the host
+  this as `WorkEnv.client` (`ClientCommands`), because harness-cli depends on harness-host. A session that was made
+  before this change keeps its old guard, so there a change runs with no approval.
 - The request of a call to the policy (2026-11-12). A measured request had no description of a field, the memory as a
   fake first step of the history with an empty reply, and the large fields after the history. So each later step
   reused only 256 of about 3,200 tokens from the cache of the endpoint.

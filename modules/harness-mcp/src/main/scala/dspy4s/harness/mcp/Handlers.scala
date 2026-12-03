@@ -62,3 +62,5 @@ object SystemTurn extends Turn:
     throw IllegalArgumentException(s"zoom($ref): the MCP server has no memory tree, so zoom has nothing to read")
   def manual(topic: String): String =
     throw IllegalArgumentException(s"manual($topic): the MCP server has no manual of the harness")
+  def command(line: String): String =
+    throw IllegalArgumentException(s"command($line): the MCP server has no terminal client")

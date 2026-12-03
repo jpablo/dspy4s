@@ -49,6 +49,7 @@ final class FakeTurn(inputs: Map[String, Json] = Map.empty) extends Turn:
   def input(name  : String): Option[Json] = inputs.get(name)
   def zoom(ref    : String): String       = s"the part $ref of the memory"
   def manual(topic: String): String       = s"the topic [$topic] of the manual"
+  def command(line: String): String       = s"the client ran [$line]"
 
 /** The files of a test in memory: a read sees each earlier write and edit. A read of a missing file fails, and an edit
   * fails, and changes nothing, when the old text is not in the file one time.

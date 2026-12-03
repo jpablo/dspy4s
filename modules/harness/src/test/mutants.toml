@@ -1421,3 +1421,26 @@ name = "Mutant: a long text of the manual comes in one answer and not in pieces"
 file = "HarnessManual.scala"
 old = "if text.length <= PieceChars then Vector(text)"
 new = "if text.length >= 0 then Vector(text)"
+
+# ── The commands of the client that a cell runs (phase 2 of the manual, the request of 2026-12-02) ──
+
+[[mutant]]
+name = "Mutant: a change of the client is a view, so it runs with no approval"
+[[mutant.edit]]
+file = "ClientCommand.scala"
+old = 'case List("/effort", _) | List("/goal", "off") | List("/inspect")                         => Kind.Change'
+new = 'case List("/effort", _) | List("/goal", "off") | List("/inspect")                         => Kind.View'
+
+[[mutant]]
+name = "Mutant: each call of command has the kind view in its record"
+[[mutant.edit]]
+file = "Handlers.scala"
+old = 'recorder.call("command", args("line" -> text(line.trim), "kind" -> text(word)))(turn.command(line))'
+new = 'recorder.call("command", args("line" -> text(line.trim), "kind" -> text(word.take(0) + ClientCommand.ViewWord)))(turn.command(line))'
+
+[[mutant]]
+name = "Mutant: a session that the person does not own runs a change"
+[[mutant.edit]]
+file = "Handlers.scala"
+old = "journal.state.config.owner != Owner.User then"
+new = "journal.state.config.owner == Owner.Optimizer then"

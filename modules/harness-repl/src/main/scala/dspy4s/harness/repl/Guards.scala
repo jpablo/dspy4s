@@ -63,6 +63,7 @@ private final class GatedTurn(inner: Turn, gate: CallGate) extends Turn:
   def input(name  : String): Option[Json] = inner.input(name)
   def zoom(ref    : String): String       = gate("zoom")(inner.zoom(ref))
   def manual(topic: String): String       = gate("manual")(inner.manual(topic))
+  def command(line: String): String       = gate("command")(inner.command(line))
 
 private final class GatedFiles(inner: Files, gate: CallGate) extends Files:
   def read(path : String): String                                = gate("read")(inner.read(path))

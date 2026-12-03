@@ -204,7 +204,8 @@ class WorkTaskLaws extends munit.FunSuite:
 
   test("WorkTask: a task with no approval, no files and no goal has no span for them") {
     val scope = scopes.head
-    val task  = WorkRuntime.taskParts(SessionId("fake-1"), configs(scope).head, scope, shells.head)
+    val plain = configs(scope).head.copy(guard = Guard.allowAll)
+    val task  = WorkRuntime.taskParts(SessionId("fake-1"), plain, scope, shells.head)
     assertEquals(
       WorkTask.render.render(task).outline.map(_.path),
       Vector(Vector("folder"), Vector("shell"), Vector("commands"))
@@ -243,6 +244,15 @@ class WorkTaskLaws extends munit.FunSuite:
       HarnessManual.pages.foreach(page =>
         assert(text.contains(s"${page.name}: ${page.title}"), s"${page.name}:\n$text")
       )
+    }
+  }
+
+  // Phase 2 of the manual (the request of 2026-12-02): the manual tells the model which commands of the client a cell
+  // runs with command(line), and that a change waits for /allow.
+  test("WorkTask: the manual of each kind of session names the commands that a cell can run, and the approval") {
+    Vector(Manual.forController, Manual.forWork).foreach { text =>
+      Vector("command(line)", "/status", "/effort LEVEL", "/goal set TEXT", "/goal off", "/inspect", "/allow")
+        .foreach(word => assert(text.contains(word), s"$word:\n$text"))
     }
   }
 

@@ -458,3 +458,30 @@ name = "Mutant: the manual in the task does not name the pages of the full manua
 file = "Manual.scala"
 old = 'Vector(s"$Lead\n$Core", Commands, sessions(controller), CommandLine, Pages).mkString("\n\n")'
 new = 'Vector(s"$Lead\n$Core", Commands, sessions(controller), CommandLine).mkString("\n\n")'
+
+# ── The commands of the client that a cell runs (phase 2 of the manual, the request of 2026-12-02) ──
+
+[[mutant]]
+name = "Mutant: a session of the person runs a change of the client with no approval"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "def personGuard(mode: Mode): Guard = Guard(ClientCommand.AskRule +: defaultGuard(mode).rules)"
+new = "def personGuard(mode: Mode): Guard = Guard(defaultGuard(mode).rules)"
+
+[[mutant]]
+name = "Mutant: the controller runs a change of the client with no approval"
+[[mutant.edit]]
+file = "Controller.scala"
+old = """
+    ClientCommand.AskRule
+  ))"""
+new = """
+    VerdictRule(GuardRule("start", ArgMatch.Prefix("kind", ClientCommand.ChangeWord)), Verdict.Ask)
+  ))"""
+
+[[mutant]]
+name = "Mutant: a cell runs the command of the client for another session"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = 'env.client.run(session, line).fold(error => throw IllegalArgumentException(s"command: $error"), identity)'
+new = 'env.client.run(SessionId("fake-other"), line).fold(error => throw IllegalArgumentException(s"command: $error"), identity)'

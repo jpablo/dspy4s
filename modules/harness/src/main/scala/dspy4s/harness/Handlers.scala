@@ -2,7 +2,7 @@ package dspy4s.harness
 
 import dspy4s.harness.guest.{Children, Data, Delivery, Files, JobId, JobStatus, Llm, Scope, SessionCard, SessionRef}
 import dspy4s.harness.guest.{Sessions, Shell, StrategyName, Store, Turn}
-import dspy4s.harness.kernel.{EffectId, EffectResult, Running}
+import dspy4s.harness.kernel.{EffectId, EffectResult, Owner, Running}
 import dspy4s.harness.kernel.Moves.*
 import dspy4s.harness.repl.Bindings
 import dspy4s.harness.sandbox.{Layout, Profile}
@@ -234,9 +234,15 @@ final class SnapshotStore extends Store:
 
 /** The `Turn` of a session (5.1): the time of `clock`, the values of the input fields from `SessionState.inputs`, and
   * `zoom`, which reads `zooms`. The effects of the session set the reader of `zooms` after each update (7.1).
-  * `recorded` records each `now`, so a replay gets the same time.
+  * `recorded` records each `now`, so a replay gets the same time. `commands` runs a line of the terminal client for
+  * this session (`ClientCommand`); a session with no client has none, and `command` fails.
   */
-final class JournalTurn(journal: Journal, clock: () => Long, zooms: ZoomSource = ZoomSource()) extends Turn:
+final class JournalTurn(
+    journal : Journal,
+    clock   : () => Long,
+    zooms   : ZoomSource       = ZoomSource(),
+    commands: String => String = JournalTurn.NoClient
+) extends Turn:
   def now(): Long                       = clock()
   def input(name: String): Option[Json] = journal.state.inputs.get(name)
 
@@ -249,6 +255,27 @@ final class JournalTurn(journal: Journal, clock: () => Long, zooms: ZoomSource =
     */
   def manual(topic: String): String =
     HarnessManual.read(topic).fold(error => throw IllegalArgumentException(s"manual: $error"), identity)
+
+  /** The text of the line `line` of the client. A line that a cell cannot run fails the cell with the reason. Only a
+    * session that the person owns (a work session of the person, or the controller) can run a change: its guard asks
+    * the person first (`ClientCommand.AskRule`). A session that another session started has no such rule, so it runs
+    * only a view.
+    */
+  def command(line: String): String =
+    ClientCommand.refusal(line) match
+      case Some(reason) => throw IllegalArgumentException(s"command: $reason")
+      case None         =>
+        if ClientCommand.kindOf(line) == ClientCommand.Kind.Change && journal.state.config.owner != Owner.User then
+          throw IllegalArgumentException(
+            s"command: ${line.trim} changes the session, and only a session that the person owns can run a change."
+          )
+        else commands(line.trim)
+
+object JournalTurn:
+
+  /** The commands of a session with no terminal client: each one fails. */
+  val NoClient: String => String = line =>
+    throw IllegalArgumentException(s"command: this session has no terminal client, so it cannot run ${line.trim}.")
 
 /** `recorded(h)` of 5.3 for each handler of `bindings`: each call of the guest API goes through `recorder`. `input`
   * reads the journal, so it is not an effect. With `root`, the path of a file call is absolute and normal in the
@@ -275,6 +302,12 @@ def recorded(bindings: Bindings, recorder: Recorder, root: Option[Path] = None):
       def input(name  : String): Option[Json] = turn.input(name)
       def zoom(ref    : String): String       = recorder.call("zoom", args("ref" -> text(ref)))(turn.zoom(ref))
       def manual(topic: String): String       = recorder.call("manual", args("topic" -> text(topic)))(turn.manual(topic))
+      // A line that a cell cannot run fails before the record. The kind tells the guard a view from a change.
+      def command(line: String): String =
+        val kind = ClientCommand.word(ClientCommand.kindOf(line))
+        kind.fold(turn.command(line)) { word =>
+          recorder.call("command", args("line" -> text(line.trim), "kind" -> text(word)))(turn.command(line))
+        }
     ,
     files = bindings.files.map { inner =>
       new Files:

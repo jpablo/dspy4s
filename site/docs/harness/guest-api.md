@@ -11,7 +11,7 @@ mode of the session gives. Thus a call that the mode does not give does not comp
 
 There are seven capabilities: `Files`, `Shell`, `Network`, `Llm`, `Store`, `Sessions` and `Children`. The bare type of
 a capability can only read. The type `T^` can also change something. For example, the bare `Files` gives `read`, and
-`Files^` also gives `write` and `edit`. Six calls need no capability, and each cell can use them.
+`Files^` also gives `write` and `edit`. Seven calls need no capability, and each cell can use them.
 
 | Call | Needs | What it does |
 |---|---|---|
@@ -20,6 +20,7 @@ a capability can only read. The type `T^` can also change something. For example
 | `input[A: Data](name: String): A` | nothing | Gives the value of an input field of the session. The sessions of the terminal client have no input field. |
 | `submit(value: String): Nothing` | nothing | Ends the cell and the turn with the value. See [submit](#submit). |
 | `zoom(ref: String): String` | nothing | Gives a part of the memory of this session. See [Memory](memory.md). |
+| `command(line: String): String` | nothing | Runs a command of the terminal client for this session, and gives the text that the client shows for it. `/status`, `/config`, `/jobs`, `/effort` and `/goal` show a state at once. `/effort LEVEL`, `/goal set TEXT`, `/goal off` and `/inspect` change something, so the call waits for your approval (`/allow`). Each other command gives an error with the reason. See [The commands that the model runs](terminal-client.md#the-commands-that-the-model-runs). |
 | `manual(topic: String = ""): String` | nothing | Gives a part of this manual, for a question of the person about the harness. The empty topic gives the list of the pages and their parts. A page, for example `memory`, gives the start of the page and the list of its parts. A page and the title of one of its parts, for example `sessions/Scopes`, gives that part. A text that is longer than the output of a cell comes in pieces, and the end of each piece names the next one, for example `sessions/Scopes#2`. An unknown topic gives an error. |
 | `read(path: String): String` | `Files` | Gives the text of a file in UTF-8. A path is relative to the folder of the session. A file that does not exist, a path outside the folder, or a closed file such as `.env` gives an error. |
 | `write(path: String, content: String): Unit` | `Files^` | Replaces the whole file, and makes the folders of the path. A read-only part such as `.git` gives an error. |

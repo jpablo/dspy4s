@@ -82,7 +82,8 @@ class ConfigLaws extends munit.FunSuite:
       "  option reasoning_effort: \"low\"",
       "  context window: 128,000 tokens",
       "  this session: Files^, Shell^, Llm^ and Store^",
-      "  rules: none, so each call runs",
+      // A work session of the person asks before a change of the client (phase 2 of the manual, 2026-12-02).
+      "  Ask: command with kind starting with \"change\"",
       s"  for this session: ${callText(start)}",
       "  steps of a turn: 10",
       "  turns with no person: 8",

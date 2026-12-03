@@ -663,7 +663,8 @@ class CliLaws extends munit.FunSuite:
         None,
         "",
         () => ModelFacts.unknown,
-        ClientFacts(root, "", false, port)
+        ClientFacts(root, "", false, port),
+        _ => ()
       ): Unit
     }
     try

@@ -57,7 +57,8 @@ object Manual:
   val Lead: String =
     "The manual of the harness. When the person asks how the harness works, what makes it different, its limits, its " +
       "setup, the controller and the sessions, or a command or a flag of the client, explain it from this manual, and " +
-      "tell the person what to type or which flag to pass. Only the person types a command or passes a flag."
+      "tell the person what to type or which flag to pass. A cell can run some commands of the client with " +
+      "command(line) (the commands below), and the person types each other command and passes each flag."
 
   /** The core of the manual (the request of 2026-12-02): what the harness is, what makes it different from other agent
     * harnesses, its words, its limits and its setup. The full manual is in the pages that a cell reads with
@@ -130,7 +131,12 @@ object Manual:
       "/close ends the session as parked. With --controller, it also shows and runs the release plan of the " +
       "session. /close merged, /close abandoned REASON and /close replaced ID end it with another outcome. The " +
       "controller never ends.\n" +
-      "/quit ends the client. The sessions stay open."
+      "/quit ends the client. The sessions stay open.\n" +
+      "A cell runs some of these commands with command(line), and gets the text that the client shows. /status, " +
+      "/config, /jobs, /effort and /goal show a state at once, for example println(command(\"/status\")). /effort " +
+      "LEVEL, /goal set TEXT, /goal off and /inspect change something, so the call waits for the approval of the " +
+      "person: end the turn, and ask the person to type /allow. Only the person types the other commands, for example " +
+      "/allow, /goal on, /close and /stop."
 
   /** How the controller and the work sessions work. The first sentences tell the model which kind of session it is: the
     * controller when `controller` is true, and else a work session.

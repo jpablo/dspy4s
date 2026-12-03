@@ -3,7 +3,7 @@ package dspy4s.harness.host
 import dspy4s.core.contracts.{DynamicValues, RuntimeContext}
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.harness.{
-  HarnessLimits, MemoryTree, Models, Place, PolicyRunner, ProjectFiles, RequestLm, Secrets, StreamLm
+  ClientCommand, HarnessLimits, MemoryTree, Models, Place, PolicyRunner, ProjectFiles, RequestLm, Secrets, StreamLm
 }
 import dspy4s.harness.Models.policy
 import dspy4s.harness.guest.{Access, JobStatus, Mode, Scope, StrategyName}
@@ -81,7 +81,8 @@ class WorkLaws extends munit.FunSuite:
     def count(task: String): Int = task.split(java.util.regex.Pattern.quote(rule), -1).length - 1
 
     val scope = Path.of("/tmp/fake-scope")
-    val mine  = WorkRuntime.config(scope, "fake-model", limits)
+    // A session of the person asks before a change of the client (phase 2 of the manual), so its guard can ask.
+    val mine  = WorkRuntime.config(scope, "fake-model", limits).copy(guard = Guard.allowAll)
     val asks  = mine.copy(guard = WorkRuntime.defaultGuard(Mode.local.copy(network = Access.Full)))
     val owned = asks.copy(owner = Owner.Session(Controller.id), goal = Some("Fix the fake build"))
     val once  = Vector(
@@ -90,7 +91,8 @@ class WorkLaws extends munit.FunSuite:
       WorkRuntime.taskOf(id(2), owned, scope, "FAKE-SHELL", owes = true),
       WorkRuntime.taskOf(id(2), owned, scope, "FAKE-SHELL", owes = false),
       WorkRuntime.taskOf(id(2), owned, scope, "FAKE-SHELL", looping = true),
-      Controller.task(Path.of("/tmp/fake-home"))
+      Controller.task(Path.of("/tmp/fake-home")),
+      WorkRuntime.taskOf(id(1), WorkRuntime.config(scope, "fake-model", limits), scope, "FAKE-SHELL")
     )
     once.foreach(task => assertEquals(count(task), 1, task))
     val never = Vector(
@@ -131,8 +133,47 @@ class WorkLaws extends munit.FunSuite:
     val mine = WorkRuntime.config(scope, "fake-model", limits)
     assertEquals(
       WorkRuntime.taskOf(id(1), mine, scope, "FAKE-SHELL", owes = false),
-      WorkRuntime.chatTask(scope, "FAKE-SHELL")
+      WorkRuntime.chatTask(scope, "FAKE-SHELL", asks = true)
     )
+  }
+
+  // Phase 2 of the manual (the request of 2026-12-02): the model runs some commands of the client, and the person
+  // approves each change. A session of another session has no person to ask, so its guard has no such rule.
+  test(
+    "Work: a session of the person and the controller ask before a change of the client, an owned session does not"
+  ) {
+    val mine  = WorkRuntime.config(Path.of("/tmp/fake-scope"), "fake-model", limits)
+    val owned = WorkRuntime.ownedConfig(
+      "FAKE-GOAL",
+      Scope.Directory("/tmp/fake-scope"),
+      StrategyName.MemoryTree,
+      Controller.id,
+      Controller.config(Path.of("/tmp/fake-home"), "fake-model", limits),
+      limits
+    )
+    assert(mine.guard.rules.contains(ClientCommand.AskRule), mine.guard.toString)
+    assert(Controller.guard.rules.contains(ClientCommand.AskRule), Controller.guard.toString)
+    assert(!owned.guard.rules.contains(ClientCommand.AskRule), owned.guard.toString)
+  }
+
+  test("Work: command(line) of a cell reaches the commands of the client with the id of its session") {
+    val seen  = ConcurrentLinkedQueue[(SessionId, String)]()
+    val model = sessionModel(policy("I'll look.", Some("println(command(\"/goal\"))")), policy("FAKE-REPLY", None))
+    val place = Place()
+    try withRoot { root =>
+        val client: ClientCommands = (session, line) =>
+          seen.add(session -> line): Unit
+          Right(s"FAKE-VIEW of $line")
+        val env = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root, client = client)
+        withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, limits))) { host =>
+          val handle = opened(host, id(1), Some(WorkRuntime.config(place.root, "fake-model", limits)))
+          assert(host.runAs(id(1), message("m1", "FAKE-ASK"), Source.User).isRight)
+          assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+          assert(outputs(handle).exists(_.contains("FAKE-VIEW of /goal")), outputs(handle).toString)
+          assertEquals(seen.asScala.toVector, Vector(id(1) -> "/goal"))
+        }
+      }
+    finally place.close()
   }
 
   test("Work: each call to the policy of an owned session gets the task of the debt after the journal so far (8.6)") {
@@ -182,7 +223,7 @@ class WorkLaws extends munit.FunSuite:
     finally place.close()
   }
 
-  test("Work: config gives a chat turn of the user in workMode, the memory tree and the default guard") {
+  test("Work: config gives a chat turn of the user in workMode, the memory tree and the guard of the person") {
     val scope  = Path.of("/tmp/fake-scope")
     val config = WorkRuntime.config(scope, "fake-model", limits)
     assertEquals(config.kind, TurnKind.Chat)
@@ -190,7 +231,7 @@ class WorkLaws extends munit.FunSuite:
     assertEquals(config.owner, Owner.User)
     assertEquals((config.mode, config.ceiling), (WorkRuntime.workMode, WorkRuntime.workMode))
     assertEquals(config.scope, Scope.Directory(scope.toString))
-    assertEquals(config.guard, WorkRuntime.defaultGuard(WorkRuntime.workMode))
+    assertEquals(config.guard, WorkRuntime.personGuard(WorkRuntime.workMode))
     assertEquals(config.model.model, "fake-model")
     assertEquals(config.strategy, StrategyName.MemoryTree)
   }
@@ -212,7 +253,10 @@ class WorkLaws extends munit.FunSuite:
     val scope = Path.of("/tmp/fake-scope")
     val home  = Path.of("/tmp/fake-home")
     val mine  = WorkRuntime.config(scope, "fake-model", limits)
-    assertEquals(WorkRuntime.taskOf(id(1), mine, scope, "FAKE-SHELL"), WorkRuntime.chatTask(scope, "FAKE-SHELL"))
+    assertEquals(
+      WorkRuntime.taskOf(id(1), mine, scope, "FAKE-SHELL"),
+      WorkRuntime.chatTask(scope, "FAKE-SHELL", asks = true)
+    )
     assertEquals(
       WorkRuntime.taskOf(Controller.id, Controller.config(home, "fake-model", limits), home, "FAKE-SHELL"),
       Controller.task(home)
@@ -1233,7 +1277,7 @@ class WorkLaws extends munit.FunSuite:
     val mine  = WorkRuntime.config(scope, "fake-model", limits)
     val files = Vector(ProjectFiles.Part("FAKE.md", "FAKE-PROJECT\n", 13))
     val task  = WorkRuntime.taskOf(id(1), mine, scope, "FAKE-SHELL", files)
-    assertEquals(task, WorkRuntime.chatTask(scope, "FAKE-SHELL", files))
+    assertEquals(task, WorkRuntime.chatTask(scope, "FAKE-SHELL", files, asks = true))
     assert(task.indexOf("FAKE-PROJECT") > task.indexOf("FAKE-SHELL"), task)
     val owned   = mine.copy(owner = Owner.Session(Controller.id), goal = Some("fake goal"))
     val ownTask = WorkRuntime.taskOf(SessionId("fake-owned"), owned, scope, "FAKE-SHELL", files)

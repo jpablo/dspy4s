@@ -8,6 +8,7 @@ import dspy4s.harness.guest.{JobStatus, SessionCard}
 import dspy4s.harness.inspect.{Inspector, Served}
 import dspy4s.harness.host.{
   Behind,
+  ClientCommands,
   Controller,
   ExchangeFile,
   Feed,
@@ -139,8 +140,19 @@ object Cli:
     try
       RuntimeEnvironment.withSettings(RuntimeContext(lm = Some(model), adapter = Some(ChatAdapter()))) {
         given RuntimeContext = RuntimeEnvironment.current
-        val work             =
-          WorkEnv(home, HostList.empty, Backends.detect(), secrets, cli.root, options, ExchangeFile.enabled(env))
+        // The commands of the client that a cell runs with `command(line)` (`ModelCommands`). The loop gives the link
+        // of `/inspect`, so the client sets them when its loop starts.
+        val forCells = AtomicReference[ClientCommands](ClientCommands.none)
+        val work     = WorkEnv(
+          home,
+          HostList.empty,
+          Backends.detect(),
+          secrets,
+          cli.root,
+          options,
+          ExchangeFile.enabled(env),
+          client = (session, line) => forCells.get.run(session, line)
+        )
         LocalHost.startWith(cli.root, peers => WorkRuntime.forHost(work, cli.limits)(peers), secrets) match
           case Left(error) =>
             System.err.println(printable(s"The host did not start: ${error.words}"))
@@ -176,8 +188,12 @@ object Cli:
                   console.print(
                     s"The session ${visible(handle.id.value)} is open. Type a message, or /help for the commands."
                   )
-                  val client = ClientFacts(cli.root, base, ExchangeFile.enabled(env), cli.port)
-                  if loop(handle, console, cli.script, Some(desk), home.toString, () => facts.get, client) then 0
+                  val client                                       = ClientFacts(cli.root, base, ExchangeFile.enabled(env), cli.port)
+                  def register(inspect: SessionId => String): Unit =
+                    val open = (id: SessionId) => host.open(id, None).left.map(_.words)
+                    forCells.set(ModelCommands(open, () => facts.get, client, home.toString, inspect))
+                  if loop(handle, console, cli.script, Some(desk), home.toString, () => facts.get, client, register)
+                  then 0
                   else 1
             finally
               // The person gets the terminal back first, because the close of the host can wait for the stop of jobs.
@@ -270,7 +286,7 @@ object Cli:
 
   /** The loop of the client with `desk` and the home folder `home`, and with no facts of the model. */
   def loop(handle: SessionHandle, console: ClientConsole, script: Boolean, desk: Option[Desk], home: String): Boolean =
-    loop(handle, console, script, desk, home, () => ModelFacts.unknown, ClientFacts.unknown)
+    loop(handle, console, script, desk, home, () => ModelFacts.unknown, ClientFacts.unknown, _ => ())
 
   /** The loop of the client: a thread prints `entryText` of each entry of the feed of `handle`, and another thread
     * reads the lines of `console` and runs the commands of `commandsFor`.
@@ -327,13 +343,14 @@ object Cli:
     *     client has one session, and `/close OUTCOME` sends `Close` with no release.
     */
   def loop(
-      handle : SessionHandle,
-      console: ClientConsole,
-      script : Boolean,
-      desk   : Option[Desk],
-      home   : String,
-      facts  : () => ModelFacts,
-      client : ClientFacts
+      handle  : SessionHandle,
+      console : ClientConsole,
+      script  : Boolean,
+      desk    : Option[Desk],
+      home    : String,
+      facts   : () => ModelFacts,
+      client  : ClientFacts,
+      register: (SessionId => String) => Unit
   ): Boolean =
     val done  = CountDownLatch(1)
     val rich  = console.rich
@@ -391,6 +408,8 @@ object Cli:
           case Right(now)  =>
             served.set(Some(now))
             inspectText(now, session, client.inspectPort)
+    // A cell runs the commands of the client with `command(line)` (`ModelCommands`), with this `/inspect`.
+    register(inspect)
     // The script mode: the reader waits until the session has no open turn, until its feed ends, or until the loop
     // ends.
     def idle(): Unit =

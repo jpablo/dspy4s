@@ -31,7 +31,8 @@ final case class WorkEnv(
     secrets       : Secrets,
     journals      : Path,
     summaryOptions: DynamicValue.Record = DynamicValue.Record.empty,
-    exchanges     : Boolean             = true
+    exchanges     : Boolean             = true,
+    client        : ClientCommands      = ClientCommands.none
 )
 
 object WorkEnv:
@@ -193,7 +194,14 @@ final class WorkRuntime(
           if session == Controller.id then Vector.empty
           else reader.fold(Vector.empty[ProjectFiles.Part])(ProjectFiles.of)
         val bindings = Bindings(
-          turn = JournalTurn(journal, () => System.currentTimeMillis(), zooms),
+          // A cell runs a line of the terminal client for this session with `command` (`ClientCommands`).
+          turn = JournalTurn(
+            journal,
+            () => System.currentTimeMillis(),
+            zooms,
+            line =>
+              env.client.run(session, line).fold(error => throw IllegalArgumentException(s"command: $error"), identity)
+          ),
           files = reader,
           shell = Option.when(config.mode.shell == Access.Full)(JobShell(commands, jobs, journal)),
           llm = Option.when(config.mode.llm == Access.Full)(LeafLlm(subQuery, () => turns.current, host, limits.batch)),
@@ -571,6 +579,12 @@ object WorkRuntime:
       env = Set.empty
     )
 
+  /** The guard of a work session of the person: `defaultGuard`, and the approval of the person before each command of
+    * the client that changes something (`ClientCommand.AskRule`, phase 2 of the manual, 2026-12-02). A session of
+    * another session keeps `defaultGuard`, and `JournalTurn.command` refuses each change there.
+    */
+  def personGuard(mode: Mode): Guard = Guard(ClientCommand.AskRule +: defaultGuard(mode).rules)
+
   /** The first rules of 5.5: in a mode with `Network^`, `exec` and `spawn` with the prefix `git push` get `Ask`. In
     * another mode the sandbox already stops a push, so the guard has no rule.
     */
@@ -601,7 +615,7 @@ object WorkRuntime:
       strategy = StrategyName.MemoryTree,
       scope = Scope.Directory(scope.toString),
       owner = Owner.User,
-      guard = defaultGuard(workMode),
+      guard = personGuard(workMode),
       preamble = preamble(summon[Data[String]].shape).getOrElse(""),
       model = ModelChoice(model, options),
       goal = None,

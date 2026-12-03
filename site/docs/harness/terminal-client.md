@@ -191,6 +191,22 @@ A line that starts with `/` is a command. Each other line is a message to the se
     ran, the client shows the controller. Only `/quit` and the end of the input end the client.
     [Sessions and the controller](sessions.md) tells more.
 
+## The commands that the model runs
+
+The model can run some commands of the client itself, with the call `command(line)` in a cell. It gets the text that
+the client shows to you for the same line.
+
+| Commands | What happens |
+|---|---|
+| `/status`, `/config`, `/jobs`, `/effort` and `/goal` | They show a state, so they run at once. |
+| `/effort LEVEL`, `/goal set TEXT`, `/goal off` and `/inspect` | They change something, so the call waits for your approval. The turn ends, and you type `/allow` to run it. |
+| Each other command, for example `/allow`, `/goal on`, `/close`, `/stop` and `/open` | Only you type it. The cell gets an error with the reason. |
+
+The kernel starts a goal loop only for you, and it refuses `/close` while a turn is open, and a cell always runs in a
+turn. So `/goal on` and `/close` stay with you. Only a session that you own (a work session that you started, or the
+controller) can run a change. A session that another session started can only run the commands that show a state. The journal records each call with its line and its kind
+(`view` or `change`).
+
 ## The keys
 
 | Key | What it does |

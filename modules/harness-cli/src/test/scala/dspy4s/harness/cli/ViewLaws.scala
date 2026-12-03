@@ -1,6 +1,6 @@
 package dspy4s.harness.cli
 
-import dspy4s.harness.{HarnessLimits, Support}
+import dspy4s.harness.{ClientCommand, HarnessLimits, Support}
 import dspy4s.harness.guest.{JobStatus, Scope}
 import dspy4s.harness.host.{Behind, Controller, Feed, HostError, Manual, SessionHandle, WorkRuntime, jobName}
 import dspy4s.harness.kernel.*
@@ -492,6 +492,88 @@ class ViewLaws extends munit.FunSuite:
     Vector("--controller --session fake-1", "--inspect --controller").foreach(line =>
       assert(CliArgs.parse(line.split(' ').toVector, home, Path.of("/tmp")).isLeft, line)
     )
+  }
+
+  // Phase 2 of the manual (the request of 2026-12-02): a cell runs some commands of the client with command(line). The
+  // harness sorts a line by its kind (ClientCommand), and the client runs it with its own parser and views, so the kinds
+  // must agree with the parser.
+  test("CLI: each command of /help has a kind for a cell, and the kind agrees with the parser of the client") {
+    val samples = Vector(
+      "/stop",
+      "/stopall",
+      "/allow",
+      "/jobs",
+      "/stopjob 1.0",
+      "/status",
+      "/config",
+      "/reasoning off",
+      "/effort",
+      "/effort high",
+      "/show 3",
+      "/inspect",
+      "/goal",
+      "/goal on 5",
+      "/goal off",
+      "/goal set Fix it",
+      "/wait 1",
+      "/help",
+      "/close",
+      "/close merged",
+      "/close abandoned no time",
+      "/close replaced abc",
+      "/sessions",
+      "/open abc",
+      "/controller",
+      "/reopen abc",
+      "/quit"
+    )
+    val words = commandHelp.map(_._1.takeWhile(_ != ' ')).distinct
+    words.foreach(word => assert(samples.exists(_.split(' ').head == word), s"no sample of $word"))
+    samples.foreach { line =>
+      val parsed = parseLine(line)
+      ClientCommand.kindOf(line) match
+        case ClientCommand.Kind.View => assert(
+            parsed match
+              case Line.Status | Line.Config | Line.Jobs | Line.Effort(None) | Line.Goal(GoalLine.Show) => true
+              case _                                                                                    => false,
+            s"$line is a view, and the client parses $parsed"
+          )
+        case ClientCommand.Kind.Change => assert(
+            parsed match
+              case Line.Effort(Some(_)) | Line.Goal(GoalLine.Change(_)) | Line.Goal(GoalLine.Off) | Line.Inspect => true
+              case _                                                                                             => false,
+            s"$line is a change, and the client parses $parsed"
+          )
+        case ClientCommand.Kind.PersonOnly(_) => ()
+        case ClientCommand.Kind.Unknown       => fail(s"$line has no kind")
+    }
+  }
+
+  test("CLI: ModelCommands gives a cell the text of a view, and sends the commands of a change to its session") {
+    val handle = LogHandle(Vector.empty, jobs, Map.empty, endAfter = false)
+    val facts  = ModelFacts(None, Vector("low", "high"))
+    val model  = ModelCommands(
+      _ => Right(handle),
+      () => facts,
+      ClientFacts.unknown,
+      "/tmp/fake-home",
+      id => s"FAKE-LINK ${id.value}"
+    )
+    def run(line: String): Either[String, String] = model.run(handle.id, line)
+    assertEquals(run("/goal"), Right(loopText(handle.state)))
+    assertEquals(run("/effort"), Right(effortText(handle.state, facts.choices)))
+    assertEquals(
+      run("/config"),
+      Right(configText(handle.id, handle.state, ClientFacts.unknown, facts, "/tmp/fake-home"))
+    )
+    assertEquals(run("/inspect"), Right("FAKE-LINK fake-log"))
+    assertEquals(run("/effort high"), Right("The effort of the next steps is now high."))
+    assertEquals(run("/goal set Fix the build"), Right("The goal of the session is now: Fix the build"))
+    val sent = handle.ran.asScala.toVector
+    assert(sent.exists { case Command.ChangeModel(_) => true; case _ => false }, sent.toString)
+    assert(sent.contains(Command.ChangeGoal("Fix the build")), sent.toString)
+    assert(run("/effort huge").left.exists(_.contains("huge")), run("/effort huge").toString)
+    assert(run("/allow").isLeft && run("/goal on 5").isLeft)
   }
 
 /** A console that gives `items` and then `End`, and keeps each text that the loop prints. `whenRead(n)` runs an action

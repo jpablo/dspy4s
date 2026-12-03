@@ -1,0 +1,113 @@
+package dspy4s.harness
+
+import dspy4s.harness.ClientCommand.Kind
+import dspy4s.harness.guest.NeedsApproval
+import dspy4s.harness.kernel.*
+import dspy4s.harness.repl.Bindings
+import zio.blocks.schema.json.Json
+
+import scala.collection.mutable.ListBuffer
+
+/** The laws of `command(line)` (phase 2 of the manual, the request of 2026-12-02): which lines a cell can run, the
+  * approval of the person before a change, and the record of each call.
+  */
+class ClientCommandLaws extends munit.FunSuite:
+
+  /** A journal of a session of the person with `guard`, with an open cell. */
+  private def inCell(guard: Guard, owner: Owner = Owner.User): MemoryJournal =
+    val j = Support.journal()
+    Support.open(j, Support.config(kind = TurnKind.Chat).copy(guard = guard, owner = owner))
+    j.commitEntries(Entry.StepStarted(0)): Unit
+    j.run(TestStates.commitOf(j.state, Entry.Acted("", "", Some("code"))), Source.Policy): Unit
+    j
+
+  private def started(j: Journal): Vector[(String, Json)] =
+    j.log.map(_.entry).collect { case Entry.EffectStarted(_, op, args) => (op, args) }
+
+  private def personOnly(line: String): Unit =
+    ClientCommand.kindOf(line) match
+      case Kind.PersonOnly(reason) => assert(reason.nonEmpty, line)
+      case other                   => fail(s"$line is $other")
+
+  test("Commands: the views, the changes, the commands of the person and the other lines") {
+    Vector("/status", " /config ", "/jobs", "/effort", "/goal").foreach(line =>
+      assertEquals(ClientCommand.kindOf(line), Kind.View, line)
+    )
+    Vector("/effort high", "/goal set Fix the build", "/goal off", "/inspect").foreach(line =>
+      assertEquals(ClientCommand.kindOf(line), Kind.Change, line)
+    )
+    // The kernel starts a goal loop only for the person, and it refuses /close during a turn (choice of 2026-12-02).
+    Vector(
+      "/goal on",
+      "/goal on 5",
+      "/close",
+      "/close merged",
+      "/allow",
+      "/allow 3 turn",
+      "/stop",
+      "/stopall",
+      "/stopjob 1.0",
+      "/quit",
+      "/wait 5",
+      "/reasoning full",
+      "/help",
+      "/show 3",
+      "/sessions",
+      "/open abc",
+      "/reopen abc",
+      "/controller"
+    ).foreach(personOnly)
+    Vector("", "hello", "/effort high low", "/goal set", "/status now", "/nothing").foreach(line =>
+      assertEquals(ClientCommand.kindOf(line), Kind.Unknown, line)
+    )
+  }
+
+  test("Commands: a view runs at once, a change waits for the person, and each record holds the line and its kind") {
+    val j        = inCell(Guard(Vector(ClientCommand.AskRule)))
+    val recorder = Recorder(j)
+    recorder.startCell(j.log.last.seq)
+    val ran  = ListBuffer[String]()
+    val turn = JournalTurn(
+      j,
+      () => 5L,
+      ZoomSource(),
+      line =>
+        (ran += line): Unit; s"the text of $line"
+    )
+    val bound = recorded(Bindings(turn = turn), recorder)
+    assertEquals(bound.turn.command(" /status "), "the text of /status")
+    intercept[NeedsApproval](bound.turn.command("/effort high")): Unit
+    assertEquals(ran.toVector, Vector("/status"))
+    val calls = started(j)
+    assertEquals(calls.map(_._1), Vector("command", "command"))
+    assert(calls.head._2.toString.contains("/status") && calls.head._2.toString.contains(ClientCommand.ViewWord))
+    assert(calls(1)._2.toString.contains(ClientCommand.ChangeWord), calls(1)._2.toString)
+    assert(j.state.pending.exists(_.op == "command"), j.state.pending.toString)
+  }
+
+  test("Commands: a line that a cell cannot run fails with its reason, and the journal has no record of it") {
+    val j        = inCell(Guard.allowAll)
+    val recorder = Recorder(j)
+    recorder.startCell(j.log.last.seq)
+    val bound = recorded(Bindings(turn = JournalTurn(j, () => 5L, ZoomSource(), line => s"ran $line")), recorder)
+    val loop  = intercept[IllegalArgumentException](bound.turn.command("/goal on 5"))
+    assert(loop.getMessage.contains("only the person starts a goal loop"), loop.getMessage)
+    val other = intercept[IllegalArgumentException](bound.turn.command("/nothing"))
+    assert(other.getMessage.contains("is not a command that a cell can run"), other.getMessage)
+    assertEquals(started(j), Vector.empty)
+  }
+
+  test("Commands: a session that the person does not own runs no change, and a session with no client runs none") {
+    val owned = JournalTurn(
+      inCell(Guard.allowAll, Owner.Session(SessionId("controller"))),
+      () => 5L,
+      ZoomSource(),
+      l => s"ran $l"
+    )
+    assertEquals(owned.command("/status"), "ran /status")
+    val change = intercept[IllegalArgumentException](owned.command("/effort high"))
+    assert(change.getMessage.contains("only a session that the person owns"), change.getMessage)
+    val alone = JournalTurn(inCell(Guard.allowAll), () => 5L)
+    val none  = intercept[IllegalArgumentException](alone.command("/status"))
+    assert(none.getMessage.contains("no terminal client"), none.getMessage)
+  }

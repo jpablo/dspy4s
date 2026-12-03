@@ -1,6 +1,6 @@
 package dspy4s.harness.host
 
-import dspy4s.harness.HarnessLimits
+import dspy4s.harness.{ClientCommand, HarnessLimits}
 import dspy4s.harness.guest.{Access, Data, Mode, Scope, StrategyName, preamble}
 import dspy4s.harness.kernel.{ArgMatch, Guard, GuardRule, ModelChoice, Owner, SessionConfig, SessionId, Source}
 import dspy4s.harness.kernel.{TurnKind, Verdict, VerdictRule}
@@ -86,9 +86,13 @@ object Controller:
     )
 
   /** The guard of the controller (8.7): `Ask` for a `start` whose scope is a `Directory`, because that session works in
-    * a folder of the person. `mode` has no network, so the rules of 5.5 for `git push` do not apply.
+    * a folder of the person, and `Ask` for each command of the client that changes something (`ClientCommand.AskRule`,
+    * phase 2 of the manual, 2026-12-02). `mode` has no network, so the rules of 5.5 for `git push` do not apply.
     */
-  val guard: Guard = Guard(Vector(VerdictRule(GuardRule("start", ArgMatch.Prefix("kind", "Directory")), Verdict.Ask)))
+  val guard: Guard = Guard(Vector(
+    VerdictRule(GuardRule("start", ArgMatch.Prefix("kind", "Directory")), Verdict.Ask),
+    ClientCommand.AskRule
+  ))
 
   /** The source of a message of `sender` in the journal of another session (8.2): `Source.Controller` from the
     * controller, and `Source.Child(sender)` from another session.

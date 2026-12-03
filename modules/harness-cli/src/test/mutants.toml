@@ -195,3 +195,19 @@ name = "Mutant: the bold mark gives no attribute"
 file = "Console.scala"
 old = "case Mark.Bold      => style.bold()"
 new = "case Mark.Bold      => style"
+
+# ── The commands of the client that a cell runs (phase 2 of the manual, the request of 2026-12-02) ──
+
+[[mutant]]
+name = "Mutant: a change of a cell sends no command to its session"
+[[mutant.edit]]
+file = "ModelCommands.scala"
+old = 'handle.run(command).map(_ => ()).left.map(e => s"the session refused the command: ${e.words}")'
+new = 'Right(command).map(_ => ())'
+
+[[mutant]]
+name = "Mutant: the view /goal of a cell gives the text of another view"
+[[mutant.edit]]
+file = "ModelCommands.scala"
+old = "case Line.Goal(GoalLine.Show) => Right(loopText(state))"
+new = "case Line.Goal(GoalLine.Show) => Right(effortText(state, facts().choices))"
