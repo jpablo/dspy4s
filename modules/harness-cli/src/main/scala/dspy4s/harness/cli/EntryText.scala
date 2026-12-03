@@ -177,13 +177,13 @@ private[cli] def reasoningText(reasoning: String, view: ReasoningView): Option[S
   val text = reasoning.strip
   if text.isEmpty || view == ReasoningView.Off then None
   else if view == ReasoningView.Line then
-    Some(s"│ The reasoning has ${text.length} characters. /reasoning short shows it.")
+    Some(s"│ The reasoning has ${text.length} characters. /reasoning-display short shows it.")
   else
     val shown =
       if view == ReasoningView.Full || text.length <= ShortReasoning then text
       else
         val start = textPrefix(text, ShortReasoning)
-        s"$start…\n[${text.length - start.length} more characters. /reasoning full shows all the reasoning of the " +
+        s"$start…\n[${text.length - start.length} more characters. /reasoning-display full shows all the reasoning of the " +
           "next steps.]"
     Some(shown.linesIterator.map(line => s"│ $line").mkString("\n"))
 
@@ -229,5 +229,5 @@ private def startCommand(command: String): String =
   */
 private[cli] def changedText(model: ModelChoice): String =
   Effort.of(model).fold("The options of the model changed. The next step uses them.")(level =>
-    s"The effort is now $level. The next step uses it."
+    s"The reasoning effort is now $level. The next step uses it."
   )

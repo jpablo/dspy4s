@@ -30,10 +30,10 @@ class ClientCommandLaws extends munit.FunSuite:
       case other                   => fail(s"$line is $other")
 
   test("Commands: the views, the changes, the commands of the person and the other lines") {
-    Vector("/status", " /config ", "/jobs", "/effort", "/goal").foreach(line =>
+    Vector("/status", " /config ", "/jobs", "/reasoning", "/goal").foreach(line =>
       assertEquals(ClientCommand.kindOf(line), Kind.View, line)
     )
-    Vector("/effort high", "/goal set Fix the build", "/goal off", "/inspect").foreach(line =>
+    Vector("/reasoning high", "/goal set Fix the build", "/goal off", "/inspect").foreach(line =>
       assertEquals(ClientCommand.kindOf(line), Kind.Change, line)
     )
     // The kernel starts a goal loop only for the person, and it refuses /close during a turn (choice of 2026-12-02).
@@ -49,7 +49,8 @@ class ClientCommandLaws extends munit.FunSuite:
       "/stopjob 1.0",
       "/quit",
       "/wait 5",
-      "/reasoning full",
+      "/reasoning-display full",
+      "/reasoning-display",
       "/help",
       "/show 3",
       "/sessions",
@@ -57,7 +58,16 @@ class ClientCommandLaws extends munit.FunSuite:
       "/reopen abc",
       "/controller"
     ).foreach(personOnly)
-    Vector("", "hello", "/effort high low", "/goal set", "/status now", "/nothing").foreach(line =>
+    Vector(
+      "",
+      "hello",
+      "/reasoning high low",
+      "/effort",
+      "/effort high",
+      "/goal set",
+      "/status now",
+      "/nothing"
+    ).foreach(line =>
       assertEquals(ClientCommand.kindOf(line), Kind.Unknown, line)
     )
   }
@@ -76,13 +86,19 @@ class ClientCommandLaws extends munit.FunSuite:
     )
     val bound = recorded(Bindings(turn = turn), recorder)
     assertEquals(bound.turn.command(" /status "), "the text of /status")
-    intercept[NeedsApproval](bound.turn.command("/effort high")): Unit
+    intercept[NeedsApproval](bound.turn.command("/reasoning high")): Unit
     assertEquals(ran.toVector, Vector("/status"))
     val calls = started(j)
     assertEquals(calls.map(_._1), Vector("command", "command"))
     assert(calls.head._2.toString.contains("/status") && calls.head._2.toString.contains(ClientCommand.ViewWord))
     assert(calls(1)._2.toString.contains(ClientCommand.ChangeWord), calls(1)._2.toString)
     assert(j.state.pending.exists(_.op == "command"), j.state.pending.toString)
+  }
+
+  // The request of 2026-12-02: /effort is now /reasoning, so the refusal of an old name tells the new one.
+  test("Commands: the refusal of /effort names /reasoning") {
+    val hint = ClientCommand.refusal("/effort high").getOrElse(fail("no refusal"))
+    assert(hint.contains("/effort is now /reasoning. Type /reasoning high."), hint)
   }
 
   test("Commands: a line that a cell cannot run fails with its reason, and the journal has no record of it") {
@@ -105,7 +121,7 @@ class ClientCommandLaws extends munit.FunSuite:
       l => s"ran $l"
     )
     assertEquals(owned.command("/status"), "ran /status")
-    val change = intercept[IllegalArgumentException](owned.command("/effort high"))
+    val change = intercept[IllegalArgumentException](owned.command("/reasoning high"))
     assert(change.getMessage.contains("only a session that the person owns"), change.getMessage)
     val alone = JournalTurn(inCell(Guard.allowAll), () => 5L)
     val none  = intercept[IllegalArgumentException](alone.command("/status"))

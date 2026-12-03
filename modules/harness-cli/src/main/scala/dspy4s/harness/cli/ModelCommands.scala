@@ -35,11 +35,14 @@ final class ModelCommands(
       case Line.Status =>
         val pending = pendingCalls(state, handle.read(state.lastTurn))
         Right(statusText(state, handle.jobStatus, pending, handle.contextUse, facts()))
-      case Line.Config                                                                    => Right(configText(handle.id, state, client, facts(), home))
-      case Line.Jobs                                                                      => Right(jobsText(state, jobStarts(handle.read(-1)), handle.jobStatus))
-      case Line.Effort(None)                                                              => Right(effortText(state, facts().choices))
-      case Line.Goal(GoalLine.Show)                                                       => Right(loopText(state))
-      case Line.Inspect                                                                   => Right(inspect(handle.id))
+      case Line.Config              => Right(configText(handle.id, state, client, facts(), home))
+      case Line.Jobs                => Right(jobsText(state, jobStarts(handle.read(-1)), handle.jobStatus))
+      case Line.Effort(None)        => Right(effortText(state, facts().choices))
+      case Line.Goal(GoalLine.Show) => Right(loopText(state))
+      case Line.Inspect             => Right(inspect(handle.id))
+      // A change that would change nothing reports it, and sends nothing (`noChange`).
+      case change @ (Line.Effort(Some(_)) | Line.Goal(GoalLine.Change(_)) | Line.Goal(GoalLine.Off))
+          if noChange(change, state).nonEmpty => Right(noChange(change, state).mkString)
       case Line.Effort(Some(_)) | Line.Goal(GoalLine.Change(_)) | Line.Goal(GoalLine.Off) =>
         commandsFor(parsed, state, RequestId(UUID.randomUUID().toString), _ => None, facts().choices).flatMap {
           commands =>
@@ -56,7 +59,7 @@ final class ModelCommands(
   /** The text after a change that the session took. */
   private def doneText(parsed: Line): String =
     parsed match
-      case Line.Effort(Some(level))         => s"The effort of the next steps is now $level."
+      case Line.Effort(Some(level))         => s"The reasoning effort of the next steps is now $level."
       case Line.Goal(GoalLine.Change(text)) => s"The goal of the session is now: $text"
       case Line.Goal(GoalLine.Off)          => "The goal loop is off."
       case _                                => "The session took the command."

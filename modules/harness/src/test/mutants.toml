@@ -1428,8 +1428,8 @@ new = "if text.length >= 0 then Vector(text)"
 name = "Mutant: a change of the client is a view, so it runs with no approval"
 [[mutant.edit]]
 file = "ClientCommand.scala"
-old = 'case List("/effort", _) | List("/goal", "off") | List("/inspect")                         => Kind.Change'
-new = 'case List("/effort", _) | List("/goal", "off") | List("/inspect")                         => Kind.View'
+old = 'case List("/reasoning", _) | List("/goal", "off") | List("/inspect")                        => Kind.Change'
+new = 'case List("/reasoning", _) | List("/goal", "off") | List("/inspect")                        => Kind.View'
 
 [[mutant]]
 name = "Mutant: each call of command has the kind view in its record"

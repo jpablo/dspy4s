@@ -130,7 +130,7 @@ class EffortLaws extends munit.FunSuite:
         Some(ContextUse(18_432L, 100L)),
         facts
       ).plain,
-      "  ~/code/shop · work mode · example-model · effort high · context 18k of 1M (2%) · memory 64 of 40k chars"
+      "  ~/code/shop · work mode · example-model · reasoning high · context 18k of 1M (2%) · memory 64 of 40k chars"
     )
   }
 
@@ -165,16 +165,17 @@ class EffortLaws extends munit.FunSuite:
     val state = at("/home/a/GitHub/dspy4s/modules/harness-cli", "Qwen3.8-27B-NVFP4")
     val full  = footerAt(state, Int.MaxValue)
     assertEquals(footerAt(state, full.length), full)
+    // 123 columns: the word of the effort is "reasoning" since 2026-12-02, three characters more than "effort".
     assertEquals(
-      footerAt(state, 120),
-      "  …/harness-cli · work mode · Qwen3.8-27B-NVFP4 · effort low · context 18k of 1M (2%) · " +
+      footerAt(state, 123),
+      "  …/harness-cli · work mode · Qwen3.8-27B-NVFP4 · reasoning low · context 18k of 1M (2%) · " +
         "memory 12k of 48k chars · 1 job"
     )
     // "…/code/shop" is as long as "~/code/shop", so one character less gives the last part only.
     val shop = at("/home/a/code/shop", "example-model")
     assertEquals(
       footerAt(shop, footerAt(shop, Int.MaxValue).length - 1),
-      "  …/shop · work mode · example-model · effort low · context 18k of 1M (2%) · memory 12k of 48k chars · 1 job"
+      "  …/shop · work mode · example-model · reasoning low · context 18k of 1M (2%) · memory 12k of 48k chars · 1 job"
     )
     assert(footerAt(shop, footerAt(shop, Int.MaxValue).length - 1, Glyphs.ascii).startsWith("  .../shop - work mode"))
   }
@@ -185,7 +186,7 @@ class EffortLaws extends munit.FunSuite:
     val line  = footerAt(state, 120)
     assert(line.length <= 120, line)
     assert(line.startsWith("  …/"), line)
-    assert(line.contains("/shop · work mode · example-model · effort low · context 18k of 1M (2%) · "), line)
+    assert(line.contains("/shop · work mode · example-model · reasoning low · context 18k of 1M (2%) · "), line)
     assert(line.endsWith(" · memory 12k of 48k chars · 1 job"), line)
   }
 
@@ -196,23 +197,23 @@ class EffortLaws extends munit.FunSuite:
     val state = at("/home/a/GitHub/dspy4s/.claude/worktrees/code-harness", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
     assertEquals(
       footerAt(state, 120),
-      "  …/code-harness · work mode · deepseek-ai/DeepSeek-V4.1-Flash-1017 · effort low · context 18k of 1M (2%) · 1 job"
+      "  …/code-harness · work mode · deepseek-ai/DeepSeek-V4.1-Flash-1017 · reasoning low · context 18k of 1M (2%) · 1 job"
     )
   }
 
   test("Footer: a last part longer than the width becomes … and its end, and with no room the folder is only …") {
     val state = at("/home/a/code/FAKE-" + "long-" * 40 + "name", "example-model")
-    val rest  = "work mode · example-model · effort low · context 18k of 1M (2%) · 1 job"
-    assertEquals(footerAt(state, 120), "  …ong-long-long-long-long-long-long-long-name · " + rest)
+    val rest  = "work mode · example-model · reasoning low · context 18k of 1M (2%) · 1 job"
+    assertEquals(footerAt(state, 120), "  …-long-long-long-long-long-long-long-name · " + rest)
     assertEquals(footerAt(state, 120).length, 120)
     assertEquals(footerAt(state, 10), "  … · " + rest)
     val plain = rest.replace(" · ", " - ")
-    assertEquals(footerAt(state, 120, Glyphs.ascii), "  ...g-long-long-long-long-long-long-long-name - " + plain)
+    assertEquals(footerAt(state, 120, Glyphs.ascii), "  ...ong-long-long-long-long-long-long-name - " + plain)
     assertEquals(footerAt(state, 120, Glyphs.ascii).length, 120)
     assertEquals(footerAt(state, 10, Glyphs.ascii), "  ... - " + plain)
     // The cut keeps each character whole, so a pair of surrogates stays together, and the line is one unit shorter.
     val faces = footerAt(at("/home/a/FAKE-" + "😀" * 40, "example-model"), 120)
-    assertEquals(faces, "  …" + "😀" * 21 + " · " + rest)
+    assertEquals(faces, "  …" + "😀" * 20 + " · " + rest)
   }
 
   test("Footer: at each width from the line whose folder part is only …, the line fits the width, and it keeps the " +
@@ -234,7 +235,7 @@ class EffortLaws extends munit.FunSuite:
     do
       val state = at(folder, model)
       val sep   = s" ${glyphs.dot} "
-      val kept  = Vector("work mode", model, "effort low", "context 18k of 1M (2%)").mkString(sep)
+      val kept  = Vector("work mode", model, "reasoning low", "context 18k of 1M (2%)").mkString(sep)
       val least = s"  ${glyphs.more}$sep$kept${sep}1 job"
       val full  = footerAt(state, Int.MaxValue, glyphs)
       for width <- least.length to full.length + 1 do
@@ -244,15 +245,15 @@ class EffortLaws extends munit.FunSuite:
         if width >= full.length then assertEquals(line, full)
   }
 
-  // ── /effort ──
+  // ── /reasoning: the reasoning effort ──
 
-  test("/effort: parseLine reads /effort with no level and with one level") {
-    assertEquals(parseLine("/effort"), Line.Effort(None))
-    assertEquals(parseLine("/effort high"), Line.Effort(Some("high")))
-    assertEquals(parseLine("/effort a b"), Line.Unknown("/effort a b"))
+  test("/reasoning: parseLine reads /reasoning with no level and with one level") {
+    assertEquals(parseLine("/reasoning"), Line.Effort(None))
+    assertEquals(parseLine("/reasoning high"), Line.Effort(Some("high")))
+    assertEquals(parseLine("/reasoning a b"), Line.Unknown("/reasoning a b"))
   }
 
-  test("/effort: a level of the list gives ChangeModel with the level, and keeps the other options of the model") {
+  test("/reasoning: a level of the list gives ChangeModel with the level, and keeps the other options of the model") {
     val state = work(effort("low") + ("fake_option" -> Json.String("FAKE")))
     assertEquals(
       commandsFor(Line.Effort(Some("high")), state, request, choices = facts.choices),
@@ -269,10 +270,12 @@ class EffortLaws extends munit.FunSuite:
     )
   }
 
-  test("/effort: a level that is not in the list gives an error with the list, and /effort alone gives no command") {
+  test(
+    "/reasoning: a level that is not in the list gives an error with the list, and /reasoning alone gives no command"
+  ) {
     assertEquals(
       commandsFor(Line.Effort(Some("medium")), work(effort("low")), request, choices = facts.choices),
-      Left("The model has no effort medium. Its levels are none, low and high.")
+      Left("The model has no reasoning effort medium. Its levels are none, low and high.")
     )
     assertEquals(
       commandsFor(Line.Effort(None), work(effort("low")), request, choices = facts.choices),
@@ -280,29 +283,30 @@ class EffortLaws extends munit.FunSuite:
     )
   }
 
-  test("/effort: effortText gives the effort of the session and the levels of the model") {
+  test("/reasoning: effortText gives the reasoning effort of the session and the levels of the model") {
     assertEquals(
       effortText(work(effort("low")), facts.choices),
-      "The effort is low. The levels of the model are none, low and high. /effort LEVEL sets the effort of the next steps."
+      "The reasoning effort is low. The levels of the model are none, low and high. /reasoning LEVEL sets the " +
+        "reasoning effort of the next steps."
     )
     assertEquals(
       effortText(work(Map.empty), facts.choices),
-      "The session sends no effort, so the model uses its own. The levels of the model are none, low and high. " +
-        "/effort LEVEL sets the effort of the next steps."
+      "The session sends no reasoning effort, so the model uses its own. The levels of the model are none, low and " +
+        "high. /reasoning LEVEL sets the reasoning effort of the next steps."
     )
   }
 
   test("/status: it gives the effort and the context of the model") {
     val text = statusText(work(effort("high")), Map.empty, Vector.empty, Some(ContextUse(18_432L, 100L)), facts)
-    assert(text.contains("The effort: high."), text)
+    assert(text.contains("The reasoning effort: high."), text)
     assert(text.contains("The context: 18k of 1M tokens (2%)."), text)
     val none = statusText(work(Map.empty), Map.empty, Vector.empty)
-    assert(!none.contains("The effort") && !none.contains("The context"), none)
+    assert(!none.contains("The reasoning effort") && !none.contains("The context"), none)
   }
 
-  test("/effort: a ModelChanged shows the new effort in the plain lines and on the screen") {
+  test("/reasoning: a ModelChanged shows the new effort in the plain lines and on the screen") {
     val changed = Support.logOf(1000L, Entry.ModelChanged(ModelChoice("example-model", effort("high")))).head
-    val words   = "The effort is now high. The next step uses it."
+    val words   = "The reasoning effort is now high. The next step uses it."
     assertEquals(entryText(changed), Some(words))
     val other = Support.logOf(1000L, Entry.ModelChanged(ModelChoice("example-model", Map.empty))).head
     assertEquals(entryText(other), Some("The options of the model changed. The next step uses them."))
@@ -310,15 +314,67 @@ class EffortLaws extends munit.FunSuite:
     assert(rows.exists(_.plain.contains(words)), rows.map(_.plain).mkString("\n"))
   }
 
-  test("/effort: the loop prints the effort, sends ChangeModel for a level, and prints the error of a bad level") {
+  test("/reasoning: the loop prints the effort, sends ChangeModel for a level, and prints the error of a bad level") {
     val handle = ModelHandle(work(effort("low")))
     val out    = ByteArrayOutputStream()
-    val lines  = BufferedReader(StringReader("/effort\n/effort high\n/effort turbo\n"))
+    val lines  = BufferedReader(StringReader("/reasoning\n/reasoning high\n/reasoning turbo\n"))
     assert(Cli.loop(handle, lines, PrintStream(out, true, UTF_8), script = true))
     val printed = out.toString(UTF_8)
-    assert(printed.contains("The effort is low."), printed)
+    assert(printed.contains("The reasoning effort is low."), printed)
     assertEquals(handle.ran.asScala.toVector, Vector(Command.ChangeModel(ModelChoice("example-model", effort("high")))))
-    assert(printed.contains("The model has no effort turbo. Its levels are none, low, medium and high."), printed)
+    assert(
+      printed.contains("The model has no reasoning effort turbo. Its levels are none, low, medium and high."),
+      printed
+    )
+  }
+
+  // The request of 2026-12-02: /effort is now /reasoning, and the old /reasoning is /reasoning-display, so the two
+  // names say what they change. An old name or a value of the other command gives a hint, not a wrong change.
+  test("/reasoning: an old name or a value of the display gives a hint, and sends no command") {
+    val handle = ModelHandle(work(effort("low")))
+    val out    = ByteArrayOutputStream()
+    val lines  = BufferedReader(StringReader("/effort high\n/effort\n/reasoning full\n"))
+    assert(Cli.loop(handle, lines, PrintStream(out, true, UTF_8), script = true))
+    val printed = out.toString(UTF_8)
+    assert(printed.contains("/effort is now /reasoning. Type /reasoning high."), printed)
+    assert(printed.contains("/effort is now /reasoning. Type /reasoning."), printed)
+    assert(
+      printed.contains("To change how much of the reasoning the client shows, type /reasoning-display full."),
+      printed
+    )
+    assertEquals(handle.ran.asScala.toVector, Vector.empty[Command])
+  }
+
+  test("/reasoning-display: alone it shows how much of the reasoning the client shows, and a view changes it") {
+    val handle = ModelHandle(work(effort("low")))
+    val out    = ByteArrayOutputStream()
+    val lines  = BufferedReader(StringReader("/reasoning-display\n/reasoning-display full\n/reasoning-display\n"))
+    assert(Cli.loop(handle, lines, PrintStream(out, true, UTF_8), script = true))
+    val printed = out.toString(UTF_8)
+    assert(printed.contains("The client now shows all the reasoning of each step."), printed)
+    assert(printed.contains("The client shows all the reasoning of each step."), printed)
+    val hint = java.util.regex.Pattern.quote("/reasoning-display off|line|short|full changes it.")
+    assertEquals(printed.split(hint, -1).length - 1, 2, printed)
+    assertEquals(handle.ran.asScala.toVector, Vector.empty[Command])
+  }
+
+  // The request of 2026-12-02: each command reports useful information. A command that would change nothing says so,
+  // and it sends no command, where before it printed nothing.
+  test("Reports: a command that changes nothing says so, and sends no command to the session") {
+    val base   = work(effort("low"))
+    val handle = ModelHandle(base.edit(config = base.config.copy(goal = Some("Fix it"))))
+    val out    = ByteArrayOutputStream()
+    val lines  = BufferedReader(StringReader("/reasoning low\n/goal off\n/goal set Fix it\n/stop\n/stopall\n"))
+    assert(Cli.loop(handle, lines, PrintStream(out, true, UTF_8), script = true))
+    val printed = out.toString(UTF_8)
+    Vector(
+      "The reasoning effort is already low.",
+      "No goal loop is on, so /goal off changes nothing.",
+      "The goal of the session is already: Fix it",
+      "No turn is open, so /stop has nothing to stop.",
+      "No turn is open and no job runs, so /stopall has nothing to stop."
+    ).foreach(text => assert(printed.contains(text), s"no [$text] in\n$printed"))
+    assertEquals(handle.ran.asScala.toVector, Vector.empty[Command])
   }
 
   // In a live run of 2026-11-16, the footer of the controller said "custom mode": the names compare the mode with
@@ -331,7 +387,7 @@ class EffortLaws extends munit.FunSuite:
     assert(Screen.footer(base, None, 0, "/home/a", Glyphs.unicode, None).plain.contains(" · work mode · "))
   }
 
-/** A session in the state `start` for the laws of `/effort`. Each command through `run` or `send` goes to `ran` and
+/** A session in the state `start` for the laws of `/reasoning`. Each command through `run` or `send` goes to `ran` and
   * changes nothing. The feed gives no entry, and it ends at once, so a loop ends after its input.
   */
 private final class ModelHandle(start: SessionState) extends SessionHandle:

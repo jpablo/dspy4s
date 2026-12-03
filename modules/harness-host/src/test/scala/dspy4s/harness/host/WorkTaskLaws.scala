@@ -251,7 +251,16 @@ class WorkTaskLaws extends munit.FunSuite:
   // runs with command(line), and that a change waits for /allow.
   test("WorkTask: the manual of each kind of session names the commands that a cell can run, and the approval") {
     Vector(Manual.forController, Manual.forWork).foreach { text =>
-      Vector("command(line)", "/status", "/effort LEVEL", "/goal set TEXT", "/goal off", "/inspect", "/allow")
+      Vector(
+        "command(line)",
+        "/status",
+        "/reasoning LEVEL",
+        "/reasoning-display",
+        "/goal set TEXT",
+        "/goal off",
+        "/inspect",
+        "/allow"
+      )
         .foreach(word => assert(text.contains(word), s"$word:\n$text"))
     }
   }

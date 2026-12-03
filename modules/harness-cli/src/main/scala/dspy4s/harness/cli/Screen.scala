@@ -284,7 +284,7 @@ object Screen:
     val head    = Vector(
       Some(modeName(state.config.mode)),
       Option.when(state.config.model.model.nonEmpty)(visible(state.config.model.model)),
-      Effort.of(state.config.model).map(level => s"effort ${visible(level)}"),
+      Effort.of(state.config.model).map(level => s"reasoning ${visible(level)}"),
       context.map(use => s"context ${contextWords(use, facts.window, "")}")
     ).flatten
     val kept = memory.map(m => s"memory ${thousands(m.chars)} of ${thousands(m.budget)} chars")

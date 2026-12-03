@@ -2923,7 +2923,7 @@ These points are proposals for the review:
   found 13 stale or false facts, which were fixed before the model read the pages.
 - Phase 2 of the manual (the request of 2026-12-02): a cell runs some commands of the client with `command(line)`, a
   call of `Turn` with no capability. The person chose the set and the approval. `/status`, `/config`, `/jobs`,
-  `/effort` and `/goal` show a state, so they run at once. `/effort LEVEL`, `/goal set TEXT`, `/goal off` and
+  `/reasoning` and `/goal` show a state, so they run at once. `/reasoning LEVEL`, `/goal set TEXT`, `/goal off` and
   `/inspect` change something, so they wait for the person: the guard of a session of the person and the guard of the
   controller have the rule `ClientCommand.AskRule` (`WorkRuntime.personGuard`, `Controller.guard`). The person keeps
   `/goal on` and `/close`, because the kernel starts a goal loop only for the person (`Rejection.NotPerson`) and
@@ -2936,6 +2936,12 @@ These points are proposals for the review:
   counts it as a session with a person (`Owner.hasPerson`), so a guard rule alone would not stop its change. The client runs the line with its own parser, views and `commandsFor` (`ModelCommands`), and gives the host
   this as `WorkEnv.client` (`ClientCommands`), because harness-cli depends on harness-host. A session that was made
   before this change keeps its old guard, so there a change runs with no approval.
+- The names of the commands of the reasoning (the request of 2026-12-02): `/reasoning [LEVEL]` shows and sets the
+  reasoning effort (until then `/effort`), and `/reasoning-display [off|line|short|full]` shows and sets how much of
+  the reasoning the client shows (until then `/reasoning`). The footer says `reasoning low`. An old name, or a view
+  after `/reasoning`, gives a hint and sends nothing. Each command reports what it did or why it did nothing: a command
+  that would change nothing (the same effort or goal, `/goal off` with no loop, `/stop` or `/stopall` with nothing to
+  stop) says so and sends no command (`noChange` of the client), for the person and for a cell.
 - The request of a call to the policy (2026-11-12). A measured request had no description of a field, the memory as a
   fake first step of the history with an empty reply, and the large fields after the history. So each later step
   reused only 256 of about 3,200 tokens from the cache of the endpoint.
@@ -3065,8 +3071,8 @@ rules together (12).
   editor now shows this with a spinner and the time, so the client prints no line at a `StepStarted` (2026-11-11). The
   call to the model has no words: `/status` says `Step 2 of 30.`, because "the model works" read as a claim that the
   model is correct, and a study of seven harnesses found that most of them show no words there.
-- The client shows the reasoning of a step, each line after a bar. `/reasoning off|short|full` sets how much the next
-  steps show. `short` is the default, and it shows the first 400 characters.
+- The client shows the reasoning of a step, each line after a bar. `/reasoning-display off|short|full` (until
+  2026-12-02, `/reasoning`) sets how much the next steps show. `short` is the default, and it shows the first 400 characters.
 - Each text of the client goes through `printable`. It removes control characters, and it makes a mark of the
   direction of the text visible. A command or an argument that a model chose shows in quotes on one line. It has an
   escape for each control character, each format character and each surrogate with no pair. So a model cannot hide a

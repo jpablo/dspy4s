@@ -183,12 +183,12 @@ on vLLM that reasons can take this object:
 export DSPY_SUMMARY_OPTIONS='{"chat_template_kwargs": {"enable_thinking": false}}'
 ```
 
-`/effort` changes only the policy calls. It does not change the summary requests.
+`/reasoning` changes only the policy calls. It does not change the summary requests.
 
 ## The memory part of the footer
 
 ```text
-  ~/code/shop · work mode · my-model · effort low · context 18k of 1M (2%) · memory 13k of 140k chars
+  ~/code/shop · work mode · my-model · reasoning low · context 18k of 1M (2%) · memory 13k of 140k chars
 ```
 
 - `memory 13k of 140k chars` gives the size of the last projection that a policy call got, and its largest size, in

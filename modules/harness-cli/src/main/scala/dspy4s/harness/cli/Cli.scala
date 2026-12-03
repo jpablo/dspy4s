@@ -302,10 +302,10 @@ object Cli:
     *   - A message, `/stop` and `/stopall` go through `send`. `/close`, `/allow` and `/stopjob` go through `run`, so
     *     the person sees a refusal, for example `Close` during a turn.
     *   - `/jobs`, `/status` and `/config` print `jobsText`, `statusText` and `configText`, with the facts `client` of
-    *     the client, and `/reasoning` sets the view of the reasoning of the next steps. They change nothing in the
-    *     session. `/allow N` grants the call that the entry N asked for.
-    *   - `/effort` prints `effortText`, and `/effort LEVEL` goes through `run` with the levels of `facts`, the facts of
-    *     the model. The footer and `/status` show the effort, and the context with the window of `facts`.
+    *     the client, and `/reasoning-display` sets the view of the reasoning of the next steps. They change nothing in
+    *     the session. `/allow N` grants the call that the entry N asked for.
+    *   - `/reasoning` prints `effortText`, and `/reasoning LEVEL` goes through `run` with the levels of `facts`, the
+    *     facts of the model. The footer and `/status` show the effort, and the context with the window of `facts`.
     *   - After a turn that ends `Aborted`, the client prints `stopNotice`: each job of that turn that still runs, and
     *     how to stop it (10.3).
     *   - After a message whose sender is not the person, the client prints `heldText` when the message waits for the
@@ -446,9 +446,13 @@ object Cli:
             val next = deskStep(desk, parsed, current, console, print)
             if next ne current then view.show(next)
           finally atDesk.set(false)
-        case Line.Reasoning(next) =>
+        case Line.Reasoning(Some(next)) =>
           look.updateAndGet(_.copy(reasoning = next)): Unit
           print(s"The client now shows ${reasoningWords(next)} of each step.")
+        case Line.Reasoning(None) => print(
+            s"The client shows ${reasoningWords(look.get.reasoning)} of each step. " +
+              "/reasoning-display off|line|short|full changes it."
+          )
         case Line.Show(id) => Screen.show(Screen.of(current.read(-1)), id, lookNow()) match
             case Left(error) => print(error)
             case Right(rows) => console.printRows(rows)
@@ -458,12 +462,16 @@ object Cli:
             (parsed match
               case Line.Close(_, _) | Line.Allow(_, _) | Line.StopJob(_) | Line.Effort(_) | Line.Goal(_) => true
               case _                                                                                     => false)
-          commandsFor(parsed, current.state, RequestId(UUID.randomUUID().toString), asked, facts().choices) match
-            case Left(error)     => print(error)
-            case Right(commands) => commands.foreach { command =>
-                val result = if waits then current.run(command).map(_ => ()) else current.send(command)
-                result.left.foreach(error => print(s"The session refused the command: ${error.words}"))
-              }
+          // A command that would change nothing says so, and sends nothing (`noChange`).
+          noChange(parsed, current.state) match
+            case Some(text) => print(text)
+            case None       =>
+              commandsFor(parsed, current.state, RequestId(UUID.randomUUID().toString), asked, facts().choices) match
+                case Left(error)     => print(error)
+                case Right(commands) => commands.foreach { command =>
+                    val result = if waits then current.run(command).map(_ => ()) else current.send(command)
+                    result.left.foreach(error => print(s"The session refused the command: ${error.words}"))
+                  }
     def line(text: String): Unit =
       if script then idle()
       act(parseLine(text))
@@ -720,7 +728,7 @@ private def runningJobs(handle: SessionHandle): Int =
     case _                 => false
   }
 
-/** The words of a view of the reasoning, for the answer to `/reasoning`. */
+/** The words of a view of the reasoning, for the answer to `/reasoning-display`. */
 private def reasoningWords(view: ReasoningView): String =
   view match
     case ReasoningView.Off   => "no reasoning"

@@ -2,7 +2,7 @@ package dspy4s.harness.cli
 
 import dspy4s.harness.host.jobName
 import dspy4s.harness.kernel.{Command, EffectId, GrantLifetime, GuardRule, JobSelector, RequestId, SessionId}
-import dspy4s.harness.kernel.{SessionOutcome, SessionState}
+import dspy4s.harness.kernel.{Position, SessionOutcome, SessionState}
 
 /** A line that the person types (CODE_HARNESS_DESIGN.md, 10.3 and 5.5). */
 enum Line derives CanEqual:
@@ -34,17 +34,18 @@ enum Line derives CanEqual:
   /** `/config`: each setting that acts on the session and on its turns (`configText`). It changes nothing. */
   case Config
 
-  /** `/reasoning off`, `/reasoning line`, `/reasoning short` or `/reasoning full`: how much of the reasoning of a step
-    * the client shows.
+  /** `/reasoning-display` and `/reasoning-display off`, `line`, `short` or `full`: how much of the reasoning of a step
+    * the client shows. With no view, the client shows the view now. Until 2026-12-02 this was `/reasoning`, and that
+    * name now sets the reasoning effort (`Effort`), so each name says what it changes.
     */
-  case Reasoning(view: ReasoningView)
+  case Reasoning(view: Option[ReasoningView])
 
   /** `/show ID`: a cell (`12`) or a call (`12.0`) of the session in full, for the line editor (CLI_SCREEN.md, 3). */
   case Show(id: String)
 
-  /** `/effort` and `/effort LEVEL`: the reasoning effort of the model of the session (CLI_SCREEN.md, 14.4). With no
-    * level, the client shows the effort and the levels of the model. With a level, it sends `ChangeModel`, and the next
-    * step uses the level.
+  /** `/reasoning` and `/reasoning LEVEL`: the reasoning effort of the model of the session (CLI_SCREEN.md, 14.4). With
+    * no level, the client shows the effort and the levels of the model. With a level, it sends `ChangeModel`, and the
+    * next step uses the level. Until 2026-12-02 this was `/effort`, and that name now gives a hint.
     */
   case Effort(level: Option[String])
 
@@ -106,7 +107,7 @@ enum GoalLine derives CanEqual:
   /** `/goal set TEXT`: the new goal `text`. */
   case Change(text: String)
 
-/** How much of the reasoning of a step the client shows (`/reasoning`). `Line` is one line with the size of the
+/** How much of the reasoning of a step the client shows (`/reasoning-display`). `Line` is one line with the size of the
   * reasoning, the default of the line editor. `Short` is the start of the reasoning, the default of the plain lines.
   */
 enum ReasoningView derives CanEqual:
@@ -123,28 +124,30 @@ def parseLine(text: String): Line =
 /** The command of the words of a line, or none for a line that is not a command. */
 private def command(words: List[String]): Option[Line] =
   words match
-    case List("/stop")            => Some(Line.Stop)
-    case List("/stopall")         => Some(Line.StopAll)
-    case "/allow" :: rest         => allow(rest)
-    case List("/jobs")            => Some(Line.Jobs)
-    case List("/stopjob", job)    => jobOf(job).map(Line.StopJob(_))
-    case List("/status")          => Some(Line.Status)
-    case List("/config")          => Some(Line.Config)
-    case List("/show", id)        => Some(Line.Show(id))
-    case List("/help")            => Some(Line.Help)
-    case List("/inspect")         => Some(Line.Inspect)
-    case "/goal" :: rest          => goal(rest)
-    case List("/reasoning", view) => ReasoningView.values.find(_.toString.equalsIgnoreCase(view)).map(Line.Reasoning(_))
-    case List("/effort")          => Some(Line.Effort(None))
-    case List("/effort", level)   => Some(Line.Effort(Some(level)))
-    case "/close" :: rest         => close(rest)
-    case List("/sessions")        => Some(Line.Sessions)
-    case List("/open", id)        => Option.when(SessionId.valid(id))(Line.Open(SessionId(id)))
-    case List("/controller")      => Some(Line.Controller)
-    case List("/reopen", id)      => Option.when(SessionId.valid(id))(Line.Reopen(SessionId(id)))
-    case List("/quit")            => Some(Line.Quit)
-    case List("/wait", seconds)   => seconds.toIntOption.filter(_ >= 0).map(Line.Wait(_))
-    case _                        => None
+    case List("/stop")                    => Some(Line.Stop)
+    case List("/stopall")                 => Some(Line.StopAll)
+    case "/allow" :: rest                 => allow(rest)
+    case List("/jobs")                    => Some(Line.Jobs)
+    case List("/stopjob", job)            => jobOf(job).map(Line.StopJob(_))
+    case List("/status")                  => Some(Line.Status)
+    case List("/config")                  => Some(Line.Config)
+    case List("/show", id)                => Some(Line.Show(id))
+    case List("/help")                    => Some(Line.Help)
+    case List("/inspect")                 => Some(Line.Inspect)
+    case "/goal" :: rest                  => goal(rest)
+    case List("/reasoning-display")       => Some(Line.Reasoning(None))
+    case List("/reasoning-display", view) =>
+      ReasoningView.values.find(_.toString.equalsIgnoreCase(view)).map(v => Line.Reasoning(Some(v)))
+    case List("/reasoning")        => Some(Line.Effort(None))
+    case List("/reasoning", level) => Some(Line.Effort(Some(level)))
+    case "/close" :: rest          => close(rest)
+    case List("/sessions")         => Some(Line.Sessions)
+    case List("/open", id)         => Option.when(SessionId.valid(id))(Line.Open(SessionId(id)))
+    case List("/controller")       => Some(Line.Controller)
+    case List("/reopen", id)       => Option.when(SessionId.valid(id))(Line.Reopen(SessionId(id)))
+    case List("/quit")             => Some(Line.Quit)
+    case List("/wait", seconds)    => seconds.toIntOption.filter(_ >= 0).map(Line.Wait(_))
+    case _                         => None
 
 /** The words after `/goal` (8.5): none gives `Show`, `on` with an optional N of 1 or more gives `On`, `off` gives
   * `Off`, and `set` with a text gives `Change`. Another word, an N below 1 and `set` with no text give none.
@@ -203,32 +206,32 @@ private def jobOf(word: String): Option[EffectId] =
   * this list parses.
   */
 val commandHelp: Vector[(String, String)] = Vector(
-  "/stop"                          -> "stop the turn (Ctrl-C on an empty line does the same during a turn)",
-  "/stopall"                       -> "stop the turn and each job of the turn",
-  "/allow [N] [once|turn|session]" -> "allow each pending call, or only the call N of the prompt and of /status",
-  "/jobs"                          -> "list the jobs of the session",
-  "/stopjob ID"                    -> "stop the job ID of /jobs, for example 12.0",
-  "/status"                        -> "show the folder, the turn, the pending calls, the grants and the jobs",
-  "/config"                        -> "show the settings: the model, the mode, the guard, the limits and the sandbox",
-  "/reasoning off|line|short|full" -> "set how much of the reasoning of a step the client shows",
-  "/effort [LEVEL]"                -> "show the reasoning effort and its levels, or set the effort of the next steps",
-  "/show ID"                       -> "show the cell ID or the call ID of the session in full, for example 12 or 12.0",
-  "/inspect"                       -> "start the inspector of the journals, and show the link to this session",
-  "/goal"                          -> "show the goal and the goal loop",
-  "/goal on [N]"                   -> "let the session go on by itself until its goal is met, at most N turns (50)",
-  "/goal off"                      -> "end the goal loop",
-  "/goal set TEXT"                 -> "set the goal of the session",
-  "/wait SECONDS"                  -> "wait before the next line, for a script",
-  "/help"                          -> "show this text",
-  "/close"                         -> "end the session as parked; with --controller, show and run its release plan",
-  "/close merged"                  -> "end the session as merged",
-  "/close abandoned REASON"        -> "end the session as abandoned, with the reason",
-  "/close replaced ID"             -> "end the session as replaced by the session ID",
-  "/sessions"                      -> "list the sessions of the host (with --controller)",
-  "/open ID"                       -> "show the session ID (with --controller)",
-  "/reopen ID"                     -> "open again the session ID, which has ended (with --controller)",
-  "/controller"                    -> "show the controller again (with --controller)",
-  "/quit"                          -> "end the client. The session stays open for --session"
+  "/stop"                                    -> "stop the turn (Ctrl-C on an empty line does the same during a turn)",
+  "/stopall"                                 -> "stop the turn and each job of the turn",
+  "/allow [N] [once|turn|session]"           -> "allow each pending call, or only the call N of the prompt and of /status",
+  "/jobs"                                    -> "list the jobs of the session",
+  "/stopjob ID"                              -> "stop the job ID of /jobs, for example 12.0",
+  "/status"                                  -> "show the folder, the turn, the pending calls, the grants and the jobs",
+  "/config"                                  -> "show the settings: the model, the mode, the guard, the limits and the sandbox",
+  "/reasoning-display [off|line|short|full]" -> "show or set how much of the reasoning of a step the client shows",
+  "/reasoning [LEVEL]"                       -> "show the reasoning effort and its levels, or set the reasoning effort of the next steps",
+  "/show ID"                                 -> "show the cell ID or the call ID of the session in full, for example 12 or 12.0",
+  "/inspect"                                 -> "start the inspector of the journals, and show the link to this session",
+  "/goal"                                    -> "show the goal and the goal loop",
+  "/goal on [N]"                             -> "let the session go on by itself until its goal is met, at most N turns (50)",
+  "/goal off"                                -> "end the goal loop",
+  "/goal set TEXT"                           -> "set the goal of the session",
+  "/wait SECONDS"                            -> "wait before the next line, for a script",
+  "/help"                                    -> "show this text",
+  "/close"                                   -> "end the session as parked; with --controller, show and run its release plan",
+  "/close merged"                            -> "end the session as merged",
+  "/close abandoned REASON"                  -> "end the session as abandoned, with the reason",
+  "/close replaced ID"                       -> "end the session as replaced by the session ID",
+  "/sessions"                                -> "list the sessions of the host (with --controller)",
+  "/open ID"                                 -> "show the session ID (with --controller)",
+  "/reopen ID"                               -> "open again the session ID, which has ended (with --controller)",
+  "/controller"                              -> "show the controller again (with --controller)",
+  "/quit"                                    -> "end the client. The session stays open for --session"
 )
 
 /** The text of `/help`: each command of `commandHelp` with what it does. */
@@ -298,11 +301,16 @@ def commandsFor(
     case Line.Close(outcome, reason) => Right(Vector(Command.Close(outcome, reason)))
     case Line.Effort(Some(level))    =>
       if choices.contains(level) then Right(Vector(Command.ChangeModel(Effort.set(current.config.model, level))))
-      else Left(s"The model has no effort $level. Its levels are ${listWords(choices)}.")
+      else
+        // A view of /reasoning-display, typed after /reasoning, as the old /reasoning took it (2026-12-02).
+        val display = ReasoningView.values.find(_.toString.equalsIgnoreCase(level)).fold("")(view =>
+          s" To change how much of the reasoning the client shows, type /reasoning-display ${view.toString.toLowerCase}."
+        )
+        Left(s"The model has no reasoning effort $level. Its levels are ${listWords(choices)}.$display")
     case Line.Goal(GoalLine.On(limit))  => Right(Vector(Command.StartLoop(limit)))
     case Line.Goal(GoalLine.Off)        => Right(Vector(Command.StopLoop))
     case Line.Goal(GoalLine.Change(go)) => Right(Vector(Command.ChangeGoal(go)))
-    case Line.Unknown(text)             => Left(s"$text is not a command. /help lists the commands.")
+    case Line.Unknown(text)             => Left(renamed(text).getOrElse(s"$text is not a command. /help lists the commands."))
     // These lines change only the client.
     case Line.Jobs | Line.Status | Line.Config | Line.Reasoning(_) | Line.Show(_) | Line.Help | Line.Inspect |
         Line.Quit | Line.Wait(
@@ -311,14 +319,39 @@ def commandsFor(
         Line.Sessions | Line.Open(_) | Line.Controller | Line.Reopen(_) | Line.Effort(None) |
         Line.Goal(GoalLine.Show) => Right(Vector.empty)
 
-/** The text of `/effort` with no level: the effort of the model of `current`, and the levels `choices` of the model
+/** The text of `/reasoning` with no level: the effort of the model of `current`, and the levels `choices` of the model
   * (CLI_SCREEN.md, 14.4).
   */
 def effortText(current: SessionState, choices: Vector[String]): String =
-  val now = Effort.of(current.config.model).fold("The session sends no effort, so the model uses its own.")(level =>
-    s"The effort is $level."
-  )
-  s"$now The levels of the model are ${listWords(choices)}. /effort LEVEL sets the effort of the next steps."
+  val now = Effort.of(current.config.model).fold(
+    "The session sends no reasoning effort, so the model uses its own."
+  )(level => s"The reasoning effort is $level.")
+  s"$now The levels of the model are ${listWords(choices)}. /reasoning LEVEL sets the reasoning effort of the next steps."
+
+/** The hint of an old name of a command (2026-12-02): `/effort` is now `/reasoning`. The harness gives the same hint to
+  * a cell (`ClientCommand.refusal`).
+  */
+def renamed(text: String): Option[String] =
+  text.trim.split("\\s+").toList match
+    case "/effort" :: rest => Some(s"/effort is now /reasoning. Type ${("/reasoning" +: rest).mkString(" ")}.")
+    case _                 => None
+
+/** The report of a command that would change nothing in `current`, or none (the request of 2026-12-02: each command
+  * reports useful information). The client prints it and sends no command, and a cell gets it as the text of
+  * `command(line)`. Before, such a command printed nothing.
+  */
+def noChange(line: Line, current: SessionState): Option[String] =
+  val idle = current.position == Position.NoTurn && current.loop.isEmpty
+  line match
+    case Line.Effort(Some(level)) if Effort.of(current.config.model).contains(level) =>
+      Some(s"The reasoning effort is already $level.")
+    case Line.Goal(GoalLine.Change(goal)) if current.config.goal.contains(goal) =>
+      Some(s"The goal of the session is already: $goal")
+    case Line.Goal(GoalLine.Off) if current.loop.isEmpty                    => Some("No goal loop is on, so /goal off changes nothing.")
+    case Line.Stop if idle                                                  => Some("No turn is open, so /stop has nothing to stop.")
+    case Line.StopAll if idle && current.jobs.values.forall(_.end.nonEmpty) =>
+      Some("No turn is open and no job runs, so /stopall has nothing to stop.")
+    case _ => None
 
 /** The words of `items`, as `a, b and c`. */
 private def listWords(items: Vector[String]): String =

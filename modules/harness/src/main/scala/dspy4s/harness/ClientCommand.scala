@@ -5,9 +5,9 @@ import dspy4s.harness.kernel.{ArgMatch, GuardRule, Verdict, VerdictRule}
 /** The kind of a line of the terminal client that a cell gives to `command(line)` (phase 2 of the manual, the request
   * of 2026-12-02). The person chose which commands the model can run, and which ones need the approval of the person:
   *
-  *   - a view shows a state and changes nothing, so it runs at once: `/status`, `/config`, `/jobs`, `/effort` and
+  *   - a view shows a state and changes nothing, so it runs at once: `/status`, `/config`, `/jobs`, `/reasoning` and
   *     `/goal`;
-  *   - a change waits for the approval of the person (`AskRule`): `/effort LEVEL`, `/goal set TEXT`, `/goal off` and
+  *   - a change waits for the approval of the person (`AskRule`): `/reasoning LEVEL`, `/goal set TEXT`, `/goal off` and
   *     `/inspect`;
   *   - each other command of the client stays with the person, so a cell gets an error with the reason. The kernel
   *     starts a goal loop only for the person (`Rejection.NotPerson`), and it refuses `/close` while a turn is open,
@@ -43,15 +43,15 @@ object ClientCommand:
 
   /** The commands that change only the client of the person, or move it to another session. */
   private val ClientOnly: Set[String] =
-    Set("/quit", "/wait", "/reasoning", "/help", "/show", "/sessions", "/open", "/reopen", "/controller")
+    Set("/quit", "/wait", "/reasoning-display", "/help", "/show", "/sessions", "/open", "/reopen", "/controller")
 
   /** The kind of `line`. The words of the line are split at the spaces. */
   def kindOf(line: String): Kind =
     line.trim.split("\\s+").toList match
-      case List("/status") | List("/config") | List("/jobs") | List("/effort") | List("/goal") => Kind.View
-      case List("/effort", _) | List("/goal", "off") | List("/inspect")                        => Kind.Change
-      case "/goal" :: "set" :: text if text.nonEmpty                                           => Kind.Change
-      case "/goal" :: "on" :: _                                                                =>
+      case List("/status") | List("/config") | List("/jobs") | List("/reasoning") | List("/goal") => Kind.View
+      case List("/reasoning", _) | List("/goal", "off") | List("/inspect")                        => Kind.Change
+      case "/goal" :: "set" :: text if text.nonEmpty                                              => Kind.Change
+      case "/goal" :: "on" :: _                                                                   =>
         Kind.PersonOnly("only the person starts a goal loop. Tell the person to type /goal on N.")
       case "/close" :: _ =>
         Kind.PersonOnly("a session cannot close itself during its turn. Tell the person to type /close after the turn.")
@@ -74,8 +74,13 @@ object ClientCommand:
   def refusal(line: String): Option[String] =
     kindOf(line) match
       case Kind.PersonOnly(reason) => Some(s"${line.trim}: $reason")
-      case Kind.Unknown            => Some(
-          s"${line.trim} is not a command that a cell can run. A cell can run /status, /config, /jobs, /effort, " +
-            "/goal, /effort LEVEL, /goal set TEXT, /goal off and /inspect."
-        )
+      case Kind.Unknown            =>
+        // `/effort` is now `/reasoning` (2026-12-02), and the client gives the same hint.
+        val renamed = line.trim.split("\\s+").toList match
+          case "/effort" :: rest => Some(s"/effort is now /reasoning. Type ${("/reasoning" +: rest).mkString(" ")}.")
+          case _                 => None
+        Some(renamed.getOrElse(
+          s"${line.trim} is not a command that a cell can run. A cell can run /status, /config, /jobs, /reasoning, " +
+            "/goal, /reasoning LEVEL, /goal set TEXT, /goal off and /inspect."
+        ))
       case Kind.View | Kind.Change => None

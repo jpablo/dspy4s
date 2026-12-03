@@ -26,7 +26,7 @@ A turn while its first cell runs:
 ⠹ 4 s · step 1 of 10 · ctrl-c stops · ctrl-o details
 ────────────────────────────────────────────────────────────────────────
 ›
-  ~/code/shop · work mode · my-model · effort low · context 18k of 1M (2%) · memory 12k of 140k chars
+  ~/code/shop · work mode · my-model · reasoning low · context 18k of 1M (2%) · memory 12k of 140k chars
 ```
 
 The same turn after its end:
@@ -55,8 +55,8 @@ The same turn after its end:
 - During a turn, the cursor is a block that blinks, and the window title is `● dspy4s · shop`. With no turn, the
   title is `dspy4s · shop`.
 
-`/reasoning` sets how much of the reasoning the client shows. The default view is `line` in the line editor, and
-`short` in the plain lines.
+`/reasoning-display` sets how much of the reasoning the client shows. It changes only the screen, not the model. The
+default view is `line` in the line editor, and `short` in the plain lines. With no view, it tells the view now.
 
 | View | In the draft of the live block | In the history |
 |---|---|---|
@@ -68,7 +68,7 @@ The same turn after its end:
 ### The summary lines
 
 At the end of a step, the client prints the step into the history. It prints the reasoning in the view of
-`/reasoning`, the text of the step, and one summary line for the cell. The summary line tells what the calls did, an exit code that is not 0,
+`/reasoning-display`, the text of the step, and one summary line for the cell. The summary line tells what the calls did, an exit code that is not 0,
 and the time. The id at the end (`#3`) is the cell id for `/show`.
 
 A summary line uses these words: `ran 2 commands`, `read 1 file`, `edited 1 file`, `wrote 1 file`, `started job 3.5`,
@@ -98,7 +98,7 @@ prints `↳ The next step reads your message.`
 ### The footer
 
 ```text
-  ~/code/shop · work mode · my-model · effort low · context 18k of 1M (2%) · memory 12k of 140k chars · 1 job · 1 call waits
+  ~/code/shop · work mode · my-model · reasoning low · context 18k of 1M (2%) · memory 12k of 140k chars · 1 job · 1 call waits
 ```
 
 The parts, in this order:
@@ -139,33 +139,46 @@ start of the client does not wait for the request.
 `DSPY_CONTEXT_WINDOW`, a whole number above 0, wins over the window of the endpoint. When the request fails, the
 footer has no window.
 
-The levels that `/effort` takes are `none` and the levels of the endpoint. When the endpoint gives no levels, they are
+The levels that `/reasoning` takes are `none` and the levels of the endpoint. When the endpoint gives no levels, they are
 `none`, `low`, `medium` and `high`. The level `none` asks the model for no reasoning. A new session gets the effort of
 `DSPY_REASONING_EFFORT`. With no such variable and with `DSPY_NATIVE_REASONING=true`, it gets `low`. Else the
 session sends no effort.
 
 ```text
-› /effort
-The effort is low. The levels of the model are none, low and high. /effort LEVEL sets the effort of the next steps.
-› /effort turbo
-The model has no effort turbo. Its levels are none, low and high.
+› /reasoning
+The reasoning effort is low. The levels of the model are none, low and high. /reasoning LEVEL sets the reasoning effort of the next steps.
+› /reasoning turbo
+The model has no reasoning effort turbo. Its levels are none, low and high.
+› /reasoning full
+The model has no reasoning effort full. Its levels are none, low and high. To change how much of the reasoning the client shows, type /reasoning-display full.
+› /reasoning low
+The reasoning effort is already low.
 ```
+
+Until 2026-12-02, `/reasoning` was `/effort`, and `/reasoning-display` was `/reasoning`, so the two names did not say
+what they change. `/effort` now gives a hint, for example `/effort is now /reasoning. Type /reasoning high.`, and
+sends nothing.
 
 ## The commands
 
 A line that starts with `/` is a command. Each other line is a message to the session. `/help` prints this list.
 
+Each command reports what it did, or why it did nothing. A command that would change nothing sends nothing to the
+session and says so, for example `The reasoning effort is already low.`, `No goal loop is on, so /goal off changes
+nothing.` or `No turn is open, so /stop has nothing to stop.`. When the model runs a command with `command(line)`, it
+gets the same text.
+
 | Command | Help text | Notes |
 |---|---|---|
-| `/stop` | stop the turn (Ctrl-C on an empty line does the same during a turn) | With no open turn, it does nothing, apart from the end of a goal loop. Ctrl-C also ends a goal loop between two turns. |
-| `/stopall` | stop the turn and each job of the turn | With no open turn, it stops the jobs of the last turn. |
+| `/stop` | stop the turn (Ctrl-C on an empty line does the same during a turn) | With no open turn, it ends a goal loop that is on. With no turn and no loop, it says that it has nothing to stop. Ctrl-C also ends a goal loop between two turns. |
+| `/stopall` | stop the turn and each job of the turn | With no open turn, it stops the jobs of the last turn. With no turn, no loop and no job that runs, it says that it has nothing to stop. |
 | `/allow [N] [once|turn|session]` | allow each pending call, or only the call N of the prompt and of /status | The lifetime is `once` when you give none. |
 | `/jobs` | list the jobs of the session | One line for each job, for example `2.1 runs: "sbt ~test"`. |
 | `/stopjob ID` | stop the job ID of /jobs, for example 12.0 | A job that has ended keeps its end, and the client prints `The session refused the command: the job ID has ended`. |
-| `/status` | show the folder, the turn, the pending calls, the grants and the jobs | It also shows the effort, the context, and the turns in a row with no message of yours. |
+| `/status` | show the folder, the turn, the pending calls, the grants and the jobs | It also shows the reasoning effort, the context, and the turns in a row with no message of yours. |
 | `/config` | show the settings: the model, the mode, the guard, the limits and the sandbox | [The settings](#the-settings) tells more. |
-| `/reasoning off|line|short|full` | set how much of the reasoning of a step the client shows | The history keeps the rows that it printed. |
-| `/effort [LEVEL]` | show the reasoning effort and its levels, or set the effort of the next steps | The level must be one of the levels of the model. |
+| `/reasoning-display [off|line|short|full]` | show or set how much of the reasoning of a step the client shows | It changes only the screen. The history keeps the rows that it printed. |
+| `/reasoning [LEVEL]` | show the reasoning effort and its levels, or set the reasoning effort of the next steps | The level must be one of the levels of the model. |
 | `/show ID` | show the cell ID or the call ID of the session in full, for example 12 or 12.0 | A cell shows its full form. A call shows all of its result. |
 | `/inspect` | start the inspector of the journals, and show the link to this session | When the port is taken, it uses the inspector of another client of the root, or a free port. [The inspector](inspector.md) tells more. |
 | `/goal` | show the goal and the goal loop | `/status` shows the same lines when the session has a goal or a loop. |
@@ -198,8 +211,8 @@ the client shows to you for the same line.
 
 | Commands | What happens |
 |---|---|
-| `/status`, `/config`, `/jobs`, `/effort` and `/goal` | They show a state, so they run at once. |
-| `/effort LEVEL`, `/goal set TEXT`, `/goal off` and `/inspect` | They change something, so the call waits for your approval. The turn ends, and you type `/allow` to run it. |
+| `/status`, `/config`, `/jobs`, `/reasoning` and `/goal` | They show a state, so they run at once. |
+| `/reasoning LEVEL`, `/goal set TEXT`, `/goal off` and `/inspect` | They change something, so the call waits for your approval. The turn ends, and you type `/allow` to run it. |
 | Each other command, for example `/allow`, `/goal on`, `/close`, `/stop` and `/open` | Only you type it. The cell gets an error with the reason. |
 
 The kernel starts a goal loop only for you, and it refuses `/close` while a turn is open, and a cell always runs in a
@@ -218,7 +231,7 @@ controller) can run a change. A session that another session started can only ru
 | Ctrl-D on an empty line | Ends the client, as `/quit`. |
 | Ctrl-O | Switches the detail of the cells. |
 | Up and Down | Give the earlier lines. |
-| Tab | Completes the commands, `once`, `turn` and `session` after `/allow` (also after `/allow N`), the views after `/reasoning`, and the levels after `/effort`. |
+| Tab | Completes the commands, `once`, `turn` and `session` after `/allow` (also after `/allow N`), the views after `/reasoning-display`, and the levels after `/reasoning`. |
 | Esc | The client gives it no action. |
 
 The line editor turns off the signals of the terminal, so Ctrl-C is a key and never a signal. A job of the session
@@ -281,7 +294,7 @@ The status line shows a label only for a wait that needs a reason:
 | `the memory: 2 of 5 summaries` | Before the call to the policy, the memory tree makes summaries. The call waits for them. |
 | `the turn stops` | A stop came, and the turn did not end yet. |
 
-`/allow`, `/stopjob` and `/effort LEVEL` wait until the session records them, so a refusal shows at once, for example
+`/allow`, `/stopjob` and `/reasoning LEVEL` wait until the session records them, so a refusal shows at once, for example
 `The session refused the command: the session has ended`. `/close` waits for its release plan, and its refusal starts
 with `The release did not run:`. A message, `/stop` and `/stopall` do not wait.
 
@@ -325,8 +338,8 @@ its process.
    `How many lines does README.md have?`. You must see a status line such as `⠋ 1 s · step 1 of 10 · ctrl-c stops`,
    then `▾ Cell #N` with its code. At the end, you must see a summary line, the reply after `●`, and a last line that
    starts with `Done`.
-2. Type `/effort`, then `/effort high`. You must see `↳ The effort is now high. The next step uses it.`, and
-   `effort high` in the footer. (When the effort is already `high`, or the list has no `high`, use another level.)
+2. Type `/reasoning`, then `/reasoning high`. You must see `↳ The reasoning effort is now high. The next step uses
+   it.`, and `reasoning high` in the footer. (When the effort is already `high`, or the list has no `high`, use another level.)
 3. Type `Write a story of 3000 words.`. While the live block shows the text, press Ctrl-C. You must see a last line
    that starts with `■ Stopped`.
 4. Type `/status`. You must see `The folder: ...`, `No turn is open.` and `The effort: high.`. Then type `/show N`

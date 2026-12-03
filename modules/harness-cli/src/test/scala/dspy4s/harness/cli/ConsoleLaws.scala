@@ -507,14 +507,15 @@ class ConsoleLaws extends munit.FunSuite:
       EditorConsole.completer.complete(reader, parsed, found)
       found.asScala.map(_.value).toSet
     assert(complete("/re").contains("/reasoning"), complete("/re").toString)
+    assert(complete("/re").contains("/reasoning-display"), complete("/re").toString)
     assert(complete("/sh").contains("/show"), complete("/sh").toString)
     assert(complete("/allow se").contains("session"), complete("/allow se").toString)
     assert(complete("/allow 12 tu").contains("turn"), complete("/allow 12 tu").toString)
-    assert(complete("/reasoning l").contains("line"), complete("/reasoning l").toString)
+    assert(complete("/reasoning-display l").contains("line"), complete("/reasoning-display l").toString)
     // The levels of the effort come from the facts of the model (CLI_SCREEN.md, 14.4).
-    assert(complete("/ef").contains("/effort"), complete("/ef").toString)
-    assert(complete("/effort h").contains("high"), complete("/effort h").toString)
-    assert(complete("/effort n").contains("none"), complete("/effort n").toString)
+    assert(!complete("/ef").contains("/effort"), complete("/ef").toString)
+    assert(complete("/reasoning h").contains("high"), complete("/reasoning h").toString)
+    assert(complete("/reasoning n").contains("none"), complete("/reasoning n").toString)
   }
 
   // ── The Markdown of the text of the model (CLI_SCREEN.md, 15) ──

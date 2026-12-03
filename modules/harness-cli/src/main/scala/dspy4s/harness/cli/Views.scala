@@ -130,7 +130,7 @@ def statusText(
     val running = current.jobs.keys.count(job => status.get(job).contains(JobStatus.Running))
     s"$running of ${current.jobs.size} jobs run. /jobs lists them."
   }
-  val effort = Effort.of(current.config.model).map(level => s"The effort: $level.")
+  val effort = Effort.of(current.config.model).map(level => s"The reasoning effort: $level.")
   val tokens = context.map(use => s"The context: ${Screen.contextWords(use, facts.window, " tokens")}.")
   val closed = Option.when(current.closed)("The session is closed.")
   val folder = s"The folder: ${SandboxedShell.pathOf(current.config.scope)}."

@@ -97,14 +97,17 @@ class ViewLaws extends munit.FunSuite:
 
   // ── The lines ──
 
-  test("CLI: parseLine reads /jobs, /stopjob ID, /status, /reasoning and /allow N, and a bad id is not a command") {
+  test(
+    "CLI: parseLine reads /jobs, /stopjob ID, /status, /reasoning-display and /allow N, and a bad id is not a command"
+  ) {
     assertEquals(parseLine("/jobs"), Line.Jobs)
     assertEquals(parseLine("/stopjob 2.1"), Line.StopJob(second))
     assertEquals(parseLine("/stopjob 12.0"), Line.StopJob(later))
     assertEquals(parseLine("/status"), Line.Status)
-    assertEquals(parseLine("/reasoning full"), Line.Reasoning(ReasoningView.Full))
-    assertEquals(parseLine("/reasoning short"), Line.Reasoning(ReasoningView.Short))
-    assertEquals(parseLine("/reasoning off"), Line.Reasoning(ReasoningView.Off))
+    assertEquals(parseLine("/reasoning-display full"), Line.Reasoning(Some(ReasoningView.Full)))
+    assertEquals(parseLine("/reasoning-display short"), Line.Reasoning(Some(ReasoningView.Short)))
+    assertEquals(parseLine("/reasoning-display off"), Line.Reasoning(Some(ReasoningView.Off)))
+    assertEquals(parseLine("/reasoning-display"), Line.Reasoning(None))
     assertEquals(parseLine("/allow 57 turn"), Line.Allow(GrantLifetime.Turn, Some(57L)))
     assertEquals(parseLine("/allow 57"), Line.Allow(GrantLifetime.Once, Some(57L)))
     assertEquals(parseLine("/allow session"), Line.Allow(GrantLifetime.Session, None))
@@ -114,8 +117,8 @@ class ViewLaws extends munit.FunSuite:
       "/stopjob x.0",
       "/stopjob 2.-1",
       "/stopjob 99999999999999999999.0",
-      "/reasoning",
-      "/reasoning all",
+      "/reasoning-display all",
+      "/reasoning-display a b",
       "/allow 0",
       "/allow turn 2"
     ).foreach(text => assertEquals(parseLine(text), Line.Unknown(text), text))
@@ -165,7 +168,7 @@ class ViewLaws extends munit.FunSuite:
   }
 
   test("CLI: the lines that change only the client give no command, and an unknown command points to /help") {
-    Vector(Line.Jobs, Line.Status, Line.Reasoning(ReasoningView.Off), Line.Help).foreach { line =>
+    Vector(Line.Jobs, Line.Status, Line.Reasoning(Some(ReasoningView.Off)), Line.Help).foreach { line =>
       assertEquals(commandsFor(line, jobs, request), Right(Vector.empty), line.toString)
     }
     assert(commandsFor(Line.Unknown("/fake"), jobs, request).left.exists(_.contains("/help")))
@@ -226,7 +229,7 @@ class ViewLaws extends munit.FunSuite:
   test("CLI: each command of the help parses to a command of the client") {
     commandHelp.foreach { (syntax, _) =>
       val sample = syntax.replace("[N] [once|turn|session]", "57 turn").replace("on [N]", "on 20").replace("ID", "2.1")
-        .replace(" off|line|short|full", " full").replace("SECONDS", "1").replace(" [LEVEL]", " high")
+        .replace(" [off|line|short|full]", " full").replace("SECONDS", "1").replace(" [LEVEL]", " high")
       parseLine(sample) match
         case Line.Unknown(_) => fail(s"the help names $syntax, and $sample does not parse")
         case _               => ()
@@ -318,7 +321,7 @@ class ViewLaws extends munit.FunSuite:
     assertEquals(entryText(log(0)), None)
     val short = entryText(log(1)).getOrElse(fail("no text"))
     assert(short.contains("FAKE-THOUGHT-1:") && !short.contains("FAKE-THOUGHT-60"), short)
-    assert(short.contains("/reasoning full shows all the reasoning of the next steps"), short)
+    assert(short.contains("/reasoning-display full shows all the reasoning of the next steps"), short)
     assert(short.contains("FAKE-TEXT") && short.contains("FAKE-CODE"), short)
     val full = entryText(log(1), ReasoningView.Full).getOrElse(fail("no text"))
     assert(full.contains("FAKE-THOUGHT-60"), full)
@@ -506,9 +509,10 @@ class ViewLaws extends munit.FunSuite:
       "/stopjob 1.0",
       "/status",
       "/config",
-      "/reasoning off",
-      "/effort",
-      "/effort high",
+      "/reasoning-display off",
+      "/reasoning-display",
+      "/reasoning",
+      "/reasoning high",
       "/show 3",
       "/inspect",
       "/goal",
@@ -561,18 +565,22 @@ class ViewLaws extends munit.FunSuite:
     )
     def run(line: String): Either[String, String] = model.run(handle.id, line)
     assertEquals(run("/goal"), Right(loopText(handle.state)))
-    assertEquals(run("/effort"), Right(effortText(handle.state, facts.choices)))
+    assertEquals(run("/reasoning"), Right(effortText(handle.state, facts.choices)))
     assertEquals(
       run("/config"),
       Right(configText(handle.id, handle.state, ClientFacts.unknown, facts, "/tmp/fake-home"))
     )
     assertEquals(run("/inspect"), Right("FAKE-LINK fake-log"))
-    assertEquals(run("/effort high"), Right("The effort of the next steps is now high."))
+    assertEquals(run("/reasoning high"), Right("The reasoning effort of the next steps is now high."))
     assertEquals(run("/goal set Fix the build"), Right("The goal of the session is now: Fix the build"))
     val sent = handle.ran.asScala.toVector
     assert(sent.exists { case Command.ChangeModel(_) => true; case _ => false }, sent.toString)
     assert(sent.contains(Command.ChangeGoal("Fix the build")), sent.toString)
-    assert(run("/effort huge").left.exists(_.contains("huge")), run("/effort huge").toString)
+    assert(run("/reasoning huge").left.exists(_.contains("huge")), run("/reasoning huge").toString)
+    // A change that would change nothing reports it, and sends no command (the request of 2026-12-02).
+    val before = handle.ran.size
+    assertEquals(run("/goal off"), Right("No goal loop is on, so /goal off changes nothing."))
+    assertEquals(handle.ran.size, before)
     assert(run("/allow").isLeft && run("/goal on 5").isLeft)
   }
 

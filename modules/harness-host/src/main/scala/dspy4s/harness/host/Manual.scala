@@ -114,8 +114,10 @@ object Manual:
       "/jobs lists the jobs of the session. /stopjob ID stops the job ID of /jobs.\n" +
       "/status shows the folder, the turn, the calls that wait for an approval, the approvals and the jobs.\n" +
       "/config shows the settings of the session: the model, the mode, the guard, the limits and the sandbox.\n" +
-      "/reasoning off|line|short|full sets how much of the reasoning of a step the client shows.\n" +
-      "/effort [LEVEL] shows the reasoning effort and its levels, or sets the effort of the next steps.\n" +
+      "/reasoning [LEVEL] shows the reasoning effort and its levels, or sets the reasoning effort of the next " +
+      "steps.\n" +
+      "/reasoning-display [off|line|short|full] shows or sets how much of the reasoning of a step the client shows. " +
+      "It changes only the screen, not the model.\n" +
       "/show ID shows the cell ID or the call ID of the session in full.\n" +
       "/inspect starts the inspector of the journals and the model calls, a page in the browser, and shows the link " +
       "to the page of the session.\n" +
@@ -133,8 +135,8 @@ object Manual:
       "controller never ends.\n" +
       "/quit ends the client. The sessions stay open.\n" +
       "A cell runs some of these commands with command(line), and gets the text that the client shows. /status, " +
-      "/config, /jobs, /effort and /goal show a state at once, for example println(command(\"/status\")). /effort " +
-      "LEVEL, /goal set TEXT, /goal off and /inspect change something, so the call waits for the approval of the " +
+      "/config, /jobs, /reasoning and /goal show a state at once, for example println(command(\"/status\")). " +
+      "/reasoning LEVEL, /goal set TEXT, /goal off and /inspect change something, so the call waits for the approval of the " +
       "person: end the turn, and ask the person to type /allow. Only the person types the other commands, for example " +
       "/allow, /goal on, /close and /stop."
 
@@ -156,7 +158,7 @@ object Manual:
       "of another session, of a job or of the harness reaches the open session as a message. After some turns in a " +
       "row with no message of the person (--unattended-turns N), such a message waits for the person. The memory " +
       "tree keeps the turns of a session. A step runs at most one cell, and a cell stops after a wall time " +
-      "(--cell-wall-minutes N). /goal, /effort and /reasoning set the goal loop, the reasoning effort and how much " +
+      "(--cell-wall-minutes N). /goal, /reasoning and /reasoning-display set the goal loop, the reasoning effort and how much " +
       "of the reasoning the client shows."
 
   /** The ways to start the client: a command line and what it does. In a live check of 2026-12-02, the controller read

@@ -419,6 +419,12 @@ was not taken.
    effort each step used, also for an optimizer. Not taken: a value of the host only. That change is smaller, but a
    reopen loses the effort, and the journal does not record it.
 2. **The name of the command: `/effort`.** `/reasoning` already sets the view. Not taken: `/reasoning effort LEVEL`.
+   Changed on 2026-12-02, by the request of the person: the two names did not say what they change, and a model of a
+   session explained them as a confusing pair. Now `/reasoning [LEVEL]` shows and sets the reasoning effort, and
+   `/reasoning-display [off|line|short|full]` shows and sets the view of the reasoning. The footer says
+   `reasoning low`. `/effort` gives the hint `/effort is now /reasoning. Type /reasoning LEVEL.`, and a view after
+   `/reasoning` (for example `/reasoning full`) gives the hint of `/reasoning-display`. The text below keeps the old
+   names as a record of the choice.
 3. **The level `none` turns the reasoning off.** This choice changed after the probe (14.6). `/effort none` sends the
    text `none`, and the endpoint takes it. `NativeReasoning` treats only a null as no effort, so the prompt stays the
    same, and the reasoning of a step is empty. The list of the endpoint does not give `none`, so the client adds it

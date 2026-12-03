@@ -211,3 +211,33 @@ name = "Mutant: the view /goal of a cell gives the text of another view"
 file = "ModelCommands.scala"
 old = "case Line.Goal(GoalLine.Show) => Right(loopText(state))"
 new = "case Line.Goal(GoalLine.Show) => Right(effortText(state, facts().choices))"
+
+# ── The names of the commands of the reasoning, and the reports of the commands (the request of 2026-12-02) ──
+
+[[mutant]]
+name = "Mutant: /goal off with no loop sends a command and says nothing"
+[[mutant.edit]]
+file = "Lines.scala"
+old = "case Line.Goal(GoalLine.Off) if current.loop.isEmpty"
+new = "case Line.Goal(GoalLine.Off) if current.loop.isEmpty && current.closed"
+
+[[mutant]]
+name = "Mutant: the old name /effort gives no hint"
+[[mutant.edit]]
+file = "Lines.scala"
+old = 'case "/effort" :: rest => Some(s"/effort is now /reasoning. Type ${("/reasoning" +: rest).mkString(" ")}.")'
+new = 'case "/effort-old" :: rest => Some(s"/effort is now /reasoning. Type ${("/reasoning" +: rest).mkString(" ")}.")'
+
+[[mutant]]
+name = "Mutant: a view after /reasoning gives no hint of /reasoning-display"
+[[mutant.edit]]
+file = "Lines.scala"
+old = "ReasoningView.values.find(_.toString.equalsIgnoreCase(level))"
+new = "ReasoningView.values.find(_.toString == level + \"-\")"
+
+[[mutant]]
+name = "Mutant: the footer says effort and not reasoning"
+[[mutant.edit]]
+file = "Screen.scala"
+old = 's"reasoning ${visible(level)}"'
+new = 's"effort ${visible(level)}"'

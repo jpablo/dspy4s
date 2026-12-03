@@ -243,8 +243,8 @@ final case class NeedsApproval(op: String, argument: String)
   def manual(topic: String = "")(using t: Turn): String = t.manual(topic)
 
   /** Runs a command of the terminal client for this session, and gives the text that the client shows for it. These
-    * show a state at once: `/status`, `/config`, `/jobs`, `/effort` and `/goal`. These change something, so the call
-    * waits for the approval of the person: `/effort LEVEL`, `/goal set TEXT`, `/goal off` and `/inspect`. Only the
+    * show a state at once: `/status`, `/config`, `/jobs`, `/reasoning` and `/goal`. These change something, so the
+    * call waits for the approval of the person: `/reasoning LEVEL`, `/goal set TEXT`, `/goal off` and `/inspect`. Only the
     * person types the other commands, for example `/allow`, `/goal on` and `/close`, so a cell gets an error with the
     * reason. A session with no terminal client cannot run a command, and only a session that the person started, or
     * the controller, can run a change.

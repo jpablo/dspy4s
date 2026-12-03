@@ -12,7 +12,7 @@ import scala.util.Try
   */
 final case class ModelFacts(window: Option[Long], levels: Vector[String]) derives CanEqual:
 
-  /** The levels that `/effort` takes: `none`, then the levels of the endpoint, or `Effort.Common` with no list. */
+  /** The levels that `/reasoning` takes: `none`, then the levels of the endpoint, or `Effort.Common` with no list. */
   def choices: Vector[String] = (Effort.Off +: (if levels.isEmpty then Effort.Common else levels)).distinct
 
 object ModelFacts:

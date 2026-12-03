@@ -78,7 +78,7 @@ final class PlainConsole(in: BufferedReader, out: PrintStream) extends ClientCon
 /** A console with the line editor of JLine, for a person at a terminal (10.6), with the screen of CLI_SCREEN.md.
   *
   *   - The person can edit the line, and the up and down keys give the earlier lines. Tab completes the commands, the
-  *     lifetimes after `/allow` and the views after `/reasoning` (`completer`).
+  *     lifetimes after `/allow` and the views after `/reasoning-display` (`completer`).
   *   - The history file keeps the lines after `mask`, so a known secret does not go into the file (5.6).
   *   - Enter after an odd number of `\` at the end of the line changes the last `\` into a new line, and the line goes
   *     on. A paste goes into the line as it is, so a pasted `\` stays.
@@ -445,11 +445,13 @@ object EditorConsole:
   /** The completion of a line with the default levels of the effort (`completerOf`). */
   private[cli] val completer: Completer = completerOf(() => ModelFacts.unknown.choices)
 
-  /** The completion of a line: each command, the lifetimes after `/allow`, the views after `/reasoning`, and the levels
-    * of the effort after `/effort`, which `levels` gives at each completion (CLI_SCREEN.md, 14.4).
+  /** The completion of a line: each command, the lifetimes after `/allow`, the views after `/reasoning-display`, and
+    * the levels of the reasoning effort after `/reasoning`, which `levels` gives at each completion (CLI_SCREEN.md,
+    * 14.4).
     */
   private[cli] def completerOf(levels: () => Vector[String]): Completer =
-    val words = commandHelp.map(_._1.takeWhile(_ != ' ')).distinct.filterNot(Set("/allow", "/reasoning", "/effort"))
+    val words =
+      commandHelp.map(_._1.takeWhile(_ != ' ')).distinct.filterNot(Set("/allow", "/reasoning-display", "/reasoning"))
     val shown = new java.util.function.Supplier[java.util.Collection[String]]:
       def get(): java.util.Collection[String] = levels().asJava
     val lifetimes = StringsCompleter("once", "turn", "session")
@@ -461,11 +463,11 @@ object EditorConsole:
       ArgumentCompleter(StringsCompleter("/allow"), lifetimes, NullCompleter.INSTANCE),
       numbered,
       ArgumentCompleter(
-        StringsCompleter("/reasoning"),
+        StringsCompleter("/reasoning-display"),
         StringsCompleter(ReasoningView.values.map(_.toString.toLowerCase)*),
         NullCompleter.INSTANCE
       ),
-      ArgumentCompleter(StringsCompleter("/effort"), StringsCompleter(shown), NullCompleter.INSTANCE),
+      ArgumentCompleter(StringsCompleter("/reasoning"), StringsCompleter(shown), NullCompleter.INSTANCE),
       ArgumentCompleter(StringsCompleter(words*), NullCompleter.INSTANCE)
     )
 
@@ -502,8 +504,8 @@ object EditorConsole:
       }
 
   /** A console on `terminal`, with its history in the file `history`. Each line goes through `mask` before it goes into
-    * the history. Tab after `/effort` completes the levels that `levels` gives. If the terminal has `enacs`, `on` sends
-    * it one time, so the box characters show correctly in tmux and GNU screen.
+    * the history. Tab after `/reasoning` completes the levels that `levels` gives. If the terminal has `enacs`, `on`
+    * sends it one time, so the box characters show correctly in tmux and GNU screen.
     */
   def on(
       terminal: Terminal,

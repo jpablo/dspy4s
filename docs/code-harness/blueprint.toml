@@ -3549,7 +3549,7 @@ kind = "data"
 name = "Line"
 ref = "10.3"
 uses = ["grant-lifetime", "reasoning-view", "effect-id", "session-id", "session-outcome"]
-text = "A message, /stop, /stopall, /allow [N] [once|turn|session], /jobs, /stopjob ID, /status, /reasoning off|short|full, /help, /close [merged|parked|abandoned REASON|replaced ID], /sessions, /open ID, /reopen ID, /controller, /inspect, /quit, /wait SECONDS, or an unknown command. N is the number of a pending call, and ID is the name of a job or the id of a session. /effort [LEVEL] shows the effort or sets it (CLI_SCREEN.md, 14.4)."
+text = "A message, /stop, /stopall, /allow [N] [once|turn|session], /jobs, /stopjob ID, /status, /reasoning [LEVEL], /reasoning-display [off|line|short|full], /help, /close [merged|parked|abandoned REASON|replaced ID], /sessions, /open ID, /reopen ID, /controller, /inspect, /quit, /wait SECONDS, or an unknown command. N is the number of a pending call, and ID is the name of a job or the id of a session. /effort [LEVEL] shows the effort or sets it (CLI_SCREEN.md, 14.4)."
 
 [[node]]
 id = "reasoning-view"
@@ -4027,10 +4027,10 @@ text = "The footer gives the effort, the context with its window and percent, an
 id = "law-effort-command"
 group = "effort-laws"
 kind = "law"
-name = "/effort:"
+name = "/reasoning:"
 ref = "10.6"
 uses = ["line", "commands-for", "effort", "entry-text", "screen", "cli"]
-text = "parseLine reads /effort with no level and with one level. A level of the list gives ChangeModel with the level and the other options of the model, and another level gives an error with the list. /effort alone prints the effort and the levels. A ModelChanged shows the new effort, and the loop sends ChangeModel for a level."
+text = "parseLine reads /reasoning (until 2026-12-02 /effort) with no level and with one level. A level of the list gives ChangeModel with the level and the other options of the model, and another level gives an error with the list, with a hint of /reasoning-display for a view. /reasoning alone prints the effort and the levels. A ModelChanged shows the new effort, and the loop sends ChangeModel for a level. /effort gives a hint, and a command that changes nothing says so."
 
 [[node]]
 id = "law-status-effort"
