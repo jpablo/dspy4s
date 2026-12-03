@@ -36,6 +36,8 @@ The model of a session can use the same commands through `command(line)`, with l
   `ModelChoice(modelName, Map.empty)`, so they have no effort option.
 - **The facts of the model come from the endpoint.** At the start, a daemon thread reads `GET <base>/models`
   (`ModelFacts.fetch`) for the context window and the effort levels.
+- **One fixed header.** `OpenAiClient` sends only `Authorization: Bearer <key>`, also with an empty key. So a
+  provider that needs another header, or that reads the key from another header, does not work.
 - **A cell can run some client commands.** `command(line)` runs a view or a change (`ModelCommands`), and
   `ClientCommand.kindOf` gives the kind of each line. The guard asks the person before a change.
 - **The sandbox closes `.env` by its name** (`Layout.secretNames`), in the Seatbelt profile and in the Linux profile.
@@ -116,7 +118,15 @@ temporary file first, and then a move replaces the old file. So a reader never s
 
 - `url` is the base URL. `key` is the key. In place of `key`, `keyEnv` can name a variable of the process that holds
   the key, for example `"keyEnv": "DEEPSEEK_API_KEY"` (section 11, choice 2). A file with both is an error. A file with
-  neither has no key, and the requests send none.
+  neither has no key, and the requests have no `Authorization` header.
+- `headers` gives more headers for each request of the provider, for example `{ "OpenAI-Project": "FAKE-PROJECT" }`.
+  `headersEnv` names a variable of the process for the value of a header, for example
+  `{ "CF-Access-Client-Secret": "GATEWAY_SECRET" }` (section 11, choice 10).
+  - A provider with no key can give the key in a header. For example, `{ "api-key": "FAKE-KEY" }` is for a provider
+    that reads the key from `api-key`, with no `Bearer`.
+  - The names of the headers have no difference of case. A name in both fields is an error.
+  - With `key` or `keyEnv`, a header `Authorization` is an error, because the key gives that header.
+  - A header `Content-Type` is an error, because each body is JSON.
 - The file has the mode `0600`, so only the owner can read it. The client sets the mode at each write.
 - `models` is an object, so each id comes once in a provider.
 - The fields of an entry:
@@ -206,11 +216,15 @@ so a change shows in each client and in each session.
 ### 6.3 `/providers`
 
 - `/providers` lists each provider: its name, its URL, `enabled` or `not enabled`, the count of enabled models, the
-  time of the last refresh, and `key set`, `key from VARIABLE` or `no key`. It never shows a key.
+  time of the last refresh, `key set`, `key from VARIABLE` or `no key`, and the names of its headers. It never shows
+  a key or the value of a header.
 - `/providers add NAME URL` makes the file of a new provider. In the line editor, it asks for the key on a masked line.
   Then it runs a refresh, and the person picks the models to enable.
 - `/providers key NAME` asks for a new key on a masked line. `/providers key NAME env VARIABLE` sets `keyEnv`.
 - `/providers url NAME URL` changes the URL.
+- `/providers header NAME HEADER` asks for the value of a header on a masked line, and puts it in `headers`.
+  `/providers header NAME HEADER env VARIABLE` puts the header in `headersEnv`. `/providers header NAME HEADER remove`
+  removes the header from both fields.
 - `/providers enable NAME` and `/providers disable NAME` change the flag (rule 9).
 - `/providers remove NAME` asks for a confirmation, and then deletes the file and its cache (rule 9).
 - `/providers import` imports the `.env` files (section 9).
@@ -218,6 +232,7 @@ so a change shows in each client and in each session.
 A masked line shows `*` for each character, and it does not go into the history file of the editor. The plain console
 and the script mode have no masked line. There, `/providers add` makes a provider with no key, and
 `/providers key NAME` gives the error `Type the key in the line editor, or use /providers key NAME env VARIABLE.`
+`/providers header NAME HEADER` gives the same error, with `/providers header NAME HEADER env VARIABLE`.
 
 ### 6.4 The start of the client
 
@@ -249,12 +264,13 @@ shows a key. The manual of the commands (`command(line)` in the API reference) l
   command cannot read `~/.dspy4s/harness`. With another root, it does not. So the secret paths of the home folder
   (`Layout.secretsUnder`) get `.dspy4s/harness/providers` and `.dspy4s/harness/.env`, in the Seatbelt profile and in
   the Linux profile. The MCP server uses the same list.
-- **The mask knows each key.** The `Secrets` of the client get the key of each provider at the start, and the key of
-  `/providers add` and `/providers key` at once. So a key that a reply or an output holds shows as a mask in the
-  journal and on the screen.
-- **The key goes only to its own URL.** A provider sends its key only to its `url`, and a refresh uses the same pair.
-  This keeps the rule of `EnvFile.merge`.
-- **No key in the journal, the cache, the settings file or the history file.**
+- **The mask knows each key and each value of a header.** Each value of a header is a secret, because a header can
+  hold a key. The `Secrets` of the client get these values of each provider at the start, and the value of
+  `/providers add`, `/providers key` and `/providers header` at once. So a key that a reply or an output holds shows as
+  a mask in the journal, in the exchange file and on the screen.
+- **The key and the headers go only to their own URL.** A provider sends them only to its `url`, and a refresh uses
+  the same URL and the same headers. This keeps the rule of `EnvFile.merge`.
+- **No key and no value of a header in the journal, the cache, the settings file or the history file.**
 
 ## 9. The import of the `.env` files
 
@@ -283,20 +299,23 @@ For example, `.env.deepseek` and `.env.lab`, and a `.env` that is a copy of `.en
 2. **The catalog (a new pure part of harness-host).** The types `ProviderFile`, `ModelEntry`, `ListedModels` and
    `Settings`, and the functions `known`, `visible` and `find`, with no IO. The IO is a small layer: read, write with a
    move, the mode `0600`, and the import.
-3. **The resolver (harness-host).** `ModelResolver.of(choice): Either[String, LanguageModel]` reads the provider of the
-   pair, and makes an `OpenAiLanguageModel` with its URL, its key and the capabilities of the entry. It keeps the model
-   of each pair, and makes it again when the modification time of the provider file changes. So two clients of the
-   same home folder see each change.
-4. **The calls (harness, harness-host).** The call to the policy, the goal check, `llmQuery`, the summaries of the
+3. **The client of the endpoint (lm).** `OpenAiClient` gets a field `headers: Map[String, String] = Map.empty`. It
+   sends them with each request and each stream, and it sends `Authorization` only when the key is not empty. The
+   refresh (`ModelFacts.fetch`) sends the same headers.
+4. **The resolver (harness-host).** `ModelResolver.of(choice): Either[String, LanguageModel]` reads the provider of the
+   pair, and makes an `OpenAiLanguageModel` with its URL, its key, its headers and the capabilities of the entry. It
+   keeps the model of each pair, and makes it again when the modification time of the provider file changes. So two
+   clients of the same home folder see each change.
+5. **The calls (harness, harness-host).** The call to the policy, the goal check, `llmQuery`, the summaries of the
    memory and the builder take the model of the session from the resolver at each call, and put it in their
    `RuntimeContext`. A failure of the resolver is the failure of that call (rule 6). A child and a rollout get the
    `ModelChoice` of their parent (rule 8).
-5. **The facts (CLI).** `ModelFacts` comes from the cache entry of the pair and from the `window` of the entry. The
+6. **The facts (CLI).** `ModelFacts` comes from the cache entry of the pair and from the `window` of the entry. The
    footer, `/reasoning` and `/status` read the facts of the session pair, so a new model gives new levels and a new
    window.
-6. **The commands (CLI).** The lines of section 6 in `Lines`, the views in `Views`, the changes in the loop and in
+7. **The commands (CLI).** The lines of section 6 in `Lines`, the views in `Views`, the changes in the loop and in
    `ModelCommands`, the kinds in `ClientCommand.kindOf`, and the help text.
-7. **The screen.** A `ModelChanged` with a new pair shows `The model is now deepseek/deepseek-flash. The next step
+8. **The screen.** A `ModelChanged` with a new pair shows `The model is now deepseek/deepseek-flash. The next step
    uses it.` A change of only the options shows the text of now. The footer shows the model id, and `/config` and the
    inspector show the full name.
 
@@ -322,6 +341,10 @@ taken.
 8. **A provider that is gone gives an error** (rule 6). Not taken: the client picks the default model.
 9. **The model of a session can read the lists, change its own model, and change the models, with the guard.** Only
    the person changes a provider. Not taken: the model also changes the providers.
+10. **The headers of a provider, with values in the file or in variables (`headers`, `headersEnv`).** Each value is a
+    secret, and a provider with no key can give its key in a header. The user asked for it after the first commit of
+    this spec. Not taken: no headers, or a field that names the header of the key. Also not taken for now: the query
+    parameters of the URL, for example the `api-version` of Azure OpenAI.
 
 ## 12. The order of the work
 
@@ -331,10 +354,13 @@ The laws come first in each step, and each law fails before its change.
    `provider` field decodes with `""`.
 2. **The catalog.** Property laws: the search (each result is in the set, the full name of each pair finds that
    pair when no other id makes a clash, no order of preference), rules 1, 2, 9 and 10 on the pure functions, the
-   files through their `Schema`, and the import of section 9 with fake `.env` texts.
+   files through their `Schema`, the errors of the headers of section 4.1, and the import of section 9 with fake
+   `.env` texts.
 3. **The resolver and the calls.** With two fake endpoints: after `ChangeModel`, the next call to the policy goes to
    the URL of the other provider with its key; a new key in the file applies to the next call; a provider that is
-   gone gives the error of rule 6; a child gets the model of its parent; a summary uses the model of the session.
+   gone gives the error of rule 6; a child gets the model of its parent; a summary uses the model of the session; each
+   call and each refresh sends the headers of the provider; a provider with no key sends no `Authorization` header;
+   the exchange file shows a mask for the value of each header.
 4. **The sandbox.** A command cannot read a file in `providers`, with the default root and with another root, in the
    Seatbelt profile and in the Linux profile.
 5. **The commands.** Each line of section 6 in the plain console, the kinds of section 7, the masked line with no
@@ -353,3 +379,4 @@ The laws come first in each step, and each law fails before its change.
 - Other kinds of API, for example the Anthropic API. A provider file would get a field `api` with the default
   `openai`.
 - The keychain of the system for the keys (choice 2).
+- The query parameters of the URL, for example the `api-version` of Azure OpenAI (choice 10).
