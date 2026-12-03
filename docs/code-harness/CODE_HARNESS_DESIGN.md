@@ -2007,6 +2007,8 @@ of the unattended turns (`Limits.unattendedTurns`, 8.7). The entry before an
 return after a crash in a turn. A crash with no open turn and a change of mode look alike, apart from the new
 configuration. Neither one cut any work.
 
+[PROVIDERS.md](PROVIDERS.md) gives the plan for `model`: a provider and a model id, with no key (2026-12-03).
+
 | Session | Mode | Strategy | Scope | Lifetime | Started by |
 |---|---|---|---|---|---|
 | Controller | Controller | Memory tree | The home of the user | Never ends | The harness, one for each user |

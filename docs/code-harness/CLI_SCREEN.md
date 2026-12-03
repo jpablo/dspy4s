@@ -466,6 +466,7 @@ was not taken.
      `config.model` of the state. An open session takes the command at each time, also during a turn. A closed
      session refuses it.
    - The command takes a whole `ModelChoice`, so a later `/model` can use it. This plan changes only the options.
+     [PROVIDERS.md](PROVIDERS.md) gives the plan of `/model` (2026-12-03).
    - A new session with native reasoning gets the key `reasoning_effort` at its start: the value of the new variable
      `DSPY_REASONING_EFFORT`, else `low`. So the configuration always holds the effort that the requests send, and the
      footer does not repeat the default of the adapter.

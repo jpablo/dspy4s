@@ -1,0 +1,355 @@
+# The providers and the models of the client: a proposal
+
+Status: spec, 2026-12-03. No code yet. The user asked for this feature on 2026-12-03 and took the choices of section
+11 on the same day.
+
+Now a person sets the model in `~/.dspy4s/harness/.env`, and changes the model with an edit of that file and a new
+start. This spec gives a model with three parts:
+
+- A person keeps more than one **provider**: an endpoint with a key. Each provider has **models**.
+- The person **enables** some providers and some models. Only the enabled models show in the lists and in the picker.
+- In a session, the person changes the model by its name, for example `/model deepseek-flash`. The client finds the
+  provider of that model.
+
+The model of a session can use the same commands through `command(line)`, with limits (section 7).
+
+## 1. Goals
+
+- Commands of the client add, change and remove providers. A person does not edit a file by hand.
+- A session changes its model with one command, also in the middle of a turn. The next call uses the new model.
+- The name of a model is enough when only one enabled provider has it.
+- The journal records the provider and the model of each change, and never a key.
+- A key never goes through the model of a session, and no command of the sandbox can read it.
+
+## 2. What the code has now
+
+- **One file for the settings.** At each start, the client reads `~/.dspy4s/harness/.env` (`EnvFile`). It uses
+  `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `DSPY_MODEL`, `DSPY_NATIVE_REASONING`, `DSPY_REASONING_EFFORT`,
+  `DSPY_CONTEXT_WINDOW`, `DSPY_SUMMARY_OPTIONS` and `DSPY_EXCHANGES`. A variable of the process wins over the file,
+  but the base URL and the key always come from the same place (`EnvFile.merge`).
+- **One model for the process.** `Cli.session` makes one `LanguageModel` (`Cli.modelOf`) and puts it in the
+  `RuntimeContext`. Each call to the policy, each goal check, each `llmQuery` and each summary of the memory uses it.
+- **The model name of a session is only a label.** `SessionConfig.model` is a `ModelChoice(model, options)`. The kernel
+  has `ChangeModel` and `ModelChanged`, and `/reasoning LEVEL` uses them (CLI_SCREEN.md, 14.4). But
+  `HarnessEffects.ask` reads only `options`. A change of the name changes no request.
+- **A program call and its children get the name of the process model.** `Harness` gives them
+  `ModelChoice(modelName, Map.empty)`, so they have no effort option.
+- **The facts of the model come from the endpoint.** At the start, a daemon thread reads `GET <base>/models`
+  (`ModelFacts.fetch`) for the context window and the effort levels.
+- **A cell can run some client commands.** `command(line)` runs a view or a change (`ModelCommands`), and
+  `ClientCommand.kindOf` gives the kind of each line. The guard asks the person before a change.
+- **The sandbox closes `.env` by its name** (`Layout.secretNames`), in the Seatbelt profile and in the Linux profile.
+
+So the largest change is in the host: it must find the `LanguageModel` of the model of a session at each call.
+
+## 3. The terms
+
+- **A provider** is an endpoint with an OpenAI-compatible API, a key, and a set of models. Its name is the name of its
+  file (section 4). A name has lower-case letters, digits, `.`, `_` and `-`, and starts with a letter or a digit. So a
+  name has no `/`.
+- **A model entry** is a model id of a provider, with the settings of that model and an `enabled` flag. The id is the
+  text that a request sends in its `model` field. An id can hold `/`, for example `Qwen/Qwen3-32B`.
+- **The listed models** of a provider are the ids that its `GET /models` gave at the last refresh. The cache keeps them
+  (section 4.2).
+- **The known models** of a provider are its listed models and the ids of its model entries. So a model that the
+  endpoint does not list, for example on an endpoint with no `GET /models`, is known when the person adds it.
+- **The enabled models** of a provider are the entries with `enabled: true`. A provider also has an `enabled` flag.
+- **The visible models** are the pairs (provider, model) where the provider is enabled and the model is enabled. The
+  lists, the picker, Tab and the name search of `/model` use only the visible models.
+- **A pair** is a provider name and a model id. Its **full name** is `provider/model`, for example
+  `deepseek/deepseek-flash`.
+- **A model name** is the text that a person types to name a model: a model id, a full name, or the end of an id after
+  a `/`.
+
+### 3.1 The name search
+
+`find(name, pairs)` gives the pairs of `pairs` that `name` matches. A name matches the pair (p, m) when one of these
+is true:
+
+- `name` is `m`;
+- `name` is `p/m`;
+- `m` ends with `/` and `name`. So `Qwen3-32B` matches the id `Qwen/Qwen3-32B`.
+
+The result of a search:
+
+- One pair: the search found it.
+- No pair: an error with the hint `/models --all`. `/model` says `No enabled model is named NAME.`, and `/models
+  enable` and `/models disable` say `No known model is named NAME.`
+- Two or more pairs: the error `NAME names more than one model:`, and the full names of the pairs, in order.
+
+The search has no order of preference. An exact id and a full name have the same weight. So the rule is the same for
+each kind of name, and the error tells the person the full name to type.
+
+`/model` searches the visible models. `/models enable` and `/models disable` search the known models of each provider,
+also of a provider that is not enabled.
+
+## 4. The files
+
+The files are in the home folder, not in the root of the host. So a run with another `--root` finds them, as it finds
+`.env` now. Each file is JSON, read and written with a `Schema` codec (section 11, choice 1). A write goes to a
+temporary file first, and then a move replaces the old file. So a reader never sees half a file.
+
+| File (in `~/.dspy4s/harness`) | Holds                                         | Changed by              |
+| ----------------------------- | --------------------------------------------- | ----------------------- |
+| `providers/NAME.json`         | one provider: its URL, its key, its entries   | `/providers`, `/models` |
+| `cache/models/NAME.json`      | the listed models of a provider, and the time | a refresh               |
+| `settings.json`               | the default model                             | `/models default`       |
+
+### 4.1 A provider file
+
+```json
+{
+  "url": "https://api.deepseek.com",
+  "key": "FAKE-KEY",
+  "enabled": true,
+  "models": {
+    "deepseek-flash": {
+      "enabled": true,
+      "nativeReasoning": true,
+      "options": { "reasoning_effort": "low" },
+      "summaryOptions": { "reasoning_effort": "none" }
+    },
+    "deepseek-chat": { "enabled": false }
+  }
+}
+```
+
+- `url` is the base URL. `key` is the key. In place of `key`, `keyEnv` can name a variable of the process that holds
+  the key, for example `"keyEnv": "DEEPSEEK_API_KEY"` (section 11, choice 2). A file with both is an error. A file with
+  neither has no key, and the requests send none.
+- The file has the mode `0600`, so only the owner can read it. The client sets the mode at each write.
+- `models` is an object, so each id comes once in a provider.
+- The fields of an entry:
+  - `enabled`: the flag of section 3. The default is `false`.
+  - `nativeReasoning`: the model has native reasoning (was `DSPY_NATIVE_REASONING`). The default is `false`.
+  - `options`: the option bag of a new session with this model (was `DSPY_REASONING_EFFORT`). With native reasoning
+    and no `reasoning_effort`, a new session gets `low`, as now.
+  - `summaryOptions`: the option bag of each summary of the memory (was `DSPY_SUMMARY_OPTIONS`). With native
+    reasoning and no `summaryOptions`, a summary sends the effort `none`, as now.
+  - `window`: the context window in tokens. It wins over the endpoint (was `DSPY_CONTEXT_WINDOW`).
+- The name of the provider is not a field. So a file name and a name in the file cannot differ.
+
+### 4.2 The cache
+
+```json
+{
+  "fetched": 1796290000000,
+  "models": [{ "id": "deepseek-flash", "window": 1048576, "levels": ["low", "high", "max"] }]
+}
+```
+
+- A refresh reads `GET <url>/models` with the key of the provider, as `ModelFacts.fetch` does now. It keeps the id, the
+  window and the levels of each entry of `data` (`ModelFacts.parse`).
+- The cache holds no key. A person can delete it, and the next refresh makes it again.
+- A failed refresh keeps the old cache, and the command gives the error.
+
+### 4.3 The settings file
+
+```json
+{ "defaultModel": { "provider": "deepseek", "model": "deepseek-flash" } }
+```
+
+The default model is a pair, not a model name. So a new provider with the same id does not change the default.
+
+## 5. The rules
+
+Each rule is a law of the tests (section 12).
+
+1. **A refresh changes only the listed models.** It does not enable a model, and it does not change a session, an
+   entry or the default.
+2. **The `enabled` flag changes only what a person can pick.** When a person disables a model that a session uses, the
+   session keeps it, and its calls still work. `/model` marks it `(not enabled)`.
+3. **A session records the pair, not the name.** `/model NAME` sends `ChangeModel` with the pair that the search
+   found. When another provider gets the same id later, the session does not change.
+4. **The same model sends nothing.** `/model NAME` with the pair of the session sends no command, and says
+   `The session already uses deepseek/deepseek-flash.`, as `/reasoning` does now.
+5. **The journal holds no key and no URL.** At each call, the host reads the provider of the pair from its file. So a
+   new key or a new URL applies to the next call of each session, also of a session that opens again.
+6. **A provider that is gone gives an error, not another model.** When the provider of a session has no file, or the
+   file has no entry for the model, the next call fails with `The provider deepseek has no model deepseek-flash. Type
+   /model to pick another model.` The client never picks another model by itself.
+7. **A new model applies to the next call.** This is also true in the middle of a turn, as for the effort now. The
+   options of the session become the `options` of the new entry. The effort of the session stays when the new model
+   has that level.
+8. **A child and a rollout start with the model of their parent.** They get the whole `ModelChoice` of the parent,
+   with its options.
+9. **The default is visible, or there is no default.** `/models default NAME` searches the visible models.
+   `/models disable` and `/providers disable` refuse to hide the default, and `/providers remove` refuses to remove
+   it, with the hint to set another default first.
+10. **A new session gets the default.** When the default is not visible, for example after an edit of a file by hand,
+    the session starts with no model, and the client says so. Each call then fails with the hint of `/model`.
+
+## 6. The commands
+
+Three commands, one for each place of section 4. `/model` changes a session. `/models` and `/providers` change files,
+so a change shows in each client and in each session.
+
+### 6.1 `/model`
+
+- `/model` shows the pair of the session, its options, and the visible models of each provider. The rich console
+  shows a picker, as `--resume` does (section 12, step 6).
+- `/model NAME` changes the model of the session (rules 3, 4 and 7). It prints
+  `The model is now deepseek/deepseek-flash. The next step uses it.`
+- Tab completes the full names and the ids of the visible models.
+
+### 6.2 `/models`
+
+- `/models` lists the visible models, in a group for each provider, with the window and the levels from the cache.
+- `/models --all` lists each known model of each provider, with its state: `enabled`, `not enabled`, and
+  `not listed` for an entry that the last refresh did not list.
+- `/models enable NAME...` and `/models disable NAME...` change the flags (rules 2 and 9).
+- `/models add PROVIDER ID` adds an entry by hand and enables it, for a model that the endpoint does not list. It
+  takes two words, so an id with `/` is not a problem.
+- `/models refresh [PROVIDER]` reads `GET /models` of one provider, or of each enabled provider (rule 1).
+- `/models default NAME` sets the default model of a new session (rule 9).
+
+### 6.3 `/providers`
+
+- `/providers` lists each provider: its name, its URL, `enabled` or `not enabled`, the count of enabled models, the
+  time of the last refresh, and `key set`, `key from VARIABLE` or `no key`. It never shows a key.
+- `/providers add NAME URL` makes the file of a new provider. In the line editor, it asks for the key on a masked line.
+  Then it runs a refresh, and the person picks the models to enable.
+- `/providers key NAME` asks for a new key on a masked line. `/providers key NAME env VARIABLE` sets `keyEnv`.
+- `/providers url NAME URL` changes the URL.
+- `/providers enable NAME` and `/providers disable NAME` change the flag (rule 9).
+- `/providers remove NAME` asks for a confirmation, and then deletes the file and its cache (rule 9).
+- `/providers import` imports the `.env` files (section 9).
+
+A masked line shows `*` for each character, and it does not go into the history file of the editor. The plain console
+and the script mode have no masked line. There, `/providers add` makes a provider with no key, and
+`/providers key NAME` gives the error `Type the key in the line editor, or use /providers key NAME env VARIABLE.`
+
+### 6.4 The start of the client
+
+- A new session and the controller start with the default model (rule 10).
+- `--model NAME` gives the model of a new session for one run. With `--session` or `--resume`, the client sends
+  `/model NAME` to the session after the open.
+- The facts of the session model come from the cache. When the cache has no entry for it, a daemon thread runs a
+  refresh of that provider, as the start reads `GET /models` now. The start does not wait for it.
+- `DSPY_EXCHANGES` and `NO_COLOR` stay variables of the process. The client does not read `.env` anymore.
+
+## 7. The model of a session and the commands
+
+A cell runs the commands with `command(line)`. `ClientCommand.kindOf` gives these kinds:
+
+| Line                                                            | Kind                              |
+| --------------------------------------------------------------- | --------------------------------- |
+| `/model`, `/models`, `/models --all`, `/providers`              | view                              |
+| `/model NAME`                                                   | change: the guard asks the person |
+| `/models` with `enable`, `disable`, `add`, `refresh`, `default` | change: the guard asks the person |
+| each `/providers` line with a word after it                     | person only                       |
+
+The text of a person-only line: `only the person changes a provider. Tell the person to type /providers ...`. So the
+model can read each list and change the model of its own session, but no key goes through the model. A view never
+shows a key. The manual of the commands (`command(line)` in the API reference) lists the new lines.
+
+## 8. Security
+
+- **The sandbox closes the provider files.** With the default root, the sandbox closes the root of the host, so a
+  command cannot read `~/.dspy4s/harness`. With another root, it does not. So the secret paths of the home folder
+  (`Layout.secretsUnder`) get `.dspy4s/harness/providers` and `.dspy4s/harness/.env`, in the Seatbelt profile and in
+  the Linux profile. The MCP server uses the same list.
+- **The mask knows each key.** The `Secrets` of the client get the key of each provider at the start, and the key of
+  `/providers add` and `/providers key` at once. So a key that a reply or an output holds shows as a mask in the
+  journal and on the screen.
+- **The key goes only to its own URL.** A provider sends its key only to its `url`, and a refresh uses the same pair.
+  This keeps the rule of `EnvFile.merge`.
+- **No key in the journal, the cache, the settings file or the history file.**
+
+## 9. The import of the `.env` files
+
+The client stops the use of `.env` (section 11, choice 3). The first start with no `providers` folder imports the
+files once, and prints one line for each provider that it made. `/providers import` runs the same import later.
+
+- Each `~/.dspy4s/harness/.env.NAME` gives the provider `NAME`. `~/.dspy4s/harness/.env` gives the provider `default`.
+- `OPENAI_BASE_URL` gives `url`, else the default URL of the OpenAI client. `OPENAI_API_KEY` gives `key`.
+- `DSPY_MODEL` gives one enabled entry, with `nativeReasoning`, `options`, `summaryOptions` and `window` from the other
+  variables of the file.
+- When `.env` has the same URL and the same key as a `.env.NAME`, it gives no provider. Its `DSPY_MODEL` becomes an
+  entry of `NAME`, and that pair becomes the default.
+- Else the default is the model of `.env`. With no `.env`, there is no default, and the client says so.
+- The import skips a name that has a file already. It does not delete the `.env` files. It ignores `DSPY_EXCHANGES`,
+  because that variable stays a variable of the process.
+
+For example, `.env.deepseek` and `.env.lab`, and a `.env` that is a copy of `.env.deepseek`, give two providers,
+`deepseek` and `lab`, and the default `deepseek/<the model of .env>`.
+
+## 10. How it works
+
+1. **Kernel.** `ModelChoice` gets the field `provider: String = ""`. A journal from before this change has no
+   provider, so it decodes with `""`. The default must not change later, because the JSON codec leaves out a field
+   with its default value (CODE_HARNESS_DESIGN.md, 8.1). For such a choice, the host finds the pair with the name
+   search over the visible models, at each call. `ChangeModel` and `ModelChanged` stay as they are.
+2. **The catalog (a new pure part of harness-host).** The types `ProviderFile`, `ModelEntry`, `ListedModels` and
+   `Settings`, and the functions `known`, `visible` and `find`, with no IO. The IO is a small layer: read, write with a
+   move, the mode `0600`, and the import.
+3. **The resolver (harness-host).** `ModelResolver.of(choice): Either[String, LanguageModel]` reads the provider of the
+   pair, and makes an `OpenAiLanguageModel` with its URL, its key and the capabilities of the entry. It keeps the model
+   of each pair, and makes it again when the modification time of the provider file changes. So two clients of the
+   same home folder see each change.
+4. **The calls (harness, harness-host).** The call to the policy, the goal check, `llmQuery`, the summaries of the
+   memory and the builder take the model of the session from the resolver at each call, and put it in their
+   `RuntimeContext`. A failure of the resolver is the failure of that call (rule 6). A child and a rollout get the
+   `ModelChoice` of their parent (rule 8).
+5. **The facts (CLI).** `ModelFacts` comes from the cache entry of the pair and from the `window` of the entry. The
+   footer, `/reasoning` and `/status` read the facts of the session pair, so a new model gives new levels and a new
+   window.
+6. **The commands (CLI).** The lines of section 6 in `Lines`, the views in `Views`, the changes in the loop and in
+   `ModelCommands`, the kinds in `ClientCommand.kindOf`, and the help text.
+7. **The screen.** A `ModelChanged` with a new pair shows `The model is now deepseek/deepseek-flash. The next step
+   uses it.` A change of only the options shows the text of now. The footer shows the model id, and `/config` and the
+   inspector show the full name.
+
+## 11. The choices
+
+The user took these choices on 2026-12-03. Each item gives the option that was taken, then the option that was not
+taken.
+
+1. **JSON with the `Schema` codec.** It is the one codec of the project, and the commands make the edits. Not taken:
+   TOML, which is easier to edit by hand.
+2. **The key in the file, or a variable named by `keyEnv`.** Not taken: only one of the two. Also not taken for now:
+   the keychain of the system.
+3. **An import of the `.env` files, and then no `.env`.** `--model` replaces `DSPY_MODEL` for one run. Not taken: the
+   `.env` file as a second source of the settings.
+4. **The summaries and the builder use the model of the session.** Not taken for now: a separate model for the
+   summaries.
+5. **No alias in the first version.** The full name resolves each clash. Not taken: short names that the person
+   chooses.
+6. **The listed models come from a refresh, and the enabled models from the file.** A refresh runs when the person
+   adds a provider and with `/models refresh`. Not taken: a list from the endpoint at each start, or only a list by
+   hand.
+7. **A disabled model stays in the sessions that use it** (rule 2). Not taken: the calls of such a session fail.
+8. **A provider that is gone gives an error** (rule 6). Not taken: the client picks the default model.
+9. **The model of a session can read the lists, change its own model, and change the models, with the guard.** Only
+   the person changes a provider. Not taken: the model also changes the providers.
+
+## 12. The order of the work
+
+The laws come first in each step, and each law fails before its change.
+
+1. **Kernel.** `ModelChoice` with `provider`: it goes through its `Schema` with no change, and a choice with no
+   `provider` field decodes with `""`.
+2. **The catalog.** Property laws: the search (each result is in the set, the full name of each pair finds that
+   pair when no other id makes a clash, no order of preference), rules 1, 2, 9 and 10 on the pure functions, the
+   files through their `Schema`, and the import of section 9 with fake `.env` texts.
+3. **The resolver and the calls.** With two fake endpoints: after `ChangeModel`, the next call to the policy goes to
+   the URL of the other provider with its key; a new key in the file applies to the next call; a provider that is
+   gone gives the error of rule 6; a child gets the model of its parent; a summary uses the model of the session.
+4. **The sandbox.** A command cannot read a file in `providers`, with the default root and with another root, in the
+   Seatbelt profile and in the Linux profile.
+5. **The commands.** Each line of section 6 in the plain console, the kinds of section 7, the masked line with no
+   history, Tab, `--model`, and the start with no default.
+6. **The picker of `/model`** in the rich console.
+7. **The rest.** The mutants, the nodes of the blueprint, the pages `terminal-client.md` and a new page on the
+   providers in `site/docs/harness`, and the scripts of `scripts/live` that check `DSPY_MODEL`.
+8. **A live run.** Two providers, a change of the model in the middle of a session, and the exchange file of the
+   session shows the URL of each call.
+
+## 13. For later
+
+- Aliases that the person chooses (choice 5).
+- A separate model for the summaries and for the builder (choice 4).
+- A model name for a session that the controller starts.
+- Other kinds of API, for example the Anthropic API. A provider file would get a field `api` with the default
+  `openai`.
+- The keychain of the system for the keys (choice 2).
