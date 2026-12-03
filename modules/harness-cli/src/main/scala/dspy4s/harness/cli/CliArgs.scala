@@ -41,6 +41,12 @@ import scala.concurrent.duration.*
   * @param unattendedTurns
   *   the limit of the turns in a row that no message of the person starts (8.7), from `--unattended-turns`. None keeps
   *   the default limit of `HarnessLimits`, and 0 gives no limit.
+  * @param all
+  *   `--all`: `--list` shows each session of the root in a group of its folder, and the picker of `--resume` starts
+  *   with each folder (the request of 2026-12-03)
+  * @param resume
+  *   `--resume`: the client shows the picker of the sessions of the folder (`Picker`), and opens the session that the
+  *   person picks
   */
 final case class CliArgs(
     scope          : Path,
@@ -53,7 +59,9 @@ final case class CliArgs(
     port           : Int         = Inspector.DefaultPort,
     memoryCalls    : Boolean     = true,
     cellWallMinutes: Option[Int] = None,
-    unattendedTurns: Option[Int] = None
+    unattendedTurns: Option[Int] = None,
+    all            : Boolean     = false,
+    resume         : Boolean     = false
 ) derives CanEqual:
 
   /** The limits of the sessions of the host: the default limits, with no summary call of the memory tree (7.1) when
@@ -78,13 +86,16 @@ final case class CliArgs(
     * and `--inspect` do not go in them, because the new client is for the person.
     */
   def again(home: Path): Vector[String] =
-    Vector(
-      Option.when(!root.equals(CliArgs.defaultRoot(home)))(Vector("--root", root.toString)),
+    rootArgs(home) ++ Vector(
       Option.when(!memoryCalls)(Vector("--no-memory-calls")),
       cellWallMinutes.map(minutes => Vector("--cell-wall-minutes", minutes.toString)),
       unattendedTurns.map(turns => Vector("--unattended-turns", turns.toString)),
       Option.when(port != Inspector.DefaultPort)(Vector("--port", port.toString))
     ).flatten.flatten
+
+  /** `--root` and the root, when the root is not the default root of `home`, else no argument. */
+  def rootArgs(home: Path): Vector[String] =
+    if root.equals(CliArgs.defaultRoot(home)) then Vector.empty else Vector("--root", root.toString)
 
 object CliArgs:
 
@@ -96,11 +107,12 @@ object CliArgs:
     */
   val usage: String = Manual.usage
 
-  /** The arguments from the command line: `[--root DIR] [--session ID | --controller] [--script] [--no-memory-calls]
-    * [--cell-wall-minutes N] [--unattended-turns N] [--list] [FOLDER]`. The folder is `cwd` by default, and the root is
-    * `<home>/.dspy4s/harness`. An unknown flag, a missing value, a value of `--cell-wall-minutes` or of
-    * `--unattended-turns` that is not a whole number 0 or more, or both `--session` and `--controller` give an error
-    * with the usage.
+  /** The arguments from the command line: `[--root DIR] [--session ID | --controller | --resume [--all]] [--script]
+    * [--no-memory-calls] [--cell-wall-minutes N] [--unattended-turns N] [--list [--all]] [FOLDER]`. The folder is `cwd`
+    * by default, and the root is `<home>/.dspy4s/harness`. The folder is also the folder of `--list` and of the picker
+    * of `--resume`. An unknown flag, a missing value, a value of `--cell-wall-minutes` or of `--unattended-turns` that
+    * is not a whole number 0 or more, both `--session` and `--controller`, `--all` with no `--list` and no `--resume`,
+    * or `--resume` with `--session`, `--controller`, `--list` or `--script` give an error with the usage.
     *
     * The folder and the root are normal paths, with no `.` or `..` part. A live scenario of 2026-11-10 gave the folder
     * `.`, and the scope of the session was `.../ws/.`.
@@ -114,11 +126,15 @@ object CliArgs:
     @tailrec
     def walk(rest: List[String], got: CliArgs, folder: Option[Path], port: Boolean = false): Either[String, CliArgs] =
       rest match
-        case Nil if got.controller && got.session.nonEmpty => Left(s"Give --session or --controller, not both.\n$usage")
-        case Nil if port && got.list                       => Left(s"Give --port with --inspect or a session, not with --list.\n$usage")
+        case Nil if got.controller && got.session.nonEmpty                                           => Left(s"Give --session or --controller, not both.\n$usage")
+        case Nil if port && got.list                                                                 => Left(s"Give --port with --inspect or a session, not with --list.\n$usage")
+        case Nil if got.all && !got.list && !got.resume                                              => Left(s"Give --all with --list or --resume.\n$usage")
+        case Nil if got.resume && (got.session.nonEmpty || got.controller || got.list || got.script) =>
+          Left(s"Give --resume with no --session, --controller, --list or --script.\n$usage")
         case Nil
             if got.inspect &&
-              (got.session.nonEmpty || got.controller || got.list || got.script || !got.memoryCalls ||
+              (got.session.nonEmpty || got.controller || got.list || got.script || !got.memoryCalls || got.all ||
+                got.resume ||
                 got.cellWallMinutes.nonEmpty || got.unattendedTurns.nonEmpty || folder.nonEmpty) =>
           Left(s"Give --inspect with only --root and --port.\n$usage")
         case Nil                                                                      => Right(folder.fold(got)(f => got.copy(scope = f)))
@@ -136,6 +152,8 @@ object CliArgs:
         case "--unattended-turns" :: n :: more if n.toIntOption.exists(_ >= 0) =>
           walk(more, got.copy(unattendedTurns = n.toIntOption), folder, port)
         case "--list" :: more                   => walk(more, got.copy(list = true), folder, port)
+        case "--all" :: more                    => walk(more, got.copy(all = true), folder, port)
+        case "--resume" :: more                 => walk(more, got.copy(resume = true), folder, port)
         case "--controller" :: more             => walk(more, got.copy(controller = true), folder, port)
         case flag :: _ if flag.startsWith("--") => Left(s"The argument $flag is not right.\n$usage")
         case path :: more if folder.isEmpty     => walk(more, got, Some(at(path)), port)

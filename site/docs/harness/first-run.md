@@ -128,19 +128,21 @@ secret variable (for example a name with `KEY` or `TOKEN`) in the journal and th
 ## The arguments
 
 ```text
-dspy4s-harness [--root DIR] [--session ID | --controller] [--script] [--no-memory-calls] [--cell-wall-minutes N]
-               [--unattended-turns N] [--port N] [FOLDER]
-dspy4s-harness [--root DIR] --list
+dspy4s-harness [--root DIR] [--session ID | --controller | --resume [--all]] [--script] [--no-memory-calls]
+               [--cell-wall-minutes N] [--unattended-turns N] [--port N] [FOLDER]
+dspy4s-harness [--root DIR] --list [--all] [FOLDER]
 dspy4s-harness [--root DIR] --inspect [--port N]
 ```
 
 | Argument | What it does | Default |
 |---|---|---|
-| `FOLDER` | The folder of a new session. The folder must exist. It has no effect with `--session` or `--controller`. | the current folder |
+| `FOLDER` | The folder of a new session, and the folder of `--list` and `--resume`. The folder must exist. It has no effect with `--session` or `--controller`. | the current folder |
 | `--root DIR` | The root of the host: the journals, the catalog and the history. | `~/.dspy4s/harness` |
 | `--session ID` | Opens the session `ID` again, with its own configuration and folder. The start of the id is enough when only one session has it. | a new session |
 | `--controller` | Opens the controller of the root, which starts and follows the work sessions. | off |
-| `--list` | Prints the sessions of the root, the newest first, and ends. | off |
+| `--resume` | Shows a list of the sessions of the folder, and opens the session that you pick. Type to search, and Ctrl+A shows each folder. | off |
+| `--list` | Prints the sessions of the folder that have a message, the newest first, and ends. | off |
+| `--all` | With `--list`, prints each session of the root, in a group for each folder. With `--resume`, the list starts with each folder. | off |
 | `--inspect` | Serves the inspector of the root on `127.0.0.1` until Ctrl-C. | off |
 | `--port N` | The port of the inspector of `--inspect`, and the first port of `/inspect` in a session. `0` takes a free port. | `7411` |
 | `--script` | Reads plain lines from the standard input. Each line waits for the end of the turn before it. | off |
@@ -148,7 +150,8 @@ dspy4s-harness [--root DIR] --inspect [--port N]
 | `--cell-wall-minutes N` | The wall time of one cell in minutes, with its guest API calls. `0` gives no limit. Long work goes in a job (`spawn` and `waitJob`). | `15` |
 | `--unattended-turns N` | The turns in a row that a session runs with no message of yours. After them, a message of another session, of the harness or of a job waits for your next message. `0` gives no limit. | `8` |
 
-`--session` and `--controller` do not go together. `--port` does not go with `--list`, and `--inspect` takes only
+`--session`, `--controller` and `--resume` do not go together, and `--resume` does not go with `--script`. `--all`
+needs `--list` or `--resume`. `--port` does not go with `--list`, and `--inspect` takes only
 `--root` and `--port`. An unknown flag, for example `--help`, prints the usage, and the client ends with the exit code 2.
 `--list` and `--inspect` do not read the `.env` file.
 
@@ -209,14 +212,18 @@ A host can also make the folders `probes` and `archive` in the root, and the fol
     dspy4s-harness --list
     ```
 
-    Each session has one line with its id, its status, the time of its last entry and its folder. Your first message
-    comes on the next line.
+    The list shows the sessions of the current folder. Each session has one line: the start of its id, the time of
+    its last entry, and your first message. A status shows only when it is not `idle`, for example `ended (parked)`.
+    `dspy4s-harness --list --all` shows each session of the root, in a group for each folder.
 
-6. Open the session again with the start of its id, for example `--session 3f6c`:
+6. Open the session again with the start of its id from the list, for example `--session 3f6c2a91`:
 
     ```bash
     dspy4s-harness --session <id>
     ```
+
+    You can also pick it: `dspy4s-harness --resume` shows the sessions of the folder. The arrow keys move, a typed
+    text searches, Ctrl+A shows each folder, Enter opens the session, and Esc ends with no session.
 
     Then type `What did I ask you in the last turn?`. The reply must name your question about `notes.txt`.
 

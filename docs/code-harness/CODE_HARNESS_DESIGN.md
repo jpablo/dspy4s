@@ -3095,7 +3095,13 @@ rules together (12).
   not decode, and `rebuild` folds its journal again. The cut of the first message keeps whole characters, because a
   JSON writer refuses a surrogate with no pair.
 - `--list` prints the sessions, the newest first, and each journal file that it cannot list, with the reason. It
-  opens no session, and it makes no file in a root with no journals. A new line in a name or a folder shows as an
+  opens no session, and it makes no file in a root with no journals. Since 2026-12-03 (`SessionList`), `--list` shows
+  only the sessions of the folder with a message, one line for each: the shortest start of the id that `--session`
+  finds (8 characters or more), the time since the last entry, the status when it is not idle, and the first message.
+  Notes count the hidden sessions and the journals that do not open. `--list --all` shows each session in a group of
+  its folder, with the reason of each journal that does not open. `--resume` shows a picker of the same sessions
+  (`Picker`), as `claude --resume` does: the arrow keys move, a typed text searches, Ctrl+A switches to each folder,
+  Enter opens the session, and Esc ends with none. A new line in a name or a folder shows as an
   escape, so it adds no line to the list. A failed write of the catalog does not hide a session, because the catalog
   is a copy of the journals. `rebuild` also removes a row with no file that does not decode. `--session` takes an id, or the start of an id that only one session
   has. The journal files give the ids, so a session with no catalog row still opens.

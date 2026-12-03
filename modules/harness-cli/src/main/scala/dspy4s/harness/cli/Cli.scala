@@ -80,20 +80,43 @@ object Cli:
         2
       case Right(cli) if cli.inspect => inspect(cli.root, cli.port)
       case Right(cli) if cli.list    =>
-        listText(cli.root, ZoneId.systemDefault()) match
+        listText(cli, home, System.currentTimeMillis(), ZoneId.systemDefault()) match
           case Left(error) =>
             System.err.println(error)
             1
           case Right(text) =>
             println(text)
             0
-      case Right(cli) => EnvFile.read(EnvFile.pathOf(home)) match
+      case Right(cli) if cli.resume =>
+        pick(cli, home) match
           case Left(error) =>
             System.err.println(error)
-            2
-          case Right(file) => session(cli, home, EnvFile.merge(file, sys.env), secretsOf(sys.env, file))
+            1
+          case Right(None)     => 0
+          case Right(Some(id)) => start(cli.copy(session = Some(id.value), resume = false, all = false), home)
+      case Right(cli) => start(cli, home)
     System.out.flush()
     sys.exit(code)
+
+  /** Reads the variables file, opens the session of `cli` and runs the loop, and gives the exit code. */
+  private def start(cli: CliArgs, home: Path): Int =
+    EnvFile.read(EnvFile.pathOf(home)) match
+      case Left(error) =>
+        System.err.println(error)
+        2
+      case Right(file) => session(cli, home, EnvFile.merge(file, sys.env), secretsOf(sys.env, file))
+
+  /** The picker of `--resume` (`Picker`) on the sessions of the root of `cli`, from the folder of `cli`, or from each
+    * folder with `--all`. It gives the session that the person picked, or none.
+    */
+  private def pick(cli: CliArgs, home: Path): Either[String, Option[SessionId]] =
+    listedOf(cli.root, home, System.currentTimeMillis(), ZoneId.systemDefault()).flatMap { (listed, _) =>
+      if listed.isEmpty then Left("The root has no session. Type dspy4s-harness FOLDER to start a new session.")
+      else
+        val key = SessionList.folderKey(cli.scope.toString)
+        // NO_COLOR with any value turns the colors off (no-color.org).
+        Picker.run(listed, key, SessionList.place(key, home), cli.all, !sys.env.get("NO_COLOR").exists(_.nonEmpty))
+    }
 
   /** Opens the session of `cli` with the variables `env` and the mask `secrets`, runs the loop, and gives the exit
     * code.
@@ -239,16 +262,32 @@ object Cli:
     val owner = rows().find(_.session == shown.id).map(_.owner)
     Some(Back.text(Back.of(shown.id, owner, shown.state.closed), cli, home))
 
-  /** The text of `--list`: the sessions of the host at `root` (10.2), with `sessionsText`, and a line for each file of
-    * the folder of the journals that is not a journal. `LocalHost.sessions` rebuilds the catalog as the start of a host
-    * does, so a journal with no row is in the list too. It starts no session, and a root with no folder of journals
-    * gets no file. An error of the host gives its words (`HostError.words`).
+  /** The sessions of the host at `root` for a list (`SessionList.of`) at the time `now`, with the name and the reason
+    * of each file of the folder of the journals that is not a journal. `LocalHost.sessions` rebuilds the catalog as the
+    * start of a host does, so a journal with no row is in the list too. It starts no session, and a root with no folder
+    * of journals gets no file. An error of the host gives its words (`HostError.words`).
     */
-  def listText(root: Path, zone: ZoneId): Either[String, String] =
+  def listedOf(root: Path, home: Path, now: Long, zone: ZoneId)
+      : Either[String, (Vector[Listed], Vector[(String, String)])] =
     LocalHost.sessions(root).left.map(_.words).map { rebuilt =>
-      val bad =
-        rebuilt.failed.map((file, reason) => s"Not listed: ${visible(file.getFileName.toString)}: ${visible(reason)}")
-      (sessionsText(rebuilt.rows, zone) +: bad).mkString("\n")
+      val failed = rebuilt.failed.map((file, reason) => (file.getFileName.toString, reason))
+      // A file that does not decode still has an id, so a short id stays unique among the files too.
+      val broken = failed.map(_._1.stripSuffix(".db")).filter(SessionId.valid).map(SessionId(_))
+      (SessionList.of(rebuilt.rows, broken, home, now, zone), failed)
+    }
+
+  /** The text of `--list` for `cli` at the time `now` (10.2, the request of 2026-12-03): the sessions of the folder of
+    * `cli`, or each session with `--all` (`SessionList.text`). The hints name `--root` when the root is not the default
+    * root.
+    */
+  def listText(cli: CliArgs, home: Path, now: Long, zone: ZoneId): Either[String, String] =
+    listedOf(cli.root, home, now, zone).map { (listed, failed) =>
+      val scope =
+        if cli.all then ListScope.All
+        else
+          val key = SessionList.folderKey(cli.scope.toString)
+          ListScope.Folder(key, SessionList.place(key, home))
+      SessionList.text(listed, scope, failed, Back.shell(Back.Launcher +: cli.rootArgs(home)))
     }
 
   /** The mask of the client: each secret-like variable of the process and of the variables file (5.6), with the rules

@@ -113,6 +113,7 @@ Start the client in the test folder of [First run](first-run.md).
    reply with the number.
 3. Type `What is 6 times 7?`. The model can reply with no cell. You must see the reply, then an end line such as
    `Done · 1 step · 0 cells · 2.1 s`.
-4. Type `/quit`, then run `dspy4s-harness --list`. You must see your session with the status `idle`.
+4. Type `/quit`, then run `dspy4s-harness --list`. You must see your first message on one line, after the start of
+   the id of your session.
 
 Next: [First run](first-run.md).

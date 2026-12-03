@@ -12,6 +12,7 @@ This page tells how the controller starts sessions, where their folders are, how
 |---|---|
 | `scripts/dspy4s-harness [FOLDER]` | A new work session in `FOLDER`, by default the current folder. |
 | `scripts/dspy4s-harness --session ID` | The session `ID` again, with its own configuration. |
+| `scripts/dspy4s-harness --resume` | The session that you pick in a list of the sessions of the folder. Ctrl+A shows each folder. |
 | `scripts/dspy4s-harness --controller` | The controller of the root. |
 
 A work session that you open has the scope `Directory(FOLDER)`, the owner `the person`, and the context strategy
@@ -273,7 +274,8 @@ controller.
 
 ## Restart and reopen
 
-`--session ID` takes the id or the start of the id, and `--list` lists the sessions. `--session` also opens a session
+`--session ID` takes the id or the start of the id. `--list` lists the sessions of the folder, `--list --all` lists
+each session of the root, and `--resume` opens the session that you pick. `--session` also opens a session
 that has ended. A session that the controller started does not open with `--session`, because its reports reach only
 a host where the controller is open. Start the client with `--controller`, and type `/open ID`. `/open` of a session
 that has ended prints `The session <id> has ended. Type /reopen <id> to open it again.`

@@ -3461,10 +3461,10 @@ id = "cli-args"
 group = "cli-args"
 kind = "data"
 name = "CliArgs"
-ops = ["parse", "again", "defaultRoot"]
+ops = ["parse", "again", "rootArgs", "defaultRoot"]
 ref = "15"
 uses = ["session-id", "harness-limits"]
-text = "The folder of a new session, the root of the host, the session to open again, the script mode, the memory calls, the list of the sessions, and the controller (8.7). A session that opens again keeps its own configuration. --no-memory-calls gives the limits with no summary call of the memory tree (7.1). A proposal: [--root DIR] [--session ID | --controller] [--script] [--no-memory-calls] [--list] [FOLDER], with the root <home>/.dspy4s/harness, and the start of an id is enough when only one session has it. --port gives the port of --inspect, and the first port of /inspect in a session. again gives the arguments of the root and of the settings of the host that differ from the defaults, so the way back (Back) starts a client with the same settings, and parse of them gives the same settings."
+text = "The folder of a new session, the root of the host, the session to open again, the script mode, the memory calls, the list of the sessions, and the controller (8.7). A session that opens again keeps its own configuration. --no-memory-calls gives the limits with no summary call of the memory tree (7.1). A proposal: [--root DIR] [--session ID | --controller] [--script] [--no-memory-calls] [--list] [FOLDER], with the root <home>/.dspy4s/harness, and the start of an id is enough when only one session has it. --port gives the port of --inspect, and the first port of /inspect in a session. again gives the arguments of the root and of the settings of the host that differ from the defaults, so the way back (Back) starts a client with the same settings, and parse of them gives the same settings. --resume shows the picker, and --all gives --list and --resume each folder."
 
 [[group]]
 id = "back"
@@ -3482,6 +3482,70 @@ ops = ["of", "text", "shell"]
 ref = "15"
 uses = ["cli-args", "session-id", "owner", "controller"]
 text = "At its end, the client prints the command that opens the session that it shows again (the request of 2026-12-03). --session ID opens a session again, also after its end. The controller gives --controller. A session whose owner is a session opens only in the controller, with /open ID, or with /reopen ID after its end. The command holds the arguments of CliArgs.again, and shell puts each word with a special character in single quotes, so a POSIX shell reads the same words."
+
+[[group]]
+id = "session-list"
+phase = "p7"
+module = "harness-cli"
+file = "SessionList.scala"
+title = "The list of the sessions of --list and of the picker"
+
+[[node]]
+id = "listed"
+group = "session-list"
+kind = "data"
+name = "Listed"
+ops = ["searchText"]
+ref = "10.2"
+uses = ["session-id"]
+text = "A session in a list: the id, the short id, the time since its last entry, the status when it is not idle, the first message, the folder as a key and the folder for the person. Each text goes through visible."
+
+[[node]]
+id = "list-scope"
+group = "session-list"
+kind = "data"
+name = "ListScope"
+ref = "10.2"
+uses = []
+text = "The sessions that a list shows: the sessions of one folder with a message, or each session of the root."
+
+[[node]]
+id = "session-list"
+group = "session-list"
+kind = "data"
+name = "SessionList"
+ops = ["of", "shortIds", "ago", "folderKey", "place", "text"]
+ref = "10.2"
+uses = ["listed", "list-scope", "catalog-row", "session-id"]
+proof_uses = ["session-status", "resolve-session"]
+text = "The list of the sessions for the person (2026-12-03), as the picker of Claude Code: the sessions of the folder of the client first, the newest first, one line for each. A short id is the shortest start of the id that no other id has, with 8 characters or more, so resolveSession finds it. The time is relative for a week, then a date. A folder under the home folder starts with ~, and /a/b/. is /a/b. With ListScope.All, each folder is a group, and the folder of the newest session comes first."
+
+[[group]]
+id = "picker"
+phase = "p7"
+module = "harness-cli"
+file = "Picker.scala"
+title = "The picker of --resume"
+
+[[node]]
+id = "pick"
+group = "picker"
+kind = "data"
+name = "Pick"
+ref = "10.2"
+uses = []
+text = "The state of the picker: the search, the scope (the folder or each folder), the selected session and the first row of the window."
+
+[[node]]
+id = "picker"
+group = "picker"
+kind = "data"
+name = "Picker"
+ops = ["shown", "start", "step", "fitted", "rowsOf", "run"]
+ref = "10.2"
+uses = ["pick", "listed", "session-id"]
+proof_uses = ["editor-console", "listed"]
+text = "The picker of --resume (2026-12-03), as claude --resume: the sessions of the folder with a message, or each session after Ctrl+A. The arrow keys and the page keys move the selection, a typed text searches the ids, the messages and the folders, Backspace takes its last character, Enter opens the selected session, and Esc, Ctrl-C or the end of the input end with none. step and rowsOf are pure; run reads the keys of the terminal in raw mode and draws the rows with a JLine Display, and it removes them at its end. Each row has fewer columns than the terminal. With no terminal, --resume gives an error."
 
 [[group]]
 id = "screen"
@@ -3681,16 +3745,6 @@ proof_uses = ["sandboxed-shell", "in-quotes"]
 text = "The text of /status: the folder, where the turn stands, the pending calls with their numbers, and how many jobs run. It also gives the effort and the context of the model (CLI_SCREEN.md, 14.4)."
 
 [[node]]
-id = "sessions-text"
-group = "views"
-kind = "function"
-name = "sessionsText"
-ref = "10.2"
-uses = ["catalog-row"]
-proof_uses = ["session-status"]
-text = "The text of --list: the newest session first, each with its id, status in words (SessionStatus.words), time, folder and first message."
-
-[[node]]
 id = "resolve-session"
 group = "views"
 kind = "function"
@@ -3756,11 +3810,11 @@ id = "cli"
 group = "cli"
 kind = "data"
 name = "Cli"
-ops = ["main", "loop", "listText", "deskStep", "inspectText", "backOf"]
+ops = ["main", "loop", "listedOf", "listText", "deskStep", "inspectText", "backOf"]
 ref = "15"
-uses = ["session-handle", "console", "desk", "host-desk", "screen", "model-facts", "effort", "back"]
-proof_uses = ["cli-args", "catalog-row", "local-host", "work-runtime", "work-env", "entry-text", "parse-line", "commands-for", "plain-console", "editor-console", "stop-notice", "jobs-text", "status-text", "job-starts", "pending-calls", "sessions-text", "resolve-session", "card-text", "open-refusal", "plan-text", "host-error", "screen", "effort", "model-facts"]
-text = "main makes the model from the environment, makes the console, starts a LocalHost with a WorkRuntime, and opens the session. --list prints the sessions and opens none. loop prints the feed, and each text goes through printable. It sends a message, /stop and /stopall, and it runs /close, /allow and /stopjob so the person sees a refusal. Each error of the host prints in words (HostError.words). A Ctrl-C during a turn is /stop, and the stop notice follows a turn that a stop ended. With a desk, /sessions, /open, /reopen, /controller and /close go to deskStep (8.7). A proposal: JDK 21. A rich console gets the rows of Screen for each entry, and the live block and the footer of the session that it shows. A new session gets the effort of Effort.startOptions, a daemon thread reads the facts of the model, and /effort prints the effort or sends ChangeModel (CLI_SCREEN.md, 14.4). /inspect starts the inspector of the root, or takes the inspector of another client of that root, and prints the link to the page of the session (OBSERVABILITY.md, 5.6). The end of the loop stops the inspector that the client started. As its last line, the loop prints the way back to the session that the client shows at its end (backOf, with the owner from the catalog), and after a release that ran, it prints the /reopen line of the session that ended."
+uses = ["session-handle", "console", "desk", "host-desk", "screen", "model-facts", "effort", "back", "session-list", "picker"]
+proof_uses = ["cli-args", "catalog-row", "local-host", "work-runtime", "work-env", "entry-text", "parse-line", "commands-for", "plain-console", "editor-console", "stop-notice", "jobs-text", "status-text", "job-starts", "pending-calls", "session-list", "picker", "resolve-session", "card-text", "open-refusal", "plan-text", "host-error", "screen", "effort", "model-facts"]
+text = "main makes the model from the environment, makes the console, starts a LocalHost with a WorkRuntime, and opens the session. --list prints the sessions of the folder (SessionList) and opens none. --resume shows the picker, and opens the session that the person picks as --session does. loop prints the feed, and each text goes through printable. It sends a message, /stop and /stopall, and it runs /close, /allow and /stopjob so the person sees a refusal. Each error of the host prints in words (HostError.words). A Ctrl-C during a turn is /stop, and the stop notice follows a turn that a stop ended. With a desk, /sessions, /open, /reopen, /controller and /close go to deskStep (8.7). A proposal: JDK 21. A rich console gets the rows of Screen for each entry, and the live block and the footer of the session that it shows. A new session gets the effort of Effort.startOptions, a daemon thread reads the facts of the model, and /effort prints the effort or sends ChangeModel (CLI_SCREEN.md, 14.4). /inspect starts the inspector of the root, or takes the inspector of another client of that root, and prints the link to the page of the session (OBSERVABILITY.md, 5.6). The end of the loop stops the inspector that the client started. As its last line, the loop prints the way back to the session that the client shows at its end (backOf, with the owner from the catalog), and after a release that ran, it prints the /reopen line of the session that ended."
 
 # ── Phase 7: the laws ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -3985,7 +4039,7 @@ group = "cli-laws"
 kind = "law"
 name = "CLI:"
 ref = "10.3"
-uses = ["cli-args", "parse-line", "commands-for", "entry-text", "pending-calls", "job-order", "job-starts", "jobs-text", "stop-notice", "status-text", "sessions-text", "resolve-session", "plain-console", "in-quotes", "job-name"]
+uses = ["cli-args", "parse-line", "commands-for", "entry-text", "pending-calls", "job-order", "job-starts", "jobs-text", "stop-notice", "status-text", "session-list", "resolve-session", "plain-console", "in-quotes", "job-name"]
 text = "parse and parseLine read the commands, and a bad number or name is not a command. Each command gives its commands, and the lines of the client give none. A pending call keeps its number. The views name each job and quote each command, so no control character reaches the terminal. The list gives the newest session first, and the start of an id finds one journal. loop prints the views and the stop notice, and Ctrl-C sends Abort. The live block of a rich console shows the draft of the handle."
 
 [[node]]
@@ -5034,6 +5088,40 @@ name = "Probe:"
 ref = "8.7"
 uses = ["harness-probe"]
 text = "journalText has one line for each entry. pathOf names the caller and the effect. A probe has only Llm^, answers with submit, writes its journal and spends from the budget of the caller. A spent budget makes no call."
+
+[[group]]
+id = "session-list-laws"
+phase = "p7"
+module = "harness-cli"
+file = "SessionListLaws.scala"
+where = "tests"
+title = "The laws of the list of the sessions"
+
+[[node]]
+id = "law-session-list"
+group = "session-list-laws"
+kind = "law"
+name = "Session list:"
+ref = "10.2"
+uses = ["session-list", "listed", "list-scope", "resolve-session"]
+text = "resolveSession finds each session by its short id, which starts the id and has 8 characters or more. The time is relative for a week, then a date. A folder under the home folder starts with ~. --list shows the sessions of the folder with a message and the notes, --list --all shows each folder as a group, and a new line shows as an escape."
+
+[[group]]
+id = "picker-laws"
+phase = "p7"
+module = "harness-cli"
+file = "PickerLaws.scala"
+where = "tests"
+title = "The laws of the picker"
+
+[[node]]
+id = "law-picker"
+group = "picker-laws"
+kind = "law"
+name = "Picker:"
+ref = "10.2"
+uses = ["picker", "pick", "session-list"]
+text = "After each key, the selection stays among the shown sessions and in the window. The shown sessions are the sessions of the scope that hold the search, in their order. Enter opens the selected session and Esc ends with none. A typed text and Backspace change the search and select the first session. Ctrl+A keeps the selected session when the other scope shows it. Each row fits the width, and the selected session has the mark."
 
 [[group]]
 id = "back-laws"

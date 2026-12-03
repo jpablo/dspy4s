@@ -27,15 +27,18 @@ object Manual:
     * for `--help`, which is not a flag of the client.
     */
   val usage
-      : String = "Usage: dspy4s-harness [--root DIR] [--session ID | --controller] [--script] [--no-memory-calls]\n" +
-    "                      [--cell-wall-minutes N] [--unattended-turns N] [--port N] [FOLDER]\n" +
-    "       dspy4s-harness [--root DIR] --list\n" +
+      : String = "Usage: dspy4s-harness [--root DIR] [--session ID | --controller | --resume [--all]] [--script]\n" +
+    "                      [--no-memory-calls] [--cell-wall-minutes N] [--unattended-turns N] [--port N] [FOLDER]\n" +
+    "       dspy4s-harness [--root DIR] --list [--all] [FOLDER]\n" +
     "       dspy4s-harness [--root DIR] --inspect [--port N]\n" +
     "  --root DIR     the root of the host, by default ~/.dspy4s/harness\n" +
     "  --session ID   open the session ID again, with its own configuration. A part at the start of the id is\n" +
     "                 enough when only one session has it\n" +
     "  --controller   open the controller of the root, which starts and follows the work sessions\n" +
-    "  --list         list the sessions of the root, the newest first\n" +
+    "  --resume       pick a session of the folder in a list, and open it. Type to search, and Ctrl+A shows\n" +
+    "                 each folder\n" +
+    "  --list         list the sessions of the folder with a message, the newest first\n" +
+    "  --all          with --list, list each session of the root by folder; with --resume, start with each folder\n" +
     "  --inspect      serve the inspector of the journals and the exchange files of the root on 127.0.0.1\n" +
     s"  --port N       the port of the inspector of --inspect and of /inspect, by default $InspectorPort; 0 takes a\n" +
     "                 free port. When /inspect finds the port taken, it takes a free port\n" +
@@ -51,7 +54,7 @@ object Manual:
     "                 after N turns in a row with no message of yours, a message of another session, of a job or\n" +
     "                 of the harness waits for you, by default 8; 0 gives no limit. It applies to each session of\n" +
     "                 the host, also to a session that opens again\n" +
-    "  FOLDER         the folder of a new session, by default the current folder"
+    "  FOLDER         the folder of a new session, and of --list and --resume, by default the current folder"
 
   /** What the model does with the manual. */
   val Lead: String =
@@ -169,7 +172,10 @@ object Manual:
     "dspy4s-harness FOLDER"       -> "starts a new work session in the folder (the current folder with no FOLDER)",
     "dspy4s-harness --session ID" -> "opens the earlier session ID again",
     "dspy4s-harness --controller" -> "opens the controller",
-    "dspy4s-harness --list"       -> "lists the sessions",
+    "dspy4s-harness --resume"     ->
+      "shows a list of the sessions of the folder, and opens the session that the person picks",
+    "dspy4s-harness --list"       -> "lists the sessions of the folder",
+    "dspy4s-harness --list --all" -> "lists each session of the root by folder",
     "dspy4s-harness --inspect"    -> "serves the inspector"
   )
 
@@ -177,8 +183,8 @@ object Manual:
   val CommandLine: String =
     val ways = Ways.map((line, does) => s"$line $does").mkString("; ")
     s"The command line. The person starts the client in one of these ways: $ways. Each way takes --root DIR, and " +
-      "the flags of the usage below. --session and --controller do not go together. --list needs no other flag " +
-      "apart from --root, and --inspect takes only --root and --port. The client has no --help flag: for an " +
+      "the flags of the usage below. --session, --controller and --resume do not go together. --list takes only " +
+      "--root, --all and a folder, and --inspect takes only --root and --port. The client has no --help flag: for an " +
       "argument that is not right, for example --help, it prints an error and this text, and it ends with the exit " +
       s"code 2:\n$usage"
 

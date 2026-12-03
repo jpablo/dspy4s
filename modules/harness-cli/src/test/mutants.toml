@@ -248,8 +248,8 @@ new = 's"effort ${visible(level)}"'
 name = "Mutant: the way back leaves out a root that is not the default root"
 [[mutant.edit]]
 file = "CliArgs.scala"
-old = "Option.when(!root.equals(CliArgs.defaultRoot(home)))"
-new = "Option.when(!root.equals(CliArgs.defaultRoot(home)) && root.toString.isEmpty)"
+old = "if root.equals(CliArgs.defaultRoot(home)) then Vector.empty"
+new = "if root.equals(CliArgs.defaultRoot(home)) || root.toString.nonEmpty then Vector.empty"
 
 [[mutant]]
 name = "Mutant: the way back leaves out --no-memory-calls"
@@ -369,3 +369,271 @@ name = "Mutant: a release that ran gives no /reopen line"
 file = "Cli.scala"
 old = 'print(s"To go back to the session ${handle.id.value}, type /reopen ${handle.id.value}.")'
 new = 'print("")'
+
+# ── The list of the sessions and the picker of --resume (the request of 2026-12-03) ──
+
+[[mutant]]
+name = "Mutant: a short id is the common start with a neighbor, so it finds two sessions"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "(common.maxOption.getOrElse(0) + 1)"
+new = "common.maxOption.getOrElse(0)"
+
+[[mutant]]
+name = "Mutant: a short id can have fewer than 8 characters"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = ".max(ShortLength).min(id.length)"
+new = ".max(1).min(id.length)"
+
+[[mutant]]
+name = "Mutant: a short id cuts an id of 12 characters or fewer"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "if id.length <= WholeLength then id.length"
+new = "if id.length <= WholeLength - 12 then id.length"
+
+[[mutant]]
+name = "Mutant: the short ids leave out the journals that do not open"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "shortIds(rows.map(_.session) ++ journals)"
+new = "shortIds(rows.map(_.session) ++ journals.take(0))"
+
+[[mutant]]
+name = "Mutant: a session of a minute ago is now"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = 'if minutes < 1 then "now"'
+new = 'if minutes < 2 then "now"'
+
+[[mutant]]
+name = "Mutant: a time is relative for 8 days"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "else if days < 7 then"
+new = "else if days < 8 then"
+
+[[mutant]]
+name = "Mutant: a date of another year has no year"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "if date.getYear == Instant.ofEpochMilli(now).atZone(zone).getYear then"
+new = "if date.getYear >= 0 then"
+
+[[mutant]]
+name = "Mutant: a folder that ends with /. is another folder"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "Try(Path.of(folder).normalize().toString)"
+new = "Try(Path.of(folder).toString)"
+
+[[mutant]]
+name = "Mutant: a folder that starts with the name of the home folder gets ~"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = 'key.startsWith(s"$top/")'
+new = "key.startsWith(top)"
+
+[[mutant]]
+name = "Mutant: an idle session shows its status"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "case SessionStatus.Idle => None"
+new = 'case SessionStatus.Idle => Some("idle")'
+
+[[mutant]]
+name = "Mutant: a message can add a line"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "visible(row.firstMessage)"
+new = "row.firstMessage"
+
+[[mutant]]
+name = "Mutant: --list --all shows the oldest folder first"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "listed.map(_.folder).distinct.map("
+new = "listed.map(_.folder).distinct.reverse.map("
+
+[[mutant]]
+name = "Mutant: --list shows the sessions of the folder with no message"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "val shown  = here.filter(_.message.nonEmpty)"
+new = "val shown  = here.filter(_ => true)"
+
+[[mutant]]
+name = "Mutant: --list does not count one session with no message"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "Option.when(hidden > 0)"
+new = "Option.when(hidden > 1)"
+
+[[mutant]]
+name = "Mutant: --list does not count the sessions of the other folders"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "Option.when(others.nonEmpty)("
+new = "Option.when(others.isEmpty)("
+
+[[mutant]]
+name = "Mutant: --list does not name --list --all"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "val all = Option.when(notes.nonEmpty)"
+new = "val all = Option.when(notes.isEmpty)"
+
+[[mutant]]
+name = "Mutant: --list lists each folder with no --all"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "if cli.all then ListScope.All"
+new = "if true then ListScope.All"
+
+[[mutant]]
+name = "Mutant: the hints of --list do not name the root"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "Back.shell(Back.Launcher +: cli.rootArgs(home))"
+new = "Back.shell(Back.Launcher +: cli.rootArgs(home).take(0))"
+
+[[mutant]]
+name = "Mutant: the picker shows the sessions of the folder with no message"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "else listed.filter(l => l.folder == folder && l.message.nonEmpty)"
+new = "else listed.filter(l => l.folder == folder)"
+
+[[mutant]]
+name = "Mutant: the search of the picker reads the case of the letters"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "val query = pick.query.trim.toLowerCase(Locale.ROOT)"
+new = "val query = pick.query.trim.concat(Locale.ROOT.toString)"
+
+[[mutant]]
+name = "Mutant: the picker starts with the folder also when the folder has no session with a message"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "Pick(all = !listed.exists("
+new = "Pick(all = listed.isEmpty && !listed.exists("
+
+[[mutant]]
+name = "Mutant: Down does not move the selection"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "case PickKey.Down      => moved(pick.at + 1)"
+new = "case PickKey.Down      => moved(pick.at)"
+
+[[mutant]]
+name = "Mutant: Up moves the selection down"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "case PickKey.Up        => moved(pick.at - 1)"
+new = "case PickKey.Up        => moved(pick.at + 1)"
+
+[[mutant]]
+name = "Mutant: PageDown moves the selection one row"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "moved(pick.at + window.max(1))"
+new = "moved(pick.at + 1)"
+
+[[mutant]]
+name = "Mutant: PageUp moves the selection one row"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "moved(pick.at - window.max(1))"
+new = "moved(pick.at - 1)"
+
+[[mutant]]
+name = "Mutant: Enter opens the first session, not the selected session"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "rows.lift(pick.at).fold(PickNext.Stay(pick))"
+new = "rows.lift(0).fold(PickNext.Stay(pick))"
+
+[[mutant]]
+name = "Mutant: Esc does not end the picker"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "case PickKey.Escape    => PickNext.Cancel"
+new = "case PickKey.Escape    => PickNext.Stay(pick)"
+
+[[mutant]]
+name = "Mutant: Backspace takes the whole search"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "query.substring(0, query.offsetByCodePoints(query.length, -1))"
+new = "query.substring(0, 0)"
+
+[[mutant]]
+name = "Mutant: a control character goes in the search"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "val typed = text.filterNot(_.isControl)"
+new = "val typed = text"
+
+[[mutant]]
+name = "Mutant: a typed text keeps the selection"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "if typed.isEmpty then PickNext.Stay(pick) else searched(pick.query + typed)"
+new = "if typed.isEmpty then PickNext.Stay(pick) else PickNext.Stay(pick.copy(query = pick.query + typed))"
+
+[[mutant]]
+name = "Mutant: Ctrl+A does not switch the scope"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "val other = pick.copy(all = !pick.all)"
+new = "val other = pick.copy(all = pick.all)"
+
+[[mutant]]
+name = "Mutant: Ctrl+A selects the first session"
+[[mutant.edit]]
+file = "Picker.scala"
+old = ".filter(_ >= 0).getOrElse(0)"
+new = ".filter(_ < 0).getOrElse(0)"
+
+[[mutant]]
+name = "Mutant: the window goes one row too far down"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "else if at >= pick.top + rows then at - rows + 1"
+new = "else if at >= pick.top + rows then at - rows"
+
+[[mutant]]
+name = "Mutant: a larger terminal leaves rows of the window empty"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "pick.copy(at = at, top = top.min((n - rows).max(0)).max(0))"
+new = "pick.copy(at = at, top = top.max(0))"
+
+[[mutant]]
+name = "Mutant: a row of the picker can fill the width"
+[[mutant.edit]]
+file = "Picker.scala"
+old = ".map(fit(_, width - 1, g))"
+new = ".map(fit(_, width, g))"
+
+[[mutant]]
+name = "Mutant: the mark is on the row of the window, not on the selected session"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "val selected = now.top + i == now.at"
+new = "val selected = i == now.at"
+
+[[mutant]]
+name = "Mutant: the picker with each folder does not show the folder of a session"
+[[mutant.edit]]
+file = "Picker.scala"
+old = 'Option.when(pick.all)(Span(s"$dot${l.place}", Tone.Dim))'
+new = 'Option.when(!pick.all)(Span(s"$dot${l.place}", Tone.Dim))'
+
+[[mutant]]
+name = "Mutant: a long row does not end"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "if MarkdownRows.columns(row.plain) <= most then row"
+new = "if MarkdownRows.columns(row.plain) <= most + 40 then row"

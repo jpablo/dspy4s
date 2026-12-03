@@ -31,14 +31,16 @@ class ListLaws extends munit.FunSuite:
       SessionStatus.Ended(SessionOutcome.Abandoned("FAKE")) -> "ended (abandoned)"
     )
     words.foreach { (status, word) =>
-      val one = row(1, 1000L, status, "")
+      val one    = row(1, 1000L, status, "FAKE")
+      val listed = SessionList.of(Vector(one), Vector.empty, home, 1000L, ZoneOffset.UTC)
       assertEquals(dspy4s.harness.host.HostSessions.cardOf(one).status, word)
-      assert(
-        sessionsText(Vector(one), ZoneOffset.UTC).contains(s"  $word  "),
-        sessionsText(Vector(one), ZoneOffset.UTC)
-      )
+      assertEquals(listed.map(_.status), Vector(Option.when(status != SessionStatus.Idle)(word)))
     }
   }
+
+  /** The text of `--list --all` of `root`. */
+  private def listAll(root: Path): Either[String, String] =
+    Cli.listText(CliArgs(cwd, root, None, list = true, all = true), home, 1000L, ZoneOffset.UTC)
 
   private def journal(root: Path, session: SessionId, first: String): Unit =
     val file = SessionFile.open(SessionFile.pathOf(root, session), session).fold(e => fail(e), identity)
@@ -56,16 +58,24 @@ class ListLaws extends munit.FunSuite:
     assert(CliArgs.usage.contains("--list"), CliArgs.usage)
   }
 
-  test("CLI: sessionsText gives the newest session first, with its id, status, time, folder and first message") {
-    val rows = Vector(
-      row(1, 1_000L, SessionStatus.Idle, "FAKE-OLD"),
-      row(2, 90_000_000L, SessionStatus.Ended(SessionOutcome.Parked), "FAKE-NEW")
+  test("CLI: parse reads --all with --list or --resume, and --resume with no other way to open a session") {
+    assertEquals(CliArgs.parse(Vector("--list", "--all"), home, cwd).map(c => (c.list, c.all)), Right((true, true)))
+    assertEquals(CliArgs.parse(Vector("--resume"), home, cwd).map(c => (c.resume, c.all)), Right((true, false)))
+    assertEquals(
+      CliArgs.parse(Vector("--resume", "--all", "/x"), home, cwd).map(c => (c.all, c.scope)),
+      Right((true, Path.of("/x")))
     )
-    val text = sessionsText(rows, ZoneOffset.UTC)
-    assert(text.indexOf("fake-session-2") < text.indexOf("fake-session-1"), text)
-    assert(text.contains("1970-01-02 01:00") && text.contains("/fake/work-2") && text.contains("FAKE-NEW"), text)
-    assert(text.contains("ended") && text.contains("idle"), text)
-    assert(sessionsText(Vector.empty, ZoneOffset.UTC).contains("no session"))
+    assertEquals(CliArgs.parse(Vector("--list", "/x"), home, cwd).map(_.scope), Right(Path.of("/x")))
+    Vector(
+      Vector("--all"),
+      Vector("--resume", "--session", "s1"),
+      Vector("--resume", "--controller"),
+      Vector("--resume", "--list"),
+      Vector("--resume", "--script"),
+      Vector("--inspect", "--resume"),
+      Vector("--inspect", "--all")
+    ).foreach(args => assert(CliArgs.parse(args, home, cwd).isLeft, args.toString))
+    assert(CliArgs.usage.contains("--resume") && CliArgs.usage.contains("--all"), CliArgs.usage)
   }
 
   test("CLI: resolveSession takes an exact id or a unique start, and gives an error for none, more, or no text") {
@@ -83,7 +93,7 @@ class ListLaws extends munit.FunSuite:
     withRoot { root =>
       journal(root, id(1), "FAKE-FIRST-MESSAGE")
       // A list makes the catalog, and its removal loses nothing.
-      assert(Cli.listText(root, ZoneOffset.UTC).isRight)
+      assert(listAll(root).isRight)
       Files.delete(root.resolve("catalog.db"))
       val folder = SessionFile.folderOf(root)
       Files.writeString(folder.resolve("x.db-wal"), ""): Unit
@@ -100,35 +110,45 @@ class ListLaws extends munit.FunSuite:
       val folder = SessionFile.folderOf(root)
       assert(folder.toFile.setReadable(false))
       try
-        assert(Cli.listText(root, ZoneOffset.UTC).isLeft)
+        assert(listAll(root).isLeft)
         assert(LocalHost.journals(root).isLeft)
       finally folder.toFile.setReadable(true): Unit
     }
-  }
-
-  test("CLI: sessionsText shows a new line in an id or a folder as an escape, so it adds no line to the list") {
-    val bad  = CatalogRow(SessionId("a\nFAKE-LINE  idle"), Owner.User, None, SessionStatus.Idle, 3L, "/x\ny", 0L, "")
-    val text = sessionsText(Vector(bad), ZoneOffset.UTC)
-    assertEquals(text.linesIterator.size, 1, text)
-    assert(text.contains("\\u000a"), text)
   }
 
   test("CLI: listText reads the sessions of a root, with the first message of each journal, and names a bad file") {
     withRoot { root =>
       journal(root, id(1), "FAKE-FIRST-MESSAGE")
       Files.writeString(SessionFile.pathOf(root, SessionId("fake-bad")), "FAKE-NOT-A-JOURNAL"): Unit
-      val text = Cli.listText(root, ZoneOffset.UTC).fold(e => fail(e), identity)
-      assert(text.contains(id(1).value) && text.contains("FAKE-FIRST-MESSAGE"), text)
+      val text = listAll(root).fold(e => fail(e), identity)
+      assert(text.contains("fake-ses  ") && text.contains("FAKE-FIRST-MESSAGE"), text)
       assert(text.contains("fake-bad.db"), text)
+    }
+  }
+
+  test("CLI: listText without --all lists the folder of the client, and its hints name the root") {
+    withRoot { root =>
+      journal(root, id(1), "FAKE-FIRST-MESSAGE")
+      val folders                   = Cli.listedOf(root, home, 1000L, ZoneOffset.UTC).map(_._1.map(_.folder))
+      val folder                    = folders.toOption.flatMap(_.headOption).getOrElse(fail(folders.toString))
+      def text(scope: Path): String =
+        Cli.listText(CliArgs(scope, root, None, list = true), home, 1000L, ZoneOffset.UTC).fold(e => fail(e), identity)
+      val here = text(Path.of(folder))
+      assert(here.startsWith(s"Sessions in $folder, the newest first:"), here)
+      assert(here.contains("FAKE-FIRST-MESSAGE"), here)
+      val elsewhere = text(cwd)
+      assert(elsewhere.startsWith("No session of the root is in /fake/work."), elsewhere)
+      assert(elsewhere.contains("1 session is in 1 other folder."), elsewhere)
+      assert(elsewhere.contains(s"${Back.shell(Vector("--root", root.toString))} --session ID"), elsewhere)
     }
   }
 
   test("CLI: listText makes no file in a root that has no sessions") {
     withRoot { root =>
       val empty = root.resolve("FAKE-NO-ROOT")
-      assert(Cli.listText(empty, ZoneOffset.UTC).exists(_.contains("no session")))
+      assert(listAll(empty).exists(_.contains("no session")))
       assert(!Files.exists(empty), "the list made the folder of the root")
-      assert(Cli.listText(root, ZoneOffset.UTC).exists(_.contains("no session")))
+      assert(listAll(root).exists(_.contains("no session")))
       assertEquals(Using.resource(Files.list(root))(_.iterator().asScala.toVector), Vector.empty)
     }
   }

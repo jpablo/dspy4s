@@ -1,7 +1,7 @@
 package dspy4s.harness.cli
 
 import dspy4s.harness.guest.{Access, JobStatus}
-import dspy4s.harness.host.{CatalogRow, ContextUse, ExchangeFile, SessionFile, jobName, jobStatusWords}
+import dspy4s.harness.host.{ContextUse, ExchangeFile, SessionFile, jobName, jobStatusWords}
 import dspy4s.harness.kernel.{EffectId, EffectResult, Entry, GuardRule, Logged, Position, SessionId, SessionState}
 import dspy4s.harness.kernel.{GoalLoop, TurnLimit, grouped, limitLines, modeWords, sandboxLines}
 import dspy4s.harness.kernel.{unattendedLimit, unattendedUsed, waitsForPerson}
@@ -9,8 +9,6 @@ import dspy4s.harness.inspect.Inspector
 import dspy4s.harness.sandbox.SandboxedShell
 
 import java.nio.file.Path
-import java.time.format.DateTimeFormatter
-import java.time.{Instant, ZoneId}
 
 /** The start of a job in the journal: the command of its `spawn`, and the outcome of the call, or none while the call
   * runs (CODE_HARNESS_DESIGN.md, 10.3).
@@ -248,21 +246,6 @@ def configText(id: SessionId, current: SessionState, client: ClientFacts, facts:
     "Sandbox" -> sandbox,
     "Files"   -> files
   ).flatMap((head, body) => head +: body).mkString("\n")
-
-/** The text of `--list` (10.2): the sessions of `rows`, the newest first (`CatalogRow.newestFirst`). Each session has
-  * one line with its id, its status in words (`SessionStatus.words`, as the card of the controller), the time of its
-  * last entry in `zone` and its folder. A second line has its first message.
-  */
-def sessionsText(rows: Vector[CatalogRow], zone: ZoneId): String =
-  if rows.isEmpty then "The root has no session."
-  else
-    val time = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(zone)
-    rows.sorted(using CatalogRow.newestFirst).map { row =>
-      // A file name, a folder and a message can hold a new line, so each shows on one line with its escapes.
-      val at   = time.format(Instant.ofEpochMilli(row.lastAt))
-      val head = s"${visible(row.session.value)}  ${row.status.words}  $at  ${visible(row.folder)}"
-      if row.firstMessage.isEmpty then head else s"$head\n    ${visible(row.firstMessage)}"
-    }.mkString("\n")
 
 /** The session of `--session` (10.2) among the sessions `ids` of the journal files, and the session of `/open` and
   * `/reopen` (8.7) among the ids of the cards: the session whose id is `wanted`, or else the one session whose id
