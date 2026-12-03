@@ -342,9 +342,10 @@ object Profiles:
       "git command that changes the repository fails, for example commit, branch, switch, stash or worktree add."
 
   /** The control paths of a session in `scope` (5.4, choice 19): the parts of git, the hooks folders of `layout` that
-    * are in the scope, and the files of the tools (`ToolFiles`). The class holds only the scope, so a command can make
-    * a repository in the temporary folder. A backend that cannot close a name (`closesNames` false) gets all of `.git`
-    * in place of the parts of git, and only the control paths that exist now, so its observations stay true. With
+    * are in the scope, and the files of the tools (`ToolFiles`). A hooks folder that a control path of git covers, for
+    * example `.git/hooks`, gets no second control path. The class holds only the scope, so a command can make a
+    * repository in the temporary folder. A backend that cannot close a name (`closesNames` false) gets all of `.git` in
+    * place of the parts of git, and only the control paths that exist now, so its observations stay true. With
     * `closesNames`, the list does not read the file system.
     */
   def controls(scope: Path, layout: Layout, closesNames: Boolean): Vector[ControlPath] =
@@ -373,11 +374,17 @@ object Profiles:
             NestedNote
           )
         )
-    // A hooks folder outside the scope is outside the writable roots, so it needs no control path.
-    val hooks = layout.hooks.distinct.filter(_.startsWith(scope)).map { folder =>
-      val label = scope.relativize(folder).toString
-      ControlPath(Under(folder), if label.isEmpty then "." else label)
-    }
+    // A hooks folder outside the scope is outside the writable roots, so it needs no control path. A control path of
+    // git with the shape Under covers its folder and each path under it. A hooks folder in such a folder, for example
+    // .git/hooks, gets no second control path, so the words name it one time.
+    val gitFolders = ofGit.collect { case ControlPath(Under(path), _, _) => path }
+    val hooks      = layout.hooks.distinct
+      .filter(_.startsWith(scope))
+      .filterNot(folder => gitFolders.exists(folder.startsWith))
+      .map { folder =>
+        val label = scope.relativize(folder).toString
+        ControlPath(Under(folder), if label.isEmpty then "." else label)
+      }
     val tools = ToolFiles.map(path => ControlPath(Under(scope.resolve(path)), path))
     val all   = ofGit ++ hooks ++ tools
     // A mount covers only a path that exists, and it cannot close a name. So the list of such a backend holds the

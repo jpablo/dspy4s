@@ -65,8 +65,15 @@ new = "path.startsWith(under) && except.forall(_ => true) &&"
 name = "Mutant: the hooks folder of the configuration is not a control path"
 [[mutant.edit]]
 file = "Profile.scala"
-old = "val hooks = layout.hooks.distinct.filter(_.startsWith(scope)).map { folder =>"
-new = "val hooks = layout.hooks.distinct.filter(_ => false).map { folder =>"
+old = ".filter(_.startsWith(scope))"
+new = ".filter(_ => false)"
+
+[[mutant]]
+name = "Mutant: a hooks folder that a control path of git covers is a second control path"
+[[mutant.edit]]
+file = "Profile.scala"
+old = ".filterNot(folder => gitFolders.exists(folder.startsWith))"
+new = ".filterNot(_ => gitFolders.exists(_ => false))"
 
 [[mutant]]
 name = "Mutant: a backend that closes no name claims a control path that does not exist"

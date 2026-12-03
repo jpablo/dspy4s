@@ -781,6 +781,24 @@ class ProfileLaws extends ScalaCheckSuite:
     assert(!p.controls.exists(_.label.contains("/w/home")), p.controls)
   }
 
+  // A repository can set core.hooksPath to .git/hooks, as the dspy4s repository does. Then the hooks folder of the layout
+  // is also a control path of git, and the words of the shell named .git/hooks two times (2026-12-02).
+  test("Control paths: a hooks folder that a control path of git covers is not a second control path") {
+    val hooked  = layout.copy(hooks = Vector(scope.resolve(".git/hooks"), scope.resolve(".husky")))
+    val closing = Profiles.controls(scope, hooked, closesNames = true)
+    assertEquals(closing.count(_.label == ".git/hooks"), 1, closing.map(_.label).mkString(", "))
+    assertEquals(closing.count(_.label == ".husky"), 1, closing.map(_.label).mkString(", "))
+    val words = Profiles.words(Profiles.forMode(Mode.local, scope, hooked, hosts, closesNames = true), scope, hooked)
+    assertEquals(words.split(java.util.regex.Pattern.quote(".git/hooks"), -1).length - 1, 1, words)
+    // A backend that cannot close a name keeps all of .git read-only, and that control path covers .git/hooks.
+    val place = Place()
+    try
+      val git  = JFiles.createDirectories(place.scope.resolve(".git/hooks"))
+      val open = Profiles.controls(place.scope, place.layout.copy(hooks = Vector(git)), closesNames = false)
+      assertEquals(open.map(_.label), Vector(".git"))
+    finally place.close()
+  }
+
   test("Control paths: hooksFolder reads core.hooksPath with git, relative to the top of the work tree") {
     assume(Host.runs(Vector("git", "--version")), "git is not on this host")
     val base                     = JFiles.createTempDirectory("dspy4s-hooks-").toRealPath()
