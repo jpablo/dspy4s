@@ -197,6 +197,12 @@ The command in the card keeps the quotes and the escapes of PR #10, because ther
 | a new REPL | `● A new REPL started. These names are gone: a, b` |
 | an error of the session | `✗ <the error>` in red |
 | a message of the person during a turn | `↳ The next step reads your message.` |
+| a message of the person in a replay | `› <the message>`, with the prompt mark in the accent color, as the person typed it |
+
+At its start, the client replays the journal of the session from its first entry, so a session that opens again
+shows its earlier conversation (the report of 2026-12-03). `/open`, `/reopen` and `/controller` replay the last turn
+of the session. In a replay, a message of the person prints as the line that the person typed. In the live feed, the
+terminal already shows that line, so the client prints no copy of it.
 
 ## 7. The end of a turn
 

@@ -709,3 +709,33 @@ name = "Mutant: the picker does not show 1 file made"
 file = "Picker.scala"
 old = "Option.when(l.made > 0)(Span("
 new = "Option.when(l.made > 1)(Span("
+
+# ── The replay of a session with a past (the report of 2026-12-03) ──
+
+[[mutant]]
+name = "Mutant: the first view starts after the last entry of the journal, so it replays nothing"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "val view = View(handle, -1L, () => lookNow()"
+new = "val view = View(handle, handle.state.nextSeq - 1, () => lookNow()"
+
+[[mutant]]
+name = "Mutant: a replay prints no message of the person"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "if fresh.seq <= now.replayed => Screen.typed(text, shown.glyphs)"
+new = "if fresh.seq <= now.replayed => Screen.typed(text, shown.glyphs).take(0)"
+
+[[mutant]]
+name = "Mutant: the live feed prints a message of the person again"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "if fresh.seq <= now.replayed =>"
+new = "if fresh.seq >= 0 || fresh.seq <= now.replayed =>"
+
+[[mutant]]
+name = "Mutant: a message of the person in a replay keeps its control characters and its lines"
+[[mutant.edit]]
+file = "Screen.scala"
+old = "def typed(text: String, glyphs: Glyphs): Vector[Row] = marked(glyphs.prompt, Tone.Accent, text)"
+new = 'def typed(text: String, glyphs: Glyphs): Vector[Row] = Vector(Row(Vector(Span(s"${glyphs.prompt} ", Tone.Accent), Span(text, Tone.Plain))))'

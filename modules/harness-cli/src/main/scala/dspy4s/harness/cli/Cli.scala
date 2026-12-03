@@ -136,8 +136,8 @@ object Cli:
     * the host in words (`HostError.words`), and give the exit code 1.
     *
     * The console comes before the host. JLine reads the input while it makes the terminal (`EditorConsole.system`), so
-    * a line that the person types after the start of the host stays. Also, only one line of text comes between the open
-    * and the loop, so the loop shows each entry that commits after the open.
+    * a line that the person types after the start of the host stays. Also, the loop replays the journal from its first
+    * entry, so it shows each entry that commits after the open, and each entry before it.
     */
   private def session(
       cli    : CliArgs,
@@ -353,6 +353,10 @@ object Cli:
   /** The loop of the client: a thread prints `entryText` of each entry of the feed of `handle`, and another thread
     * reads the lines of `console` and runs the commands of `commandsFor`.
     *
+    *   - At its start, the client replays the journal of `handle` from its first entry, so the person sees the earlier
+    *     conversation of the session (the report of 2026-12-03). In a replay, a message of the person prints as the
+    *     line that the person typed: the prompt mark, then the text (`Screen.typed`). In the live feed, the terminal
+    *     already shows that line, so the client prints no copy of it.
     *   - Ctrl-C on an empty line during a turn is `/stop`. With no open turn, it prints a hint and sends nothing. A
     *     Ctrl-C while no read waits does the same (`ClientConsole.onInterrupt`).
     *   - Each text goes through `printable` before it reaches the console, so no text sends a control character.
@@ -399,12 +403,12 @@ object Cli:
     *   - With a desk (8.7), `/sessions` prints each session of the host in a group of its folder, one line for each
     *     session (`SessionList.deskText`), `/open ID` shows the session `ID`, `/reopen ID` opens an ended session again
     *     and shows it, and `/controller` shows the controller: the client then subscribes to the feed of that session,
-    *     prints its entries, and sends the commands to it. As with `--session`, `ID` can be the start of an id that
-    *     only one session of the host has (`resolveSession`). `/close OUTCOME` prints the release plan, asks the person
-    *     to confirm each irreversible item with a line `yes`, and runs the release through the desk. After a release
-    *     that ran, the client shows the controller. With no desk, these lines print that the client has one session,
-    *     and `/close OUTCOME` sends `Close` with no release. After a release that ran, the client prints the `/reopen`
-    *     line of the session that ended.
+    *     replays the entries of its last turn, prints its new entries, and sends the commands to it. As with
+    *     `--session`, `ID` can be the start of an id that only one session of the host has (`resolveSession`).
+    *     `/close OUTCOME` prints the release plan, asks the person to confirm each irreversible item with a line `yes`,
+    *     and runs the release through the desk. After a release that ran, the client shows the controller. With no
+    *     desk, these lines print that the client has one session, and `/close OUTCOME` sends `Close` with no release.
+    *     After a release that ran, the client prints the `/reopen` line of the session that ended.
     *   - At its end, the client prints `back` of the session that it shows as its last line: the way back to that
     *     session (`Back`, the request of 2026-12-03).
     */
@@ -430,9 +434,10 @@ object Cli:
     // True while the reader runs a desk line. A release ends the session that the client shows, and then the client
     // shows the controller, so the printer prints no end notice for that session.
     val atDesk = AtomicBoolean(false)
-    // The state before the feed, so an entry that commits between the two reads is in the feed or in the read after
-    // it, and `Shown` shows it once (10.2: a client misses nothing).
-    val view = View(handle, handle.state.nextSeq - 1, () => lookNow(), print, Option.when(rich)(console.printRows))
+    // The first view replays the journal from its first entry, so the person sees the conversation of a session with a
+    // past (the report of 2026-12-03). An entry that commits during the replay is in the feed or in the read of the
+    // replay, and `Shown` shows it once (10.2: a client misses nothing).
+    val view = View(handle, -1L, () => lookNow(), print, Option.when(rich)(console.printRows))
     if rich then
       console.watch(
         () =>
@@ -689,10 +694,16 @@ object Cli:
     s"The session ${id.value} ended. Type /controller or /open ID to show another session."
 
 /** The session that a client shows (8.7): its handle, its feed, the last `seq` that the client showed, and the
-  * `TurnStarted` of the last turn that the client saw, for the stop notice. `show` changes the session, and it shows
-  * the entries of the last turn of the new one. `look` gives the view of the reasoning of each step, and the detail and
-  * the glyphs of a rich console. With `rows`, the console is rich: each session keeps its `Screen`, and the rows of
-  * `Screen.after` go to `rows` in place of `entryText`.
+  * `TurnStarted` of the last turn that the client saw, for the stop notice. The first session replays the entries of
+  * its journal after the `seq` `start`. `show` changes the session, and it replays the entries of the last turn of the
+  * new one. `look` gives the view of the reasoning of each step, and the detail and the glyphs of a rich console. With
+  * `rows`, the console is rich: each session keeps its `Screen`, and the rows of `Screen.after` go to `rows` in place
+  * of `entryText`.
+  *
+  * The entries that are in the journal before the start of a view are its replay, and the later entries are its live
+  * feed. A replay and the live feed print each entry in the same way, apart from a message of the person. In a replay,
+  * that message prints as the line that the person typed (`Screen.typed`). In the live feed, the terminal already shows
+  * that line, so the view prints no copy of it (the report of 2026-12-03).
   */
 private final class View(
     first: SessionHandle,
@@ -730,7 +741,7 @@ private final class View(
     val now = synchronized(current)
     Iterator.continually(now.feed.poll()).takeWhile(_.isDefined).flatten.foreach(take(now, _))
 
-  /** The client shows `next` from now on. */
+  /** The client shows `next` from now on. It replays the entries of the last turn of `next`. */
   def show(next: SessionHandle): Unit =
     synchronized {
       current.feed.close()
@@ -741,13 +752,19 @@ private final class View(
 
   def close(): Unit = synchronized(current.feed.close())
 
-  /** The view of `h` after the `seq` `from`. The turn of the stop notice comes from the state before the feed. */
+  /** The view of `h` after the `seq` `from`. The state before the feed gives the turn of the stop notice, and the end
+    * of the replay: its last `seq` is the last entry of the journal before the start of the view.
+    */
   private def opened(h: SessionHandle, from: Long): Watched =
-    val turn = AtomicLong(h.state.lastTurn)
-    // A rich console starts the screen from the journal up to `from`, so the next entries continue the turn.
-    val screen = AtomicReference(if rows.isDefined then Screen.of(h.read(-1).filter(_.seq <= from)) else Screen.empty)
+    val before = h.state
+    val turn   = AtomicLong(before.lastTurn)
+    // A rich console starts the screen from the journal up to `from`, so the next entries continue the turn. A replay
+    // from the first entry starts from the empty screen, with no read of the journal.
+    val screen = AtomicReference(
+      if rows.isDefined && from >= 0 then Screen.of(h.read(-1).filter(_.seq <= from)) else Screen.empty
+    )
     // No `lastTurn` is below -1, so `Long.MinValue` marks a view with no notice of a message that waits.
-    val now = Watched(h, h.subscribe(1024), Shown(from), turn, screen, AtomicLong(Long.MinValue))
+    val now = Watched(h, h.subscribe(1024), Shown(from), turn, screen, AtomicLong(Long.MinValue), before.nextSeq - 1)
     h.read(from).foreach(logged => take(now, Right(logged)))
     now
 
@@ -764,17 +781,29 @@ private final class View(
   // `opened` and the live feed share this mark.
   private def printEntry(now: Watched, logged: Logged): Unit =
     now.shown.next(logged).foreach { fresh =>
+      val shown = look()
+      // A message of the person in the replay prints as the line that the person typed. In the live feed, the terminal
+      // already shows that line.
+      val typed = fresh.entry match
+        case Entry.Input(_, text, _, Source.User) if fresh.seq <= now.replayed => Screen.typed(text, shown.glyphs)
+        case _                                                                 => Vector.empty
       rows match
         case Some(printRows) =>
-          val (next, out) = Screen.after(now.screen.get, fresh, look())
+          val (next, out) = Screen.after(now.screen.get, fresh, shown)
           now.screen.set(next)
-          printRows(out)
-        case None => entryText(fresh, look().reasoning).foreach(print)
+          printRows(typed ++ out)
+        case None =>
+          if typed.nonEmpty then print(typed.map(_.plain).mkString("\n"))
+          entryText(fresh, shown.reasoning).foreach(print)
       fresh.entry match
         case Entry.TurnStarted                    => now.turn.set(fresh.seq)
         case Entry.TurnEnded(TurnOutcome.Aborted) =>
-          val h = now.handle
-          stopNotice(h.state, now.turn.get, jobStarts(h.read(now.turn.get)), h.jobStatus).foreach(print)
+          val h      = now.handle
+          val status = h.jobStatus
+          // The notice names only a job that runs. So a replay of many stopped turns reads the journal for a notice
+          // only when a job runs.
+          if status.valuesIterator.contains(JobStatus.Running) then
+            stopNotice(h.state, now.turn.get, jobStarts(h.read(now.turn.get)), status).foreach(print)
         case Entry.Input(_, _, _, from) if from != Source.User =>
           val state = now.handle.state
           heldText(state)
@@ -783,16 +812,18 @@ private final class View(
         case _ => ()
     }
 
-/** One session of a `View`: its handle, its feed, what the client showed, the turn of a stop notice, its screen, and
-  * the `lastTurn` of the last notice of a message that waits (`noticed`), so each wait gets one notice.
+/** One session of a `View`: its handle, its feed, what the client showed, the turn of a stop notice, its screen, the
+  * `lastTurn` of the last notice of a message that waits (`noticed`), so each wait gets one notice, and the last `seq`
+  * of the replay (`replayed`). An entry up to `replayed` was in the journal before the start of the view.
   */
 private final case class Watched(
-    handle : SessionHandle,
-    feed   : Feed,
-    shown  : Shown,
-    turn   : AtomicLong,
-    screen : AtomicReference[Screen],
-    noticed: AtomicLong
+    handle  : SessionHandle,
+    feed    : Feed,
+    shown   : Shown,
+    turn    : AtomicLong,
+    screen  : AtomicReference[Screen],
+    noticed : AtomicLong,
+    replayed: Long
 )
 
 /** The jobs of `handle` that run now, for the footer. */

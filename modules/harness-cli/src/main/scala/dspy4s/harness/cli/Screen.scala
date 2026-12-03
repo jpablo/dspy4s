@@ -220,6 +220,14 @@ object Screen:
       case Entry.Ended(outcome, reason) => (screen, marked(g.reply, Tone.Accent, outcome.report(reason)))
       case _                            => (screen, Vector.empty)
 
+  /** The rows of a message of the person in a replay (the report of 2026-12-03): the line that the person typed, as the
+    * editor showed it. The prompt mark `glyphs.prompt` in the accent tone comes before the first line, and each other
+    * line comes after two spaces, as a line after a `\`. The text goes through `printable`, so it sends no control
+    * character, and each line of the text starts with the mark or with the two spaces. `after` gives no such row,
+    * because in the live feed the terminal already shows the line.
+    */
+  def typed(text: String, glyphs: Glyphs): Vector[Row] = marked(glyphs.prompt, Tone.Accent, text)
+
   /** The live block at `nowMillis`, for the session in `state`, with the activity of the host. A step with no `Acted`
     * shows `draft`, the text that the model writes now (CLI_SCREEN.md, 13).
     */

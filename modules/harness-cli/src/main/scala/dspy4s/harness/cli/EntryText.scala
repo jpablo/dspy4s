@@ -46,7 +46,8 @@ private val CommandChars = 160
   *     sender in words (`sourceWords`), for example `[the session s9] text`.
   *   - The other entries give none. A `StepStarted` gives none too: the status line of the editor shows the step while
   *     it runs, with a spinner and the time (`Screen.live`). A `JobEnded` gives none: `/jobs` shows the end of a job,
-  *     and a job with `report` sends a message.
+  *     and a job with `report` sends a message. A message of the person gives none: in the live feed, the terminal
+  *     already shows the line that the person typed, and a replay prints that line with `Screen.typed`.
   */
 def entryText(logged: Logged, reasoning: ReasoningView = ReasoningView.Short): Option[String] =
   rawText(logged, reasoning).map(printable)

@@ -5098,6 +5098,23 @@ uses = ["session-list", "listed", "list-scope", "resolve-session"]
 text = "resolveSession finds each session by its short id, which starts the id and has 8 characters or more. The time is relative for a week, then a date. A folder under the home folder starts with ~. --list shows the sessions of the folder with a message and the notes, --list --all shows each folder as a group, and a new line shows as an escape."
 
 [[group]]
+id = "resume-laws"
+phase = "p7"
+module = "harness-cli"
+file = "ResumeLaws.scala"
+where = "tests"
+title = "The laws of a client of a session with a past"
+
+[[node]]
+id = "law-resume"
+group = "resume-laws"
+kind = "law"
+name = "Resume:"
+ref = "10.2"
+uses = ["cli", "screen", "entry-text", "session-handle"]
+text = "A client of a session with a past, as after --session or --resume, prints the conversation before its start: each message of the person after the prompt glyph, and the steps and the replies, in order, each once. A message that the person types after the start does not print again, because the terminal shows it."
+
+[[group]]
 id = "picker-laws"
 phase = "p7"
 module = "harness-cli"

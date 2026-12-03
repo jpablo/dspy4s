@@ -4,7 +4,9 @@ The terminal client `scripts/dspy4s-harness` opens one work session and shows it
 line editor and a screen with a live block and a footer. In a pipe, or with `--script`, it prints plain lines.
 
 At the start, the client prints `The session <id> is open. Type a message, or /help for the commands.` Type your
-first message after this line. [First run](first-run.md) tells how to start the client and how to set the model.
+first message after this line. A session that you open again, for example with `--session` or `--resume`, shows its
+earlier conversation under this line: each message that you typed after `› `, and the steps and the replies of each
+turn. `/open ID` shows the last turn of the other session. [First run](first-run.md) tells how to start the client and how to set the model.
 
 ## The parts of the screen
 
