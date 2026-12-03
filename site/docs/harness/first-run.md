@@ -39,10 +39,14 @@ ln -s "$PWD/scripts/dspy4s-harness" ~/.local/bin/dspy4s-harness
 The launcher builds the client with sbt when one of these conditions is true:
 
 - The class path file `modules/harness-cli/target/live-classpath.txt` is not there, or it is empty.
+- The class path file names a folder of the clone and not a snapshot. A launcher from before 2026-12-03 wrote such a
+  file.
+- The class path file names a snapshot folder that is not there.
 - A `.scala`, `.java` or `.sbt` file of the build is newer than the class path file.
 
-The build runs `sbt -batch "export harnessCli/Runtime/fullClasspath"` and writes the class path to that file. In a
-terminal, one line shows the build. It changes in place, for example:
+The build runs `sbt -batch "export harnessCli/Runtime/fullClasspath"`. Then the launcher copies the class folders of
+the clone to a snapshot folder, and writes the class path of the snapshot to that file. The jars stay where sbt keeps
+them. In a terminal, one line shows the build. It changes in place, for example:
 
 ```text
 ⠹ Building the CLI · Screen.scala changed · 14 s · compiling 3 Scala sources to harness-cli
@@ -55,10 +59,26 @@ At the end, the line becomes `✓ Built the CLI in 31 s`. After a failure, the l
 | Variable | Effect on the launcher |
 |---|---|
 | `HARNESS_CLI_BUILD=1` | Build each time. |
-| `HARNESS_CLI_NO_BUILD=1` | Never build: use the class path file as it is. This variable wins over `HARNESS_CLI_BUILD`. |
+| `HARNESS_CLI_NO_BUILD=1` | Never build: use the class path file as it is. This variable wins over `HARNESS_CLI_BUILD`. If the file names a folder of the clone or a snapshot that is not there, the launcher stops with an error that gives the cause. |
 | `NO_COLOR` | Any value that is not empty turns the colors of the build line off. |
+| `XDG_CACHE_HOME` | The parent folder of the snapshots. The default is `~/.cache`. |
 
 A locale with no UTF-8 gets ASCII signs in the build line. The launcher reads these variables from your shell only.
+
+### The snapshot of the classes
+
+The client runs from a snapshot, a copy of the class folders of the clone. Thus a compile in the clone, for example
+`sbt test` in another terminal, does not change a client that runs. Before 2026-12-03, the client ran from the class
+folders of the clone. A compile deleted class files under the client, and its next cell failed with a
+`NoClassDefFoundError`.
+
+Each clone has its own snapshots in `~/.cache/dspy4s-harness/<name>-<checksum>/`. The name is the name of the clone
+folder, and the checksum comes from its full path. Each build makes a new snapshot. All the clients of one build use
+the same snapshot, and a client keeps its snapshot after later builds. On macOS, the copy is a clone of the files, so
+it uses little disk space until a compile writes the class files again.
+
+At each build, the launcher deletes the old snapshots of the clone that no process uses. When you move or delete a
+clone, its snapshot folder stays. Delete that folder when no client of that clone runs.
 
 ## The model variables
 

@@ -2827,7 +2827,9 @@ These points are proposals for the review:
   `DSPY_TRACE=FILE` wrote one JSON line for each model call, and O5 of [OBSERVABILITY.md](OBSERVABILITY.md) removed
   it. `scripts/dspy4s-harness` runs the CLI, and it builds the CLI first when
   a source file is newer than the class path. `scripts/live/chat.sh` runs it in the script mode, or for a
-  person when its input is a terminal.
+  person when its input is a terminal. Since 2026-12-03, the CLI runs from a snapshot of the class folders in
+  `~/.cache/dspy4s-harness`. Before, a compile in the checkout deleted class files under a CLI that ran, and its next
+  cell failed with a `NoClassDefFoundError`. `scripts/test_dspy4s_harness.py` holds the laws of the launcher.
 - A study of the TUI libraries for Scala and Java (2026-11-11) found no Scala library that fits better than JLine:
   termflow uses only the alternate screen, and TamboUI and termflow bring the JLine 3 bundle, a second copy of the
   JLine packages. TamboUI, with its inline runner, is the choice for a richer client later.

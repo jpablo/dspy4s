@@ -19,7 +19,8 @@
 # DSPY_EXCHANGES=off turns the exchange file off.
 #
 # The script runs the CLI with scripts/dspy4s-harness, which builds the CLI when its class path is missing or older
-# than a source file. HARNESS_CLI_NO_BUILD=1 uses the class path with no build.
+# than a source file. The CLI runs from a snapshot of the class folders, so a compile in the checkout does not change
+# it. HARNESS_CLI_NO_BUILD=1 uses the class path with no build.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
