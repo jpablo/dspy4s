@@ -2479,7 +2479,7 @@ The proofs of phase 4 added these points, also for the review:
   harness does not find gets the hint of 6.
 - A policy call has the adapter of the context in a `PolicyAdapter`. When that adapter cannot parse a reply, the harness
   reads the reply with these rules, before the JSON fallback, so the step costs one model call. A reply with a field
-  `code` and no field `text`: the text is the part before the first marker. A reply with no field markers and exactly
+  `code`: the text is the field `text`, else the part before the first marker. A reply with no field markers and exactly
   one ```` ```scala ```` fence: the text is the reply with no such fence, and the code is the code in the fence. A reply
   with no field markers and no ```` ```scala ```` fence: the whole reply is the text, with no code. A fence of another
   language, or with no language, is a part of the text, so a reply with an example of a shell command ends the turn and
@@ -2488,6 +2488,15 @@ The proofs of phase 4 added these points, also for the review:
   the reply. The journal masks the secrets of that text. A live session of 2026-11-11 gave these rules: with native
   reasoning, 25 of 30 replies to the first policy request had no field `text`, and each such reply ended the turn
   `Failed("JSON parse failed and no fallback was applied")`.
+- A note of 2026-12-03: before the parse, a marker at the end of a line, after other text, goes to a line of its own
+  (`PolicyAdapter.apart`). The rule applies to a marker of an output field or of the end. A marker with more text
+  after it on its line stays text, for example in a string of a cell. The draft of the live block has the same rule
+  (CLI_SCREEN.md, 13).
+- The reason for that rule: the chat format finds a marker only at the start of a line. In the live session 33594be9,
+  a model wrote `I’ll ask about three other works.[[ ## code ## ]]`. So the whole reply was the text, no cell ran, and
+  the turn ended. 1 of 432 stored replies had this form.
+- Also since 2026-12-03, the first rule above fits a reply with the fields `text` and `code` and no field `reasoning`.
+  The prompt of a model with no native reasoning asks for that field, and the chat adapter needs it.
 
 A code review of phase 4 on 2026-11-09 added these rules:
 

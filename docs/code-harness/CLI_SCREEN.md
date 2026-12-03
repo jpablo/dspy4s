@@ -339,7 +339,9 @@ How it works:
   from the reply so far, with the rules of `PolicyAdapter.values` and of the chat format: the section of `text`, else
   the reply before the first marker, and never a section of `code` or a ```` ```scala ```` fence. A last line that
   can still become a marker or a fence waits for its line end, so a marker never shows. For the whole reply,
-  `Draft.text` is the text of the step.
+  `Draft.text` is the text of the step. Since 2026-12-03, a marker at the end of a line, after other text, starts its
+  section, as in the parse of the step (`PolicyAdapter.apart`). The end of a last line with no line end waits while
+  it can still become such a marker, for example `[[ ## co` after the text.
 - The stream of the policy is a preview: its tokens do not count as output that a person saw. So the predictor still
   tries the fallback adapter after a parse error, and a step does not depend on a client. A new model call of the same
   step, for example the call of the fallback adapter, starts a new draft.

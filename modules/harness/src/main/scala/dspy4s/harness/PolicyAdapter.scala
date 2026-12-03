@@ -6,18 +6,22 @@ import dspy4s.lm.contracts.{LmOutput, MessageRole}
 import dspy4s.programs.runtime.SettingsProgramRuntime
 import zio.blocks.schema.DynamicValue
 
-/** The adapter of a policy call (CODE_HARNESS_DESIGN.md, 9): the adapter `delegate`, with one more rule for a reply
-  * that does not follow the field format. When the parse of `delegate` gives a `ParseError`, the rule reads the reply
-  * as a step (`PolicyAdapter.values`). When the rule fits, its values are the result, so the call needs no fallback and
-  * no second model call. Else the error of `delegate` stays. The fallback of `delegate` gets the same rule
-  * (`DelegatingAdapter.wrap`). Each other member comes from `delegate`.
+import scala.annotation.tailrec
+import scala.util.matching.Regex
+
+/** The adapter of a policy call (CODE_HARNESS_DESIGN.md, 9): the adapter `delegate`, with two more rules for a reply
+  * that does not follow the field format. First, a marker at the end of a line, after other text, goes to a line of its
+  * own (`PolicyAdapter.apart`), and `delegate` parses that reply. Then, when the parse of `delegate` gives a
+  * `ParseError`, the second rule reads the reply as a step (`PolicyAdapter.values`). When the rule fits, its values are
+  * the result, so the call needs no fallback and no second model call. Else the error of `delegate` stays. The fallback
+  * of `delegate` gets the same rules (`DelegatingAdapter.wrap`). Each other member comes from `delegate`.
   *
   * The format of `delegate` gets one change: the fixed fields (`PolicyAdapter.Fixed`) go to the end of the system
   * message, so the endpoint can reuse the start of each request of a turn from its cache (`format`).
   *
-  * The rule gives the fields of `PolicyStep`. After the parse, the call fills the reasoning field as for each reply:
-  * with the native reasoning of the reply, else with the empty text. The adapters of DSPy have no such rule, so it is
-  * in the harness, and only the policy call has it (`HarnessEffects.callPolicy`).
+  * The rules give the fields of `PolicyStep`. After the parse, the call fills the reasoning field as for each reply:
+  * with the native reasoning of the reply, else with the empty text. The adapters of DSPy have no such rules, so they
+  * are in the harness, and only the policy call has them (`HarnessEffects.callPolicy`).
   */
 private[harness] final case class PolicyAdapter(delegate: Adapter) extends DelegatingAdapter:
 
@@ -48,12 +52,18 @@ private[harness] final case class PolicyAdapter(delegate: Adapter) extends Deleg
     if fields.isEmpty then ""
     else delegate.formatUserMessageContent(invocation.layout, DynamicValues.recordFromEntries(fields))
 
+  /** The parse of `delegate`, with the reply after `PolicyAdapter.apart`. The names of `apart` are the output fields of
+    * the whole layout and the end. The whole layout also has the reasoning field that a prompt with native reasoning
+    * does not show, so the names are the names of a draft (`StepNames`).
+    */
   override def parse(invocation: AdapterInvocation, output: LmOutput)(using
       RuntimeContext
   ): Either[DspyError, ParsedOutput] =
-    delegate.parse(invocation, output) match
+    val names = invocation.fullLayout.outputFields.map(_.name).toSet + PolicyAdapter.EndField
+    val reply = output.copy(text = PolicyAdapter.apart(output.text, names))
+    delegate.parse(invocation, reply) match
       case Left(error: ParseError) =>
-        PolicyAdapter.values(invocation.layout, output.text).map(ParsedOutput(_)).toRight(error)
+        PolicyAdapter.values(invocation.layout, reply.text).map(ParsedOutput(_)).toRight(error)
       case result => result
 
 private[harness] object PolicyAdapter:
@@ -86,11 +96,13 @@ private[harness] object PolicyAdapter:
     val adapter = PolicyAdapter(SettingsProgramRuntime.adapterOrChat(context))
     context.withServices(context.services.copy(adapter = Some(adapter)))
 
-  /** The values of a reply that does not follow the field format, or none when no rule fits. The marker
+  /** The values of a reply that does not follow the field format, or none when no rule fits. The reply comes from
+    * `apart` (`parse`), so a marker at the end of a line, after other text, is on a line of its own. The marker
     * `[[ ## completed ## ]]` ends the reply, as in the chat format. The rules:
     *
-    *   - A reply with a field marker for `code` and none for `text`: the text is the reply before the first marker.
-    *     Each other field of `layout` takes its section, as in the chat format.
+    *   - A reply with a field marker for `code`: the text is the section of `text`, else the reply before the first
+    *     marker. Each other field of `layout` takes its section, as in the chat format. The prompt of a model with no
+    *     native reasoning asks for a section of `reasoning`, but a reply with no such section also fits (2026-12-03).
     *   - A reply with no field markers and exactly one ```` ```scala ```` fence: the text is the reply with no such
     *     fence, and the code is the code in the fence. A fence has ``` and an optional word for the language on its
     *     first line, and ``` on its last line (`blocks`).
@@ -101,15 +113,15 @@ private[harness] object PolicyAdapter:
     * Each other reply fits no rule: a reply with two ```` ```scala ```` fences, because the harness cannot know which
     * fence is the cell, and a reply with a fence that does not end. Each text has no white space at its two ends. The
     * live session of 2026-11-11 gave these rules: at the first step, 25 of 30 replies of a model with native reasoning
-    * had no text field.
+    * had no text field. The live session of 2026-12-03 gave the rule of `apart`.
     */
   def values(layout: SignatureLayout, reply: String): Option[DynamicValue.Record] =
     val lines = reply.linesIterator.toVector.takeWhile(line => !marker(line).exists(_._1 == EndField))
     val first = lines.indexWhere(line => marker(line).isDefined)
     if first >= 0 then
       val found = sections(lines.drop(first))
-      Option.when(found.contains(CodeField) && !found.contains(TextField))(
-        record(layout, joined(lines.take(first)), found)
+      Option.when(found.contains(CodeField))(
+        record(layout, found.getOrElse(TextField, joined(lines.take(first))), found)
       )
     else
       blocks(lines).flatMap(_.filter(_.language == CellLanguage) match
@@ -122,8 +134,9 @@ private[harness] object PolicyAdapter:
           Some(record(layout, text.mkString("\n\n"), Map(CodeField -> code)))
         case _ => None)
 
-  /** The text of the step of a reply so far (CLI_SCREEN.md, 13), with the rules of `values` and of the chat format
-    * (`Draft.text`). The reply ends at the marker of the end, and a last line with no line end that can still become a
+  /** The text of the step of a reply so far (CLI_SCREEN.md, 13), with the rules of `apart`, of `values` and of the chat
+    * format (`Draft.text`). A marker of `StepNames` at the end of a line, after other text, goes to a line of its own,
+    * as in `parse`. The reply ends at the marker of the end, and a last line with no line end that can still become a
     * marker or a fence waits (`settled`). With a marker, the text is the section of `text`, else the reply before the
     * first marker. With no marker, the text is the reply with no `scala` fence (`outside`).
     */
@@ -139,16 +152,28 @@ private[harness] object PolicyAdapter:
     val first = lines.indexWhere(line => marker(line).isDefined)
     if first < 0 then "" else sections(lines.drop(first)).getOrElse(ReasoningField, "")
 
-  /** The lines of a reply so far, up to the marker of the end. A last line with no line end waits when its first
-    * character that is not white space is `[` or a backquote, because it can still become a marker or a fence.
+  /** The lines of a reply so far after `apart`, up to the marker of the end. A last line with no line end waits when
+    * its first character that is not white space is `[` or a backquote, because it can still become a marker or a
+    * fence. Else its end waits when it can still become a marker of `StepNames` (`unfinished`).
     */
   private def settled(reply: String): Vector[String] =
-    val lines = reply.linesIterator.toVector
+    val lines = apart(reply, StepNames).linesIterator.toVector
     val open  = !(reply.endsWith("\n") || reply.endsWith("\r"))
     val ready =
       if open && lines.lastOption.exists(_.strip.headOption.exists(c => c == '[' || c == '`')) then lines.init
+      else if open then lines.dropRight(1) ++ lines.lastOption.map(unfinished)
       else lines
     ready.takeWhile(line => !marker(line).exists(_._1 == EndField))
+
+  /** `line` up to the start of its end that can still become a marker of `StepNames`, else `line`. The model can still
+    * write the rest of that marker after the text of a line, so that end waits, and no part of a marker shows.
+    */
+  private def unfinished(line: String): String =
+    val from = (math.max(0, line.length - Longest) until line.length).find { i =>
+      val rest = line.substring(i)
+      Starts.exists(_.startsWith(rest))
+    }
+    from.fold(line)(line.take)
 
   /** The text of `lines` with no marker: each part outside a `scala` fence, with an empty line between two parts. A
     * fence of another language is a part of the text. A `scala` fence that does not end hides the rest. A fence starts
@@ -174,8 +199,41 @@ private[harness] object PolicyAdapter:
   /** The name of the marker that ends a reply in the chat format. */
   private val EndField = "completed"
 
+  /** The names of the markers of a draft for `apart`: the output fields of `PolicyStep`, and the end. A draft has no
+    * layout, so these names stand for the output fields of the layout of the policy (`DraftLaws`).
+    */
+  private[harness] val StepNames: Set[String] = Set(ReasoningField, TextField, CodeField, EndField)
+
+  /** The markers of `StepNames`, and the length of the longest one. */
+  private val Starts: Set[String] = StepNames.map(name => s"[[ ## $name ## ]]")
+  private val Longest: Int        = Starts.map(_.length).max
+
   /** A marker of the chat format at the start of a line: `[[ ## name ## ]]`. The group is the name. */
   private val Marker = """\[\[ ## (\w+) ## \]\]""".r
+
+  /** A marker at the end of a line, after a character that is not white space on that line. Spaces and tabs can come
+    * between them and after the marker. A line ends at `\n`, at `\r` or at the end of the text, as for `linesIterator`.
+    * The groups are the character with the spaces after it, the marker, and the name of the marker.
+    */
+  private val Glued = """(\S[ \t]*)(\[\[ ## (\w+) ## \]\])(?=[ \t]*(?:\r|\n|\z))""".r
+
+  /** `reply` with a line end before each marker of a name of `names` at the end of a line, after other text on that
+    * line. So the marker starts its section, as a marker on a line of its own does, and the text before it stays in the
+    * section before. A marker with more text after it on its line stays a part of the text, for example in a string of
+    * a cell: `println("[[ ## completed ## ]]")`. A marker of another name also stays. Two such markers at the end of
+    * one line give two lines. Each other character of `reply` stays.
+    *
+    * The live session 33594be9 of 2026-12-03 gave this rule: the model wrote the markers of `code` and of the end after
+    * the text of a line. The chat format finds a marker only at the start of a line, so the whole reply was the text,
+    * and the step had no code. 1 of 432 stored replies had this form.
+    */
+  @tailrec
+  def apart(reply: String, names: Set[String]): String =
+    val moved = Glued.replaceAllIn(
+      reply,
+      m => Regex.quoteReplacement(if names.contains(m.group(3)) then s"${m.group(1)}\n${m.group(2)}" else m.matched)
+    )
+    if moved == reply then reply else apart(moved, names)
 
   private val Fence = "```"
 

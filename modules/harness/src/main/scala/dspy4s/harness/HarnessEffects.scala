@@ -26,7 +26,8 @@ import zio.blocks.schema.json.Json
   *     never render the task themselves. A spent budget fails the call with a plain error, so the turn ends `Failed`
   *     (8.2). The status says when a step is the last one, and the code of a step that must answer does not run. The
   *     call has the adapter of the context in a `PolicyAdapter`, so a reply with no text field gets a step from the
-  *     rules of `PolicyAdapter.values`, with no second model call. The code of a step is a `Code["scala"]`
+  *     rules of `PolicyAdapter.values`, with no second model call, and a marker at the end of a line, after other text,
+  *     starts its field (`PolicyAdapter.apart`). The code of a step is a `Code["scala"]`
   *     (docs/signatures/PROMPT_FORMS.md, 7.9): its read takes the body of a fence, and a null text is no code. An empty
   *     code, for example an empty fence, is no cell (`PolicyStep.cell`). So `Acted` holds the code with no fence. The
   *     error of a reply that did not parse has the start of the reply (`failure`). The trace of the call goes to the

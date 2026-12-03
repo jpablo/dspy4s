@@ -982,6 +982,92 @@ file = "PolicyAdapter.scala"
 old = "if language == CellLanguage then (parts :+ Vector.empty, Some(language))"
 new = "if false then (parts :+ Vector.empty, Some(language))"
 
+# ── A marker at the end of a line, after other text (CODE_HARNESS_DESIGN.md, 9, and CLI_SCREEN.md, 13) ──
+
+[[mutant]]
+name = "Mutant: the parse gives the delegate the reply before apart"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "delegate.parse(invocation, reply) match"
+new = "delegate.parse(invocation, output) match"
+
+[[mutant]]
+name = "Mutant: the rules of values read the reply before apart"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "PolicyAdapter.values(invocation.layout, reply.text)"
+new = "PolicyAdapter.values(invocation.layout, output.text)"
+
+[[mutant]]
+name = "Mutant: the parse reads the names of the layout that the prompt shows"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "val names = invocation.fullLayout.outputFields.map(_.name).toSet + PolicyAdapter.EndField"
+new = "val names = invocation.layout.outputFields.map(_.name).toSet + PolicyAdapter.EndField"
+
+[[mutant]]
+name = "Mutant: the marker of the end is no name of apart in the parse"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "val names = invocation.fullLayout.outputFields.map(_.name).toSet + PolicyAdapter.EndField"
+new = "val names = invocation.fullLayout.outputFields.map(_.name).toSet"
+
+[[mutant]]
+name = "Mutant: a marker with more text after it on its line starts its section"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = '(?=[ \t]*(?:\r|\n|\z))'
+new = '(?=)'
+
+[[mutant]]
+name = "Mutant: a marker of any name at the end of a line starts its section"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "if names.contains(m.group(3)) then"
+new = "if names.nonEmpty then"
+
+[[mutant]]
+name = "Mutant: a reply with the fields text and code and no field reasoning fits no rule"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "Option.when(found.contains(CodeField))("
+new = "Option.when(found.contains(CodeField) && !found.contains(TextField))("
+
+[[mutant]]
+name = "Mutant: the text of a reply with a field code is always the reply before the first marker"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "record(layout, found.getOrElse(TextField, joined(lines.take(first))), found)"
+new = "record(layout, joined(lines.take(first)), found)"
+
+[[mutant]]
+name = "Mutant: the draft keeps a marker at the end of a line in the text"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "val lines = apart(reply, StepNames).linesIterator.toVector"
+new = "val lines = reply.linesIterator.toVector"
+
+[[mutant]]
+name = "Mutant: the names of a draft have no marker of the end"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "Set(ReasoningField, TextField, CodeField, EndField)"
+new = "Set(ReasoningField, TextField, CodeField)"
+
+[[mutant]]
+name = "Mutant: the draft shows a part of a marker at the end of a last line"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "from.fold(line)(line.take)"
+new = "from.fold(line)(_ => line)"
+
+[[mutant]]
+name = "Mutant: the draft looks for a part of a marker only in the last two characters of a line"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "math.max(0, line.length - Longest)"
+new = "math.max(0, line.length - Longest.min(2))"
+
 # ── The model of a session (CLI_SCREEN.md, 14.4) ──
 
 [[mutant]]

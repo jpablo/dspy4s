@@ -45,19 +45,24 @@ class DraftLaws extends ScalaCheckSuite:
   private val text = Gen.choose(1, 4).flatMap(n => Gen.listOfN(n, line)).map(_.mkString("\n"))
   private val code = Gen.oneOf("val y = 41", "println(y + 1)", "exec(\"ls\")", "val z = 1\nprintln(z)")
 
-  /** A reply of a model with no native reasoning, in each form that the policy parses (`PolicyAdapter.values`). */
+  /** A reply of a model with no native reasoning, in each form that the policy parses (`PolicyAdapter.values`). The
+    * forms 5 and 6 have the markers of `code` and of the end at the ends of lines, after other text
+    * (`PolicyAdapter.apart`): form 5 is the form of the live session of 2026-12-03, and form 6 has no marker of `text`.
+    */
   private val reply: Gen[String] =
     for
       t     <- text
       c     <- code
       after <- Gen.oneOf(Gen.const(""), text)
-      form  <- Gen.choose(0, 4)
+      form  <- Gen.choose(0, 6)
     yield form match
       case 0 => policy(t, Some(c))
       case 1 => policy(t, None)
       case 2 => s"$t\n\n[[ ## code ## ]]\n$c\n\n[[ ## completed ## ]]"
       case 3 => t
-      case _ => s"$t\n\n```scala\n$c\n```\n\n$after".strip
+      case 4 => s"$t\n\n```scala\n$c\n```\n\n$after".strip
+      case 5 => s"[[ ## text ## ]]\n$t[[ ## code ## ]]\n```scala\n$c\n```[[ ## completed ## ]]"
+      case _ => s"$t [[ ## code ## ]]\n$c[[ ## completed ## ]]"
 
   /** True when `shown` has a part of a marker, of a fence or of a code of `code`. */
   private def leaks(shown: String): Boolean =
@@ -93,6 +98,45 @@ class DraftLaws extends ScalaCheckSuite:
       val shown = Draft("", part).text
       assert(Draft("", whole).text.startsWith(shown), s"$part\n---\n$shown")
     }
+  }
+
+  // The live session 33594be9 of 2026-12-03: the markers of code and of the end came after the text of a line. The live
+  // block showed the marker, the fence and the code as text.
+  test("Draft: a marker at the end of a line ends the text, so the text shows no marker, no fence and no code") {
+    val glued =
+      "[[ ## text ## ]]\nI’ll ask about three other works.[[ ## code ## ]]\n```scala\nval y = 41\n```[[ ## completed ## ]]"
+    assertEquals(Draft("", glued).text, "I’ll ask about three other works.")
+    assertEquals(Draft("", glued).text, stepOf(ScriptLm(glued)).text)
+  }
+
+  test("Draft: the end of a last line with no line end waits while it can still become a marker or a fence") {
+    assertEquals(
+      Draft("", "[[ ## text ## ]]\nI’ll ask about three other works.[[ ## co").text,
+      "I’ll ask about three other works."
+    )
+    assertEquals(Draft("", "[[ ## text ## ]]\nDone. [[ ## code ## ]]").text, "Done.")
+    assertEquals(Draft("", "The list has 42 lines [").text, "The list has 42 lines")
+    assertEquals(Draft("", "Here is the cell:\n\n```sc").text, "Here is the cell:")
+    // A marker with more text after it is a part of the text.
+    assertEquals(Draft("", "[[ ## text ## ]]\nDone. [[ ## code ## ]] x").text, "Done. [[ ## code ## ]] x")
+  }
+
+  test("Draft: a marker with more text after it on its line, or a marker of another name, stays in the text") {
+    val whole = policy("The marker [[ ## code ## ]] starts a field, as [[ ## answer ## ]]", None)
+    assertEquals(Draft("", whole).text, "The marker [[ ## code ## ]] starts a field, as [[ ## answer ## ]]")
+    assertEquals(Draft("", whole).text, stepOf(ScriptLm(whole)).text)
+  }
+
+  test("Draft: with native reasoning, a marker of reasoning at the end of a line also ends the text of the step") {
+    // The prompt of a model with native reasoning has no field `reasoning`, and the draft has no layout. So the parse
+    // reads the names of the whole layout, as the draft does.
+    val whole = "[[ ## text ## ]]\nThe file has 42 lines.[[ ## reasoning ## ]]\nFAKE\n\n[[ ## completed ## ]]"
+    assertEquals(Draft("a native fake thought", whole).text, "The file has 42 lines.")
+    assertEquals(stepOf(ThinkingLm("a native fake thought", whole)).text, "The file has 42 lines.")
+  }
+
+  test("Draft: the names of the markers of a draft are the output fields of the policy, and the end") {
+    assertEquals(PolicyAdapter.StepNames, leaf.layout.outputFields.map(_.name).toSet + "completed")
   }
 
   test("Draft: the reasoning is the native reasoning, else the section of reasoning of the reply") {

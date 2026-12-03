@@ -554,6 +554,35 @@ class HarnessLaws extends FunSuite:
     }
   }
 
+  // The live session 33594be9 of 2026-12-03 (gpt-6.1-terra): the model put the markers of code and of the end after the
+  // text of a line, with no line end before them. The parse put the whole reply in the text, so the step had no code,
+  // no cell ran, and the turn ended. 1 of 432 stored replies had this form.
+  private def glued: String =
+    "[[ ## text ## ]]\nI’ll ask about three other works.[[ ## code ## ]]\n```scala\nsubmit(\"42\")\n```[[ ## completed ## ]]"
+
+  Vector(
+    "no native reasoning"  -> (() => ScriptLm(glued)),
+    "its native reasoning" -> (() => ThinkingLm("a native fake thought", glued))
+  ).foreach { (name, model) =>
+    test(s"Harness: a marker at the end of a line starts its field, so the step runs its code, with $name") {
+      call(model()) { (_, result, journal) =>
+        assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+        assertEquals(acted(journal), Vector(("I’ll ask about three other works.", Some("submit(\"42\")"))))
+      }
+    }
+  }
+
+  test("Harness: a marker with more text after it on its line, or a marker of another name, stays in its field") {
+    // The marker of the end in a string of the cell has a quote after it, and `answer` is no field of the policy.
+    val text  = "The marker [[ ## code ## ]] starts a field, as [[ ## answer ## ]]"
+    val code  = "val end = \"[[ ## completed ## ]]\"\nsubmit(end.take(0) + \"42\")"
+    val model = ScriptLm(policy(text, Some(code)))
+    call(model) { (_, result, journal) =>
+      assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+      assertEquals(acted(journal), Vector((text, Some(code))))
+    }
+  }
+
   test("Harness: a step with no field markers and no fence is a text with no code, so the finisher runs") {
     val model = ThinkingLm("a native fake thought", "It is 42.", answer("42"))
     call(model) { (_, result, journal) =>
