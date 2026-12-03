@@ -284,8 +284,8 @@ new = "Left(goal + blocker)"
 name = "Mutant: the row of the catalog has no loop"
 [[mutant.edit]]
 file = "Catalog.scala"
-old = "loop = loopWords(now)), tally, now)"
-new = "loop = loopWords(folded)), tally, now)"
+old = "loop = now.fold(_ => row.loop, loopWords)), tally, now)"
+new = "loop = folded.fold(_ => row.loop, loopWords)), tally, now)"
 
 [[mutant]]
 name = "Mutant: a row with a new loop does not go to the catalog"

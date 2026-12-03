@@ -14,22 +14,22 @@ sources = "modules/harness/src/main/scala/dspy4s/harness"
 name = "Mutant: a failed LM call does not end the turn"
 [[mutant.edit]]
 file = "Worker.scala"
-old = "if !journal.state.stopping then journal.commit(Entry.TurnEnded(TurnOutcome.Failed(error))): Unit"
+old = "if !journal.state.stopping then journal.commit(asked.endTurn(TurnOutcome.Failed(error))): Unit"
 new = "if !journal.state.stopping then Option(TurnOutcome.Failed(error)): Unit"
 
 [[mutant]]
 name = "Mutant: a policy call that a stop cut ends the turn Failed"
 [[mutant.edit]]
 file = "Worker.scala"
-old = "if !journal.state.stopping then journal.commit(Entry.TurnEnded(TurnOutcome.Failed(error))): Unit"
-new = "if journal.state.nextSeq >= 0 then journal.commit(Entry.TurnEnded(TurnOutcome.Failed(error))): Unit"
+old = "if !journal.state.stopping then journal.commit(asked.endTurn(TurnOutcome.Failed(error))): Unit"
+new = "if journal.state.nextSeq >= 0 then journal.commit(asked.endTurn(TurnOutcome.Failed(error))): Unit"
 
 [[mutant]]
 name = "Mutant: a stop leaves the effects of a cell open"
 [[mutant.edit]]
 file = "Worker.scala"
-old = "val open = closing(journal.state).collect { case done: Entry.EffectDone => done }"
-new = "val open = Vector.empty[Entry.EffectDone]"
+old = "journal.commit(cell.finishCell(result.output, result.outcome, result.writes)*)"
+new = "journal.commit(cell.finishCell(result.output, result.outcome, result.writes).takeRight(1)*)"
 
 [[mutant]]
 name = "Mutant: the journal commits an entry with no mask"
@@ -74,8 +74,8 @@ new = "_ => journal.state,"
 name = "Mutant: the calls of a cell share one id"
 [[mutant.edit]]
 file = "Handlers.scala"
-old = "calls += 1"
-new = "calls += 0"
+old = "case Some(move) => (move.callId, journal.commit(move))"
+new = "case Some(move) => (EffectId(cell, 0), journal.commit(move))"
 
 [[mutant]]
 name = "Mutant: Files.local reads a secret file"
@@ -117,15 +117,15 @@ name = "Mutant: the id and the intent of a call are not atomic"
 [[mutant.edit]]
 file = "Handlers.scala"
 old = "val (id, intent) = synchronized {"
-new = "val id = synchronized {"
+new = "val (id, made) = synchronized {"
 [[mutant.edit]]
 file = "Handlers.scala"
-old = "(fresh, journal.commit(Entry.EffectStarted(fresh, op, args)))"
-new = "fresh"
+old = "case Some(move) => (move.callId, journal.commit(move))"
+new = "case Some(move) => (move.callId, move)"
 [[mutant.edit]]
 file = "Handlers.scala"
 old = "val after = intent.fold("
-new = "val after = journal.commit(Entry.EffectStarted(id, op, args)).fold("
+new = "val after = journal.commit(made).fold("
 
 [[mutant]]
 name = "Mutant: Files.local follows a link to a place that does not exist"
@@ -1055,7 +1055,7 @@ new = "fields.map(field => policyFields.get(field.name).fold(field)(_ => field))
 name = "Mutant: a message of the person has no speaker in the memory"
 [[mutant.edit]]
 file = "Memory.scala"
-old = "val heard = s\"${Window.speaker(logged.meta.source)} wrote: $text\""
+old = "val heard = s\"${Window.speaker(from)} wrote: $text\""
 new = "val heard = s\"$text\""
 
 [[mutant]]
@@ -1164,15 +1164,15 @@ new = "if turn.isDefined && updatedFor == turn && updatedFor.isEmpty then Right(
 name = "Mutant: the first step of a turn records no read"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "if reads.nonEmpty then journal.commit(reads*): Unit"
-new = "if reads.isEmpty then journal.commit(reads*): Unit"
+old = "if reads.nonEmpty then"
+new = "if reads.isEmpty then"
 
 [[mutant]]
 name = "Mutant: a read records the build number 0"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "Entry.DerivedRead(derivation, build))"
-new = "Entry.DerivedRead(derivation, build * 0))"
+old = "Entry.DerivedRead(derivation, build): Entry.DerivedRead)"
+new = "Entry.DerivedRead(derivation, build * 0): Entry.DerivedRead)"
 
 [[mutant]]
 name = "Mutant: the store in memory reads the lines of later builds"

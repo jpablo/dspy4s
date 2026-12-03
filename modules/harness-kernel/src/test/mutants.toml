@@ -17,16 +17,16 @@ sources = "modules/harness-kernel/src/main/scala/dspy4s/harness/kernel"
 [[mutant]]
 name = "Mutant: a stop keeps the inputs that wait"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "case Entry.StopRequested(_)                 => base.copy(stopping = true, waiting = 0)"
-new = "case Entry.StopRequested(_)                 => base.copy(stopping = true)"
+file = "Moves.scala"
+old = "turnState(stepped(t.common).copy(waiting = 0), t.life.live, t.life.phase, true)"
+new = "turnState(stepped(t.common), t.life.live, t.life.phase, true)"
 
 [[mutant]]
 name = "Mutant: an effect of any cell can start"
 [[mutant.edit]]
-file = "Decide.scala"
-old = "case Position.InCell(_, cell, _) => id.cell == cell"
-new = "case Position.InCell(_, cell, _) => id.cell >= 0 || cell < 0"
+file = "Evolve.scala"
+old = "Entry.EffectStarted(_, op, args)) =>\n      Running.of(turnState(c, live, p, st))"
+new = "Entry.EffectStarted(id, op, args)) =>\n      Running.of(turnState[Phase.InCell](c, live, p.copy(cell = id.cell), st))"
 
 [[mutant]]
 name = "Mutant: a late outcome of a closed effect commits"
@@ -35,37 +35,33 @@ file = "Decide.scala"
 old = "        case Entry.EffectDone(id, _) => s.open.contains(id)"
 new = "        case Entry.EffectDone(id, _) => id.n >= 0 || s.open.contains(id)"
 [[mutant.edit]]
-file = "Decide.scala"
-old = "\n    case Entry.EffectDone(id, _) => s.open.contains(id)"
-new = "\n    case Entry.EffectDone(id, _) => id.n >= 0 || s.open.contains(id)"
+file = "Moves.scala"
+old = "cell.open.get(id).map { call =>"
+new = "cell.open.get(id).orElse(Some(OpenCall(\"\", Json.Null))).map { call =>"
 
 [[mutant]]
 name = "Mutant: a Once grant goes at EffectStarted"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "lastCall = s.lastCall.max(id.n), jobs = jobs)"
-new = "lastCall = s.lastCall.max(id.n), jobs = jobs, grants = s.grants.filterNot(usedUp(op, args)))"
+file = "Moves.scala"
+old = "turnState(stepped(t.common).copy(jobs = jobs), t.life.live, phase, false)"
+new = "turnState(stepped(t.common).copy(jobs = jobs), t.life.live.afterEffect(OpenCall(op, args), EffectResult.Unknown), phase, false)"
 
 [[mutant]]
 name = "Mutant: a Once grant stays after its call"
 [[mutant.edit]]
 file = "SessionState.scala"
-old = "s.open.get(id).fold(s.grants)(call => s.grants.filterNot(usedUp(call.op, call.args)))"
-new = "s.open.get(id).fold(s.grants)(_ => s.grants)"
+old = "LiveParts(grants.filterNot(usedUp(call)), newPending, newLoop)"
+new = "LiveParts(grants.filterNot(usedUp(call)) ++ grants, newPending, newLoop)"
 
 [[mutant]]
 name = "Mutant: a Turn grant stays after its turn"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "grants = s.grants.filterNot(_.lifetime == GrantLifetime.Turn)"
-new = "grants = s.grants"
+file = "Moves.scala"
+old = "val kept = live.copy(grants = live.grants.filterNot(_.lifetime == GrantLifetime.Turn))"
+new = "val kept = live.copy(grants = live.grants)"
 
-[[mutant]]
-name = "Mutant: a grant stays after Ended"
-[[mutant.edit]]
-file = "SessionState.scala"
-old = "        closed = true,\n        grants = Set.empty,\n"
-new = "        closed = true,\n"
+# "Mutant: a grant stays after Ended" is gone: since the typed state (SESSION_STATE.md, 4.1), `Life.Closed` has no
+# `LiveParts`, so no edit of a value can keep a grant after `Ended`. The type holds the rule.
 
 [[mutant]]
 name = "Mutant: the text after a grant does not give the call"
@@ -78,64 +74,64 @@ new = "if shown.isEmpty then"
 name = "Mutant: a Session grant stays after an Activated"
 [[mutant.edit]]
 file = "SessionState.scala"
-old = "grants = s.grants.filterNot(_.lifetime == GrantLifetime.Session),"
-new = "grants = s.grants,"
+old = "copy(grants = grants.filterNot(_.lifetime == GrantLifetime.Session), loop = None)"
+new = "copy(grants = grants, loop = None)"
 
 [[mutant]]
 name = "Mutant: an Abort stops jobs"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "case Entry.StopRequested(_)                 => base.copy(stopping = true, waiting = 0)"
-new = "case Entry.StopRequested(_)                 => base.copy(stopping = true, waiting = 0, jobs = stopJobs(s, JobSelector.OfLastTurn))"
+file = "Moves.scala"
+old = "turnState(stepped(t.common).copy(waiting = 0), t.life.live, t.life.phase, true)"
+new = "turnState(stepped(t.common).copy(waiting = 0, jobs = marked(t.common, JobSelector.OfLastTurn)), t.life.live, t.life.phase, true)"
 
 [[mutant]]
 name = "Mutant: the jobs stay after Ended"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "jobs = stopJobs(s, JobSelector.All),"
-new = "jobs = s.jobs,"
+file = "Moves.scala"
+old = "val common = stepped(s.common).copy(jobs = marked(s.common, JobSelector.All))"
+new = "val common = stepped(s.common)"
 
 [[mutant]]
 name = "Mutant: OfLastTurn reaches other turns"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "case JobSelector.OfLastTurn  => job.turn == s.lastTurn"
-new = "case JobSelector.OfLastTurn  => job.turn <= s.lastTurn"
+file = "Moves.scala"
+old = "case JobSelector.OfLastTurn  => job.turn == c.lastTurn"
+new = "case JobSelector.OfLastTurn  => job.turn <= c.lastTurn"
 
 [[mutant]]
 name = "Mutant: no flush at all"
 [[mutant.edit]]
 file = "Entry.scala"
-old = "    case Entry.EffectStarted(_, op, _)                => !readOnlyOps(op)"
-new = "    case Entry.EffectStarted(_, op, _)                => op.isEmpty && !readOnlyOps(op)"
+old = "    case Entry.EffectStarted(_, op, _)                   => !readOnlyOps(op)"
+new = "    case Entry.EffectStarted(_, op, _)                   => op.isEmpty && !readOnlyOps(op)"
 [[mutant.edit]]
 file = "Entry.scala"
-old = "    case Entry.Input(_, _, _) | Entry.Activated(_, _) => true"
-new = "    case Entry.Input(_, _, _) | Entry.Activated(_, _) => false"
+old = "    case Entry.Input(_, _, _, _) | Entry.Activated(_, _) => true"
+new = "    case Entry.Input(_, _, _, _) | Entry.Activated(_, _) => false"
 
 [[mutant]]
 name = "Mutant: the flush is at the outcome, not at the intent"
 [[mutant.edit]]
 file = "Entry.scala"
-old = "    case Entry.EffectStarted(_, op, _)                => !readOnlyOps(op)"
-new = """    case Entry.EffectStarted(_, op, _)                => op.isEmpty && !readOnlyOps(op)
-    case Entry.EffectDone(_, _)                       => true"""
+old = "    case Entry.EffectStarted(_, op, _)                   => !readOnlyOps(op)"
+new = """    case Entry.EffectStarted(_, op, _)                   => op.isEmpty && !readOnlyOps(op)
+    case Entry.EffectDone(_, _)                          => true"""
 
 [[mutant]]
 name = "Mutant: an Input needs no flush"
 [[mutant.edit]]
 file = "Entry.scala"
-old = "    case Entry.Input(_, _, _) | Entry.Activated(_, _) => true"
-new = """    case Entry.Input(_, _, _)                         => false
-    case Entry.Activated(_, _)                        => true"""
+old = "    case Entry.Input(_, _, _, _) | Entry.Activated(_, _) => true"
+new = """    case Entry.Input(_, _, _, _)                         => false
+    case Entry.Activated(_, _)                           => true"""
 
 [[mutant]]
 name = "Mutant: an Activated needs no flush"
 [[mutant.edit]]
 file = "Entry.scala"
-old = "    case Entry.Input(_, _, _) | Entry.Activated(_, _) => true"
-new = """    case Entry.Input(_, _, _)                         => true
-    case Entry.Activated(_, _)                        => false"""
+old = "    case Entry.Input(_, _, _, _) | Entry.Activated(_, _) => true"
+new = """    case Entry.Input(_, _, _, _)                         => true
+    case Entry.Activated(_, _)                           => false"""
 
 # ── The approvals ──
 
@@ -143,15 +139,15 @@ new = """    case Entry.Input(_, _, _)                         => true
 name = "Mutant: nothing goes to pending"
 [[mutant.edit]]
 file = "SessionState.scala"
-old = "case EffectResult.NeedsApproval(rule) if !s.grants.exists(_.rule.covers(rule)) => s.pending + rule"
-new = "case EffectResult.NeedsApproval(rule) if !s.grants.exists(_.rule.covers(rule)) => s.pending"
+old = "case EffectResult.NeedsApproval(rule) if !grants.exists(_.rule.covers(rule)) => pending + rule"
+new = "case EffectResult.NeedsApproval(rule) if !grants.exists(_.rule.covers(rule)) => pending"
 
 [[mutant]]
 name = "Mutant: a pending call stays after a new turn"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "        lastTurn = logged.seq,\n        pending = Set.empty,\n"
-new = "        lastTurn = logged.seq,\n"
+file = "Moves.scala"
+old = "live.copy(pending = Set.empty, loop = loop)"
+new = "live.copy(loop = loop)"
 
 [[mutant]]
 name = "Mutant: a repeated Grant commits again"
@@ -164,8 +160,8 @@ new = "case Command.Grant(request, _, _) if s.requests(request) && request.value
 name = "Mutant: an answer to a pending call gives no Input"
 [[mutant.edit]]
 file = "Decide.scala"
-old = "      if !s.pending.exists(rule.covers) then\n"
-new = "      if s.pending.isEmpty || s.pending.nonEmpty then\n"
+old = "      if !s.pending.exists(rule.covers) then Right(Vector(granted))"
+new = "      if s.pending.isEmpty || s.pending.nonEmpty then Right(Vector(granted))"
 
 [[mutant]]
 name = "Mutant: a report debt never closes"
@@ -229,32 +225,32 @@ new = "(s.waiting == 0 || held(s))"
 [[mutant]]
 name = "Mutant: the state loses the values of an input"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "inputs = s.inputs ++ values,"
-new = "inputs = s.inputs ++ values.empty,"
+file = "Moves.scala"
+old = "inputs = c.inputs ++ values,"
+new = "inputs = c.inputs ++ values.empty,"
 
 [[mutant]]
 name = "Mutant: the values of an input go to the store"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "inputs = s.inputs ++ values,"
-new = "inputs = s.inputs ++ values, store = s.store ++ values,"
+file = "Moves.scala"
+old = "inputs = c.inputs ++ values,"
+new = "inputs = c.inputs ++ values, store = c.store ++ values,"
 
 [[mutant]]
 name = "Mutant: a fork loses the values of the inputs"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "state(prefix).copy(grants = Set.empty, pending = Set.empty, jobs = Map.empty, loop = None)"
-new = "state(prefix).copy(grants = Set.empty, pending = Set.empty, jobs = Map.empty, loop = None, inputs = Map.empty)"
+file = "Evolve.scala"
+old = "At(s.common.copy(jobs = Map.empty), life)"
+new = "At(s.common.copy(jobs = Map.empty, inputs = Map.empty), life)"
 
 # ── The model of a session (CLI_SCREEN.md, 14.4) ──
 
 [[mutant]]
 name = "Mutant: a ModelChanged keeps the old model"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "case Entry.ModelChanged(model) => base.copy(config = s.config.copy(model = model))"
-new = "case Entry.ModelChanged(model) => base"
+file = "Moves.scala"
+old = "val common = stepped(s.common).copy(config = s.common.config.copy(model = model))"
+new = "val common = stepped(s.common)"
 
 [[mutant]]
 name = "Mutant: a session that has ended takes a ChangeModel"
@@ -275,14 +271,14 @@ new = "case Command.ChangeModel(model) if model.model.isEmpty     => Right(Vecto
 [[mutant]]
 name = "Mutant: a JobEnded keeps no end in the record of its job"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "base.copy(jobs = s.jobs.updatedWith(job)(_.map(_.copy(end = Some(end)))))"
-new = "base.copy(jobs = s.jobs)"
+file = "Moves.scala"
+old = "val jobs = s.common.jobs.updatedWith(job)(_.map(_.copy(end = Some(end))))"
+new = "val jobs = s.common.jobs"
 
 [[mutant]]
 name = "Mutant: a stop mark drops the end of a job"
 [[mutant.edit]]
-file = "SessionState.scala"
+file = "Moves.scala"
 old = "id -> (if covered then job.copy(stopRequested = true) else job)"
 new = "id -> (if covered then job.copy(stopRequested = true, end = None) else job)"
 
@@ -310,9 +306,9 @@ new = "case Command.RecordJobEnd(_, _) if s.closed && s.releasing  => Left(Rejec
 [[mutant]]
 name = "Mutant: a Commit of a JobEnded commits"
 [[mutant.edit]]
-file = "Decide.scala"
-old = "    case Entry.ScopeRecorded(_, _)                      => !s.closed"
-new = "    case Entry.ScopeRecorded(_, _) | Entry.JobEnded(_, _) => !s.closed"
+file = "Evolve.scala"
+old = "    case Entry.ScopeRecorded(_, _) | Entry.Releasing(_)"
+new = "    case Entry.ScopeRecorded(_, _) | Entry.JobEnded(_, _) | Entry.Releasing(_)"
 
 [[mutant]]
 name = "Mutant: held ignores the limit of the activation"
@@ -362,14 +358,12 @@ new = "case Command.StartLoop(_) if sender == Source.Policy          => Left(Rej
 name = "Mutant: an Activate keeps the goal loop"
 [[mutant.edit]]
 file = "Decide.scala"
-old = "val ended     = if s.loop.isDefined then Vector(Entry.GoalLoopEnded(LoopEnd.Restarted)) else Vector.empty"
-new = "val ended     = Vector.empty[Entry]"
+old = "val ended = if s.loop.isDefined then Vector(Entry.GoalLoopEnded(LoopEnd.Restarted)) else Vector.empty"
+new = "val ended = Vector.empty[Entry]"
 [[mutant.edit]]
 file = "SessionState.scala"
-old = """        grants = s.grants.filterNot(_.lifetime == GrantLifetime.Session),
-        loop = None"""
-new = """        grants = s.grants.filterNot(_.lifetime == GrantLifetime.Session),
-        loop = s.loop"""
+old = "copy(grants = grants.filterNot(_.lifetime == GrantLifetime.Session), loop = None)"
+new = "copy(grants = grants.filterNot(_.lifetime == GrantLifetime.Session))"
 
 [[mutant]]
 name = "Mutant: a stop of the harness ends the goal loop"
@@ -417,31 +411,25 @@ new = "s.loop.fold(s.config.unattendedLimit)(_ => s.config.unattendedLimit)"
 name = "Mutant: the turns that a session gave do not count"
 [[mutant.edit]]
 file = "SessionState.scala"
-old = "s.loop.map(l => l.copy(gave = l.gave + loopOf(call.args)))"
-new = "s.loop"
+old = "loop.map(l => l.copy(gave = l.gave + loopOf(call.args)))"
+new = "loop"
 
 [[mutant]]
 name = "Mutant: a message of the person keeps the turns that the loop gave"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "loop = if s.personWaits then s.loop.map(_.copy(gave = 0)) else s.loop"
-new = "loop = s.loop"
+file = "Moves.scala"
+old = "val loop   = if person then live.loop.map(_.copy(gave = 0)) else live.loop"
+new = "val loop   = live.loop"
 
-[[mutant]]
-name = "Mutant: Ended keeps the goal loop"
-[[mutant.edit]]
-file = "SessionState.scala"
-old = """        releasing = false,
-        loop = None"""
-new = """        releasing = false,
-        loop = s.loop"""
+# "Mutant: Ended keeps the goal loop" is gone: since the typed state (SESSION_STATE.md, 4.1), `Life.Closed` has no
+# `LiveParts`, so no edit of a value can keep a goal loop after `Ended`. The type holds the rule.
 
 [[mutant]]
 name = "Mutant: a journal fork keeps the goal loop"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "state(prefix).copy(grants = Set.empty, pending = Set.empty, jobs = Map.empty, loop = None)"
-new = "state(prefix).copy(grants = Set.empty, pending = Set.empty, jobs = Map.empty)"
+file = "Evolve.scala"
+old = "case open: OpenLife => Moves.withLive(open, LiveParts.empty)"
+new = "case open: OpenLife => Moves.withLive(open, LiveParts.empty.copy(loop = Moves.liveOf(open).loop))"
 
 [[mutant]]
 name = "Mutant: a turn of a goal loop gives a report"
@@ -460,56 +448,64 @@ new = "case Entry.GoalLoopEnded(_)     => debt.copy(looping = false, due = if de
 [[mutant]]
 name = "Mutant: the end of a goal loop starts the turn of a message that waits"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "base.copy(loop = None, loopEnd = Some(end), afterLoop = s.waiting > 0)"
-new = "base.copy(loop = None, loopEnd = Some(end), afterLoop = false)"
+file = "Moves.scala"
+old = "copy(loopEnd = Some(end), afterLoop = s.common.waiting > 0)"
+new = "copy(loopEnd = Some(end), afterLoop = false)"
+
+# Since the typed state (SESSION_STATE.md, 4.6), `react` gives the `TurnStarted` of a freed message after each command.
+# The next two mutants take that `TurnStarted` away after the command that frees the message.
 
 [[mutant]]
 name = "Mutant: a new goal loop does not free a message that waits"
 [[mutant.edit]]
 file = "Decide.scala"
-old = "      Right(if starts then Vector(started, Entry.TurnStarted) else Vector(started))"
-new = "      Right(if starts && false then Vector(started, Entry.TurnStarted) else Vector(started))"
+old = "  yield entries ++ react(now).map(_.entry)"
+new = """  yield entries ++ (command match
+    case Command.StartLoop(_) => Vector.empty
+    case _                    => react(now).map(_.entry))"""
 
 [[mutant]]
 name = "Mutant: a turn keeps the hold of a restart"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = """        loop = if s.personWaits then s.loop.map(_.copy(gave = 0)) else s.loop,
-        afterLoop = false"""
-new = """        loop = if s.personWaits then s.loop.map(_.copy(gave = 0)) else s.loop"""
+file = "Moves.scala"
+old = "        personWaits = false,\n        afterLoop = false\n"
+new = "        personWaits = false\n"
 
 [[mutant]]
 name = "Mutant: a grant with no pending call leaves a freed message with no turn"
 [[mutant.edit]]
 file = "Decide.scala"
-old = "        Right(if starts then Vector(granted, Entry.TurnStarted) else Vector(granted))"
-new = "        Right(if starts && false then Vector(granted, Entry.TurnStarted) else Vector(granted))"
+old = "  yield entries ++ react(now).map(_.entry)"
+new = """  yield entries ++ (command match
+    case Command.Grant(_, rule, _) if !s.pending.exists(rule.covers) => Vector.empty
+    case _                                                           => react(now).map(_.entry))"""
 
 # ── The read of the derived data of a turn (CODE_HARNESS_DESIGN.md, 7.2, choice 3) ──
 
 [[mutant]]
 name = "Mutant: a DerivedRead is valid with no open policy call"
 [[mutant.edit]]
-file = "Decide.scala"
-old = "    case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => !s.stopping &&"
-new = "    case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => !s.closed ||"
+file = "Evolve.scala"
+old = """    case (Life.InTurn(live, p: Phase.InPolicy, st), e: (Entry.DerivedRead | Entry.PromptRecorded)) =>
+      Running.of(turnState(c, live, p, st)).map(_.note(e))"""
+new = """    case (l: OpenLife, e: (Entry.DerivedRead | Entry.PromptRecorded)) =>
+      Some(Move.of(At(c, l), e, At(stepped(c), l)))"""
 
 [[mutant]]
 name = "Mutant: the fold of a DerivedRead changes the state"
 [[mutant.edit]]
-file = "SessionState.scala"
-old = "    case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => base"
-new = "    case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => base.copy(stopping = true)"
+file = "Moves.scala"
+old = "Move.of(r.turn, entry, At(stepped(r.turn.common), r.turn.life))"
+new = "Move.of(r.turn, entry, At(stepped(r.turn.common), r.turn.life.copy(stopping = true)))"
 
 # ── The record of the prompt of a step (docs/code-harness/PROMPT_PARTS.md, 4.3) ──
 
 [[mutant]]
 name = "Mutant: a PromptRecorded is not valid in a policy call"
 [[mutant.edit]]
-file = "Decide.scala"
-old = "    case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => !s.stopping &&"
-new = "    case Entry.DerivedRead(_, _) => !s.stopping &&"
+file = "Evolve.scala"
+old = "e: (Entry.DerivedRead | Entry.PromptRecorded)) =>"
+new = "e: Entry.DerivedRead) =>"
 
 [[mutant]]
 name = "Mutant: the texts of a recorded field keep a part that does not fit in the text"
