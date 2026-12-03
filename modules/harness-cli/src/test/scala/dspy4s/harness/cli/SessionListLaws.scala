@@ -1,7 +1,7 @@
 package dspy4s.harness.cli
 
 import dspy4s.harness.host.{CatalogRow, SessionStatus}
-import dspy4s.harness.kernel.{Owner, SessionId, SessionOutcome}
+import dspy4s.harness.kernel.{Ledger, Owner, SessionId, SessionOutcome}
 import munit.ScalaCheckSuite
 import org.scalacheck.{Gen, Prop}
 
@@ -145,6 +145,45 @@ class SessionListLaws extends ScalaCheckSuite:
         "To open a session: dspy4s-harness --session ID, or pick one with dspy4s-harness --resume"
       ).mkString("\n")
     )
+  }
+
+  test("Session list: /sessions shows each session of the host in a group of its folder, and names /open and /reopen") {
+    val text = SessionList.deskText(listed(rows*))
+    assertEquals(
+      text,
+      Vector(
+        "6 sessions in 3 folders, the newest first:",
+        "",
+        "~/x (4)",
+        "  s-new-0000  7 min ago  how do you use llmQuery?",
+        "  s-none-000  2 h ago    (no message)",
+        "  s-ended-00  3 h ago    ended (parked) · list the files",
+        "  s-old-0000  Nov 24     tell me about this project",
+        "",
+        "/tmp/y (1)",
+        "  s-other-00  1 h ago    ping",
+        "",
+        "/tmp/z (1)",
+        "  s-other-01  1 day ago  (no message)",
+        "",
+        "To show a session, type /open ID. A session that ended opens with /reopen ID."
+      ).mkString("\n")
+    )
+    assertEquals(SessionList.deskText(Vector.empty), "The host has no session.")
+  }
+
+  test("Session list: a line gives the goal loop when it is on, and the files that the session made") {
+    val loop = row("s-loop-000", "/x", now, "work", SessionStatus.Ended(SessionOutcome.Parked)).copy(
+      loop = "met",
+      ledger = Ledger(Vector.empty, Vector("/x/a", "/x/b"), 1, None, None, Vector.empty)
+    )
+    val text = SessionList.text(listed(loop), ListScope.Folder("/x", "/x"), Vector.empty, "dspy4s-harness")
+    assert(text.linesIterator.contains("  s-loop-000  now  ended (parked) · goal loop met · work (2 files made)"), text)
+    assertEquals(listed(row("s1", "/x", now, "m")).map(l => (l.loop, l.made)), Vector((None, 0)))
+  }
+
+  test("Session list: a home folder with no name gives no ~") {
+    assertEquals(SessionList.place("/fake/home/x", Path.of("")), "/fake/home/x")
   }
 
   test("Session list: a folder with no session and a root with no session say so") {

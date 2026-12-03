@@ -1,12 +1,15 @@
 package dspy4s.harness.cli
 
 import dspy4s.harness.Support
-import dspy4s.harness.guest.{SessionCard, SessionRef}
+import dspy4s.harness.host.{CatalogRow, SessionStatus}
 import dspy4s.harness.kernel.*
 import dspy4s.harness.kernel.TestStates.*
 
+import java.nio.file.Path
+import java.time.ZoneOffset
+
 /** The client laws of the goal loop (CODE_HARNESS_DESIGN.md, 8.5): the `/goal` lines, their commands, `/status`, a bare
-  * `/goal`, `/config`, the lines of the terminal, and the card of `/sessions`.
+  * `/goal`, `/config`, the lines of the terminal, and the line of `/sessions`.
   */
 class GoalCliLaws extends munit.FunSuite:
 
@@ -87,24 +90,12 @@ class GoalCliLaws extends munit.FunSuite:
     assert(!rows.contains("FAKE-REASON"), rows)
   }
 
-  test("Goal client: the card line of /sessions gives a loop that runs or ended, and nothing for off") {
-    def card(loop: String) =
-      SessionCard(
-        SessionRef("s2"),
-        "FAKE-GOAL",
-        None,
-        "the person",
-        None,
-        "idle",
-        4L,
-        0,
-        Vector.empty,
-        0,
-        None,
-        None,
-        loop
-      )
-    assert(cardText(card("on 12/50")).contains("goal loop on 12/50"), cardText(card("on 12/50")))
-    assert(cardText(card("met")).contains("goal loop met"))
-    assert(!cardText(card("off")).contains("goal loop"))
+  test("Goal client: the line of /sessions gives a loop that runs or ended, and nothing for off") {
+    def line(loop: String): String =
+      val row =
+        CatalogRow(SessionId("s2"), Owner.User, None, SessionStatus.Idle, 4L, "/x", 0L, "FAKE-MESSAGE", loop = loop)
+      SessionList.deskText(SessionList.of(Vector(row), Vector.empty, Path.of("/fake/home"), 0L, ZoneOffset.UTC))
+    assert(line("on 12/50").contains("now  goal loop on 12/50 · FAKE-MESSAGE"), line("on 12/50"))
+    assert(line("met").contains("goal loop met · FAKE-MESSAGE"), line("met"))
+    assert(!line("off").contains("goal loop"), line("off"))
   }

@@ -4,7 +4,7 @@ import dspy4s.adapters.ChatAdapter
 import dspy4s.core.contracts.{DspyError, RuntimeContext, RuntimeError}
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.harness.Secrets
-import dspy4s.harness.guest.{JobStatus, SessionCard}
+import dspy4s.harness.guest.JobStatus
 import dspy4s.harness.inspect.{Inspector, Served}
 import dspy4s.harness.host.{
   Behind,
@@ -396,14 +396,15 @@ object Cli:
     *     turn. So `printf 'm1\nm2\n' | cli --script` gives two turns, and the second message starts the second turn. A
     *     line waits also for a turn that started before it, for example after a reopen or a job message. `/quit` and
     *     `/stop` wait too, so a person stops a script with the end of the process.
-    *   - With a desk (8.7), `/sessions` prints the card of each session, `/open ID` shows the session `ID`, `/reopen
-    *     ID` opens an ended session again and shows it, and `/controller` shows the controller: the client then
-    *     subscribes to the feed of that session, prints its entries, and sends the commands to it. As with `--session`,
-    *     `ID` can be the start of an id that only one card has (`resolveSession`). `/close OUTCOME` prints the release
-    *     plan, asks the person to confirm each irreversible item with a line `yes`, and runs the release through the
-    *     desk. After a release that ran, the client shows the controller. With no desk, these lines print that the
-    *     client has one session, and `/close OUTCOME` sends `Close` with no release. After a release that ran, the
-    *     client prints the `/reopen` line of the session that ended.
+    *   - With a desk (8.7), `/sessions` prints each session of the host in a group of its folder, one line for each
+    *     session (`SessionList.deskText`), `/open ID` shows the session `ID`, `/reopen ID` opens an ended session again
+    *     and shows it, and `/controller` shows the controller: the client then subscribes to the feed of that session,
+    *     prints its entries, and sends the commands to it. As with `--session`, `ID` can be the start of an id that
+    *     only one session of the host has (`resolveSession`). `/close OUTCOME` prints the release plan, asks the person
+    *     to confirm each irreversible item with a line `yes`, and runs the release through the desk. After a release
+    *     that ran, the client shows the controller. With no desk, these lines print that the client has one session,
+    *     and `/close OUTCOME` sends `Close` with no release. After a release that ran, the client prints the `/reopen`
+    *     line of the session that ended.
     *   - At its end, the client prints `back` of the session that it shows as its last line: the way back to that
     *     session (`Back`, the request of 2026-12-03).
     */
@@ -509,7 +510,7 @@ object Cli:
         case _ if deskLine(parsed, desk.nonEmpty) =>
           atDesk.set(true)
           try
-            val next = deskStep(desk, parsed, current, console, print)
+            val next = deskStep(desk, parsed, current, console, home, print)
             if next ne current then view.show(next)
           finally atDesk.set(false)
         case Line.Reasoning(Some(next)) =>
@@ -595,15 +596,17 @@ object Cli:
   /** Runs a desk line of the loop (8.7), and gives the session that the client shows after it. The confirmation of an
     * irreversible item of a release is the next line of `console`. A release ends the session, so after a release that
     * ran, it gives the controller. A `/close` of the controller prints that the controller never ends. A session that
-    * does not open prints the error of the host in words (`HostError.words`). `/open` and `/reopen` find the id among
-    * the cards of the desk, as `--session` finds it among the journal files (`resolveSession`). An id that no card has,
-    * and a start of more than one id, print the error, and no session opens.
+    * does not open prints the error of the host in words (`HostError.words`). `/sessions` prints `SessionList.deskText`
+    * of the rows of the desk, with `~` for the home folder `home`. `/open` and `/reopen` find the id among the rows of
+    * the desk, as `--session` finds it among the journal files (`resolveSession`). An id that no row has, and a start
+    * of more than one id, print the error, and no session opens.
     */
   private def deskStep(
       desk   : Option[Desk],
       line   : Line,
       handle : SessionHandle,
       console: ClientConsole,
+      home   : String,
       print  : String => Unit
   ): SessionHandle =
     def shown(opened: Either[HostError, SessionHandle], id: SessionId): SessionHandle =
@@ -617,10 +620,10 @@ object Cli:
         case Left(error) =>
           print(s"The session ${id.value} did not open: ${error.words}")
           handle
-    // The full id of `/open` or `/reopen` among the cards, and then `open` of that id.
-    def resolved(cards: Vector[SessionCard], wanted: SessionId)(open: SessionId => Either[HostError, SessionHandle])
+    // The full id of `/open` or `/reopen` among the rows, and then `open` of that id.
+    def resolved(rows: Vector[CatalogRow], wanted: SessionId)(open: SessionId => Either[HostError, SessionHandle])
         : SessionHandle =
-      resolveSession(cards.map(card => SessionId(card.session.id)), wanted.value, "/sessions lists them.") match
+      resolveSession(rows.map(_.session), wanted.value, "/sessions lists them.") match
         case Right(id)   => shown(open(id), id)
         case Left(error) =>
           print(error)
@@ -631,11 +634,12 @@ object Cli:
         handle
       case Some(d) => line match
           case Line.Sessions =>
-            val cards = d.cards
-            if cards.isEmpty then print("The host has no session.") else cards.foreach(card => print(cardText(card)))
+            val listed =
+              SessionList.of(d.rows, Vector.empty, Path.of(home), System.currentTimeMillis(), ZoneId.systemDefault())
+            print(SessionList.deskText(listed))
             handle
-          case Line.Open(id)               => resolved(d.cards, id)(d.open)
-          case Line.Reopen(id)             => resolved(d.cards, id)(d.reopen)
+          case Line.Open(id)               => resolved(d.rows, id)(d.open)
+          case Line.Reopen(id)             => resolved(d.rows, id)(d.reopen)
           case Line.Controller             => shown(d.controller, Controller.id)
           case Line.Close(outcome, reason) =>
             if release(d, handle, outcome, reason, console, print) then

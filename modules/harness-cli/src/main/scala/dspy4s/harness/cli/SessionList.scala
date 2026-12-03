@@ -26,6 +26,10 @@ import scala.util.Try
   *   the folder of the session as the key of its group (`SessionList.folderKey`)
   * @param place
   *   the folder for the person, with `~` for the home folder (`SessionList.place`)
+  * @param loop
+  *   the goal loop of the session (8.5), for example `on 12/50`, or none when it is off
+  * @param made
+  *   the number of the files that the session made
   */
 final case class Listed(
     id     : SessionId,
@@ -34,7 +38,9 @@ final case class Listed(
     status : Option[String],
     message: String,
     folder : String,
-    place  : String
+    place  : String,
+    loop   : Option[String] = None,
+    made   : Int            = 0
 ) derives CanEqual:
 
   /** The text that a search of the picker reads, in lower case: the ids, the message and the folder. */
@@ -78,7 +84,9 @@ object SessionList:
         status,
         visible(row.firstMessage),
         key,
-        visible(place(key, home))
+        visible(place(key, home)),
+        Option.when(row.loop != "off")(visible(row.loop)),
+        row.ledger.made.size
       )
     }
 
@@ -123,10 +131,15 @@ object SessionList:
     */
   def folderKey(folder: String): String = Try(Path.of(folder).normalize().toString).getOrElse(folder)
 
-  /** The folder `key` for the person: `~` for the home folder `home`, and `~/` before a folder in it. */
+  /** The folder `key` for the person: `~` for the home folder `home`, and `~/` before a folder in it. A home folder
+    * with no name, as in a client with no home folder, gives no `~`.
+    */
   def place(key: String, home: Path): String =
     val top = home.toString
-    if key == top then "~" else if key.startsWith(s"$top/") then s"~${key.drop(top.length)}" else key
+    if top.isEmpty then key
+    else if key == top then "~"
+    else if key.startsWith(s"$top/") then s"~${key.drop(top.length)}"
+    else key
 
   /** The text of the list of `listed` for `scope`. `failed` gives the name and the reason of each journal file that
     * does not decode, and `command` starts the client, for example `dspy4s-harness --root DIR`.
@@ -137,7 +150,8 @@ object SessionList:
     *   - `ListScope.All` shows each session in a group of its folder. The folder of the newest session comes first.
     *     Each journal that does not open shows with its reason.
     *
-    * A line of a session has the short id, the time, the status when it is not idle, and the message.
+    * A line of a session has the short id, the time, the status when it is not idle, the goal loop when it is on, the
+    * message, and the number of the files that the session made when it made a file.
     */
   def text(listed: Vector[Listed], scope: ListScope, failed: Vector[(String, String)], command: String): String =
     val open = s"To open a session: $command --session ID, or pick one with $command --resume"
@@ -145,16 +159,9 @@ object SessionList:
     else
       scope match
         case ListScope.All =>
-          // The order of the first session of each folder is the order of the newest session of the folder.
-          val groups = listed.map(_.folder).distinct.map(key => listed.filter(_.folder == key))
-          val head   =
-            if listed.isEmpty then "The root has no session that opens."
-            else s"${count(listed.size, "session")} in ${count(groups.size, "folder")}, the newest first:"
-          val body = groups.flatMap(group =>
-            Vector("", s"${group.head.place} (${group.size})") ++ lines(group, listed)
-          )
+          val top = if listed.isEmpty then Vector("The root has no session that opens.") else grouped(listed)
           val bad = failed.map((file, reason) => s"Not listed: ${visible(file)}: ${visible(reason)}")
-          ((head +: body) ++ ("" +: bad) :+ open).mkString("\n")
+          (top ++ ("" +: bad) :+ open).mkString("\n")
         case ListScope.Folder(key, place) =>
           val here   = listed.filter(_.folder == key)
           val shown  = here.filter(_.message.nonEmpty)
@@ -178,15 +185,37 @@ object SessionList:
           ((head +: lines(shown, shown)) ++ ("" +: Option.when(notes.nonEmpty)(notes.mkString(" ")).toVector) ++
             all.toVector :+ open).mkString("\n")
 
+  /** The text of `/sessions` in a client with a desk (8.7): each session of the host in a group of its folder, as
+    * `--list --all` shows it, and the commands that show a session. `/open` finds a session by its short id.
+    */
+  def deskText(listed: Vector[Listed]): String =
+    if listed.isEmpty then "The host has no session."
+    else (grouped(listed) ++ Vector("", DeskHint)).mkString("\n")
+
+  /** The last line of `deskText`. */
+  val DeskHint: String = "To show a session, type /open ID. A session that ended opens with /reopen ID."
+
+  /** The head and the groups of `listed`, which must not be empty: a group for each folder. The order of the first
+    * session of each folder is the order of the newest session of the folder.
+    */
+  private def grouped(listed: Vector[Listed]): Vector[String] =
+    val groups = listed.map(_.folder).distinct.map(key => listed.filter(_.folder == key))
+    val head   = s"${count(listed.size, "session")} in ${count(groups.size, "folder")}, the newest first:"
+    head +: groups.flatMap(group => Vector("", s"${group.head.place} (${group.size})") ++ lines(group, listed))
+
   /** The lines of `group`, with the columns as wide as the widest value of `all`. */
   private def lines(group: Vector[Listed], all: Vector[Listed]): Vector[String] =
     val shortWidth = all.map(_.short.length).maxOption.getOrElse(0)
     val agoWidth   = all.map(_.ago.length).maxOption.getOrElse(0)
     group.map { l =>
       val message = if l.message.isEmpty then "(no message)" else l.message
-      val what    = l.status.fold(message)(status => s"$status · $message")
-      s"  ${l.short.padTo(shortWidth, ' ')}  ${l.ago.padTo(agoWidth, ' ')}  $what"
+      val before  = (l.status ++ l.loop.map(loop => s"goal loop $loop")).map(part => s"$part · ").mkString
+      val made    = if l.made == 0 then "" else s" (${madeText(l.made)})"
+      s"  ${l.short.padTo(shortWidth, ' ')}  ${l.ago.padTo(agoWidth, ' ')}  $before$message$made"
     }
+
+  /** The files that a session made in words: `1 file made`, or `N files made` for each other number. */
+  def madeText(n: Int): String = s"${count(n, "file")} made"
 
   /** `n` and `word`, with an `s` after the word for each number but 1. */
   private def count(n: Int, word: String): String = if n == 1 then s"1 $word" else s"$n ${word}s"

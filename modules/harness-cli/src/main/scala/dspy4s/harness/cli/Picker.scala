@@ -129,7 +129,9 @@ object Picker:
             Span("  ", Tone.Plain),
             Span(l.ago.padTo(agoWidth, ' '), Tone.Dim),
             Span("  ", Tone.Plain)
-          ) ++ l.status.map(status => Span(s"$status$dot", Tone.Warn)) ++ Vector(message) ++
+          ) ++ l.status.map(status => Span(s"$status$dot", Tone.Warn)) ++
+            l.loop.map(loop => Span(s"goal loop $loop$dot", Tone.Warn)) ++ Vector(message) ++
+            Option.when(l.made > 0)(Span(s" (${SessionList.madeText(l.made)})", Tone.Dim)) ++
             Option.when(pick.all)(Span(s"$dot${l.place}", Tone.Dim))
           Row(parts)
         }

@@ -215,8 +215,8 @@ The text gives the outcome in words, for example `The turn ended with a reply: <
 
 ## The session card
 
-`sessions()` gives a `SessionCard` for each other session, and `/sessions` prints one line for each card. Both give
-the newest session first, as `--list` does.
+`sessions()` gives a `SessionCard` for each other session, the newest session first, as `--list` does. `/sessions` in
+the client shows the sessions in the form of `--list --all`, one line for each session.
 
 | Field | Value |
 |---|---|
@@ -262,7 +262,7 @@ controller.
 
 | Command | What it does |
 |---|---|
-| `/sessions` | It prints one line for each session: `<id>  <status>  <goal or scope>  (<N> files made)`. A session with a goal loop also shows `goal loop <loop>` after the status. |
+| `/sessions` | It prints each session of the host in a group of its folder, as `--list --all` does. A line has the short id, the time since the last entry, the status when it is not idle, `goal loop <loop>` when the session has a loop, the first message, and `(<N> files made)` when the session made a file. `/open` takes the short id. |
 | `/goal`, `/goal on [N]`, `/goal off`, `/goal set TEXT` | They show and change the goal and the goal loop of the session that the client shows. See [The goal loop](#the-goal-loop). |
 | `/open ID` | It shows the session `ID`. The start of the id is enough when only one session has it. |
 | `/controller` | It shows the controller again. |

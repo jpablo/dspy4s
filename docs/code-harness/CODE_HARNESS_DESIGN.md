@@ -3101,7 +3101,9 @@ rules together (12).
   Notes count the hidden sessions and the journals that do not open. `--list --all` shows each session in a group of
   its folder, with the reason of each journal that does not open. `--resume` shows a picker of the same sessions
   (`Picker`), as `claude --resume` does: the arrow keys move, a typed text searches, Ctrl+A switches to each folder,
-  Enter opens the session, and Esc ends with none. A new line in a name or a folder shows as an
+  Enter opens the session, and Esc ends with none. `/sessions` in a client with a desk prints the form of
+  `--list --all` (`SessionList.deskText`) in place of the cards of `cardText`. A line also shows the goal loop when
+  the session has one, and the number of the files that the session made when it made a file. A new line in a name or a folder shows as an
   escape, so it adds no line to the list. A failed write of the catalog does not hide a session, because the catalog
   is a copy of the journals. `rebuild` also removes a row with no file that does not decode. `--session` takes an id, or the start of an id that only one session
   has. The journal files give the ids, so a session with no catalog row still opens.

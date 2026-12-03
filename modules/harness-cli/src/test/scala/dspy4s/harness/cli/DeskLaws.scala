@@ -1,7 +1,7 @@
 package dspy4s.harness.cli
 
 import dspy4s.harness.Support
-import dspy4s.harness.guest.{Scope, SessionCard, SessionRef}
+import dspy4s.harness.guest.Scope
 import dspy4s.harness.host.{Behind, CatalogRow, Feed, HostError, SessionHandle, SessionStatus}
 import dspy4s.harness.kernel.*
 import dspy4s.harness.kernel.TestStates.*
@@ -27,25 +27,26 @@ class DeskLaws extends munit.FunSuite:
   private val keep   = ReleaseItem.KeepRef("/fake/repo", "refs/archive/s2", "feature", "a1b2c3")
   private val delete = ReleaseItem.DeleteBranch("/fake/repo", "feature", "a1b2c3")
 
-  private def card(n: Int): SessionCard =
-    SessionCard(
-      SessionRef(s"s$n"),
-      s"goal $n",
-      Some(worktree),
-      "User",
+  /** The row of the session `s<n>`, with a message, a goal, and one file that it made. Its last entry is now, so the
+    * loop of a client shows `now` in each zone.
+    */
+  private def row(n: Int): CatalogRow =
+    CatalogRow(
+      SessionId(s"s$n"),
+      Owner.User,
       None,
-      "Idle",
+      SessionStatus.Idle,
       4L,
-      1,
-      Vector(s"/fake/wt/f$n"),
-      2,
-      None,
-      None,
-      "off"
+      "/fake/wt",
+      System.currentTimeMillis(),
+      s"message $n",
+      Some(s"goal $n"),
+      Some(worktree),
+      Ledger(Vector.empty, Vector(s"/fake/wt/f$n"), 2, None, None, Vector.empty)
     )
 
-  /** A desk with the cards of `s2`, which the client shows first, `s3` and `s4`, and with the controller. As the desk
-    * of a host, it has a card for each session, also for a session that has ended.
+  /** A desk with the rows of `s2`, which the client shows first, `s3` and `s4`, and with the controller. As the desk of
+    * a host, it has a row for each session, also for a session that has ended.
     */
   private final class FakeDesk extends Desk:
     val controllerHandle: NamedHandle                                = NamedHandle("controller")
@@ -54,7 +55,7 @@ class DeskLaws extends munit.FunSuite:
     // The session whose feed ends at the end of its release, as the host ends a session after `Close`.
     @volatile var endsAtRelease: Option[NamedHandle]  = None
     val confirmed: ConcurrentLinkedQueue[ReleaseItem] = ConcurrentLinkedQueue()
-    def cards: Vector[SessionCard]                    = Vector(card(2), card(3), card(4))
+    def rows: Vector[CatalogRow]                      = Vector(row(2), row(3), row(4))
     // The session s4 has ended: open says so, and reopen opens it.
     val ended: NamedHandle                                    = NamedHandle("s4")
     def open(id: SessionId): Either[HostError, SessionHandle] =
@@ -113,9 +114,21 @@ class DeskLaws extends munit.FunSuite:
     assert(CliArgs.usage.contains("--controller"))
   }
 
-  test("Desk: cardText names the id, the status, the goal and the files, and planText marks each irreversible item") {
-    val text = cardText(card(2))
-    Vector("s2", "Idle", "goal 2", "1").foreach(part => assert(text.contains(part), text))
+  test("Desk: /sessions gives ~ for a folder under the home folder of the client") {
+    val out   = ByteArrayOutputStream()
+    val lines = BufferedReader(StringReader("/sessions\n/quit\n"))
+    Cli.loop(
+      NamedHandle("s2"),
+      PlainConsole(lines, PrintStream(out, true, UTF_8)),
+      false,
+      Some(FakeDesk()),
+      "/fake"
+    ): Unit
+    val output = String(out.toByteArray, UTF_8)
+    assert(output.contains("~/wt (3)"), output)
+  }
+
+  test("Desk: planText marks each irreversible item") {
     val plan = planText(state, Vector(remove, keep, delete)).linesIterator.toVector
     assertEquals(plan.size, 3)
     assert(plan(0).contains("(irreversible)"), plan(0))
@@ -128,10 +141,14 @@ class DeskLaws extends munit.FunSuite:
     assert(output.contains("one session"), output)
   }
 
-  test("Desk: with a desk, /sessions prints the cards, /open shows the other session, and /controller the controller") {
+  test(
+    "Desk: with a desk, /sessions prints a line for each session, /open shows the other session, and /controller the controller"
+  ) {
     val desk   = FakeDesk()
     val output = run("/sessions\n/open s3\nfor s3\n/controller\nfor the controller\n/quit\n", Some(desk))
-    assert(output.contains("goal 2") && output.contains("goal 3"), output)
+    assert(output.contains("3 sessions in 1 folder, the newest first:"), output)
+    Vector(2, 3, 4).foreach(n => assert(output.contains(s"  s$n  now  message $n (1 file made)"), output))
+    assert(output.contains(SessionList.DeskHint), output)
     assert(output.contains("FAKE-s3") && output.contains("FAKE-controller"), output)
     assertEquals(desk.other.texts, Vector("for s3"))
     assertEquals(desk.controllerHandle.texts, Vector("for the controller"))
@@ -180,11 +197,14 @@ class DeskLaws extends munit.FunSuite:
     assertEquals(ended(SessionOutcome.Replaced(SessionId("s5")), "FAKE"), "The session ended: replaced by s5, FAKE.")
   }
 
-  test("Desk: cardText says 1 file made, and N files made for each other number") {
-    assert(cardText(card(2)).endsWith("(1 file made)"), cardText(card(2)))
-    val two = card(3).copy(made = Vector("/fake/a", "/fake/b"))
-    assert(cardText(two).endsWith("(2 files made)"), cardText(two))
-    assert(cardText(card(3).copy(made = Vector.empty)).endsWith("(0 files made)"))
+  test("Desk: a line of /sessions says 1 file made, N files made for each other number, and nothing with no file") {
+    def line(made: Vector[String]): String =
+      val one = row(2).copy(ledger = row(2).ledger.copy(made = made))
+      SessionList.deskText(SessionList.of(Vector(one), Vector.empty, home, 0L, java.time.ZoneOffset.UTC)).linesIterator
+        .toVector(3)
+    assertEquals(line(Vector("/fake/a")), "  s2  now  message 2 (1 file made)")
+    assertEquals(line(Vector("/fake/a", "/fake/b")), "  s2  now  message 2 (2 files made)")
+    assertEquals(line(Vector.empty), "  s2  now  message 2")
   }
 
   test("Desk: /reopen ID reads, and an id of /open, /reopen or /close replaced that is not valid is not a command") {
@@ -233,8 +253,8 @@ class DeskLaws extends munit.FunSuite:
     val long  = NamedHandle("fake-4711-long")
     val ended = NamedHandle("fake-5822-ended")
     val desk  = new Desk:
-      def cards: Vector[SessionCard] =
-        Vector("fake-4711-long", "fake-5822-ended", "fake-4799-other").map(id => card(2).copy(session = SessionRef(id)))
+      def rows: Vector[CatalogRow] =
+        Vector("fake-4711-long", "fake-5822-ended", "fake-4799-other").map(id => row(2).copy(session = SessionId(id)))
       def open(id: SessionId): Either[HostError, SessionHandle] =
         if id == long.id then Right(long)
         else if id == ended.id then Left(HostError.Ended)

@@ -637,3 +637,75 @@ name = "Mutant: a long row does not end"
 file = "Picker.scala"
 old = "if MarkdownRows.columns(row.plain) <= most then row"
 new = "if MarkdownRows.columns(row.plain) <= most + 40 then row"
+
+# ── /sessions in the form of --list --all (the request of 2026-12-03) ──
+
+[[mutant]]
+name = "Mutant: /sessions prints no session"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "print(SessionList.deskText(listed))"
+new = "print(SessionList.deskText(listed.take(0)))"
+
+[[mutant]]
+name = "Mutant: /sessions gives no ~ for the home folder"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "SessionList.of(d.rows, Vector.empty, Path.of(home),"
+new = "SessionList.of(d.rows, Vector.empty, Path.of(home.take(0)),"
+
+[[mutant]]
+name = "Mutant: /sessions names no /open"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = 'else (grouped(listed) ++ Vector("", DeskHint)).mkString'
+new = 'else (grouped(listed) ++ Vector("", DeskHint.take(0))).mkString'
+
+[[mutant]]
+name = "Mutant: a loop that is off shows on the line"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = 'Option.when(row.loop != "off")(visible(row.loop))'
+new = "Option.when(row.loop.nonEmpty)(visible(row.loop))"
+
+[[mutant]]
+name = "Mutant: the files made of a line are the files read"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "row.ledger.made.size"
+new = "row.ledger.read.size"
+
+[[mutant]]
+name = "Mutant: a line does not say 1 file made"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = 'val made    = if l.made == 0 then ""'
+new = 'val made    = if l.made <= 1 then ""'
+
+[[mutant]]
+name = "Mutant: the goal loop of a line comes before the status"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "(l.status ++ l.loop.map("
+new = '(l.loop.map(loop => s"goal loop $loop").toVector ++ l.status ++ l.loop.filter(_ => false).map('
+
+[[mutant]]
+name = "Mutant: a home folder with no name gives ~ for each folder"
+[[mutant.edit]]
+file = "SessionList.scala"
+old = "if top.isEmpty then key"
+new = "if top.isEmpty && key.isEmpty then key"
+
+[[mutant]]
+name = "Mutant: the picker does not show the goal loop"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "l.loop.map(loop => Span("
+new = "l.loop.filter(_ => false).map(loop => Span("
+
+[[mutant]]
+name = "Mutant: the picker does not show 1 file made"
+[[mutant.edit]]
+file = "Picker.scala"
+old = "Option.when(l.made > 0)(Span("
+new = "Option.when(l.made > 1)(Span("

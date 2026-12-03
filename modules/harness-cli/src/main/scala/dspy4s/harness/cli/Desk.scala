@@ -1,17 +1,16 @@
 package dspy4s.harness.cli
 
-import dspy4s.harness.guest.{Scope, SessionCard}
-import dspy4s.harness.host.{CatalogRow, Controller, HostError, HostSessions, LocalHost, SessionHandle}
+import dspy4s.harness.host.{CatalogRow, Controller, HostError, LocalHost, SessionHandle}
 import dspy4s.harness.kernel.{Owner, ReleaseItem, ReleaseResult, ReleaseStep, ScopeState, SessionConfig, SessionId}
 import dspy4s.harness.kernel.{SessionOutcome, irreversible, state}
 
-/** What a client reaches through its host (CODE_HARNESS_DESIGN.md, 8.7): the cards of the sessions, another session,
-  * the controller, and the release of a session. A client with no desk shows one session, as in phase 7.
+/** What a client reaches through its host (CODE_HARNESS_DESIGN.md, 8.7): the rows of the sessions, another session, the
+  * controller, and the release of a session. A client with no desk shows one session, as in phase 7.
   */
 trait Desk:
 
-  /** The cards of the sessions of the host. */
-  def cards: Vector[SessionCard]
+  /** The rows of the catalog of the host, one for each session, the newest first (`CatalogRow.newestFirst`). */
+  def rows: Vector[CatalogRow]
 
   /** Opens the session `id` of the host, or gives it when it is open. A session that has ended gives `Ended`, and it
     * does not open again (8.7).
@@ -34,8 +33,7 @@ trait Desk:
 /** The desk of a `LocalHost`. `controller` opens `Controller.id` with `config`. */
 final class HostDesk(host: LocalHost, config: SessionConfig) extends Desk:
 
-  /** The cards of the sessions of the host, the newest first (`LocalHost.list`). */
-  def cards: Vector[SessionCard] = host.list.map(HostSessions.cardOf)
+  def rows: Vector[CatalogRow] = host.list
 
   def open(id: SessionId): Either[HostError, SessionHandle] =
     host.journalOf(id) match
@@ -68,16 +66,6 @@ def openRefusal(row: Option[CatalogRow]): Option[String] =
       case _ => None
   }
 
-/** The text of a card for `/sessions`: one line with the id, the status, the goal or the scope, and the number of the
-  * files that the session made: `(1 file made)` for one file, and `(N files made)` for each other number. A session
-  * with a goal loop that runs, or that ended, gives the loop too, for example `goal loop on 12/50` (8.5).
-  */
-def cardText(card: SessionCard): String =
-  val what  = if card.goal.nonEmpty then card.goal else card.scope.fold("no scope")(scopeText)
-  val files = if card.made.size == 1 then "1 file made" else s"${card.made.size} files made"
-  val loop  = if card.loop == "off" then "" else s"  goal loop ${card.loop}"
-  s"${card.session.id}  ${card.status}$loop  $what  ($files)"
-
 /** The text of a release plan before the person confirms it: one line for each item, and the mark `(irreversible)` on
   * each item of `irreversible(plan, scopeState)`. An empty plan gives a line that says that nothing changes.
   */
@@ -103,12 +91,3 @@ def stepText(step: ReleaseStep): String =
     case ReleaseResult.Failed(error)   => s"failed: $error"
     case ReleaseResult.Skipped(reason) => s"skipped: $reason"
   s"${itemText(step.item)}: $result"
-
-/** The text of a scope. */
-private def scopeText(scope: Scope): String =
-  scope match
-    case Scope.Home(path)                   => s"home $path"
-    case Scope.Directory(path)              => s"folder $path"
-    case Scope.Worktree(path, branch, _, _) => s"worktree $path on $branch"
-    case Scope.Scratch(path)                => s"scratch $path"
-    case Scope.Fork(path, _)                => s"fork $path"

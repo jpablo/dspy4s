@@ -1,7 +1,7 @@
 package dspy4s.harness.cli
 
 import dspy4s.harness.host.{CatalogRow, SessionStatus}
-import dspy4s.harness.kernel.{Owner, SessionId}
+import dspy4s.harness.kernel.{Ledger, Owner, SessionId}
 import munit.ScalaCheckSuite
 import org.scalacheck.{Gen, Prop}
 
@@ -179,6 +179,13 @@ class PickerLaws extends ScalaCheckSuite:
         "› s-0002  2 h ago    list it",
         "↑↓ move · Enter opens · type to search · Ctrl+A each folder · Esc ends"
       )
+    )
+    // A goal loop and the files that a session made show on its row.
+    val loop = rows.head.copy(loop = "on 2/5", ledger = Ledger(Vector.empty, Vector("/a"), 1, None, None, Vector.empty))
+    val more = SessionList.of(Vector(loop), Vector.empty, home, now, ZoneOffset.UTC)
+    assertEquals(
+      Picker.rowsOf(more, folder, "~/x", Pick(), 100, 5, Glyphs.unicode).map(_.plain).apply(2),
+      "› s-0001  2 min ago  goal loop on 2/5 · ping (1 file made)"
     )
     // With each folder, a session also shows its folder.
     val each = Picker.rowsOf(listed, folder, "~/x", Pick(all = true), 100, 5, Glyphs.unicode).map(_.plain)
