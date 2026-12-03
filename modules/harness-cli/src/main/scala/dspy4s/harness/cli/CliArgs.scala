@@ -71,7 +71,25 @@ final case class CliArgs(
       )
     )
 
+  /** The arguments that give a new client the root and the settings of the host of this client (`Back`, the request of
+    * 2026-12-03): `--root` when the root is not the default root of `home`, and `--no-memory-calls`,
+    * `--cell-wall-minutes`, `--unattended-turns` and `--port` when this client has them. `parse` of these arguments,
+    * with `--session ID` or `--controller`, gives the same root and the same settings. The folder, `--script`, `--list`
+    * and `--inspect` do not go in them, because the new client is for the person.
+    */
+  def again(home: Path): Vector[String] =
+    Vector(
+      Option.when(!root.equals(CliArgs.defaultRoot(home)))(Vector("--root", root.toString)),
+      Option.when(!memoryCalls)(Vector("--no-memory-calls")),
+      cellWallMinutes.map(minutes => Vector("--cell-wall-minutes", minutes.toString)),
+      unattendedTurns.map(turns => Vector("--unattended-turns", turns.toString)),
+      Option.when(port != Inspector.DefaultPort)(Vector("--port", port.toString))
+    ).flatten.flatten
+
 object CliArgs:
+
+  /** The root of the host when the command line gives no `--root`. */
+  def defaultRoot(home: Path): Path = home.resolve(".dspy4s/harness").normalize()
 
   /** The text that an error of the arguments gives, also for `--help`, which is not a flag. The manual of the model
     * holds the same text (`Manual.usage`).
@@ -122,4 +140,4 @@ object CliArgs:
         case flag :: _ if flag.startsWith("--") => Left(s"The argument $flag is not right.\n$usage")
         case path :: more if folder.isEmpty     => walk(more, got, Some(at(path)), port)
         case path :: _                          => Left(s"Give one folder, not also $path.\n$usage")
-    walk(args.toList, CliArgs(cwd.normalize(), home.resolve(".dspy4s/harness").normalize(), None), None)
+    walk(args.toList, CliArgs(cwd.normalize(), defaultRoot(home), None), None)

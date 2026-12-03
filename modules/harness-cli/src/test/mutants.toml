@@ -241,3 +241,131 @@ name = "Mutant: the footer says effort and not reasoning"
 file = "Screen.scala"
 old = 's"reasoning ${visible(level)}"'
 new = 's"effort ${visible(level)}"'
+
+# ── The way back at the end of the client (the request of 2026-12-03) ──
+
+[[mutant]]
+name = "Mutant: the way back leaves out a root that is not the default root"
+[[mutant.edit]]
+file = "CliArgs.scala"
+old = "Option.when(!root.equals(CliArgs.defaultRoot(home)))"
+new = "Option.when(!root.equals(CliArgs.defaultRoot(home)) && root.toString.isEmpty)"
+
+[[mutant]]
+name = "Mutant: the way back leaves out --no-memory-calls"
+[[mutant.edit]]
+file = "CliArgs.scala"
+old = 'Option.when(!memoryCalls)(Vector("--no-memory-calls"))'
+new = 'Option.when(false)(Vector("--no-memory-calls"))'
+
+[[mutant]]
+name = "Mutant: the way back leaves out --cell-wall-minutes"
+[[mutant.edit]]
+file = "CliArgs.scala"
+old = 'cellWallMinutes.map(minutes => Vector("--cell-wall-minutes", minutes.toString))'
+new = 'cellWallMinutes.filter(_ < 0).map(minutes => Vector("--cell-wall-minutes", minutes.toString))'
+
+[[mutant]]
+name = "Mutant: the way back leaves out --unattended-turns"
+[[mutant.edit]]
+file = "CliArgs.scala"
+old = 'unattendedTurns.map(turns => Vector("--unattended-turns", turns.toString))'
+new = 'unattendedTurns.filter(_ < 0).map(turns => Vector("--unattended-turns", turns.toString))'
+
+[[mutant]]
+name = "Mutant: the way back leaves out --port"
+[[mutant.edit]]
+file = "CliArgs.scala"
+old = 'Option.when(port != Inspector.DefaultPort)(Vector("--port", port.toString))'
+new = 'Option.when(false)(Vector("--port", port.toString))'
+
+[[mutant]]
+name = "Mutant: the way back keeps --script"
+[[mutant.edit]]
+file = "CliArgs.scala"
+old = 'Option.when(!memoryCalls)(Vector("--no-memory-calls")),'
+new = 'Option.when(!memoryCalls)(Vector("--no-memory-calls")), Option.when(script)(Vector("--script")),'
+
+[[mutant]]
+name = "Mutant: the way back puts no word in quotes"
+[[mutant.edit]]
+file = "Back.scala"
+old = "if Safe.matches(word) then word else"
+new = "if Safe.matches(word) || word.nonEmpty then word else"
+
+[[mutant]]
+name = "Mutant: the way back leaves a single quote in a word as it is"
+[[mutant.edit]]
+file = "Back.scala"
+old = '''"'" + word.replace("'", "'\\''") + "'"'''
+new = '''"'" + word + "'"'''
+
+[[mutant]]
+name = "Mutant: the way back counts a space as a safe character"
+[[mutant.edit]]
+file = "Back.scala"
+old = '"[A-Za-z0-9_@%+=:,./-]+".r'
+new = '"[A-Za-z0-9_@%+=:,./ -]+".r'
+
+[[mutant]]
+name = "Mutant: the way back gives --session for a session of a session"
+[[mutant.edit]]
+file = "Back.scala"
+old = "case Some(Owner.Session(_)) => Through(id, ended)"
+new = "case Some(Owner.Session(SessionId(\"no-such-owner\"))) => Through(id, ended)"
+
+[[mutant]]
+name = "Mutant: the way back gives --session for the controller"
+[[mutant.edit]]
+file = "Back.scala"
+old = "if id == Controller.id then ToController"
+new = "if id == Controller.id && id.value.isEmpty then ToController"
+
+[[mutant]]
+name = "Mutant: the way back gives /open for a session of a session that has ended"
+[[mutant.edit]]
+file = "Back.scala"
+old = 'val word = if ended then "/reopen" else "/open"'
+new = 'val word = "/open"'
+
+[[mutant]]
+name = "Mutant: the way back gives no flag before the id"
+[[mutant.edit]]
+file = "Back.scala"
+old = 'command("--session", id.value)'
+new = 'command(id.value)'
+
+[[mutant]]
+name = "Mutant: the client prints the way back to the session of its start, not of its end"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "back(view.handle).foreach(print)"
+new = "back(handle).foreach(print)"
+
+[[mutant]]
+name = "Mutant: the client prints no way back at its end"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "back(view.handle).foreach(print)"
+new = "back(view.handle).foreach(_ => ())"
+
+[[mutant]]
+name = "Mutant: the way back of a client reads no owner from the catalog"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "val owner = rows().find(_.session == shown.id).map(_.owner)"
+new = "val owner = rows().find(_ => false).map(_.owner)"
+
+[[mutant]]
+name = "Mutant: the way back of a client takes each session as open"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "Some(Back.text(Back.of(shown.id, owner, shown.state.closed), cli, home))"
+new = "Some(Back.text(Back.of(shown.id, owner, false), cli, home))"
+
+[[mutant]]
+name = "Mutant: a release that ran gives no /reopen line"
+[[mutant.edit]]
+file = "Cli.scala"
+old = 'print(s"To go back to the session ${handle.id.value}, type /reopen ${handle.id.value}.")'
+new = 'print("")'

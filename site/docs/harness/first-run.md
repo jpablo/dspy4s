@@ -200,7 +200,8 @@ A host can also make the folders `probes` and `archive` in the root, and the fol
     shows the text of each step, the cell and its output. The reply comes last, then an end line such as
     `Done · 2 steps · 1 cell · 3.4 s`.
 
-4. Type `/quit`. The client ends, and the session stays open.
+4. Type `/quit`. The client ends, and the session stays open. The last line gives the command that opens it again,
+    for example `To go back to this session, run: dspy4s-harness --session <id>`.
 
 5. List the sessions of the root:
 

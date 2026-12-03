@@ -2828,7 +2828,11 @@ These points are proposals for the review:
   has `run`, which waits for the commit, so a client can show a refusal.
 - A session id is a random UUID. The root of the CLI is `<home>/.dspy4s/harness`, and its command line is
   `[--root DIR] [--session ID] [--script] [--no-memory-calls] [--list] [FOLDER]`. `--session` also takes the start of an id when only one
-  session of the root has it.
+  session of the root has it. Since 2026-12-03, the last line of the client gives the way back (`Back`): the command
+  that opens the session that the client shows again, with `--root` and the settings of the host of the client when
+  they are not the defaults (`CliArgs.again`). A session whose owner is a session opens only in the controller, so
+  its line names `--controller` and `/open ID`, or `/reopen ID` after its end. After a release that ran, the client
+  names `/reopen ID` for the session that ended.
 - A live test drives the CLI with no person (2026-11-10). With `--script`, each line waits until the session has no
   open turn, each command goes through `run`, and the end of the input waits for the open turn. So each message
   starts its own turn, in the order of the lines. A live test reads the exchange file of the session (below) to see

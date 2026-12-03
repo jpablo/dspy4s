@@ -195,14 +195,22 @@ gets the same text.
 | `/open ID` | show the session ID (with --controller) | For a session that has ended, it names `/reopen ID`. The start of the id is enough when only one session has it. |
 | `/reopen ID` | open again the session ID, which has ended (with --controller) | The start of the id is enough when only one session has it. |
 | `/controller` | show the controller again (with --controller) | |
-| `/quit` | end the client. The session stays open for --session | Ctrl-D on an empty line does the same. |
+| `/quit` | end the client, and print the command that opens the session again | Ctrl-D on an empty line does the same. The session stays open. |
 
 !!! note "The commands of the other sessions"
     Each session of the client can reach the controller and the sessions of its root, also with no `--controller`. So
     `/sessions`, `/open ID`, `/reopen ID` and `/controller` work in a work session too. `/close` always prints the
     release plan first, asks you to type `yes` for each step that cannot be undone, and runs the plan. When the plan
-    ran, the client shows the controller. Only `/quit` and the end of the input end the client.
-    [Sessions and the controller](sessions.md) tells more.
+    ran, the client prints `To go back to the session <id>, type /reopen <id>.` and shows the controller. Only `/quit`
+    and the end of the input end the client. [Sessions and the controller](sessions.md) tells more.
+
+!!! note "The way back to a session"
+    At its end, the client prints one more line: the command that opens the session that it shows again. For a work
+    session, the line is `To go back to this session, run: dspy4s-harness --session <id>`. For the controller, it is
+    `To go back to the controller, run: dspy4s-harness --controller`. A session that another session started opens
+    only in the controller, so its line names `--controller` and `/open <id>`, or `/reopen <id>` after its end. The
+    command also holds `--root`, `--no-memory-calls`, `--cell-wall-minutes`, `--unattended-turns` and `--port` when
+    the client had them. A word with a space or another special character of the shell goes in single quotes.
 
 ## The commands that the model runs
 

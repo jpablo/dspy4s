@@ -436,7 +436,8 @@ lazy val harnessCli = (project in file("modules/harness-cli"))
       "org.commonmark" % "commonmark"                       % commonmarkVersion,
       "org.commonmark" % "commonmark-ext-gfm-tables"        % commonmarkVersion,
       "org.commonmark" % "commonmark-ext-gfm-strikethrough" % commonmarkVersion,
-      "org.scalameta" %% "munit"                            % munitVersion % Test
+      "org.scalameta" %% "munit"                            % munitVersion           % Test,
+      "org.scalameta" %% "munit-scalacheck"                 % munitScalacheckVersion % Test
     ),
     // sqlite-jdbc logs through SLF4J when it finds SLF4J on the class path. With no binding, each start of the CLI
     // prints three lines of SLF4J on stderr.

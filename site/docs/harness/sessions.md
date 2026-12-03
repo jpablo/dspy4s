@@ -278,6 +278,11 @@ that has ended. A session that the controller started does not open with `--sess
 a host where the controller is open. Start the client with `--controller`, and type `/open ID`. `/open` of a session
 that has ended prints `The session <id> has ended. Type /reopen <id> to open it again.`
 
+At its end, the client prints the way back to the session that it shows: `--session <id>` for a work session that you
+started, `--controller` for the controller, and `--controller` with `/open <id>` (or `/reopen <id>` after its end) for
+a session that another session started. After `/close`, the client prints `To go back to the session <id>, type
+/reopen <id>.`
+
 At the start of a host, each session that the controller started and whose turn was open opens again. The host ends
 that turn as `Crashed`, and the controller gets the report when it opens.
 

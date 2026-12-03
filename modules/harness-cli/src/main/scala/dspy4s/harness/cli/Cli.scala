@@ -8,6 +8,7 @@ import dspy4s.harness.guest.{JobStatus, SessionCard}
 import dspy4s.harness.inspect.{Inspector, Served}
 import dspy4s.harness.host.{
   Behind,
+  CatalogRow,
   ClientCommands,
   Controller,
   ExchangeFile,
@@ -192,7 +193,18 @@ object Cli:
                   def register(inspect: SessionId => String): Unit =
                     val open = (id: SessionId) => host.open(id, None).left.map(_.words)
                     forCells.set(ModelCommands(open, () => facts.get, client, home.toString, inspect))
-                  if loop(handle, console, cli.script, Some(desk), home.toString, () => facts.get, client, register)
+                  val back = backOf(() => host.list, cli, home)
+                  if loop(
+                      handle,
+                      console,
+                      cli.script,
+                      Some(desk),
+                      home.toString,
+                      () => facts.get,
+                      client,
+                      register,
+                      back
+                    )
                   then 0
                   else 1
             finally
@@ -218,6 +230,14 @@ object Cli:
     val editor =
       if cli.script then None else EditorConsole.system(cli.root.resolve("history"), secrets.maskText, color, levels)
     editor.getOrElse(PlainConsole(BufferedReader(InputStreamReader(System.in, UTF_8)), System.out))
+
+  /** The way back to the session `shown` at the end of a client with the arguments `cli` and the home folder `home`
+    * (`Back`). `rows` gives the rows of the catalog of the host at that time, with the owner of the session.
+    */
+  private[cli] def backOf(rows: () => Vector[CatalogRow], cli: CliArgs, home: Path)(shown: SessionHandle)
+      : Option[String] =
+    val owner = rows().find(_.session == shown.id).map(_.owner)
+    Some(Back.text(Back.of(shown.id, owner, shown.state.closed), cli, home))
 
   /** The text of `--list`: the sessions of the host at `root` (10.2), with `sessionsText`, and a line for each file of
     * the folder of the journals that is not a journal. `LocalHost.sessions` rebuilds the catalog as the start of a host
@@ -267,14 +287,17 @@ object Cli:
       case Right(lm)    => lm
       case Left(reason) => NoModel(s"no model: $reason")
 
-  /** The loop of the client on plain streams: `loop` with a `PlainConsole` of `in` and `out`. */
+  /** The loop of the client on plain streams: `loop` with a `PlainConsole` of `in` and `out`, and the way back `back`.
+    */
   def loop(
       handle: SessionHandle,
       in    : BufferedReader,
       out   : PrintStream,
-      script: Boolean      = false,
-      desk  : Option[Desk] = None
-  ): Boolean = loop(handle, PlainConsole(in, out), script, desk)
+      script: Boolean                         = false,
+      desk  : Option[Desk]                    = None,
+      back  : SessionHandle => Option[String] = _ => None
+  ): Boolean =
+    loop(handle, PlainConsole(in, out), script, desk, "", () => ModelFacts.unknown, ClientFacts.unknown, _ => (), back)
 
   /** The loop of the client with no desk: one session, as in phase 7. */
   def loop(handle: SessionHandle, console: ClientConsole, script: Boolean): Boolean =
@@ -284,9 +307,9 @@ object Cli:
   def loop(handle: SessionHandle, console: ClientConsole, script: Boolean, desk: Option[Desk]): Boolean =
     loop(handle, console, script, desk, "")
 
-  /** The loop of the client with `desk` and the home folder `home`, and with no facts of the model. */
+  /** The loop of the client with `desk` and the home folder `home`, and with no facts of the model and no way back. */
   def loop(handle: SessionHandle, console: ClientConsole, script: Boolean, desk: Option[Desk], home: String): Boolean =
-    loop(handle, console, script, desk, home, () => ModelFacts.unknown, ClientFacts.unknown, _ => ())
+    loop(handle, console, script, desk, home, () => ModelFacts.unknown, ClientFacts.unknown, _ => (), _ => None)
 
   /** The loop of the client: a thread prints `entryText` of each entry of the feed of `handle`, and another thread
     * reads the lines of `console` and runs the commands of `commandsFor`.
@@ -340,7 +363,10 @@ object Cli:
     *     `ID` can be the start of an id that only one card has (`resolveSession`). `/close OUTCOME` prints the release
     *     plan, asks the person to confirm each irreversible item with a line `yes`, and runs the release through the
     *     desk. After a release that ran, the client shows the controller. With no desk, these lines print that the
-    *     client has one session, and `/close OUTCOME` sends `Close` with no release.
+    *     client has one session, and `/close OUTCOME` sends `Close` with no release. After a release that ran, the
+    *     client prints the `/reopen` line of the session that ended.
+    *   - At its end, the client prints `back` of the session that it shows as its last line: the way back to that
+    *     session (`Back`, the request of 2026-12-03).
     */
   def loop(
       handle  : SessionHandle,
@@ -350,7 +376,8 @@ object Cli:
       home    : String,
       facts   : () => ModelFacts,
       client  : ClientFacts,
-      register: (SessionId => String) => Unit
+      register: (SessionId => String) => Unit,
+      back    : SessionHandle => Option[String]
   ): Boolean =
     val done  = CountDownLatch(1)
     val rich  = console.rich
@@ -503,6 +530,7 @@ object Cli:
     view.close()
     served.get.foreach(_.close())
     if failed then print("The session stopped: its host can write no more. The journal keeps each committed entry.")
+    back(view.handle).foreach(print)
     !failed
 
   /** The text of `/inspect` for the inspector `served` and the page of `session`. `wanted` is the port that the client
@@ -571,7 +599,10 @@ object Cli:
           case Line.Reopen(id)             => resolved(d.cards, id)(d.reopen)
           case Line.Controller             => shown(d.controller, Controller.id)
           case Line.Close(outcome, reason) =>
-            if release(d, handle, outcome, reason, console, print) then shown(d.controller, Controller.id) else handle
+            if release(d, handle, outcome, reason, console, print) then
+              print(s"To go back to the session ${handle.id.value}, type /reopen ${handle.id.value}.")
+              shown(d.controller, Controller.id)
+            else handle
           case _ => handle
 
   /** `/close OUTCOME` with a desk (8.7): the plan, a question for each irreversible item, the release, and its steps.

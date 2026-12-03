@@ -2,7 +2,7 @@ package dspy4s.harness.cli
 
 import dspy4s.harness.Support
 import dspy4s.harness.guest.{Scope, SessionCard, SessionRef}
-import dspy4s.harness.host.{Behind, Feed, HostError, SessionHandle}
+import dspy4s.harness.host.{Behind, CatalogRow, Feed, HostError, SessionHandle, SessionStatus}
 import dspy4s.harness.kernel.*
 import dspy4s.harness.kernel.TestStates.*
 
@@ -252,6 +252,62 @@ class DeskLaws extends munit.FunSuite:
     assertEquals(ended.texts, Vector("for ended"))
     assert(output.contains("2 sessions have an id that starts with fake-4"), output)
     assert(output.contains("/sessions lists them"), output)
+  }
+
+  /** Runs the loop of a client of `shown` with `desk`, the lines `lines` and a way back that names the session, and
+    * gives the lines of its output.
+    */
+  private def withBack(lines: String, desk: Option[Desk], shown: NamedHandle = NamedHandle("s2")): Vector[String] =
+    val out = ByteArrayOutputStream()
+    val in  = BufferedReader(StringReader(lines))
+    Cli.loop(shown, in, PrintStream(out, true, UTF_8), desk = desk, back = h => Some(s"BACK ${h.id.value}")): Unit
+    String(out.toByteArray, UTF_8).linesIterator.toVector
+
+  test("Desk: at its end, the client prints the way back to the session that it shows, as its last line") {
+    assertEquals(withBack("/quit\n", Some(FakeDesk())).lastOption, Some("BACK s2"))
+    // The end of the input also ends the client.
+    assertEquals(withBack("", Some(FakeDesk())).lastOption, Some("BACK s2"))
+    assertEquals(withBack("/open s3\n/quit\n", Some(FakeDesk())).lastOption, Some("BACK s3"))
+    assertEquals(withBack("/controller\n/quit\n", Some(FakeDesk())).lastOption, Some("BACK controller"))
+    assertEquals(withBack("/quit\n", None).lastOption, Some("BACK s2"))
+    // A client with no way back prints no line for it.
+    assert(!run("/quit\n", Some(FakeDesk())).contains("BACK"))
+  }
+
+  test("Desk: after /close of the session that the client shows, the client names /reopen for that session") {
+    val desk  = FakeDesk()
+    val shown = NamedHandle("s2")
+    desk.endsAtRelease = Some(shown)
+    val lines = withBack("/close abandoned not needed\nno\n/quit\n", Some(desk), shown)
+    assert(lines.contains("To go back to the session s2, type /reopen s2."), lines.mkString("\n"))
+    assertEquals(lines.lastOption, Some("BACK controller"))
+    // A release that does not run ends no session, so the client names no /reopen.
+    val kept = withBack("/controller\n/close merged\n/quit\n", Some(FakeDesk()))
+    assert(!kept.exists(_.contains("/reopen")), kept.mkString("\n"))
+  }
+
+  test("Desk: the way back of a client reads the owner of the session from the catalog, and its end from its state") {
+    def row(name: String, owner: Owner): CatalogRow =
+      CatalogRow(SessionId(name), owner, None, SessionStatus.Idle, 3L, "/fake/wt", 1000L, "first")
+    val rows = Vector(row("s2", Owner.Session(SessionId("controller"))), row("s5", Owner.User))
+    val cli  = CliArgs(cwd, home.resolve(".dspy4s/harness"), None)
+    val back = Cli.backOf(() => rows, cli, home)
+    val s2   = NamedHandle("s2")
+    assertEquals(
+      back(s2),
+      Some("To go back to this session, run \"dspy4s-harness --controller\" and type \"/open s2\".")
+    )
+    s2.end()
+    assertEquals(
+      back(s2),
+      Some("To go back to this session, run \"dspy4s-harness --controller\" and type \"/reopen s2\".")
+    )
+    assertEquals(back(NamedHandle("s5")), Some("To go back to this session, run: dspy4s-harness --session s5"))
+    assertEquals(back(NamedHandle("s6")), Some("To go back to this session, run: dspy4s-harness --session s6"))
+    assertEquals(
+      back(NamedHandle("controller")),
+      Some("To go back to the controller, run: dspy4s-harness --controller")
+    )
   }
 
   test("Desk: /close while the client shows the controller prints that the controller never ends") {

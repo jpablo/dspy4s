@@ -80,7 +80,9 @@ enum Line derives CanEqual:
     */
   case Reopen(session: SessionId)
 
-  /** `/quit`: the end of the client. The session stays open for a later client. */
+  /** `/quit`: the end of the client. The session stays open for a later client, and the client prints the way back to
+    * it (`Back`).
+    */
   case Quit
 
   /** `/wait SECONDS`: the client reads the next line after `seconds`. In the script mode, the next line then also waits
@@ -231,7 +233,7 @@ val commandHelp: Vector[(String, String)] = Vector(
   "/open ID"                                 -> "show the session ID (with --controller)",
   "/reopen ID"                               -> "open again the session ID, which has ended (with --controller)",
   "/controller"                              -> "show the controller again (with --controller)",
-  "/quit"                                    -> "end the client. The session stays open for --session"
+  "/quit"                                    -> "end the client, and print the command that opens the session again"
 )
 
 /** The text of `/help`: each command of `commandHelp` with what it does. */
