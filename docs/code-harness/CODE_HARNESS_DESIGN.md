@@ -2497,6 +2497,18 @@ The proofs of phase 4 added these points, also for the review:
 - The reason for that rule: the chat format finds a marker only at the start of a line. In the live session 33594be9,
   a model wrote `I’ll ask about three other works.[[ ## code ## ]]`. So the whole reply was the text, no cell ran, and
   the turn ended. 1 of 432 stored replies had this form.
+- A second note of 2026-12-03: before the parse, a near-marker becomes the exact marker of its name
+  (`PolicyAdapter.apart`). A near-marker has the parts of a marker, `[[`, `##`, the name, `##` and `]]`, with any count
+  of spaces or tabs between two parts, also none. Examples: `[[ ## completed ##]]`, `[[## code ## ]]` and
+  `[[ ##code## ]]`. The rule applies only where an exact marker counts as a marker: at the start of a line, after
+  spaces or tabs, and at the end of a line, after other text (the rule above). A near-marker with other text before it
+  and after it on its line stays text, for example `println("[[ ## completed ##]]")` in a cell. A near-marker of a name
+  that is not an output field or the end also stays. The draft of the live block has the same rule.
+- The reason for that rule: the chat format finds only the exact marker. In the live session 0bac937d, the model
+  gpt-6-luna wrote the end marker as `[[ ## completed ##]]` in 22 of 23 replies, with no space before `]]`. The parse
+  did not see the end marker, so the field `code` held that line. Each cell failed to compile, the model gave the same
+  reply at each step, and each turn ran to the limit of the steps: 11 steps and 10 failed cells for an answer of one
+  line.
 - Also since 2026-12-03, the first rule above fits a reply with the fields `text` and `code` and no field `reasoning`.
   The prompt of a model with no native reasoning asks for that field, and the chat adapter needs it.
 

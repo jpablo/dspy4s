@@ -16,12 +16,13 @@ final case class Draft(reasoning: String, reply: String) derives CanEqual:
   /** The text of the step so far, with the rules of the chat format and of `PolicyAdapter.values`:
     *
     *   - A marker of a field of `PolicyStep`, or of the end, at the end of a line after other text, starts its section
-    *     as a marker on a line of its own does (`PolicyAdapter.apart`, since 2026-12-03). The parse of a step has the
-    *     same rule.
+    *     as a marker on a line of its own does (`PolicyAdapter.apart`, since 2026-12-03). A near-marker, for example
+    *     `[[ ## completed ##]]` with no space before `]]`, counts as the exact marker of its name at the start and at
+    *     the end of a line (also since 2026-12-03). The parse of a step has the same rules.
     *   - The reply ends at the marker `[[ ## completed ## ]]`.
     *   - A last line with no line end waits when it can still become a marker or a fence: its first character that is
     *     not white space is `[` or a backquote. Else the end of that line waits from the start of a part of such a
-    *     marker, for example `[[ ## co` after the text.
+    *     marker, exact or near, for example `[[ ## co` or `[[ ## code ##]` after the text.
     *   - With a marker: the section of `text`, else the reply before the first marker. A section of another field, for
     *     example `code`, does not show.
     *   - With no marker: the reply, with no ```` ```scala ```` fence. A fence that does not end hides the rest of the

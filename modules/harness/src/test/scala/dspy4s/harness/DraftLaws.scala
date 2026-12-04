@@ -47,14 +47,17 @@ class DraftLaws extends ScalaCheckSuite:
 
   /** A reply of a model with no native reasoning, in each form that the policy parses (`PolicyAdapter.values`). The
     * forms 5 and 6 have the markers of `code` and of the end at the ends of lines, after other text
-    * (`PolicyAdapter.apart`): form 5 is the form of the live session of 2026-12-03, and form 6 has no marker of `text`.
+    * (`PolicyAdapter.apart`): form 5 is the form of the live session 33594be9 of 2026-12-03, and form 6 has no marker
+    * of `text`. The forms 7 and 8 have near-markers (`PolicyAdapter.apart`): form 7 is the form of the live session
+    * 0bac937d of 2026-12-03, with the marker of the end at the start of a line, and form 8 has its near-markers at the
+    * ends of lines.
     */
   private val reply: Gen[String] =
     for
       t     <- text
       c     <- code
       after <- Gen.oneOf(Gen.const(""), text)
-      form  <- Gen.choose(0, 6)
+      form  <- Gen.choose(0, 8)
     yield form match
       case 0 => policy(t, Some(c))
       case 1 => policy(t, None)
@@ -62,7 +65,9 @@ class DraftLaws extends ScalaCheckSuite:
       case 3 => t
       case 4 => s"$t\n\n```scala\n$c\n```\n\n$after".strip
       case 5 => s"[[ ## text ## ]]\n$t[[ ## code ## ]]\n```scala\n$c\n```[[ ## completed ## ]]"
-      case _ => s"$t [[ ## code ## ]]\n$c[[ ## completed ## ]]"
+      case 6 => s"$t [[ ## code ## ]]\n$c[[ ## completed ## ]]"
+      case 7 => s"[[ ##reasoning## ]]\nFAKE\n[[## text ## ]]\n$t\n[[ ## code##]]\n$c\n\n[[ ## completed ##]]"
+      case _ => s"[[ ## text ##]]\n$t[[ ##code ##]]\n```scala\n$c\n```[[\t##  completed ##]]"
 
   /** True when `shown` has a part of a marker, of a fence or of a code of `code`. */
   private def leaks(shown: String): Boolean =
@@ -124,6 +129,37 @@ class DraftLaws extends ScalaCheckSuite:
   test("Draft: a marker with more text after it on its line, or a marker of another name, stays in the text") {
     val whole = policy("The marker [[ ## code ## ]] starts a field, as [[ ## answer ## ]]", None)
     assertEquals(Draft("", whole).text, "The marker [[ ## code ## ]] starts a field, as [[ ## answer ## ]]")
+    assertEquals(Draft("", whole).text, stepOf(ScriptLm(whole)).text)
+  }
+
+  // The live session 0bac937d of 2026-12-03: the model wrote the marker of the end as `[[ ## completed ##]]`, with no
+  // space before `]]`. The parse of a step and the draft read a near-marker as the exact marker of its name.
+  test("Draft: a near-marker ends the text as an exact marker does, so the text shows no marker and no code") {
+    val live =
+      "[[ ## reasoning ## ]]\nThe model ID is FAKE.\n[[ ## text ## ]]\nIt is 42.\n[[ ## code ## ]]\n\n[[ ## completed ##]]"
+    assertEquals(Draft("", live).text, "It is 42.")
+    assertEquals(Draft("", live).text, stepOf(ScriptLm(live)).text)
+    val near = "[[## text ##]]\nIt is 42.\n[[ ## code##]]\n```scala\nval y = 41\n```\n\n[[ ## completed ##]]\nmore text"
+    assertEquals(Draft("", near).text, "It is 42.")
+    assertEquals(Draft("", near).text, stepOf(ScriptLm(near)).text)
+    assertEquals(Draft("", near).thought, "")
+    assertEquals(Draft("", "[[ ##reasoning## ]]\nthe first part of a fa").thought, "the first part of a fa")
+  }
+
+  test("Draft: the end of a last line with no line end waits while it can still become a near-marker of a field") {
+    assertEquals(Draft("", "[[ ## text ## ]]\nDone. [[ ## code ##]").text, "Done.")
+    assertEquals(Draft("", "[[ ## text ## ]]\nDone.[[## co").text, "Done.")
+    assertEquals(Draft("", "[[ ## text ## ]]\nDone. [[ ##\tcode  ##  ").text, "Done.")
+    assertEquals(Draft("", "[[ ## text ## ]]\nDone. [[ ## code ##]]").text, "Done.")
+    // The start of a marker of another name shows, and so does a near-marker with more text after it.
+    assertEquals(Draft("", "[[ ## text ## ]]\nDone. [[ ## ans").text, "Done. [[ ## ans")
+    assertEquals(Draft("", "[[ ## text ## ]]\nDone. [[ ## code ##]] x").text, "Done. [[ ## code ##]] x")
+  }
+
+  test("Draft: a near-marker with more text after it on its line, or of another name, stays in the text") {
+    val written = "The marker [[ ## code ##]] starts a field, as [[ ## answer ##]]\n[[## answer ## ]] is the next line."
+    val whole   = policy(written, None)
+    assertEquals(Draft("", whole).text, written)
     assertEquals(Draft("", whole).text, stepOf(ScriptLm(whole)).text)
   }
 

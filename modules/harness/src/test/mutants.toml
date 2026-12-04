@@ -1065,8 +1065,101 @@ new = "from.fold(line)(_ => line)"
 name = "Mutant: the draft looks for a part of a marker only in the last two characters of a line"
 [[mutant.edit]]
 file = "PolicyAdapter.scala"
-old = "math.max(0, line.length - Longest)"
-new = "math.max(0, line.length - Longest.min(2))"
+old = "line.indices.find("
+new = "line.indices.takeRight(2).find("
+
+# ── A near-marker, for example [[ ## completed ##]] (CODE_HARNESS_DESIGN.md, 9, and CLI_SCREEN.md, 13) ──
+
+[[mutant]]
+name = "Mutant: a near-marker at the start of a line stays as the model wrote it"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "if moved == reply then exact(reply, names) else"
+new = "if moved == reply then exact(reply, Set.empty) else"
+
+[[mutant]]
+name = "Mutant: a near-marker at the end of a line, after other text, stays on that line"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = 'raw"""(\S[ \t]*)($Near)'
+new = 'raw"""(\S[ \t]*)(\[\[ ## (\w+) ## \]\])'
+
+[[mutant]]
+name = "Mutant: a near-marker needs a space after [["
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = 'raw"\[\[[ \t]*##'
+new = 'raw"\[\[ ##'
+
+[[mutant]]
+name = "Mutant: a near-marker needs a space between the first ## and the name"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = '##[ \t]*$name'
+new = '## $name'
+
+[[mutant]]
+name = "Mutant: a near-marker needs a space between the name and the second ##"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = '$name[ \t]*##'
+new = '$name ##'
+
+[[mutant]]
+name = "Mutant: a near-marker needs a space before ]]"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = '##[ \t]*\]\]"'
+new = '## \]\]"'
+
+[[mutant]]
+name = "Mutant: a near-marker has no tab between its parts"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = 'raw"\[\[[ \t]*##[ \t]*$name[ \t]*##[ \t]*\]\]"'
+new = 'raw"\[\[[ ]*##[ ]*$name[ ]*##[ ]*\]\]"'
+
+[[mutant]]
+name = "Mutant: a near-marker with other text before it and after it on its line becomes an exact marker"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = '(?<![^\r\n])'
+new = ''
+
+[[mutant]]
+name = "Mutant: a near-marker at the start of a line, with more text after it, stays text"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = '([ \t]*)$Near""".r'
+new = '([ \t]*)$Near(?=[ \t]*(?:\r|\n|\z))""".r'
+
+[[mutant]]
+name = "Mutant: a near-marker of any name at the start of a line becomes an exact marker"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "if names.contains(name) then"
+new = "if names.nonEmpty then"
+
+[[mutant]]
+name = "Mutant: the draft shows the start of a marker at the end of a last line"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "matcher.matches() || matcher.hitEnd()"
+new = "matcher.matches()"
+
+[[mutant]]
+name = "Mutant: the draft waits only for the start of an exact marker"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = 'near(StepNames.toVector.sorted.map(Regex.quote).mkString("(?:", "|", ")")).r'
+new = '("""\[\[ ## """ + StepNames.toVector.sorted.map(Regex.quote).mkString("(?:", "|", ")") + """ ## \]\]""").r'
+
+[[mutant]]
+name = "Mutant: the draft waits for the start of a near-marker of any name"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = 'near(StepNames.toVector.sorted.map(Regex.quote).mkString("(?:", "|", ")")).r'
+new = 'near("""\w+""").r'
 
 # ── The model of a session (CLI_SCREEN.md, 14.4) ──
 

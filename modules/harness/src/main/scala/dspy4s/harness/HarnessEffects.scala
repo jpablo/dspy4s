@@ -26,19 +26,20 @@ import zio.blocks.schema.json.Json
   *     never render the task themselves. A spent budget fails the call with a plain error, so the turn ends `Failed`
   *     (8.2). The status says when a step is the last one, and the code of a step that must answer does not run. The
   *     call has the adapter of the context in a `PolicyAdapter`, so a reply with no text field gets a step from the
-  *     rules of `PolicyAdapter.values`, with no second model call, and a marker at the end of a line, after other text,
-  *     starts its field (`PolicyAdapter.apart`). The code of a step is a `Code["scala"]`
-  *     (docs/signatures/PROMPT_FORMS.md, 7.9): its read takes the body of a fence, and a null text is no code. An empty
-  *     code, for example an empty fence, is no cell (`PolicyStep.cell`). So `Acted` holds the code with no fence. The
-  *     error of a reply that did not parse has the start of the reply (`failure`). The trace of the call goes to the
-  *     `RuntimeContext`, so an optimizer sees it. The call of `policy` runs through `runner`, so a work session can cut
-  *     it (10.3). After the update, `zooms` gets the reader `strategy.zoom` of the new derived data, so `zoom` of a
-  *     cell reads it (7.1). After the projection, `progress` gets its size and the budget, so a client shows them
-  *     (10.6). With `drafts`, the call streams: each model call of the policy writes its draft there while it runs, and
-  *     the draft goes away at the end of the call (CLI_SCREEN.md, 13). The stream is a preview, so the step is the same
-  *     as with no `drafts`. Each call has the options of the model of the session in the state of the journal, so a
-  *     `ModelChanged` of this activation applies to the next call (CLI_SCREEN.md, 14.4). At the end of the call,
-  *     `progress` gets the prompt and completion tokens of its last model call, when the reply had a usage.
+  *     rules of `PolicyAdapter.values`, with no second model call. A marker at the end of a line, after other text,
+  *     starts its field, and a near-marker, for example `[[ ## completed ##]]`, counts as the exact marker of its name
+  *     (`PolicyAdapter.apart`). The code of a step is a `Code["scala"]` (docs/signatures/PROMPT_FORMS.md, 7.9): its
+  *     read takes the body of a fence, and a null text is no code. An empty code, for example an empty fence, is no
+  *     cell (`PolicyStep.cell`). So `Acted` holds the code with no fence. The error of a reply that did not parse has
+  *     the start of the reply (`failure`). The trace of the call goes to the `RuntimeContext`, so an optimizer sees it.
+  *     The call of `policy` runs through `runner`, so a work session can cut it (10.3). After the update, `zooms` gets
+  *     the reader `strategy.zoom` of the new derived data, so `zoom` of a cell reads it (7.1). After the projection,
+  *     `progress` gets its size and the budget, so a client shows them (10.6). With `drafts`, the call streams: each
+  *     model call of the policy writes its draft there while it runs, and the draft goes away at the end of the call
+  *     (CLI_SCREEN.md, 13). The stream is a preview, so the step is the same as with no `drafts`. Each call has the
+  *     options of the model of the session in the state of the journal, so a `ModelChanged` of this activation applies
+  *     to the next call (CLI_SCREEN.md, 14.4). At the end of the call, `progress` gets the prompt and completion tokens
+  *     of its last model call, when the reply had a usage.
   *   - `runCell` starts the calls of the cell in `recorder`, takes the snapshot of the store, and runs the code in the
   *     current REPL. The writes of the store go into the result only when the cell completes. The output in the journal
   *     is `CellRun.text`, the text that the MCP server also shows (6): the hints of a compile error, and a note of a

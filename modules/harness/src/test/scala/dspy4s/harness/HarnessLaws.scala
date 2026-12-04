@@ -572,10 +572,85 @@ class HarnessLaws extends FunSuite:
     }
   }
 
+  // The live session 0bac937d of 2026-12-03 (gpt-6-luna, no native reasoning in its provider entry): the replies ended
+  // with `[[ ## completed ##]]`, with no space before `]]`. The parse did not see the end marker, so the code field held
+  // that line. Each cell failed to compile ("an identifier expected, but '[' found"), and each turn ran to the step
+  // limit: 11 steps and 10 failed cells for one answer. 22 of the 23 replies of gpt-6-luna had this form.
+  Vector[(String, (String, (String, Option[String])))](
+    "an end marker with no space before ]]" -> (
+      "[[ ## reasoning ## ]]\nThe model ID is `gpt-6-luna`.\n[[ ## text ## ]]\nIt is 42.\n[[ ## code ## ]]\n\n" +
+        "[[ ## completed ##]]",
+      ("It is 42.", None)
+    ),
+    "a code marker and an end marker with no space before ]]" -> (
+      "[[ ## reasoning ## ]]\n\n\n[[ ## text ## ]]\nI compute it.\n\n[[ ## code ##]]\n```scala\nsubmit(\"42\")\n```\n\n" +
+        "[[ ## completed ##]]",
+      ("I compute it.", Some("submit(\"42\")"))
+    )
+  ).foreach { case (name, (reply, step)) =>
+    test(s"Harness: a step with $name reads the markers, so the code is the code of the reply") {
+      call(ScriptLm(reply, answer("42"))) { (_, result, journal) =>
+        assertEquals(acted(journal), Vector(step), journal.mkString("\n"))
+        assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+      }
+    }
+  }
+
+  // A near-marker has the parts of a marker, with any count of spaces or tabs between two parts, also none. Each form
+  // here has no space at one place, or more spaces or tabs, and each marker of the reply has that form.
+  Vector[(String, String => String)](
+    "no space after [["       -> (name => s"[[## $name ## ]]"),
+    "no space after the ##"   -> (name => s"[[ ##$name ## ]]"),
+    "no space before the ##"  -> (name => s"[[ ## $name## ]]"),
+    "no space before ]]"      -> (name => s"[[ ## $name ##]]"),
+    "no spaces"               -> (name => s"[[##$name##]]"),
+    "tabs and two spaces"     -> (name => s"[[\t##  $name\t ##  ]]"),
+    "spaces before the start" -> (name => s"  [[ ## $name ##]]")
+  ).foreach { (name, marker) =>
+    test(s"Harness: a step whose markers are near-markers with $name reads the markers, so the step runs its code") {
+      val reply = s"${marker("reasoning")}\nFAKE\n\n${marker("text")}\nI compute it.\n\n${marker("code")}\n" +
+        s"```scala\nsubmit(\"42\")\n```\n\n${marker("completed")}"
+      call(ScriptLm(reply)) { (_, result, journal) =>
+        assertEquals(acted(journal), Vector(("I compute it.", Some("submit(\"42\")"))), journal.mkString("\n"))
+        assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+      }
+    }
+  }
+
+  test("Harness: a near-marker at the end of a line starts its field, so the step runs its code") {
+    val reply =
+      "[[ ## text ##]]\nI’ll ask about three other works.[[ ## code##]]\n```scala\nsubmit(\"42\")\n```[[ ## completed ##]]"
+    call(ScriptLm(reply)) { (_, result, journal) =>
+      assertEquals(acted(journal), Vector(("I’ll ask about three other works.", Some("submit(\"42\")"))))
+      assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+    }
+  }
+
+  test("Harness: a near-marker at the start of a line, with more text after it, starts its field as an exact marker") {
+    // The chat format reads the rest of the line of an exact marker as the first text of its field.
+    val reply = "[[ ## text ##]] I compute it.\n[[## code ## ]] submit(\"42\")\n[[ ## completed ##]]"
+    call(ScriptLm(reply)) { (_, result, journal) =>
+      assertEquals(acted(journal), Vector(("I compute it.", Some("submit(\"42\")"))))
+      assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+    }
+  }
+
   test("Harness: a marker with more text after it on its line, or a marker of another name, stays in its field") {
     // The marker of the end in a string of the cell has a quote after it, and `answer` is no field of the policy.
     val text  = "The marker [[ ## code ## ]] starts a field, as [[ ## answer ## ]]"
     val code  = "val end = \"[[ ## completed ## ]]\"\nsubmit(end.take(0) + \"42\")"
+    val model = ScriptLm(policy(text, Some(code)))
+    call(model) { (_, result, journal) =>
+      assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+      assertEquals(acted(journal), Vector((text, Some(code))))
+    }
+  }
+
+  test("Harness: a near-marker with more text after it on its line, or of another name, stays in its field") {
+    // The near-marker of the end in a string of the cell has a quote after it. `answer` is no field of the policy, so
+    // its near-marker stays at the end of a line and at the start of a line.
+    val text  = "The marker [[ ## code ##]] starts a field, as [[ ## answer ##]]\n[[## answer ## ]] is the next line."
+    val code  = "val end = \"[[ ## completed ##]]\"\nsubmit(end.take(0) + \"42\")"
     val model = ScriptLm(policy(text, Some(code)))
     call(model) { (_, result, journal) =>
       assertEquals(result, Right(Answer("42")), journal.mkString("\n"))

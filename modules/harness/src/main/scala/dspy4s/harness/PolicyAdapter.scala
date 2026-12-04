@@ -9,12 +9,13 @@ import zio.blocks.schema.DynamicValue
 import scala.annotation.tailrec
 import scala.util.matching.Regex
 
-/** The adapter of a policy call (CODE_HARNESS_DESIGN.md, 9): the adapter `delegate`, with two more rules for a reply
-  * that does not follow the field format. First, a marker at the end of a line, after other text, goes to a line of its
-  * own (`PolicyAdapter.apart`), and `delegate` parses that reply. Then, when the parse of `delegate` gives a
-  * `ParseError`, the second rule reads the reply as a step (`PolicyAdapter.values`). When the rule fits, its values are
-  * the result, so the call needs no fallback and no second model call. Else the error of `delegate` stays. The fallback
-  * of `delegate` gets the same rules (`DelegatingAdapter.wrap`). Each other member comes from `delegate`.
+/** The adapter of a policy call (CODE_HARNESS_DESIGN.md, 9): the adapter `delegate`, with more rules for a reply that
+  * does not follow the field format. First, `PolicyAdapter.apart` repairs the markers of the reply: a marker at the end
+  * of a line, after other text, goes to a line of its own, and a near-marker becomes an exact marker, for example
+  * `[[ ## completed ##]]` with no space before `]]`. Then `delegate` parses that reply. When the parse of `delegate`
+  * gives a `ParseError`, the last rule reads the reply as a step (`PolicyAdapter.values`). When that rule fits, its
+  * values are the result, so the call needs no fallback and no second model call. Else the error of `delegate` stays.
+  * The fallback of `delegate` gets the same rules (`DelegatingAdapter.wrap`). Each other member comes from `delegate`.
   *
   * The format of `delegate` gets one change: the fixed fields (`PolicyAdapter.Fixed`) go to the end of the system
   * message, so the endpoint can reuse the start of each request of a turn from its cache (`format`).
@@ -97,8 +98,9 @@ private[harness] object PolicyAdapter:
     context.withServices(context.services.copy(adapter = Some(adapter)))
 
   /** The values of a reply that does not follow the field format, or none when no rule fits. The reply comes from
-    * `apart` (`parse`), so a marker at the end of a line, after other text, is on a line of its own. The marker
-    * `[[ ## completed ## ]]` ends the reply, as in the chat format. The rules:
+    * `apart` (`parse`), so a marker at the end of a line, after other text, is on a line of its own, and a near-marker
+    * of a field or of the end is an exact marker. The marker `[[ ## completed ## ]]` ends the reply, as in the chat
+    * format. The rules:
     *
     *   - A reply with a field marker for `code`: the text is the section of `text`, else the reply before the first
     *     marker. Each other field of `layout` takes its section, as in the chat format. The prompt of a model with no
@@ -113,7 +115,7 @@ private[harness] object PolicyAdapter:
     * Each other reply fits no rule: a reply with two ```` ```scala ```` fences, because the harness cannot know which
     * fence is the cell, and a reply with a fence that does not end. Each text has no white space at its two ends. The
     * live session of 2026-11-11 gave these rules: at the first step, 25 of 30 replies of a model with native reasoning
-    * had no text field. The live session of 2026-12-03 gave the rule of `apart`.
+    * had no text field. The live sessions 33594be9 and 0bac937d of 2026-12-03 gave the rules of `apart`.
     */
   def values(layout: SignatureLayout, reply: String): Option[DynamicValue.Record] =
     val lines = reply.linesIterator.toVector.takeWhile(line => !marker(line).exists(_._1 == EndField))
@@ -136,9 +138,10 @@ private[harness] object PolicyAdapter:
 
   /** The text of the step of a reply so far (CLI_SCREEN.md, 13), with the rules of `apart`, of `values` and of the chat
     * format (`Draft.text`). A marker of `StepNames` at the end of a line, after other text, goes to a line of its own,
-    * as in `parse`. The reply ends at the marker of the end, and a last line with no line end that can still become a
-    * marker or a fence waits (`settled`). With a marker, the text is the section of `text`, else the reply before the
-    * first marker. With no marker, the text is the reply with no `scala` fence (`outside`).
+    * and a near-marker of `StepNames` becomes an exact marker, as in `parse`. The reply ends at the marker of the end,
+    * and a last line with no line end that can still become a marker or a fence waits (`settled`). With a marker, the
+    * text is the section of `text`, else the reply before the first marker. With no marker, the text is the reply with
+    * no `scala` fence (`outside`).
     */
   def textSoFar(reply: String): String =
     val lines = settled(reply)
@@ -154,7 +157,7 @@ private[harness] object PolicyAdapter:
 
   /** The lines of a reply so far after `apart`, up to the marker of the end. A last line with no line end waits when
     * its first character that is not white space is `[` or a backquote, because it can still become a marker or a
-    * fence. Else its end waits when it can still become a marker of `StepNames` (`unfinished`).
+    * fence. Else its end waits when it can still become a marker of `StepNames`, exact or near (`unfinished`).
     */
   private def settled(reply: String): Vector[String] =
     val lines = apart(reply, StepNames).linesIterator.toVector
@@ -165,15 +168,20 @@ private[harness] object PolicyAdapter:
       else lines
     ready.takeWhile(line => !marker(line).exists(_._1 == EndField))
 
-  /** `line` up to the start of its end that can still become a marker of `StepNames`, else `line`. The model can still
-    * write the rest of that marker after the text of a line, so that end waits, and no part of a marker shows.
+  /** `line` up to the start of its end that can still become a marker of `StepNames`, else `line`. The marker can be
+    * exact or near (`near`), for example `[[ ## co` or `[[ ## code ##]`. The model can still write the rest of that
+    * marker after the text of a line, so that end waits, and no part of a marker shows. Such an end starts with `[`.
     */
   private def unfinished(line: String): String =
-    val from = (math.max(0, line.length - Longest) until line.length).find { i =>
-      val rest = line.substring(i)
-      Starts.exists(_.startsWith(rest))
-    }
+    val from = line.indices.find(i => line(i) == '[' && opens(line.substring(i)))
     from.fold(line)(line.take)
+
+  /** True when `rest` is a near-marker of a name of `StepNames`, or the start of one. A match that fails at the end of
+    * `rest` (`hitEnd`) tells that more text can still give a match.
+    */
+  private def opens(rest: String): Boolean =
+    val matcher = StepMarker.pattern.matcher(rest)
+    matcher.matches() || matcher.hitEnd()
 
   /** The text of `lines` with no marker: each part outside a `scala` fence, with an empty line between two parts. A
     * fence of another language is a part of the text. A `scala` fence that does not end hides the rest. A fence starts
@@ -204,28 +212,57 @@ private[harness] object PolicyAdapter:
     */
   private[harness] val StepNames: Set[String] = Set(ReasoningField, TextField, CodeField, EndField)
 
-  /** The markers of `StepNames`, and the length of the longest one. */
-  private val Starts: Set[String] = StepNames.map(name => s"[[ ## $name ## ]]")
-  private val Longest: Int        = Starts.map(_.length).max
-
-  /** A marker of the chat format at the start of a line: `[[ ## name ## ]]`. The group is the name. */
+  /** A marker of the chat format at the start of a line: `[[ ## name ## ]]`. The group is the name. This is the exact
+    * marker. `apart` gives the exact marker for each near-marker of a field or of the end, where a marker counts.
+    */
   private val Marker = """\[\[ ## (\w+) ## \]\]""".r
 
-  /** A marker at the end of a line, after a character that is not white space on that line. Spaces and tabs can come
-    * between them and after the marker. A line ends at `\n`, at `\r` or at the end of the text, as for `linesIterator`.
-    * The groups are the character with the spaces after it, the marker, and the name of the marker.
+  /** The near-marker of the name `name`, as a regular expression: `[[`, `##`, the name, `##` and `]]`, with any count
+    * of spaces or tabs between two parts, also none. Examples: `[[ ## completed ##]]`, `[[## code ## ]]` and
+    * `[[ ##code## ]]`. An exact marker is also a near-marker. `name` is a regular expression.
     */
-  private val Glued = """(\S[ \t]*)(\[\[ ## (\w+) ## \]\])(?=[ \t]*(?:\r|\n|\z))""".r
+  private def near(name: String): String = raw"\[\[[ \t]*##[ \t]*$name[ \t]*##[ \t]*\]\]"
 
-  /** `reply` with a line end before each marker of a name of `names` at the end of a line, after other text on that
-    * line. So the marker starts its section, as a marker on a line of its own does, and the text before it stays in the
-    * section before. A marker with more text after it on its line stays a part of the text, for example in a string of
-    * a cell: `println("[[ ## completed ## ]]")`. A marker of another name also stays. Two such markers at the end of
-    * one line give two lines. Each other character of `reply` stays.
+  /** A near-marker of any name. The group is the name. */
+  private val Near: String = near("""(\w+)""")
+
+  /** A near-marker of a name of `StepNames`, for a draft (`unfinished`). */
+  private val StepMarker: Regex = near(StepNames.toVector.sorted.map(Regex.quote).mkString("(?:", "|", ")")).r
+
+  /** A near-marker at the end of a line, after a character that is not white space on that line. Spaces and tabs can
+    * come between them and after the marker. A line ends at `\n`, at `\r` or at the end of the text, as for
+    * `linesIterator`. The groups are the character with the spaces after it, the marker, and the name of the marker.
+    */
+  private val Glued = raw"""(\S[ \t]*)($Near)(?=[ \t]*(?:\r|\n|\z))""".r
+
+  /** A near-marker at the start of a line, after spaces or tabs. A line starts at the start of the text, or after `\n`
+    * or `\r`, as for `linesIterator`. The groups are the spaces and the tabs before the marker, and the name of the
+    * marker.
+    */
+  private val Opening = raw"""(?<![^\r\n])([ \t]*)$Near""".r
+
+  /** `reply` with the markers of the names of `names` in the form of the chat format, where a marker counts. Each other
+    * character of `reply` stays. Two rules apply, in this order:
     *
-    * The live session 33594be9 of 2026-12-03 gave this rule: the model wrote the markers of `code` and of the end after
-    * the text of a line. The chat format finds a marker only at the start of a line, so the whole reply was the text,
-    * and the step had no code. 1 of 432 stored replies had this form.
+    *   - A marker at the end of a line, after other text on that line, gets a line end before it (`Glued`). So the
+    *     marker starts its section, as a marker on a line of its own does, and the text before it stays in the section
+    *     before. Two such markers at the end of one line give two lines. The rule applies to an exact marker and to a
+    *     near-marker (`near`).
+    *   - A near-marker at the start of a line, after spaces or tabs, becomes the exact marker of its name (`exact`).
+    *     The chat format finds an exact marker at the start of a line also with more text after it, so this rule does
+    *     not read the rest of the line.
+    *
+    * A marker with more text after it on its line, and other text before it, stays a part of the text, for example in a
+    * string of a cell: `println("[[ ## completed ## ]]")` or `println("[[ ## completed ##]]")`. A marker of another
+    * name also stays, exact or near.
+    *
+    * The live session 33594be9 of 2026-12-03 gave the first rule: the model wrote the markers of `code` and of the end
+    * after the text of a line. The chat format finds a marker only at the start of a line, so the whole reply was the
+    * text, and the step had no code. 1 of 432 stored replies had this form.
+    *
+    * The live session 0bac937d of 2026-12-03 gave the second rule: in 22 of 23 replies, the model wrote the marker of
+    * the end as `[[ ## completed ##]]`, with no space before `]]`. The chat format finds only the exact marker, so the
+    * field `code` held that line, the cell did not compile, and each turn ran to the limit of the steps.
     */
   @tailrec
   def apart(reply: String, names: Set[String]): String =
@@ -233,7 +270,18 @@ private[harness] object PolicyAdapter:
       reply,
       m => Regex.quoteReplacement(if names.contains(m.group(3)) then s"${m.group(1)}\n${m.group(2)}" else m.matched)
     )
-    if moved == reply then reply else apart(moved, names)
+    if moved == reply then exact(reply, names) else apart(moved, names)
+
+  /** `reply` with the exact marker of its name for each near-marker of a name of `names` at the start of a line. The
+    * spaces and the tabs before the marker stay, and so does the rest of the line.
+    */
+  private def exact(reply: String, names: Set[String]): String =
+    Opening.replaceAllIn(
+      reply,
+      m =>
+        val name = m.group(2)
+        Regex.quoteReplacement(if names.contains(name) then s"${m.group(1)}[[ ## $name ## ]]" else m.matched)
+    )
 
   private val Fence = "```"
 
