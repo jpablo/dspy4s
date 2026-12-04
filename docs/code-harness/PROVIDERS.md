@@ -2,6 +2,7 @@
 
 Status: built, 2026-12-03. The user asked for this feature on 2026-12-03 and took the choices of section 11 on the
 same day. The code has steps 1 to 7 of section 12. Section 14 gives the differences between the code and this spec.
+Section 15 (2026-12-03, after the live session 0bac937d) gives the rules of `nativeReasoning`: proposed, not built.
 
 Now a person sets the model in `~/.dspy4s/harness/.env`, and changes the model with an edit of that file and a new
 start. This spec gives a model with three parts:
@@ -137,7 +138,8 @@ temporary file first, and then a move replaces the old file. So a reader never s
 - `models` is an object, so each id comes once in a provider.
 - The fields of an entry:
   - `enabled`: the flag of section 3. The default is `false`.
-  - `nativeReasoning`: the model has native reasoning (was `DSPY_NATIVE_REASONING`). The default is `false`.
+  - `nativeReasoning`: the model has native reasoning (was `DSPY_NATIVE_REASONING`). The values are `true`, `false`,
+    and no field. No field tells that the value is not known yet, and it works as `false` (rules 11 to 13).
   - `options`: the option bag of a new session with this model (was `DSPY_REASONING_EFFORT`). With native reasoning
     and no `reasoning_effort`, a new session gets `low`, as now.
   - `summaryOptions`: the option bag of each summary of the memory (was `DSPY_SUMMARY_OPTIONS`). With native
@@ -194,6 +196,18 @@ Each rule is a law of the tests (section 12).
    it, with the hint to set another default first.
 10. **A new session gets the default.** When the default is not visible, for example after an edit of a file by hand,
     the session starts with no model, and the client says so. Each call then fails with the hint of `/model`.
+11. **No command changes `nativeReasoning`.** The value tells what the model does, so it is not a preference of a
+    person. A person corrects it in the provider file. `/models enable` and `/models add` make an entry with no
+    `nativeReasoning` field. An entry with no field works as `false`: the prompt asks for a section `reasoning`, and
+    the request sends no effort.
+12. **A reply fills a value that is not known, one time.** A reply proves native reasoning when its usage has more
+    than 0 reasoning tokens, or when it has a reasoning text. Each call of a session counts. When the entry of the
+    model has no `nativeReasoning` field, the client writes `"nativeReasoning": true` in the provider file, and the
+    journal of the session records it. The next call of each session uses native reasoning (rule 7).
+13. **The client never changes a value of the file.** When the entry says `false` and a reply proves native reasoning,
+    the client only tells the person, one time in each session. When the entry says `true` and the provider refuses
+    the effort, the error of the call names the file and the entry to correct. A reply with no reasoning proves
+    nothing, so it changes nothing.
 
 ## 6. The commands
 
@@ -291,7 +305,8 @@ files once, and prints one line for each provider that it made. `/providers impo
 - Each `~/.dspy4s/harness/.env.NAME` gives the provider `NAME`. `~/.dspy4s/harness/.env` gives the provider `default`.
 - `OPENAI_BASE_URL` gives `url`, else the default URL of the OpenAI client. `OPENAI_API_KEY` gives `key`.
 - `DSPY_MODEL` gives one enabled entry, with `nativeReasoning`, `options`, `summaryOptions` and `window` from the other
-  variables of the file.
+  variables of the file. `DSPY_NATIVE_REASONING=true` gives `true`, `false` gives `false`, and no variable gives no
+  field (rule 11).
 - When `.env` has the same URL and the same key as a `.env.NAME`, it gives no provider. Its `DSPY_MODEL` becomes an
   entry of `NAME`, and that pair becomes the default.
 - Else the default is the model of `.env`. With no `.env`, there is no default, and the client says so.
@@ -356,6 +371,10 @@ taken.
     secret, and a provider with no key can give its key in a header. The user asked for it after the first commit of
     this spec. Not taken: no headers, or a field that names the header of the key. Also not taken for now: the query
     parameters of the URL, for example the `api-version` of Azure OpenAI.
+11. **The file gives `nativeReasoning`, and a reply fills a value that is not known** (rules 11 to 13, section 15).
+    The user took this choice on 2026-12-03, after the live session 0bac937d. Not taken: a command that sets the value,
+    because the value is not a preference. Also not taken: a client that never writes the value, and a test call at
+    `/models enable`, which costs a paid call and proves nothing when the reply has no reasoning tokens.
 
 ## 12. The order of the work
 
@@ -391,6 +410,7 @@ The laws come first in each step, and each law fails before its change.
   `openai`.
 - The keychain of the system for the keys (choice 2).
 - The query parameters of the URL, for example the `api-version` of Azure OpenAI (choice 10).
+- `/models` shows the value of `nativeReasoning` of each entry: `native`, `prompt`, or `not known` (section 15).
 
 ## 14. What the code changed
 
@@ -419,3 +439,78 @@ The code follows this spec, with these differences and additions:
   `EnvImport.ReasoningEffort` and `EnvImport.ContextWindow` are the names of the variables of the import.
 - **The pages.** `site/docs/harness/providers.md` tells the commands to a person. `first-run.md` and
   `terminal-client.md` point to it.
+
+## 15. The native reasoning of a model
+
+Status: proposed on 2026-12-03, not built.
+
+### 15.1 Why
+
+In the live session 0bac937d, `/models enable openai/gpt-6-luna` made an entry with no `nativeReasoning`. The client
+read that entry as `false`, so each prompt asked for a section `reasoning`, and no request sent an effort. But the
+model reasons on its own: each reply had 36 to 335 reasoning tokens. So the model thought two times for each step,
+and OpenAI used its default effort, not `low`. No command can set the value, and the client did not tell the person.
+
+The endpoint does not tell before a call whether a model reasons on its own. `GET /models` of OpenAI gives only the
+ids. But each reply tells it, and the client already reads the two signs: the reasoning tokens of the usage
+(`TokenCategory.Reasoning`) and the reasoning text of a reply (`LmOutput.reasoning`, from `reasoning_content` or
+`reasoning`). The sign works in one direction only. A reply with reasoning proves native reasoning. A reply with no
+reasoning proves nothing: `gpt-6.1-terra` reasons on its own, but 8 of its 12 replies in the same session had 0
+reasoning tokens at the effort `low`.
+
+### 15.2 The rules
+
+Rules 11 to 13 of section 5. More details:
+
+- **The value of an entry.** `ModelEntry.nativeReasoning` becomes `Option[Boolean]`, with `None` for no field. The
+  codec writes `Some(false)` as `false`, so a `false` that a person wrote stays in the file after a write of the
+  client. Each place that reads the value reads `None` as `false`: the model of the resolver, `startOptions` and
+  `summaryOptions`.
+- **The proof.** A reply proves native reasoning when the reasoning tokens of its usage are more than 0, or when the
+  reasoning text of one of its outputs is not empty. For a stream, the chunks with reasoning text and the usage of the
+  last chunk count. Each call of the session model counts: the policy, a summary, the goal check, `llmQuery` and the
+  builder.
+- **The write.** After a call that proves native reasoning, the client reads the provider file of now and changes only
+  the field of that entry, only when the field is still not there. Then it writes the file with the store, with the
+  mode `0600`. The resolver reads the new file at the next call, so the next call of each session sends the effort and
+  asks for no section `reasoning`. The parse of the call that gave the proof does not change, because each call fixes
+  its prompt form and its effort before the call (`NativeReasoning.planned`). A change in the middle of a turn is
+  correct, as for `/model` (rule 7).
+- **The effort.** The options of the session do not change. A call with native reasoning and no effort sends `low`
+  (`NativeReasoning`), as a new session does (`startOptions`).
+- **The journal.** The session whose call gave the proof records one entry with the pair, the proof, and whether the
+  client wrote the file. The screen shows one of these lines:
+  - `openai/gpt-6-luna reasons on its own: a reply had 335 reasoning tokens. The client wrote "nativeReasoning":
+    true in ~/.dspy4s/harness/providers/openai.json.`
+  - `openai/gpt-6-luna reasons on its own: a reply had 335 reasoning tokens, but
+    ~/.dspy4s/harness/providers/openai.json says "nativeReasoning": false. Correct that line if the model reasons on
+    its own.` This line comes at most one time for each pair in a session.
+  - With a reasoning text and no token count, the proof is `a reply had a reasoning text`.
+- **The refused effort.** When the entry says `true` and a call fails with an HTTP 400 whose body names
+  `reasoning_effort` or `reasoning`, the error of the call ends with: `The entry openai/gpt-x in
+  ~/.dspy4s/harness/providers/openai.json says "nativeReasoning": true. If the model does not take an effort, set it
+  to false there.` The client does not change the file, because each provider writes this error in other words.
+
+### 15.3 The risk
+
+The flag has two meanings: the model reasons on its own, and the model takes `reasoning_effort` (`LmCapabilities`). A
+reply proves only the first meaning. A model on a private endpoint can give a reasoning text and refuse the effort.
+Then the written `true` makes each call fail, and the hint of the refused effort tells the person to write `false`.
+After that, rule 13 keeps the `false`.
+
+### 15.4 The order of the work
+
+The laws come first in each step, and each law fails before its change.
+
+1. **The entry.** `Option[Boolean]` through the `Schema` of the provider file: no field gives `None`, `false` gives
+   `Some(false)`, and a write keeps `false`. The import of section 9 with the three forms of `DSPY_NATIVE_REASONING`.
+   `/models enable` and `/models add` give `None`.
+2. **The proof and the write.** With a fake endpoint: a reply with reasoning tokens, and a reply with a reasoning
+   text, each in a call and in a stream, write `true` for an entry with no field, and the next request has the effort
+   and no section `reasoning`. An entry with `false` or `true` does not change. A reply with no reasoning changes
+   nothing. A write keeps the other entries and the other fields of the file, and the mode `0600`.
+3. **The journal and the screen.** The entry of the journal, its line on the screen, and the one line in each session
+   for a `false`.
+4. **The refused effort.** A fake HTTP 400 that names `reasoning_effort` gives the hint for `true`, and no hint for
+   another error.
+5. **The rest.** The mutants, the nodes of the blueprint, and the page `site/docs/harness/providers.md`.
