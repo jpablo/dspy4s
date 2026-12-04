@@ -29,6 +29,27 @@ class ClientCommandLaws extends munit.FunSuite:
       case Kind.PersonOnly(reason) => assert(reason.nonEmpty, line)
       case other                   => fail(s"$line is $other")
 
+  // The lines of the models (docs/code-harness/PROVIDERS.md, 7): the model can see each one, and can change the model
+  // of its session and the models of the files with the approval of the person. A /providers line with a word can
+  // hold a key, so only the person types it.
+  test(
+    "Commands: /model, /models and /providers are views, a change of a model needs approval, and a provider is the person's"
+  ) {
+    Vector("/model", "/models", "/models --all", "/providers").foreach(line =>
+      assertEquals(ClientCommand.kindOf(line), Kind.View, line)
+    )
+    Vector(
+      "/model deepseek/deepseek-flash",
+      "/models enable m1",
+      "/models disable m1",
+      "/models add a m9",
+      "/models refresh",
+      "/models default m1"
+    ).foreach(line => assertEquals(ClientCommand.kindOf(line), Kind.Change, line))
+    Vector("/providers add a http://fake.invalid/v1", "/providers key a", "/providers import", "/providers remove a")
+      .foreach(personOnly)
+  }
+
   test("Commands: the views, the changes, the commands of the person and the other lines") {
     Vector("/status", " /config ", "/jobs", "/reasoning", "/goal").foreach(line =>
       assertEquals(ClientCommand.kindOf(line), Kind.View, line)

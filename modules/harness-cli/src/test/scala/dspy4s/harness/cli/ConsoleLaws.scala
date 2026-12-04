@@ -89,6 +89,42 @@ class ConsoleLaws extends munit.FunSuite:
     }
   }
 
+  // A dumb terminal makes JLine start a thread that draws the prompt again over the echo of the key. An xterm terminal
+  // draws each character as '*', as the terminal of a person does.
+  test("CLI editor: a masked line gives the text, and neither the screen nor the history file shows it") {
+    withHistory { history =>
+      val input   = ByteArrayInputStream("/providers key fake\nFAKE-KEY-OF-THE-LAW\n/status\n".getBytes(UTF_8))
+      val screen  = ByteArrayOutputStream()
+      val console = EditorConsole.on(external(input, screen), history, identity)
+      try
+        assertEquals(console.read(), Typed.Text("/providers key fake"))
+        assertEquals(console.secret("The key of fake: "), Some("FAKE-KEY-OF-THE-LAW"))
+        // The end of the masked read keeps its prompt, and draws no prompt mark, so the screen still tells what the
+        // stars are.
+        val drawn = screen.toString(UTF_8)
+        val read  = drawn.substring(drawn.indexOf("The key of fake: "))
+        assert(!read.contains("› "), read.replace("\u001b", "ESC"))
+        assertEquals(console.read(), Typed.Text("/status"))
+        assertEquals(console.secret("The key of fake: "), None)
+      finally console.close()
+      val text = Files.readString(history)
+      assert(text.contains("/providers key fake") && text.contains("/status"), text)
+      assert(!text.contains("FAKE-KEY-OF-THE-LAW"), text)
+      // The terminal of streams reads all of its input at once, before the first read, and echoes it. So the law reads
+      // the screen from the prompt of the key on.
+      val shown = screen.toString(UTF_8)
+      val from  = shown.indexOf("The key of fake: ")
+      assert(from >= 0 && !shown.substring(from).contains("FAKE-KEY-OF-THE-LAW"), shown)
+      assert(shown.substring(from).count(_ == '*') >= "FAKE-KEY-OF-THE-LAW".length, shown)
+    }
+  }
+
+  test("CLI: the plain console has no masked line") {
+    val console = PlainConsole(BufferedReader(StringReader("FAKE-KEY\n")), PrintStream(ByteArrayOutputStream()))
+    assertEquals(console.secret("The key: "), None)
+    assertEquals(console.read(), Typed.Text("FAKE-KEY"))
+  }
+
   test("CLI editor: Ctrl-C on an empty line gives Interrupt, and the editor reads the next line after it") {
     withHistory { history =>
       val writer  = PipedOutputStream()

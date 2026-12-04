@@ -15,16 +15,20 @@ import dspy4s.harness.host.{
   Feed,
   HostError,
   LocalHost,
+  ModelCatalog,
+  ModelPair,
+  ModelResolver,
+  ProviderStore,
   SessionHandle,
   WorkEnv,
   WorkRuntime
 }
-import dspy4s.harness.kernel.{EffectResult, Entry, GuardRule, Logged, Position, ReleaseItem, RequestId, SessionId}
-import dspy4s.harness.kernel.{SessionOutcome, Source, TurnOutcome}
+import dspy4s.harness.kernel.{Command, EffectResult, Entry, GuardRule, Logged, ModelChoice, Position, ReleaseItem}
+import dspy4s.harness.kernel.{RequestId, SessionId, SessionOutcome, Source, TurnOutcome}
 import dspy4s.harness.sandbox.{Backends, HostList}
-import dspy4s.lm.contracts.{LanguageModel, LmCapabilities, LmMode, LmRequest, LmResponse}
-import dspy4s.lm.providers.{OpenAiClient, OpenAiLanguageModel}
+import dspy4s.lm.contracts.{LanguageModel, LmMode, LmRequest, LmResponse}
 import zio.blocks.schema.DynamicValue
+import zio.blocks.schema.json.Json
 
 import java.io.{BufferedReader, InputStreamReader, PrintStream}
 import java.nio.charset.StandardCharsets.UTF_8
@@ -38,33 +42,29 @@ import scala.util.control.NonFatal
 
 /** The terminal client of a work session (CODE_HARNESS_DESIGN.md, 15, phase 7).
   *
-  * `main` reads the arguments, makes the model from `OPENAI_BASE_URL`, `DSPY_MODEL` and `OPENAI_API_KEY`, starts a
+  * `main` reads the arguments and the provider files of `~/.dspy4s/harness` (docs/code-harness/PROVIDERS.md), starts a
   * `LocalHost` with a `WorkRuntime`, and opens the session: a new one in the folder, or the session of `--session` with
-  * its own configuration. It prints the id of the session, then runs `loop`. The key goes only to the model and to
-  * `GET /models` of the same base URL, and the mask of the host hides it in each entry (5.6). With none of these
-  * variables, the client still starts, and the first policy call fails its turn with the error of the model. A session
-  * that another host has open gives an error and the exit code 1. `DSPY_NATIVE_REASONING=true` declares that the model
-  * gives its reasoning apart from its text.
+  * its own configuration. It prints the id of the session, then runs `loop`. Each model call of a session goes to the
+  * provider of the model of the session, with the URL, the key and the headers of its file at the time of the call
+  * (`ModelResolver`). A key goes only to the URL of its provider, and the mask of the host hides each key and each
+  * value of a header in each entry (5.6, PROVIDERS.md 8). A session with no model still opens, and each call fails with
+  * the hint of `/model`. A session that another host has open gives an error and the exit code 1.
   *
-  * The effort and the context of the model (CLI_SCREEN.md, 14.4): a new session gets the effort of
-  * `DSPY_REASONING_EFFORT`, else `low` with native reasoning (`Effort.startOptions`). With `DSPY_MODEL`, a daemon
-  * thread reads the window and the levels of the model from `GET /models` of the base URL (`ModelFacts.fetch`), and
-  * `DSPY_CONTEXT_WINDOW` wins over the window of the endpoint.
+  * The model of a new session is the default model of the settings, or the model of `--model NAME` (PROVIDERS.md, 6.4).
+  * With no visible default, the session starts with no model, and the client says so (rule 10). The first start with no
+  * folder `providers` imports the `.env` files of `~/.dspy4s/harness` once (section 9). The client reads no other
+  * variable file. `DSPY_EXCHANGES` and `NO_COLOR` stay variables of the process, and a `keyEnv` or a `headersEnv` of a
+  * provider names a variable of the process.
   *
-  * `DSPY_SUMMARY_OPTIONS` is a JSON object, the option bag of each summary request of the memory tree (7.1), for
-  * example `{"chat_template_kwargs": {"enable_thinking": false}}`. A value that is not a JSON object gives an error and
-  * the exit code 2. With no such variable and with native reasoning, each summary request sends the effort `none`
-  * (`WorkEnv.summaryOptions`), and `{}` sends no option. Each HTTP exchange with the model endpoint goes to the
-  * exchange file of the session (`ExchangeFile`), with the mask of the client, and `DSPY_EXCHANGES=off` turns the file
-  * off. `--no-memory-calls` gives the host the limits `cli.limits`, with no summary call of the memory tree, so a
-  * person can compare the cost of a session with and without the memory calls. `--cell-wall-minutes` sets the wall
-  * limit of a cell in the same limits, and `--unattended-turns` the limit of the turns with no person. `--script` runs
-  * the loop in the script mode, so a script or an agent can drive the session. `--list` prints `listText` and starts no
-  * session. `--session` takes an id or the start of an id (`resolveSession`).
-  *
-  * The file `<home>/.dspy4s/harness/.env` can give each of these variables (`EnvFile`). A variable of the process wins
-  * over the file, apart from the base URL and the key, which come both from the file or both from the process. A line
-  * of the file that is not right gives an error and the exit code 2.
+  * The effort and the context of the model (CLI_SCREEN.md, 14.4): a new session gets the options of the entry of its
+  * model (`ModelCatalog.startOptions`). The window and the levels of the model come from the cache of its provider, and
+  * a daemon thread refreshes that cache when it has no entry for the model (`ModelDesk`). Each HTTP exchange with an
+  * endpoint goes to the exchange file of the session (`ExchangeFile`), with the mask of the client, and
+  * `DSPY_EXCHANGES=off` turns the file off. `--no-memory-calls` gives the host the limits `cli.limits`, with no summary
+  * call of the memory tree, so a person can compare the cost of a session with and without the memory calls.
+  * `--cell-wall-minutes` sets the wall limit of a cell in the same limits, and `--unattended-turns` the limit of the
+  * turns with no person. `--script` runs the loop in the script mode, so a script or an agent can drive the session.
+  * `--list` prints `listText` and starts no session. `--session` takes an id or the start of an id (`resolveSession`).
   *
   * A proposal for the review: the CLI runs on JDK 21. Its start time is a check of this phase, and an AOT cache on JDK
   * 25 comes later only if the start is too slow (choice 8).
@@ -98,13 +98,43 @@ object Cli:
     System.out.flush()
     sys.exit(code)
 
-  /** Reads the variables file, opens the session of `cli` and runs the loop, and gives the exit code. */
+  /** Reads the provider files of `home`, opens the session of `cli` and runs the loop, and gives the exit code. The
+    * first start with no folder `providers` imports the `.env` files once (PROVIDERS.md, 9). A provider file that does
+    * not read prints its problem, and the other files apply. A `--model` that names no enabled model gives the exit
+    * code 2.
+    */
   private def start(cli: CliArgs, home: Path): Int =
-    EnvFile.read(EnvFile.pathOf(home)) match
+    val env      = sys.env
+    val store    = ProviderStore.of(home)
+    val secrets  = secretsOf(env)
+    val resolver = ModelResolver(store, env)
+    val models   = ModelDesk(store, resolver, env, secrets, ModelDesk.fetchModels(FactsTimeout))
+    if !store.initialized then
+      models.importEnv().fold(e => System.err.println(printable(e)), text => println(printable(text)))
+    val (catalog, problems) = store.read()
+    problems.foreach(problem => System.err.println(printable(problem)))
+    secrets.add(resolver.secrets.toMap)
+    startChoice(catalog, cli.model) match
       case Left(error) =>
-        System.err.println(error)
+        System.err.println(printable(error))
         2
-      case Right(file) => session(cli, home, EnvFile.merge(file, sys.env), secretsOf(sys.env, file))
+      case Right(choice) =>
+        if choice.model.isEmpty && cli.session.isEmpty then System.err.println(NoDefault)
+        session(cli, home, env, secrets, models, resolver, choice)
+
+  /** The text of a start with no visible default model and no `--model` (rule 10). */
+  private[cli] val NoDefault: String =
+    "No default model is set, so a new session has no model. Type /model NAME to pick one, /models to see them, " +
+      "and /models default NAME to set the default."
+
+  /** The model of a new session (PROVIDERS.md, 6.4): the enabled model of `wanted` (`--model`), else the default model
+    * of `catalog` when it is visible, else no model (rule 10). The options are the start options of its entry.
+    */
+  private[cli] def startChoice(catalog: ModelCatalog, wanted: Option[String]): Either[String, ModelChoice] =
+    val pair = wanted.fold(Right(catalog.startModel))(name => catalog.findVisible(name).map(Some(_)))
+    pair.map(_.fold(ModelChoice("", Map.empty)) { p =>
+      p.choice(catalog.entry(p).fold(Map.empty[String, Json])(ModelCatalog.startOptions))
+    })
 
   /** The picker of `--resume` (`Picker`) on the sessions of the root of `cli`, from the folder of `cli`, or from each
     * folder with `--all`. It gives the session that the person picked, or none.
@@ -118,51 +148,41 @@ object Cli:
         Picker.run(listed, key, SessionList.place(key, home), cli.all, !sys.env.get("NO_COLOR").exists(_.nonEmpty))
     }
 
-  /** Opens the session of `cli` with the variables `env` and the mask `secrets`, runs the loop, and gives the exit
-    * code.
-    */
-  private def session(cli: CliArgs, home: Path, env: Map[String, String], secrets: Secrets): Int =
-    WorkEnv.summaryOptions(env) match
-      case Left(error) =>
-        System.err.println(error)
-        2
-      case Right(options) => session(cli, home, env, secrets, options)
-
-  /** The longest wait for the facts of the model (`ModelFacts.fetch`). */
+  /** The longest wait for a list of models (`ModelDesk.fetchModels`). */
   private val FactsTimeout = java.time.Duration.ofSeconds(5)
 
-  /** Opens the session of `cli` with the variables `env`, the mask `secrets` and the summary options `options`, runs
-    * the loop, and gives the exit code. A host that does not start and a session that does not open print the error of
-    * the host in words (`HostError.words`), and give the exit code 1.
+  /** Opens the session of `cli` with the variables `env`, the mask `secrets`, the provider files `models` and the model
+    * `start` of a new session, runs the loop, and gives the exit code. A host that does not start and a session that
+    * does not open print the error of the host in words (`HostError.words`), and give the exit code 1. With `--model`
+    * and a session that opens again (`--session`, `--resume` or `--controller`), the client sends `/model NAME` to it.
     *
     * The console comes before the host. JLine reads the input while it makes the terminal (`EditorConsole.system`), so
     * a line that the person types after the start of the host stays. Also, the loop replays the journal from its first
     * entry, so it shows each entry that commits after the open, and each entry before it.
     */
   private def session(
-      cli    : CliArgs,
-      home   : Path,
-      env    : Map[String, String],
-      secrets: Secrets,
-      options: DynamicValue.Record
+      cli     : CliArgs,
+      home    : Path,
+      env     : Map[String, String],
+      secrets : Secrets,
+      models  : ModelDesk,
+      resolver: ModelResolver,
+      start   : ModelChoice
   ): Int =
-    val name  = env.getOrElse("DSPY_MODEL", "none")
-    val model = modelOf(name, env)
-    // The facts of the model come on a daemon thread, so the start does not wait for the endpoint (CLI_SCREEN.md, 14.4).
-    val facts = AtomicReference(ModelFacts.withEnv(ModelFacts.unknown, env))
-    val base  = env.getOrElse("OPENAI_BASE_URL", OpenAiClient.defaultBaseUrl)
-    if env.get("DSPY_MODEL").exists(_.nonEmpty) then
-      Thread.ofPlatform().daemon(true).name("harness-cli-facts").start { () =>
-        facts.set(ModelFacts.withEnv(ModelFacts.fetch(base, env.get("OPENAI_API_KEY"), name, FactsTimeout), env))
-      }: Unit
-    val console = consoleOf(cli, secrets, env, () => facts.get.choices)
-    // The effort of a new session and of a new controller, from the variables of the client.
-    val start = Effort.startOptions(env)
+    // The window and the levels of the model of the session come from the cache. With no cache entry, a daemon thread
+    // reads the list of its provider, and the start does not wait for it (PROVIDERS.md, 6.4).
+    models.refreshInBackground(start)
+    // The model of the session that the client shows, for Tab after /reasoning.
+    val shown   = AtomicReference[() => ModelChoice](() => start)
+    val console = consoleOf(cli, secrets, env, () => models.facts(shown.get()()).choices, () => models.names)
     // A SIGTERM runs the shutdown hooks, so this hook gives the terminal its modes back. `close` runs only once.
     val hook = Thread(() => console.close())
     Try(Runtime.getRuntime.addShutdownHook(hook)): Unit
     try
-      RuntimeEnvironment.withSettings(RuntimeContext(lm = Some(model), adapter = Some(ChatAdapter()))) {
+      // Each activation puts the model of its session in its context (`SessionModel`), so this model only answers a
+      // call outside a session.
+      val outside = NoModel("a model call outside a session has no model")
+      RuntimeEnvironment.withSettings(RuntimeContext(lm = Some(outside), adapter = Some(ChatAdapter()))) {
         given RuntimeContext = RuntimeEnvironment.current
         // The commands of the client that a cell runs with `command(line)` (`ModelCommands`). The loop gives the link
         // of `/inspect`, so the client sets them when its loop starts.
@@ -173,9 +193,10 @@ object Cli:
           Backends.detect(),
           secrets,
           cli.root,
-          options,
+          DynamicValue.Record.empty,
           ExchangeFile.enabled(env),
-          client = (session, line) => forCells.get.run(session, line)
+          client = (session, line) => forCells.get.run(session, line),
+          models = Some(resolver)
         )
         LocalHost.startWith(cli.root, peers => WorkRuntime.forHost(work, cli.limits)(peers), secrets) match
           case Left(error) =>
@@ -183,14 +204,15 @@ object Cli:
             1
           case Right(host) =>
             try
-              val desk   = HostDesk(host, Controller.config(home, name, cli.limits, start))
-              val opened =
+              val controller = Controller.config(home, start.model, cli.limits, start.options).copy(model = start)
+              val desk       = HostDesk(host, controller)
+              val opened     =
                 if cli.controller then desk.controller.left.map(e => s"The controller did not open: ${e.words}")
                 else
                   val target = cli.session match
                     case None => Right((
                         SessionId(UUID.randomUUID().toString),
-                        Some(WorkRuntime.config(cli.scope, name, cli.limits, start))
+                        Some(WorkRuntime.config(cli.scope, start.model, cli.limits, start.options).copy(model = start))
                       ))
                     // The journal files, not the catalog, give the sessions, so a session with no row still opens. A
                     // session whose owner is a session opens only with its owner (`openRefusal`).
@@ -212,10 +234,21 @@ object Cli:
                   console.print(
                     s"The session ${visible(handle.id.value)} is open. Type a message, or /help for the commands."
                   )
-                  val client                                       = ClientFacts(cli.root, base, ExchangeFile.enabled(env), cli.port)
-                  def register(inspect: SessionId => String): Unit =
+                  // `--model` with a session that opens again: the same change as `/model NAME`.
+                  if cli.session.nonEmpty || cli.controller then
+                    cli.model.foreach(name => console.print(printable(switchTo(models, handle, name))))
+                  val client                                 = ClientFacts(cli.root, endpointOf(resolver), ExchangeFile.enabled(env), cli.port)
+                  def register(registered: Registered): Unit =
+                    shown.set(() => registered.shown().state.config.model)
                     val open = (id: SessionId) => host.open(id, None).left.map(_.words)
-                    forCells.set(ModelCommands(open, () => facts.get, client, home.toString, inspect))
+                    forCells.set(ModelCommands(
+                      open,
+                      models.facts,
+                      client,
+                      home.toString,
+                      registered.inspect,
+                      Some(models)
+                    ))
                   val back = backOf(() => host.list, cli, home)
                   if loop(
                       handle,
@@ -223,10 +256,11 @@ object Cli:
                       cli.script,
                       Some(desk),
                       home.toString,
-                      () => facts.get,
+                      models.facts,
                       client,
                       register,
-                      back
+                      back,
+                      Some(models)
                     )
                   then 0
                   else 1
@@ -239,6 +273,53 @@ object Cli:
       console.close()
       Try(Runtime.getRuntime.removeShutdownHook(hook)): Unit
 
+  /** The URL of the provider of a model, or nothing when the files have no such provider. */
+  private def endpointOf(resolver: ModelResolver)(choice: ModelChoice): String =
+    val catalog = resolver.catalog
+    catalog.pairOf(choice).toOption.flatMap(pair => catalog.providers.get(pair.provider)).fold("")(_.url)
+
+  /** Runs `/model NAME` on `handle` with the provider files `models`, and gives the text for the person. */
+  /** `/model` and `/model NAME` in the loop (docs/code-harness/PROVIDERS.md, 6.1). `/model` in the rich console shows
+    * the picker of the enabled models (`ModelPicker`), and the plain console prints the text of `/model`. A new model
+    * shows as the entry `ModelChanged` of the session, so a change prints only a refusal or a text of no change.
+    */
+  private def modelLine(
+      models : ModelDesk,
+      handle : SessionHandle,
+      name   : Option[String],
+      console: ClientConsole,
+      print  : String => Unit
+  ): Unit =
+    val now                      = handle.state.config.model
+    def change(to: String): Unit =
+      models.switch(to, now) match
+        case Left(error)              => print(error)
+        case Right((None, text))      => print(text)
+        case Right((Some(choice), _)) => handle.run(Command.ChangeModel(choice)).left.foreach(e =>
+            print(s"The session refused the command: ${e.words}")
+          )
+    name match
+      case Some(to) => change(to)
+      case None     =>
+        val items  = models.pickItems(now)
+        val picked =
+          if items.isEmpty then None
+          else console.onTerminal((terminal, color) => ModelPicker.run(terminal, color, items))
+        picked match
+          case None       => print(models.modelText(now))
+          case Some(None) => print(if now.model.isEmpty then "The session still has no model."
+            else s"The session keeps ${now.fullName}.")
+          case Some(Some(chosen)) => change(chosen.fullName)
+
+  private[cli] def switchTo(models: ModelDesk, handle: SessionHandle, name: String): String =
+    models.switch(name, handle.state.config.model) match
+      case Left(error)              => error
+      case Right((None, text))      => text
+      case Right((Some(choice), _)) => handle.run(Command.ChangeModel(choice)).fold(
+          e => s"The session refused the command: ${e.words}",
+          _ => ModelDesk.changedText(ModelPair(choice.provider, choice.model))
+        )
+
   /** The console of the client: the line editor at a terminal, with its history at `<root>/history`. Plain streams in
     * the script mode, and for a pipe.
     */
@@ -246,12 +327,14 @@ object Cli:
       cli    : CliArgs,
       secrets: Secrets,
       env    : Map[String, String],
-      levels : () => Vector[String]
+      levels : () => Vector[String],
+      names  : () => Vector[String]
   ): ClientConsole =
     // NO_COLOR with any value turns the colors off (no-color.org).
     val color  = !env.get("NO_COLOR").exists(_.nonEmpty)
     val editor =
-      if cli.script then None else EditorConsole.system(cli.root.resolve("history"), secrets.maskText, color, levels)
+      if cli.script then None
+      else EditorConsole.system(cli.root.resolve("history"), secrets.maskText, color, levels, names)
     editor.getOrElse(PlainConsole(BufferedReader(InputStreamReader(System.in, UTF_8)), System.out))
 
   /** The way back to the session `shown` at the end of a client with the arguments `cli` and the home folder `home`
@@ -290,18 +373,11 @@ object Cli:
       SessionList.text(listed, scope, failed, Back.shell(Back.Launcher +: cli.rootArgs(home)))
     }
 
-  /** The mask of the client: each secret-like variable of the process and of the variables file (5.6), with the rules
-    * of `Secrets.known`. A short value, as the placeholder key `unused`, is not a known value, so the mask never
-    * changes a word of a cell. The process keeps its variables also when the file gives the connection, so the mask
-    * covers both values of a name.
+  /** The mask of the client: each secret-like variable of the process (5.6), with the rules of `Secrets.known`. A short
+    * value, as the placeholder key `unused`, is not a known value, so the mask never changes a word of a cell. The
+    * client adds the key and the value of each header of each provider (`ModelResolver.secrets`).
     */
-  private[cli] def secretsOf(process: Map[String, String], file: Map[String, String] = Map.empty): Secrets =
-    val fromProcess = Secrets.known(process, Map.empty).values
-    // A name with another value in the process gets a second mark, so the mask keeps both values.
-    val fromFile = Secrets.known(file, Map.empty).values.map { (name, value) =>
-      if fromProcess.get(name).exists(_ != value) then s"$name (.env)" -> value else name -> value
-    }
-    Secrets(fromFile ++ fromProcess)
+  private[cli] def secretsOf(process: Map[String, String]): Secrets = Secrets.known(process, Map.empty)
 
   /** Serves the inspector of `root` on `port` until the process ends (docs/code-harness/OBSERVABILITY.md, 5.1). The
     * server runs on its own threads, so this thread only waits, and Ctrl-C ends the process.
@@ -317,15 +393,6 @@ object Cli:
         Try(Thread.currentThread().join()): Unit
         0
 
-  /** The model of the variables `env`, or a model whose calls fail with the reason. */
-  private[cli] def modelOf(name: String, env: Map[String, String]): LanguageModel =
-    val base = env.getOrElse("OPENAI_BASE_URL", OpenAiClient.defaultBaseUrl)
-    OpenAiLanguageModel.fromEnv(name, base, env = env) match
-      case Right(lm) if env.get(WorkEnv.NativeReasoning).contains("true") =>
-        lm.copy(capabilities = Some(LmCapabilities(reasoning = true)))
-      case Right(lm)    => lm
-      case Left(reason) => NoModel(s"no model: $reason")
-
   /** The loop of the client on plain streams: `loop` with a `PlainConsole` of `in` and `out`, and the way back `back`.
     */
   def loop(
@@ -336,7 +403,18 @@ object Cli:
       desk  : Option[Desk]                    = None,
       back  : SessionHandle => Option[String] = _ => None
   ): Boolean =
-    loop(handle, PlainConsole(in, out), script, desk, "", () => ModelFacts.unknown, ClientFacts.unknown, _ => (), back)
+    loop(
+      handle,
+      PlainConsole(in, out),
+      script,
+      desk,
+      "",
+      _ => ModelFacts.unknown,
+      ClientFacts.unknown,
+      _ => (),
+      back,
+      None
+    )
 
   /** The loop of the client with no desk: one session, as in phase 7. */
   def loop(handle: SessionHandle, console: ClientConsole, script: Boolean): Boolean =
@@ -348,7 +426,7 @@ object Cli:
 
   /** The loop of the client with `desk` and the home folder `home`, and with no facts of the model and no way back. */
   def loop(handle: SessionHandle, console: ClientConsole, script: Boolean, desk: Option[Desk], home: String): Boolean =
-    loop(handle, console, script, desk, home, () => ModelFacts.unknown, ClientFacts.unknown, _ => (), _ => None)
+    loop(handle, console, script, desk, home, _ => ModelFacts.unknown, ClientFacts.unknown, _ => (), _ => None, None)
 
   /** The loop of the client: a thread prints `entryText` of each entry of the feed of `handle`, and another thread
     * reads the lines of `console` and runs the commands of `commandsFor`.
@@ -418,10 +496,11 @@ object Cli:
       script  : Boolean,
       desk    : Option[Desk],
       home    : String,
-      facts   : () => ModelFacts,
+      facts   : ModelChoice => ModelFacts,
       client  : ClientFacts,
-      register: (SessionId => String) => Unit,
-      back    : SessionHandle => Option[String]
+      register: Registered => Unit,
+      back    : SessionHandle => Option[String],
+      models  : Option[ModelDesk]
   ): Boolean =
     val done  = CountDownLatch(1)
     val rich  = console.rich
@@ -451,7 +530,8 @@ object Cli:
           ),
         width =>
           val h = view.handle
-          Some(Screen.footer(h.state, h.memoryUse, runningJobs(h), home, console.glyphs, h.contextUse, facts(), width))
+          val f = facts(h.state.config.model)
+          Some(Screen.footer(h.state, h.memoryUse, runningJobs(h), home, console.glyphs, h.contextUse, f, width))
       )
       console.onDetail(() =>
         look.updateAndGet(l => l.copy(detail = if l.detail == Detail.Full then Detail.Compact else Detail.Full)): Unit
@@ -480,8 +560,9 @@ object Cli:
           case Right(now)  =>
             served.set(Some(now))
             inspectText(now, session, client.inspectPort)
-    // A cell runs the commands of the client with `command(line)` (`ModelCommands`), with this `/inspect`.
-    register(inspect)
+    // A cell runs the commands of the client with `command(line)` (`ModelCommands`), with this `/inspect`. The client
+    // also reads the session that the loop shows, for Tab after /reasoning.
+    register(Registered(inspect, () => view.handle))
     // The script mode: the reader waits until the session has no open turn, until its feed ends, or until the loop
     // ends.
     def idle(): Unit =
@@ -493,7 +574,8 @@ object Cli:
       }
     // One line of the person, or the `Stop` of a Ctrl-C, for the session that the client shows. `Quit` ends the loop.
     def act(parsed: Line): Unit =
-      val current = view.handle
+      val current                = view.handle
+      def factsNow(): ModelFacts = facts(current.state.config.model)
       parsed match
         case Line.Quit          => done.countDown()
         case Line.Wait(seconds) => done.await(seconds.toLong, TimeUnit.SECONDS): Unit
@@ -505,13 +587,18 @@ object Cli:
             current.jobStatus,
             pendingCalls(now, current.read(now.lastTurn)),
             current.contextUse,
-            facts()
+            factsNow()
           ))
-        case Line.Config                          => print(configText(current.id, current.state, client, facts(), home))
-        case Line.Help                            => print(helpText)
-        case Line.Inspect                         => print(inspect(current.id))
-        case Line.Effort(None)                    => print(effortText(current.state, facts().choices))
-        case Line.Goal(GoalLine.Show)             => print(loopText(current.state))
+        case Line.Config              => print(configText(current.id, current.state, client, factsNow(), home))
+        case Line.Help                => print(helpText)
+        case Line.Inspect             => print(inspect(current.id))
+        case Line.Effort(None)        => print(effortText(current.state, factsNow().choices))
+        case Line.Goal(GoalLine.Show) => print(loopText(current.state))
+        // The model and the provider files (docs/code-harness/PROVIDERS.md, 6).
+        case Line.Model(name)     => models.fold(print(NoFiles))(modelLine(_, current, name, console, print))
+        case Line.Models(line)    => print(models.toRight(NoFiles).flatMap(_.models(line)).merge)
+        case Line.Providers(line) =>
+          print(models.toRight(NoFiles).flatMap(_.providers(line, Answers.of(console, print))).merge)
         case _ if deskLine(parsed, desk.nonEmpty) =>
           atDesk.set(true)
           try
@@ -538,7 +625,7 @@ object Cli:
           noChange(parsed, current.state) match
             case Some(text) => print(text)
             case None       =>
-              commandsFor(parsed, current.state, RequestId(UUID.randomUUID().toString), asked, facts().choices) match
+              commandsFor(parsed, current.state, RequestId(UUID.randomUUID().toString), asked, factsNow().choices) match
                 case Left(error)     => print(error)
                 case Right(commands) => commands.foreach { command =>
                     val result = if waits then current.run(command).map(_ => ()) else current.send(command)
@@ -764,7 +851,11 @@ private final class View(
       if rows.isDefined && from >= 0 then Screen.of(h.read(-1).filter(_.seq <= from)) else Screen.empty
     )
     // No `lastTurn` is below -1, so `Long.MinValue` marks a view with no notice of a message that waits.
-    val now = Watched(h, h.subscribe(1024), Shown(from), turn, screen, AtomicLong(Long.MinValue), before.nextSeq - 1)
+    // A replay from the first entry gets the model of the first `Activated`. A view of the last turn starts from the
+    // model of now, so a change in that turn shows the words of the options.
+    val model = AtomicReference(Option.when(from >= 0)(before.config.model))
+    val now   =
+      Watched(h, h.subscribe(1024), Shown(from), turn, screen, AtomicLong(Long.MinValue), before.nextSeq - 1, model)
     h.read(from).foreach(logged => take(now, Right(logged)))
     now
 
@@ -787,14 +878,23 @@ private final class View(
       val typed = fresh.entry match
         case Entry.Input(_, text, _, Source.User) if fresh.seq <= now.replayed => Screen.typed(text, shown.glyphs)
         case _                                                                 => Vector.empty
+      // A new model of the session names the new pair, so the view keeps the model of the session (PROVIDERS.md, 10,
+      // item 8). An entry of a model change gives no other row.
+      val changed = fresh.entry match
+        case Entry.Activated(_, config) =>
+          now.model.set(Some(config.model))
+          None
+        case Entry.ModelChanged(model) => Some(changedText(now.model.getAndSet(Some(model)), model))
+        case _                         => None
       rows match
         case Some(printRows) =>
           val (next, out) = Screen.after(now.screen.get, fresh, shown)
           now.screen.set(next)
-          printRows(typed ++ out)
+          val modelRows = changed.map(text => Vector(Row.of(s"  ${shown.glyphs.arrow} ${printable(text)}", Tone.Dim)))
+          printRows(typed ++ modelRows.getOrElse(out))
         case None =>
           if typed.nonEmpty then print(typed.map(_.plain).mkString("\n"))
-          entryText(fresh, shown.reasoning).foreach(print)
+          changed.fold(entryText(fresh, shown.reasoning))(Some(_)).foreach(print)
       fresh.entry match
         case Entry.TurnStarted                    => now.turn.set(fresh.seq)
         case Entry.TurnEnded(TurnOutcome.Aborted) =>
@@ -813,8 +913,9 @@ private final class View(
     }
 
 /** One session of a `View`: its handle, its feed, what the client showed, the turn of a stop notice, its screen, the
-  * `lastTurn` of the last notice of a message that waits (`noticed`), so each wait gets one notice, and the last `seq`
-  * of the replay (`replayed`). An entry up to `replayed` was in the journal before the start of the view.
+  * `lastTurn` of the last notice of a message that waits (`noticed`), so each wait gets one notice, the last `seq` of
+  * the replay (`replayed`), and the model of the session after the last entry that the view showed (`model`). An entry
+  * up to `replayed` was in the journal before the start of the view.
   */
 private final case class Watched(
     handle  : SessionHandle,
@@ -823,7 +924,8 @@ private final case class Watched(
     turn    : AtomicLong,
     screen  : AtomicReference[Screen],
     noticed : AtomicLong,
-    replayed: Long
+    replayed: Long,
+    model   : AtomicReference[Option[ModelChoice]]
 )
 
 /** The jobs of `handle` that run now, for the footer. */
@@ -856,7 +958,15 @@ private final class Shown(start: Long):
       else None
     }
 
-/** A model for a client with no model in its environment: each call fails with `reason`. */
+/** What the loop gives the client at its start: the link of `/inspect` to the page of a session, and the session that
+  * the loop shows now.
+  */
+final case class Registered(inspect: SessionId => String, shown: () => SessionHandle)
+
+/** The text of a line of the models in a client with no provider files, as in the laws. */
+private val NoFiles: String = "This client has no provider files."
+
+/** A model for a call outside a session: each call fails with `reason`. */
 private final class NoModel(reason: String) extends LanguageModel:
   override val id: String                                                                    = "none"
   override val mode: LmMode                                                                  = LmMode.Chat

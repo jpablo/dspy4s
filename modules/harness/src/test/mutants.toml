@@ -875,12 +875,12 @@ new = "if kept.nonEmpty && ready.isEmpty then written.accumulateAndGet(lines.put
 name = "Mutant: the leaf requests have no summary options"
 [[mutant.edit]]
 file = "MemoryTree.scala"
-old = "Predict(compress, name = Some(\"compress\"), config = options),"
-new = "Predict(compress, name = Some(\"compress\"), config = options.copy(fields = options.fields.take(0))),"
+old = "compress(CompressInput(MemoryTree.compressSource(message.text)), options())"
+new = "compress(CompressInput(MemoryTree.compressSource(message.text)), DynamicValue.Record.empty)"
 [[mutant.edit]]
 file = "MemoryTree.scala"
-old = "Predict(merge, name = Some(\"merge\"), config = options),"
-new = "Predict(merge, name = Some(\"merge\"), config = options.copy(fields = options.fields.take(0))),"
+old = "merge(MergeInput(older.text, newer.text), options())"
+new = "merge(MergeInput(older.text, newer.text), DynamicValue.Record.empty)"
 
 # ── The messages of a long turn (the 50-turn live pilot of 2026-11-19) ──
 
@@ -950,8 +950,8 @@ new = "case Left(PolicyRunner.Stopped) => kept(MemoryLine.of(text))"
 name = "Mutant: the shorten requests have no summary options"
 [[mutant.edit]]
 file = "MemoryTree.scala"
-old = "Predict(shorten, name = Some(\"shorten\"), config = options),"
-new = "Predict(shorten, name = Some(\"shorten\"), config = options.copy(fields = options.fields.take(0))),"
+old = "shorten(ShortenInput(text), options())"
+new = "shorten(ShortenInput(text), DynamicValue.Record.empty)"
 
 
 [[mutant]]
@@ -1530,3 +1530,40 @@ name = "Mutant: a session that the person does not own runs a change"
 file = "Handlers.scala"
 old = "journal.state.config.owner != Owner.User then"
 new = "journal.state.config.owner == Owner.Optimizer then"
+
+# ── The providers and the models (docs/code-harness/PROVIDERS.md) ──
+
+[[mutant]]
+name = "Mutant: (models) a new value of a known name replaces the old value, so the old value has no mask"
+[[mutant.edit]]
+file = "Secrets.scala"
+old = 'if now.values.get(name).exists(_ != value) then s"$name (new)" -> value else name -> value'
+new = 'name -> value'
+
+[[mutant]]
+name = "Mutant: (models) add skips the rules of a known value, so a short value gets a mask"
+[[mutant.edit]]
+file = "Secrets.scala"
+old = "val kept = Secrets.known(Map.empty, more).values"
+new = "val kept = more"
+
+[[mutant]]
+name = "Mutant: (models) the model can change a provider"
+[[mutant.edit]]
+file = "ClientCommand.scala"
+old = 'Kind.PersonOnly("only the person changes a provider. Tell the person to type the /providers line.")'
+new = 'Kind.Change'
+
+[[mutant]]
+name = "Mutant: (models) /model NAME is a view, so the model changes its model with no approval"
+[[mutant.edit]]
+file = "ClientCommand.scala"
+old = 'case List("/model", _)                                                                      => Kind.Change'
+new = 'case List("/model", _)                                                                      => Kind.View'
+
+[[mutant]]
+name = "Mutant: (models) a child gets another model than its parent (rule 8)"
+[[mutant.edit]]
+file = "Harness.scala"
+old = "val config  = sessionConfig(depth, text, tree.scope, parentJournal.state.config.model)"
+new = 'val config  = sessionConfig(depth, text, tree.scope, parentJournal.state.config.model.copy(model = "other"))'

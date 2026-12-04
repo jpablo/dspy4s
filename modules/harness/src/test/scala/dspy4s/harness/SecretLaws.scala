@@ -164,6 +164,25 @@ class SecretLaws extends ScalaCheckSuite:
     )
   }
 
+  // A key that the person types in the client gets the mask at once (docs/code-harness/PROVIDERS.md, 8).
+  test("Secret: add masks a new value at once, keeps the mask of the old value of a name, and skips a short value") {
+    val known = Secrets(Map("provider fake key" -> "FAKE-KEY-OLD-1111"))
+    known.add(Map("provider fake key" -> "FAKE-KEY-NEW-2222", "provider other key" -> "FAKE-KEY-OTHER-3333"))
+    known.add(Map("provider short key" -> "short"))
+    assertEquals(
+      known.values,
+      Map(
+        "provider fake key"       -> "FAKE-KEY-OLD-1111",
+        "provider fake key (new)" -> "FAKE-KEY-NEW-2222",
+        "provider other key"      -> "FAKE-KEY-OTHER-3333"
+      )
+    )
+    assertEquals(
+      known.maskText("FAKE-KEY-OLD-1111 FAKE-KEY-NEW-2222 short"),
+      "«secret:provider fake key» «secret:provider fake key (new)» short"
+    )
+  }
+
   test("Secret: a value that is a part of a mask is not a known value") {
     // A second mask would change the first one, which names FAKE_VERY_LONG_TOKEN.
     val known = Secrets.known(Map("FAKE_VERY_LONG_TOKEN" -> "VERY_LONG_TOKEN"), Map.empty)

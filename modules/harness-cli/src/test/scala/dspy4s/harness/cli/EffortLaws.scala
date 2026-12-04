@@ -42,14 +42,6 @@ class EffortLaws extends munit.FunSuite:
 
   // ── The effort of a new session ──
 
-  test("Effort: a new session takes DSPY_REASONING_EFFORT, else low with native reasoning, else no effort") {
-    assertEquals(Effort.startOptions(Map("DSPY_NATIVE_REASONING" -> "true")), effort("low"))
-    assertEquals(Effort.startOptions(Map("DSPY_NATIVE_REASONING" -> "true", Effort.Variable -> "high")), effort("high"))
-    assertEquals(Effort.startOptions(Map(Effort.Variable -> " none ")), effort("none"))
-    assertEquals(Effort.startOptions(Map("DSPY_NATIVE_REASONING" -> "false")), Map.empty)
-    assertEquals(Effort.startOptions(Map.empty), Map.empty)
-  }
-
   test("Effort: of reads the effort of a model, and set changes only the effort") {
     val model = ModelChoice("example-model", effort("low") + ("fake_option" -> Json.String("FAKE")))
     assertEquals(Effort.of(model), Some("low"))
@@ -103,13 +95,6 @@ class EffortLaws extends munit.FunSuite:
          |  "effort": {"supported_levels": ["FAKE-level"]}}]}""".stripMargin
     assertEquals(ModelFacts.parse(both("""["low"]"""), "example-model").levels, Vector("low"))
     assertEquals(ModelFacts.parse(both("[]"), "example-model").levels, Vector("FAKE-level"))
-  }
-
-  test("Facts: DSPY_CONTEXT_WINDOW wins over the endpoint, and a value that is not a positive number changes nothing") {
-    assertEquals(ModelFacts.withEnv(facts, Map(ModelFacts.WindowVariable -> "200000")).window, Some(200_000L))
-    assertEquals(ModelFacts.withEnv(ModelFacts.unknown, Map(ModelFacts.WindowVariable -> "8192")).window, Some(8_192L))
-    assertEquals(ModelFacts.withEnv(facts, Map(ModelFacts.WindowVariable -> "lots")), facts)
-    assertEquals(ModelFacts.withEnv(facts, Map(ModelFacts.WindowVariable -> "0")), facts)
   }
 
   test("Facts: the levels of /effort are none and the levels of the endpoint, or none, low, medium and high") {

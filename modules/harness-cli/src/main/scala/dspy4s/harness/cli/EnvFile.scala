@@ -4,17 +4,14 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path}
 import scala.util.Try
 
-/** The variables file of the CLI, `<home>/.dspy4s/harness/.env`: a quick way to give the variables of the model, before
-  * a real configuration file exists. The CLI reads it at each start, also with another `--root`, so a run with a
-  * temporary root finds it too.
+/** The `.env` files of `~/.dspy4s/harness`, as `NAME=VALUE` lines. Only the import of the providers reads them
+  * (docs/code-harness/PROVIDERS.md, 9): the first start with no folder `providers`, and `/providers import`. The client
+  * reads no other variable file.
   *
-  * The sandbox closes the root of the host to each command (CODE_HARNESS_DESIGN.md, 5.4). So with the default root, a
-  * command cannot read this file. With another root, the sandbox closes that root and not this file.
+  * The sandbox closes `~/.dspy4s/harness/.env` and each file with the name `.env` and a dot, so a command cannot read
+  * them (PROVIDERS.md, 8).
   */
 object EnvFile:
-
-  /** The variables of the connection to the model. They come from one place (`merge`). */
-  val connection: Set[String] = Set("OPENAI_BASE_URL", "OPENAI_API_KEY")
 
   /** The file for the home folder `home`. */
   def pathOf(home: Path): Path = home.resolve(".dspy4s/harness/.env")
@@ -58,14 +55,3 @@ object EnvFile:
   private def unquote(value: String): String =
     val quoted = value.length >= 2 && (value.head == '"' || value.head == '\'') && value.last == value.head
     if quoted then value.substring(1, value.length - 1) else value
-
-  /** The variables of the CLI: the variables of `file`, and the variables of `process` over them. So a variable of the
-    * process changes a value for one run.
-    *
-    * The connection is the exception. When `file` gives the base URL or the key, both come from `file`. Else both come
-    * from `process`. So the CLI never sends a key to a base URL from another place, for example the OpenAI key of a
-    * shell to an endpoint of the file.
-    */
-  def merge(file: Map[String, String], process: Map[String, String]): Map[String, String] =
-    val fileConnection = connection.exists(file.contains)
-    file ++ process.filter((name, _) => !(fileConnection && connection.contains(name)))

@@ -568,3 +568,12 @@ name = "Mutant: Seatbelt closes no connection to a hidden path in the temporary 
 file = "Seatbelt.scala"
 old = "profile.sockets.exists(r => p.startsWith(r) || r.startsWith(p))"
 new = "profile.sockets.exists(r => r.startsWith(p))"
+
+# ── The providers and the models (docs/code-harness/PROVIDERS.md, 8) ──
+
+[[mutant]]
+name = "Mutant: (models) a command can read the provider files"
+[[mutant.edit]]
+file = "Profile.scala"
+old = '".dspy4s/harness/providers",'
+new = ''

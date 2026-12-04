@@ -2,7 +2,9 @@ package dspy4s.harness.cli
 
 import dspy4s.harness.guest.{Access, JobStatus}
 import dspy4s.harness.host.{ContextUse, ExchangeFile, SessionFile, jobName, jobStatusWords}
-import dspy4s.harness.kernel.{EffectId, EffectResult, Entry, GuardRule, Logged, Position, SessionId, SessionState}
+import dspy4s.harness.kernel.{
+  EffectId, EffectResult, Entry, GuardRule, Logged, ModelChoice, Position, SessionId, SessionState
+}
 import dspy4s.harness.kernel.{GoalLoop, TurnLimit, grouped, limitLines, modeWords, sandboxLines}
 import dspy4s.harness.kernel.{unattendedLimit, unattendedUsed, waitsForPerson}
 import dspy4s.harness.inspect.Inspector
@@ -166,18 +168,18 @@ private def grantLines(current: SessionState): Vector[String] =
     .sorted.map(_._2)
 
 /** What the client knows apart from the journal, for `/config` and `/inspect`: the root of the host, the base URL of
-  * the endpoint of the model, whether the host writes the exchange file of each session (`DSPY_EXCHANGES`), and the
-  * port that `/inspect` tries first (`--port`). An empty root or URL is not known.
+  * the provider of a model (docs/code-harness/PROVIDERS.md, 4.1), whether the host writes the exchange file of each
+  * session (`DSPY_EXCHANGES`), and the port that `/inspect` tries first (`--port`). An empty root or URL is not known.
   */
 final case class ClientFacts(
     root       : Path,
-    endpoint   : String,
+    endpoint   : ModelChoice => String,
     exchanges  : Boolean,
     inspectPort: Int = Inspector.DefaultPort
-) derives CanEqual
+)
 
 object ClientFacts:
-  val unknown: ClientFacts = ClientFacts(Path.of(""), "", exchanges = false)
+  val unknown: ClientFacts = ClientFacts(Path.of(""), _ => "", exchanges = false)
 
 /** The text of `/config`: each setting that acts on the session `id` and on its turns, in eight parts. The session, the
   * model, the mode, the guard, the limits and the sandbox come from the configuration of the last `Activated`
@@ -202,7 +204,7 @@ def configText(id: SessionId, current: SessionState, client: ClientFacts, facts:
     "kind of turn" -> config.kind.toString
   ))
   val model = lines(
-    Vector("name" -> config.model.model, "endpoint" -> known(client.endpoint)) ++
+    Vector("name" -> config.model.fullName, "endpoint" -> known(client.endpoint(config.model))) ++
       config.model.options.toVector.sortBy(_._1).map((name, value) => s"option $name" -> value.print) :+
       ("context window" -> facts.window.fold("not known")(window => s"${grouped(window)} tokens"))
   )

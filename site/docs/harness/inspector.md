@@ -47,8 +47,7 @@ jq -r 'select(.kind == "request" and .predictor == "policy") | .body | fromjson 
   ~/.dspy4s/harness/sessions/<id>.http.jsonl
 ```
 
-The exchange file is on by default. Set `DSPY_EXCHANGES=off` to turn it off, in the environment or in
-`~/.dspy4s/harness/.env`:
+The exchange file is on by default. Set `DSPY_EXCHANGES=off` in the environment of the client to turn it off:
 
 ```bash
 DSPY_EXCHANGES=off dspy4s-harness

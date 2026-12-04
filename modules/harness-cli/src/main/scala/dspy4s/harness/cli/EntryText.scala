@@ -232,3 +232,13 @@ private[cli] def changedText(model: ModelChoice): String =
   Effort.of(model).fold("The options of the model changed. The next step uses them.")(level =>
     s"The reasoning effort is now $level. The next step uses it."
   )
+
+/** The words of a `ModelChanged` with `model` after the model `before` (docs/code-harness/PROVIDERS.md, 10, item 8):
+  * the new pair when the provider or the model id changed, and else the words of a change of the options
+  * (`changedText`). With no model before, as at the start of a view that shows a part of a journal, the words of the
+  * options.
+  */
+private[cli] def changedText(before: Option[ModelChoice], model: ModelChoice): String =
+  if before.exists(b => b.provider != model.provider || b.model != model.model) then
+    s"The model is now ${model.fullName}. The next step uses it."
+  else changedText(model)

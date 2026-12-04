@@ -32,6 +32,26 @@ trait ClientConsole extends AutoCloseable:
   /** The next line. It waits for the person. */
   def read(): Typed
 
+  /** A masked line after `prompt`, for a key or the value of a header (docs/code-harness/PROVIDERS.md, 6.3): the line
+    * shows `*` for each character, and it does not go into the history. None when the person ends the read with Ctrl-C
+    * or Ctrl-D, and on a console with no masked line, as the plain console and the script mode.
+    */
+  def secret(prompt: String): Option[String] =
+    val _ = prompt
+    None
+
+  /** True for a console with a masked line (`secret`). */
+  def masks: Boolean = false
+
+  /** Runs `run` on the terminal of the line editor, as a picker does (docs/code-harness/PROVIDERS.md, 6.1), and gives
+    * its result. `run` gets the terminal, and true when the console has color. During `run`, the console reads no line
+    * and draws nothing, and it prints each text after `run`. A console with no line editor gives none, and runs
+    * nothing.
+    */
+  def onTerminal[A](run: (Terminal, Boolean) => A): Option[A] =
+    val _ = run
+    None
+
   /** Prints `text`, above the line that the person types when the console has one. */
   def print(text: String): Unit
 
@@ -106,8 +126,11 @@ final class PlainConsole(in: BufferedReader, out: PrintStream) extends ClientCon
   *     for example bracketed paste, before the terminal goes back to the shell. It gives the cursor its shape back, and
   *     it removes the footer. A read after `close` gives `End`.
   */
-final class EditorConsole private (reader: LineReaderImpl, color: Boolean, override val glyphs: Glyphs)
-    extends ClientConsole:
+final class EditorConsole private (
+    reader             : LineReaderImpl,
+    color              : Boolean,
+    override val glyphs: Glyphs
+) extends ClientConsole:
   import EditorConsole.*
 
   private val terminal          = reader.getTerminal
@@ -122,9 +145,13 @@ final class EditorConsole private (reader: LineReaderImpl, color: Boolean, overr
   @volatile private var shownPrompt                  = ""
   @volatile private var shownTitle                   = ""
   @volatile private var shownFooter                  = AttributedString.EMPTY
-  @volatile private var ending                       = false // from `finish` to the next read
-  private val blinking                               = AtomicBoolean(false)
-  private val status                                 = Try(Option(JlineStatus.getStatus(terminal))).toOption.flatten
+  @volatile private var ending                       = false                // from `finish` to the next read
+  @volatile private var secretPrompt                 = Option.empty[String] // the prompt of a masked read
+  // The texts that come while a picker has the terminal (`onTerminal`), or none with no picker. Only with `heldLock`.
+  private val heldLock                     = Object()
+  private var held: Option[Vector[String]] = None
+  private val blinking                     = AtomicBoolean(false)
+  private val status                       = Try(Option(JlineStatus.getStatus(terminal))).toOption.flatten
   // The footer gets its row before the first read draws its prompt (`showFooter`).
   showFooter(AttributedString.EMPTY)
 
@@ -171,6 +198,8 @@ final class EditorConsole private (reader: LineReaderImpl, color: Boolean, overr
 
   override def rich: Boolean = true
 
+  override def masks: Boolean = true
+
   /** The columns of the terminal less one, the width of the rows of the live block. */
   override def width: Int = columns() - 1
 
@@ -183,6 +212,30 @@ final class EditorConsole private (reader: LineReaderImpl, color: Boolean, overr
     else
       try typedLine()
       finally lock.synchronized {
+          reading = false
+          lock.notifyAll()
+        }
+
+  /** A masked line: the prompt `prompt` in place of the live block, a `*` for each character, and no line in the
+    * history. A Ctrl-C or a Ctrl-D ends the read with no line.
+    */
+  override def secret(prompt: String): Option[String] =
+    val go = lock.synchronized {
+      if !closing then reading = true
+      !closing
+    }
+    if !go then None
+    else
+      val shown = prompt.replace("%", "%%")
+      secretPrompt = Some(shown)
+      try
+        shownPrompt = shown
+        ending = false
+        Some(reader.readLine(shown, '*'))
+      catch case _: UserInterruptException | _: EndOfFileException => None
+      finally
+        secretPrompt = None
+        lock.synchronized {
           reading = false
           lock.notifyAll()
         }
@@ -208,9 +261,40 @@ final class EditorConsole private (reader: LineReaderImpl, color: Boolean, overr
       case None         => typedLine()
 
   def print(text: String): Unit =
+    heldLock.synchronized {
+      held match
+        case Some(texts) => held = Some(texts :+ text)
+        case None        => printNow(text)
+    }
+
+  private def printNow(text: String): Unit =
     if !closing then
       try reader.printAbove(text)
       catch case _: IllegalStateException => () // The terminal closed during the print.
+
+  /** The terminal goes to `run` with no read of a line. The ticker draws only during a read (`tick`), so it draws
+    * nothing during `run`. A text of the feed waits in `held` until `run` ends, so no print goes into the rows of the
+    * picker.
+    */
+  override def onTerminal[A](run: (Terminal, Boolean) => A): Option[A] =
+    val go = lock.synchronized {
+      if !closing then reading = true
+      !closing
+    }
+    if !go then None
+    else
+      heldLock.synchronized { held = Some(Vector.empty) }
+      try Some(run(terminal, color))
+      finally
+        heldLock.synchronized {
+          val texts = held.getOrElse(Vector.empty)
+          held = None
+          texts.foreach(printNow)
+        }
+        lock.synchronized {
+          reading = false
+          lock.notifyAll()
+        }
 
   /** Prints `rows` above the live block. The loop changes the screen before it prints, and JLine draws the prompt again
     * after a print. So the console first sets the prompt of the new screen, and the print shows it. Else a row that
@@ -249,7 +333,7 @@ final class EditorConsole private (reader: LineReaderImpl, color: Boolean, overr
   private def redraw(force: Boolean): Boolean =
     if !ending then
       val live   = current()
-      val prompt = promptOf(live)
+      val prompt = secretPrompt.getOrElse(promptOf(live))
       cursor(live.busy)
       title(live.title)
       footer()
@@ -261,20 +345,22 @@ final class EditorConsole private (reader: LineReaderImpl, color: Boolean, overr
     true
 
   /** Draws the line of a read that ends with only the prompt mark `› `, so the history keeps only the line of the
-    * person, with no live block. Enter and a Ctrl-C on an empty line call it. Until the next read, the timer draws no
-    * live block (`ending`), because JLine draws the line one more time at the end of the read.
+    * person, with no live block. A masked read keeps its own prompt, so the screen tells what the stars are. Enter and
+    * a Ctrl-C on an empty line call it. Until the next read, the timer draws no live block (`ending`), because JLine
+    * draws the line one more time at the end of the read.
     */
   private def finish(): Unit =
     ending = true
-    reader.setPrompt(markText)
-    shownPrompt = markText
+    val prompt = secretPrompt.getOrElse(markText)
+    reader.setPrompt(prompt)
+    shownPrompt = prompt
     reader.callWidget(LineReader.REDISPLAY)
 
   /** The widget of a resize: it sets the prompt of the new width, and JLine then draws it (`Reader`). So no row of the
     * old width wraps on a smaller window.
     */
   private def resized(): Boolean =
-    val prompt = promptOf(current())
+    val prompt = secretPrompt.getOrElse(promptOf(current()))
     shownPrompt = prompt
     reader.setPrompt(prompt)
     true
@@ -449,11 +535,23 @@ object EditorConsole:
     * the levels of the reasoning effort after `/reasoning`, which `levels` gives at each completion (CLI_SCREEN.md,
     * 14.4).
     */
-  private[cli] def completerOf(levels: () => Vector[String]): Completer =
-    val words =
-      commandHelp.map(_._1.takeWhile(_ != ' ')).distinct.filterNot(Set("/allow", "/reasoning-display", "/reasoning"))
+  private[cli] def completerOf(levels: () => Vector[String], names: () => Vector[String] = () => Vector.empty)
+      : Completer =
+    val words = commandHelp.map(_._1.takeWhile(_ != ' ')).distinct
+      .filterNot(Set("/allow", "/reasoning-display", "/reasoning", "/model", "/models", "/providers"))
     val shown = new java.util.function.Supplier[java.util.Collection[String]]:
       def get(): java.util.Collection[String] = levels().asJava
+    val models = new java.util.function.Supplier[java.util.Collection[String]]:
+      def get(): java.util.Collection[String] = names().asJava
+    val modelWords    = StringsCompleter("--all", "enable", "disable", "add", "refresh", "default")
+    val providerWords = StringsCompleter("add", "key", "url", "header", "enable", "disable", "remove", "import")
+    // `/models enable A B`: the names are free, so this completer does not check the words before the last one.
+    val enabled = ArgumentCompleter(
+      StringsCompleter("/models"),
+      StringsCompleter("enable", "disable", "default"),
+      StringsCompleter(models)
+    )
+    enabled.setStrict(false)
     val lifetimes = StringsCompleter("once", "turn", "session")
     // `/allow N once`: the number is free text, so this completer does not check the words before the lifetime.
     val numbered =
@@ -468,6 +566,11 @@ object EditorConsole:
         NullCompleter.INSTANCE
       ),
       ArgumentCompleter(StringsCompleter("/reasoning"), StringsCompleter(shown), NullCompleter.INSTANCE),
+      // The full names and the ids of the enabled models (docs/code-harness/PROVIDERS.md, 6.1).
+      ArgumentCompleter(StringsCompleter("/model"), StringsCompleter(models), NullCompleter.INSTANCE),
+      enabled,
+      ArgumentCompleter(StringsCompleter("/models"), modelWords, NullCompleter.INSTANCE),
+      ArgumentCompleter(StringsCompleter("/providers"), providerWords, NullCompleter.INSTANCE),
       ArgumentCompleter(StringsCompleter(words*), NullCompleter.INSTANCE)
     )
 
@@ -482,7 +585,8 @@ object EditorConsole:
       history: Path,
       mask   : String => String,
       color  : Boolean              = true,
-      levels : () => Vector[String] = () => ModelFacts.unknown.choices
+      levels : () => Vector[String] = () => ModelFacts.unknown.choices,
+      names  : () => Vector[String] = () => Vector.empty
   ): Option[EditorConsole] =
     // With software signals, JLine 4 raises INT for a Ctrl-C key and also passes the key on, so one Ctrl-C comes two
     // times. The editor needs only the key. A value that the person set stays.
@@ -500,7 +604,7 @@ object EditorConsole:
           None
         else
           val glyphs = if UTF_8.equals(terminal.encoding()) then Glyphs.unicode else Glyphs.ascii
-          Some(on(terminal, history, mask, color, glyphs, levels))
+          Some(on(terminal, history, mask, color, glyphs, levels, names))
       }
 
   /** A console on `terminal`, with its history in the file `history`. Each line goes through `mask` before it goes into
@@ -513,7 +617,8 @@ object EditorConsole:
       mask    : String => String,
       color   : Boolean              = true,
       glyphs  : Glyphs               = Glyphs.unicode,
-      levels  : () => Vector[String] = () => ModelFacts.unknown.choices
+      levels  : () => Vector[String] = () => ModelFacts.unknown.choices,
+      names   : () => Vector[String] = () => Vector.empty
   ): EditorConsole =
     // The client does not split a line into words, so a quote does not hold the line open, and a `\` before the end of
     // the line is a plain character.
@@ -530,7 +635,7 @@ object EditorConsole:
     val reader = Reader(terminal, variables)
     reader.setHistory(MaskedHistory(mask))
     reader.setParser(parser)
-    reader.setCompleter(completerOf(levels))
+    reader.setCompleter(completerOf(levels, names))
     // With no event expansion, a `!` in a message stays as it is, and JLine keeps each `\`.
     reader.option(LineReader.Option.DISABLE_EVENT_EXPANSION, true): Unit
     // With no signals, a Ctrl-C is a key. A read of JLine keeps these attributes, and it gives them back at its end.
@@ -555,7 +660,9 @@ object EditorConsole:
       true
     else false
 
-  /** A history that keeps each line after `mask`. */
+  /** A history that keeps each line after `mask`. A masked read (`secret`) adds no line: JLine gives its masking
+    * callback the line, and the callback gives none.
+    */
   private final class MaskedHistory(mask: String => String) extends DefaultHistory:
     override def add(time: Instant, line: String): Unit = super.add(time, mask(line))
 

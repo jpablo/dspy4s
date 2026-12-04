@@ -74,7 +74,11 @@ object Layout:
       ".pgpass",
       ".vault-token",
       ".terraform.d/credentials.tfrc.json",
-      "Library/Keychains"
+      "Library/Keychains",
+      // The provider files and the `.env` file of the client (docs/code-harness/PROVIDERS.md, 8). The root of the host
+      // closes them too, but only when the root is the default `~/.dspy4s/harness`.
+      ".dspy4s/harness/providers",
+      ".dspy4s/harness/.env"
     ).map(home.resolve)
 
   /** `.env` names `.env`, `.env.local` and `.env.production`. */

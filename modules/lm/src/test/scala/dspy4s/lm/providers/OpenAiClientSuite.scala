@@ -27,8 +27,10 @@ class OpenAiClientSuite extends FunSuite:
     private var streamingIdx    = 0
     val sentBodies              = scala.collection.mutable.ArrayBuffer.empty[(String, String, String)]
     val sentStreamBodies        = scala.collection.mutable.ArrayBuffer.empty[(String, String, String)]
+    val sentHeaders             = scala.collection.mutable.ArrayBuffer.empty[Map[String, String]]
 
     override def sendJson(url: String, headers: Map[String, String], body: String): Either[DspyError, HttpResponse] =
+      sentHeaders += headers
       sentBodies += ((url, body, headers.get("Authorization").getOrElse("")))
       if nonStreamingIdx >= nonStreamingResponses.size then
         Left(RuntimeError("test", "No more non-streaming responses scripted"))
@@ -42,6 +44,7 @@ class OpenAiClientSuite extends FunSuite:
         headers: Map[String, String],
         body   : String
     ): Either[DspyError, HttpStreamResponse] =
+      sentHeaders += headers
       sentStreamBodies += ((url, body, headers.get("Authorization").getOrElse("")))
       if streamingIdx >= streamingResponses.size then
         Left(RuntimeError("test", "No more streaming responses scripted"))
@@ -101,6 +104,26 @@ class OpenAiClientSuite extends FunSuite:
     assertEquals(auth, "Bearer sk-test")
     assert(body.contains("\"model\":\"gpt-4o-mini\""))
     assert(!body.contains("\"mode\""), s"the body must not carry mode: $body")
+  }
+
+  test("a client sends its headers with each request and each stream, and no Authorization with an empty key") {
+    // docs/code-harness/PROVIDERS.md, 4.1: a provider can read its key from a header of its own, with no Bearer.
+    val transport = new ScriptedTransport(
+      nonStreamingResponses = Vector.fill(2)(Right(HttpResponse(200, Map.empty, sampleOkBody))),
+      streamingResponses =
+        Vector(Right(HttpStreamResponse(200, Map.empty, new VectorClosableIterator(sampleStreamLines))))
+    )
+    val extra   = Map("X-Org" -> "FAKE-ORG", "api-key" -> "FAKE-KEY")
+    val keyless =
+      OpenAiClient(apiKey = "", baseUrl = "https://api.example.com/v1", transport = transport, headers = extra)
+    assert(keyless.invoke(LmMode.Chat, chatBody("m")).isRight)
+    keyless.stream(LmMode.Chat, chatBody("m")).foreach(iter => while iter.hasNext do iter.next(): Unit)
+    val keyed = keyless.copy(apiKey = "sk-test", headers = Map("X-Org" -> "FAKE-ORG"))
+    assert(keyed.invoke(LmMode.Chat, chatBody("m")).isRight)
+    assertEquals(
+      transport.sentHeaders.toVector,
+      Vector(extra, extra, Map("X-Org" -> "FAKE-ORG", "Authorization" -> "Bearer sk-test"))
+    )
   }
 
   test("invoke gives LmRateLimitError for HTTP 429") {

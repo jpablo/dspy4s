@@ -40,7 +40,8 @@ class ConfigLaws extends munit.FunSuite:
     )
   )
 
-  private val client = ClientFacts(Path.of("/home/u/.dspy4s/harness"), "http://endpoint.example/v1/", exchanges = true)
+  private val client =
+    ClientFacts(Path.of("/home/u/.dspy4s/harness"), _ => "http://endpoint.example/v1/", exchanges = true)
 
   private def work(host: Option[HostFacts] = Some(facts)): SessionState =
     val config = WorkRuntime

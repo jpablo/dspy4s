@@ -63,7 +63,7 @@ object EntryViews:
             facts(sandboxLines(host.sandbox, "")*)
         )
         facts(
-          "model"     -> config.model.model,
+          "model"     -> config.model.fullName,
           "kind"      -> config.kind.toString,
           "steps"     -> config.steps.toString,
           "strategy"  -> config.strategy.toString,
@@ -102,7 +102,7 @@ object EntryViews:
       case Entry.ScopeRecorded(head, clean) =>
         paragraph(s"The scope is at $head, ${if clean then "with no change" else "with changes"}.")
       case Entry.ModelChanged(model) => paragraph("The model of the session changed. The next step uses it.") +
-          facts(("model" -> model.model) +: model.options.toVector.sortBy(_._1).map((k, v) => k -> v.print)*)
+          facts(("model" -> model.fullName) +: model.options.toVector.sortBy(_._1).map((k, v) => k -> v.print)*)
       case Entry.Releasing(plan) => "<p>The release plan:</p><ul>" +
           plan.map(item => s"<li>${escape(ScalaText.line(item))}</li>").mkString + "</ul>"
       case Entry.Released(step)         => paragraph(ScalaText.line(step))
@@ -271,7 +271,7 @@ object EntryViews:
 
   /** A model and its options in words: `gpt-6 · effort high`. */
   private[inspect] def modelWords(choice: ModelChoice): String =
-    (choice.model +: choice.options.toVector.sortBy(_._1).map {
+    (choice.fullName +: choice.options.toVector.sortBy(_._1).map {
       case ("reasoning_effort", value) => s"effort ${Prompt.words(value)}"
       case (name, value)               => s"$name ${Prompt.words(value)}"
     }).mkString(" · ")

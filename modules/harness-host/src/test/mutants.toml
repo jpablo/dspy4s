@@ -17,7 +17,7 @@
 module = "harness-host"
 project = "harnessHost"
 sources = "modules/harness-host/src/main/scala/dspy4s/harness/host"
-tests = "dspy4s.harness.host.ExchangeFileLaws dspy4s.harness.host.SessionFileLaws dspy4s.harness.host.ScopesLaws dspy4s.harness.host.JobLaws dspy4s.harness.host.ControllerLaws dspy4s.harness.host.GoalHostLaws dspy4s.harness.host.CloseLaws dspy4s.harness.host.WorkLaws dspy4s.harness.host.WorkTaskLaws"
+tests = "dspy4s.harness.host.ProviderLaws dspy4s.harness.host.ModelResolverLaws dspy4s.harness.host.ExchangeFileLaws dspy4s.harness.host.SessionFileLaws dspy4s.harness.host.ScopesLaws dspy4s.harness.host.JobLaws dspy4s.harness.host.ControllerLaws dspy4s.harness.host.GoalHostLaws dspy4s.harness.host.CloseLaws dspy4s.harness.host.WorkLaws dspy4s.harness.host.WorkTaskLaws"
 
 # ── The labels (4.2) ──
 
@@ -39,8 +39,8 @@ new = "() => journal.state.nextSeq"
 name = "Mutant: the activation keeps the context of the runtime"
 [[mutant.edit]]
 file = "WorkRuntime.scala"
-old = "val inSession = WorkRuntime.withExchanges(context, env, session, journal)"
-new = "val inSession = context"
+old = "val inSession = WorkRuntime.withExchanges(withModel, env, session, journal)"
+new = "val inSession = withModel"
 
 [[mutant]]
 name = "Mutant: the host threads of an activation capture the context of the runtime"
@@ -485,3 +485,205 @@ name = "Mutant: a cell runs the command of the client for another session"
 file = "WorkRuntime.scala"
 old = 'env.client.run(session, line).fold(error => throw IllegalArgumentException(s"command: $error"), identity)'
 new = 'env.client.run(SessionId("fake-other"), line).fold(error => throw IllegalArgumentException(s"command: $error"), identity)'
+
+# ── The providers and the models (docs/code-harness/PROVIDERS.md) ──
+#
+# The laws of ProviderLaws and ModelResolverLaws kill these mutants. Each name holds "(models)", so
+# `--only "(models)"` runs only them.
+
+[[mutant]]
+name = "Mutant: (models) a provider that is not enabled shows its models"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "if !file.enabled then Vector.empty"
+new = "if false then Vector.empty"
+
+[[mutant]]
+name = "Mutant: (models) the levels come only from reasoning_effort_levels, not from effort.supported_levels"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "if listed.nonEmpty then listed else names(field(entry, \"effort\").flatMap(field(_, \"supported_levels\")))"
+new = "listed"
+
+[[mutant]]
+name = "Mutant: (models) a URL with no host or a bad character is right"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "Try(URI(url)).toOption.flatMap(u => Option(u.getHost)).exists(_.nonEmpty)"
+new = "Try(URI(url)).isSuccess || true"
+
+[[mutant]]
+name = "Mutant: (models) a model that is not enabled shows"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "else file.models.collect { case (id, entry) if entry.enabled => ModelPair(name, id) }.toVector.sorted"
+new = "else file.models.collect { case (id, _) => ModelPair(name, id) }.toVector.sorted"
+
+[[mutant]]
+name = "Mutant: (models) the name search finds a model id that only ends with the name"
+[[mutant.edit]]
+file = "Providers.scala"
+old = 'name.nonEmpty && (name == pair.model || name == pair.fullName || pair.model.endsWith(s"/$name"))'
+new = 'name.nonEmpty && (pair.model.endsWith(name) || name == pair.fullName)'
+
+[[mutant]]
+name = "Mutant: (models) the default model can be disabled (rule 9)"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "pairs.find(p => settings.defaultModel.contains(p)) match"
+new = "pairs.find(_ => false) match"
+
+[[mutant]]
+name = "Mutant: (models) the provider of the default model can be disabled (rule 9)"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "if !on && settings.defaultModel.exists(_.provider == name) then"
+new = "if false then"
+
+[[mutant]]
+name = "Mutant: (models) the provider of the default model can be removed (rule 9)"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "else if settings.defaultModel.exists(_.provider == name) then"
+new = "else if false then"
+
+[[mutant]]
+name = "Mutant: (models) a new session starts with a default model that is not enabled (rule 10)"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "def startModel: Option[ModelPair] = settings.defaultModel.filter(isVisible)"
+new = "def startModel: Option[ModelPair] = settings.defaultModel"
+
+[[mutant]]
+name = "Mutant: (models) an old choice with no provider finds a model that is not enabled"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "find(choice.model, visible) match"
+new = "find(choice.model, known) match"
+
+[[mutant]]
+name = "Mutant: (models) the key of a variable is not read"
+[[mutant.edit]]
+file = "Providers.scala"
+old = 'valueOf(v, "the key").map(Some(_))'
+new = 'valueOf(v, "the key").map(_ => None)'
+
+[[mutant]]
+name = "Mutant: (models) a header of a variable is not sent"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "headers <- fromEnv.map(file.headers ++ _)"
+new = "headers <- fromEnv.map(_ => file.headers)"
+
+[[mutant]]
+name = "Mutant: (models) a provider file can have a key and an Authorization header"
+[[mutant.edit]]
+file = "Providers.scala"
+old = 'Option.when((file.key.isDefined || file.keyEnv.isDefined) && lower.contains("authorization"))('
+new = 'Option.when(false && lower.contains("authorization"))('
+
+[[mutant]]
+name = "Mutant: (models) a change of the model keeps an effort that the new model does not list (rule 7)"
+[[mutant.edit]]
+file = "Providers.scala"
+old = ".filter(level => start.contains(EffortKey) && levels.contains(level))"
+new = ".filter(level => start.contains(EffortKey) && (levels.isEmpty || level.nonEmpty))"
+
+[[mutant]]
+name = "Mutant: (models) a change of the model gives an effort to a model with no effort (rule 7)"
+[[mutant.edit]]
+file = "Providers.scala"
+old = ".filter(level => start.contains(EffortKey) && levels.contains(level))"
+new = ".filter(level => levels.contains(level))"
+
+[[mutant]]
+name = "Mutant: (models) a model with native reasoning starts with no effort"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "if entry.nativeReasoning && !entry.options.contains(EffortKey) then"
+new = "if false then"
+
+[[mutant]]
+name = "Mutant: (models) a summary of a model with native reasoning reasons"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "if entry.nativeReasoning then Map(EffortKey -> Json.String(NoEffort)) else Map.empty"
+new = "Map.empty"
+
+[[mutant]]
+name = "Mutant: (models) the import changes a default model that exists"
+[[mutant.edit]]
+file = "Providers.scala"
+old = ".filter(_ => catalog.settings.defaultModel.isEmpty)"
+new = ".filter(_ => true)"
+
+[[mutant]]
+name = "Mutant: (models) the import gives no note for a provider that exists"
+[[mutant.edit]]
+file = "Providers.scala"
+old = 'else if existing.contains(name) then Left(s".env.$name gives no provider: the provider $name exists already.")'
+new = 'else if false then Left(s".env.$name gives no provider: the provider $name exists already.")'
+
+[[mutant]]
+name = "Mutant: (models) the window of vLLM is not read"
+[[mutant.edit]]
+file = "Providers.scala"
+old = 'val window = count(entry, "context_window").orElse(count(entry, "max_model_len"))'
+new = 'val window = count(entry, "context_window")'
+
+[[mutant]]
+name = "Mutant: (models) a provider file is not for the owner only"
+[[mutant.edit]]
+file = "ProviderStore.scala"
+old = 'if secret then owned(temp, "rw-------")'
+new = 'if secret then owned(temp, "rw-r--r--")'
+
+[[mutant]]
+name = "Mutant: (models) a stamp does not see a new file with the same size in the same second"
+[[mutant.edit]]
+file = "ProviderStore.scala"
+old = 's"${a.lastModifiedTime.to(TimeUnit.NANOSECONDS)}/${a.fileKey}/${a.size}"'
+new = 's"${a.lastModifiedTime.to(TimeUnit.SECONDS)}/${a.size}"'
+
+[[mutant]]
+name = "Mutant: (models) a removed provider keeps its file"
+[[mutant.edit]]
+file = "ProviderStore.scala"
+old = "(before.providers.keySet -- after.providers.keySet).foreach(name => JFiles.deleteIfExists(providerPath(name)))"
+new = "Set.empty[String].foreach(name => JFiles.deleteIfExists(providerPath(name)))"
+
+[[mutant]]
+name = "Mutant: (models) the resolver does not read the files again after a change"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "if last.stamps == stamps && stamps.nonEmpty then last"
+new = "if last.stamps.nonEmpty then last"
+
+[[mutant]]
+name = "Mutant: (models) a call sends the model id of the request and not of the resolved model"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "case Right(lm)   => lm.call(request.copy(model = lm.id))"
+new = "case Right(lm)   => lm.call(request)"
+
+[[mutant]]
+name = "Mutant: (models) the value of a header is not a secret of the client"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = """c.key.map(k => s"provider $name key" -> k).toVector ++
+          c.headers.toVector.sortBy(_._1).map((h, v) => s"provider $name header $h" -> v)"""
+new = """c.key.map(k => s"provider $name key" -> k).toVector"""
+
+[[mutant]]
+name = "Mutant: (models) a work session calls the model of the runtime and not the model of its choice"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "val withModel = env.models.fold(context)(r => context.copy(lm = Some(SessionModel(chosen, r))))"
+new = "val withModel = env.models.fold(context)(_ => context)"
+
+[[mutant]]
+name = "Mutant: (models) a summary takes the options of the runtime and not of the model of the session"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "env.models.flatMap(_.of(chosen()).toOption).fold(env.summaryOptions)(_.summaryOptions)"
+new = "env.summaryOptions"

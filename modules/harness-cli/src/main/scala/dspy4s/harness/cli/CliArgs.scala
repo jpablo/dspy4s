@@ -47,21 +47,26 @@ import scala.concurrent.duration.*
   * @param resume
   *   `--resume`: the client shows the picker of the sessions of the folder (`Picker`), and opens the session that the
   *   person picks
+  * @param model
+  *   `--model NAME`: the model of a new session for one run, a full name or a model id of an enabled model
+  *   (docs/code-harness/PROVIDERS.md, 6.4). With `--session` or `--resume`, the client sends `/model NAME` to the
+  *   session after the open.
   */
 final case class CliArgs(
     scope          : Path,
     root           : Path,
     session        : Option[String],
-    script         : Boolean     = false,
-    list           : Boolean     = false,
-    controller     : Boolean     = false,
-    inspect        : Boolean     = false,
-    port           : Int         = Inspector.DefaultPort,
-    memoryCalls    : Boolean     = true,
-    cellWallMinutes: Option[Int] = None,
-    unattendedTurns: Option[Int] = None,
-    all            : Boolean     = false,
-    resume         : Boolean     = false
+    script         : Boolean        = false,
+    list           : Boolean        = false,
+    controller     : Boolean        = false,
+    inspect        : Boolean        = false,
+    port           : Int            = Inspector.DefaultPort,
+    memoryCalls    : Boolean        = true,
+    cellWallMinutes: Option[Int]    = None,
+    unattendedTurns: Option[Int]    = None,
+    all            : Boolean        = false,
+    resume         : Boolean        = false,
+    model          : Option[String] = None
 ) derives CanEqual:
 
   /** The limits of the sessions of the host: the default limits, with no summary call of the memory tree (7.1) when
@@ -134,9 +139,10 @@ object CliArgs:
         case Nil
             if got.inspect &&
               (got.session.nonEmpty || got.controller || got.list || got.script || !got.memoryCalls || got.all ||
-                got.resume ||
+                got.resume || got.model.nonEmpty ||
                 got.cellWallMinutes.nonEmpty || got.unattendedTurns.nonEmpty || folder.nonEmpty) =>
           Left(s"Give --inspect with only --root and --port.\n$usage")
+        case Nil if got.list && got.model.nonEmpty                                    => Left(s"Give --model with a session, not with --list.\n$usage")
         case Nil                                                                      => Right(folder.fold(got)(f => got.copy(scope = f)))
         case "--inspect" :: more                                                      => walk(more, got.copy(inspect = true), folder, port)
         case "--port" :: n :: more if n.toIntOption.exists(p => p >= 0 && p <= 65535) =>
@@ -151,10 +157,12 @@ object CliArgs:
           walk(more, got.copy(cellWallMinutes = n.toIntOption), folder, port)
         case "--unattended-turns" :: n :: more if n.toIntOption.exists(_ >= 0) =>
           walk(more, got.copy(unattendedTurns = n.toIntOption), folder, port)
-        case "--list" :: more                   => walk(more, got.copy(list = true), folder, port)
-        case "--all" :: more                    => walk(more, got.copy(all = true), folder, port)
-        case "--resume" :: more                 => walk(more, got.copy(resume = true), folder, port)
-        case "--controller" :: more             => walk(more, got.copy(controller = true), folder, port)
+        case "--list" :: more                                    => walk(more, got.copy(list = true), folder, port)
+        case "--all" :: more                                     => walk(more, got.copy(all = true), folder, port)
+        case "--resume" :: more                                  => walk(more, got.copy(resume = true), folder, port)
+        case "--controller" :: more                              => walk(more, got.copy(controller = true), folder, port)
+        case "--model" :: name :: more if !name.startsWith("--") =>
+          walk(more, got.copy(model = Some(name)), folder, port)
         case flag :: _ if flag.startsWith("--") => Left(s"The argument $flag is not right.\n$usage")
         case path :: more if folder.isEmpty     => walk(more, got, Some(at(path)), port)
         case path :: _                          => Left(s"Give one folder, not also $path.\n$usage")

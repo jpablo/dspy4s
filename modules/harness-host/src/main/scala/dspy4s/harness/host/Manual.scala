@@ -28,7 +28,8 @@ object Manual:
     */
   val usage
       : String = "Usage: dspy4s-harness [--root DIR] [--session ID | --controller | --resume [--all]] [--script]\n" +
-    "                      [--no-memory-calls] [--cell-wall-minutes N] [--unattended-turns N] [--port N] [FOLDER]\n" +
+    "                      [--model NAME] [--no-memory-calls] [--cell-wall-minutes N] [--unattended-turns N]\n" +
+    "                      [--port N] [FOLDER]\n" +
     "       dspy4s-harness [--root DIR] --list [--all] [FOLDER]\n" +
     "       dspy4s-harness [--root DIR] --inspect [--port N]\n" +
     "  --root DIR     the root of the host, by default ~/.dspy4s/harness\n" +
@@ -42,6 +43,8 @@ object Manual:
     "  --inspect      serve the inspector of the journals and the exchange files of the root on 127.0.0.1\n" +
     s"  --port N       the port of the inspector of --inspect and of /inspect, by default $InspectorPort; 0 takes a\n" +
     "                 free port. When /inspect finds the port taken, it takes a free port\n" +
+    "  --model NAME   the model of a new session for this run: a full name PROVIDER/MODEL or the id of an\n" +
+    "                 enabled model. With --session or --resume, the client sends /model NAME after the open\n" +
     "  --script       run one line at a time: each line waits for the end of the turn before it, and the end of\n" +
     "                 the input waits for the open turn\n" +
     "  --no-memory-calls\n" +
@@ -122,6 +125,16 @@ object Manual:
       "/reasoning-display [off|line|short|full] shows or sets how much of the reasoning of a step the client shows. " +
       "It changes only the screen, not the model.\n" +
       "/show ID shows the cell ID or the call ID of the session in full.\n" +
+      "/model shows the model of the session and the enabled models. /model NAME changes the model of the next steps " +
+      "of the session. NAME is a full name PROVIDER/MODEL, or a model id that only one enabled model has.\n" +
+      "/models lists the enabled models of each provider, and /models --all each known model with its state. " +
+      "/models enable NAME... and /models disable NAME... change which models the person can pick. /models add " +
+      "PROVIDER ID adds a model that the endpoint does not list. /models refresh [PROVIDER] reads the list of models " +
+      "of the endpoint. /models default NAME sets the model of a new session.\n" +
+      "/providers lists the providers: the endpoints of the models, with their URL. It never shows a key. Only the " +
+      "person changes a provider: /providers add NAME URL, /providers key NAME, /providers url NAME URL, /providers " +
+      "header NAME HEADER, /providers enable NAME, /providers disable NAME, /providers remove NAME and /providers " +
+      "import.\n" +
       "/inspect starts the inspector of the journals and the model calls, a page in the browser, and shows the link " +
       "to the page of the session.\n" +
       "/goal shows the goal and the goal loop. /goal set TEXT sets the goal. /goal on [N] lets the session go on by " +
@@ -138,10 +151,11 @@ object Manual:
       "controller never ends.\n" +
       "/quit ends the client. The sessions stay open.\n" +
       "A cell runs some of these commands with command(line), and gets the text that the client shows. /status, " +
-      "/config, /jobs, /reasoning and /goal show a state at once, for example println(command(\"/status\")). " +
-      "/reasoning LEVEL, /goal set TEXT, /goal off and /inspect change something, so the call waits for the approval of the " +
-      "person: end the turn, and ask the person to type /allow. Only the person types the other commands, for example " +
-      "/allow, /goal on, /close and /stop."
+      "/config, /jobs, /reasoning, /goal, /model, /models, /models --all and /providers show a state at once, for " +
+      "example println(command(\"/status\")). /reasoning LEVEL, /goal set TEXT, /goal off, /inspect, /model NAME and " +
+      "/models with a word change something, so the call waits for the approval of the person: end the turn, and ask " +
+      "the person to type /allow. Only the person types the other commands, for example /allow, /goal on, /close, " +
+      "/stop and each /providers line with a word."
 
   /** How the controller and the work sessions work. The first sentences tell the model which kind of session it is: the
     * controller when `controller` is true, and else a work session.

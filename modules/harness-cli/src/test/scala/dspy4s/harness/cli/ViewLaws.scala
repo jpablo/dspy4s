@@ -228,7 +228,9 @@ class ViewLaws extends munit.FunSuite:
 
   test("CLI: each command of the help parses to a command of the client") {
     commandHelp.foreach { (syntax, _) =>
-      val sample = syntax.replace("[N] [once|turn|session]", "57 turn").replace("on [N]", "on 20").replace("ID", "2.1")
+      val sample = syntax.replace(" [--all]", " --all").replace(" [env VARIABLE]", " env FAKE_KEY")
+        .replace(" [env VARIABLE|remove]", " remove").replace(" [PROVIDER]", " fake").replace(" [NAME]", " fake")
+        .replace("[N] [once|turn|session]", "57 turn").replace("on [N]", "on 20").replace("ID", "2.1")
         .replace(" [off|line|short|full]", " full").replace("SECONDS", "1").replace(" [LEVEL]", " high")
       parseLine(sample) match
         case Line.Unknown(_) => fail(s"the help names $syntax, and $sample does not parse")
@@ -529,7 +531,24 @@ class ViewLaws extends munit.FunSuite:
       "/open abc",
       "/controller",
       "/reopen abc",
-      "/quit"
+      "/quit",
+      "/model",
+      "/model fake/fake-model",
+      "/models",
+      "/models --all",
+      "/models enable fake-model",
+      "/models disable fake-model",
+      "/models add fake fake-model",
+      "/models refresh",
+      "/models default fake-model",
+      "/providers",
+      "/providers add fake http://fake.invalid/v1",
+      "/providers key fake",
+      "/providers url fake http://fake.invalid/v2",
+      "/providers header fake X-Fake",
+      "/providers enable fake",
+      "/providers remove fake",
+      "/providers import"
     )
     val words = commandHelp.map(_._1.takeWhile(_ != ' ')).distinct
     words.foreach(word => assert(samples.exists(_.split(' ').head == word), s"no sample of $word"))
@@ -539,17 +558,23 @@ class ViewLaws extends munit.FunSuite:
         case ClientCommand.Kind.View => assert(
             parsed match
               case Line.Status | Line.Config | Line.Jobs | Line.Effort(None) | Line.Goal(GoalLine.Show) => true
+              case Line.Model(None) | Line.Models(ModelsLine.Visible) | Line.Models(ModelsLine.All)     => true
+              case Line.Providers(ProvidersLine.Show)                                                   => true
               case _                                                                                    => false,
             s"$line is a view, and the client parses $parsed"
           )
         case ClientCommand.Kind.Change => assert(
             parsed match
               case Line.Effort(Some(_)) | Line.Goal(GoalLine.Change(_)) | Line.Goal(GoalLine.Off) | Line.Inspect => true
+              case Line.Model(Some(_))                                                                           => true
+              case Line.Models(m)                                                                                => m != ModelsLine.Visible && m != ModelsLine.All
               case _                                                                                             => false,
             s"$line is a change, and the client parses $parsed"
           )
-        case ClientCommand.Kind.PersonOnly(_) => ()
-        case ClientCommand.Kind.Unknown       => fail(s"$line has no kind")
+        case ClientCommand.Kind.PersonOnly(_) => parsed match
+            case Line.Providers(p) => assert(p != ProvidersLine.Show, line)
+            case _                 => ()
+        case ClientCommand.Kind.Unknown => fail(s"$line has no kind")
     }
   }
 
@@ -558,7 +583,7 @@ class ViewLaws extends munit.FunSuite:
     val facts  = ModelFacts(None, Vector("low", "high"))
     val model  = ModelCommands(
       _ => Right(handle),
-      () => facts,
+      _ => facts,
       ClientFacts.unknown,
       "/tmp/fake-home",
       id => s"FAKE-LINK ${id.value}"

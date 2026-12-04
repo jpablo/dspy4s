@@ -80,56 +80,46 @@ it uses little disk space until a compile writes the class files again.
 At each build, the launcher deletes the old snapshots of the clone that no process uses. When you move or delete a
 clone, its snapshot folder stays. Delete that folder when no client of that clone runs.
 
-## The model variables
+## The model
 
-The client reads the variables of the model from the file `~/.dspy4s/harness/.env` and from its environment. It reads
-that file also when you give another `--root`.
+The client keeps the endpoints and the models in provider files, in `~/.dspy4s/harness/providers`. It reads them also
+when you give another `--root`. [Providers and models](providers.md) tells more.
+
+To add the first provider, start the client (step 2 of [A first session](#a-first-session)), and type these lines. Put
+your values in place of the placeholders:
+
+```text
+/providers add lab https://api.example.com/v1
+/models enable my-model
+/models default my-model
+/model my-model
+```
+
+1. `/providers add` asks for the key on a masked line. A local server that does not check keys needs no key: press
+   Enter.
+2. The client reads `GET <url>/models` of the new provider and prints the count of its models. `/models --all` shows
+   them. When the endpoint does not list your model, type `/models add lab my-model` in place of `/models enable`.
+3. `/models default` sets the model of each new session. `/model` sets the model of the session that is open now.
+
+A `.env` file from before 2026-12-03 needs no work. The first start with no folder `providers` imports
+`~/.dspy4s/harness/.env` and each `~/.dspy4s/harness/.env.NAME` once, and prints one line for each provider that it
+made. After the import, the client does not read the `.env` files.
+
+The client still reads these variables of its process:
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `OPENAI_BASE_URL` | The base URL of the endpoint. | `https://api.openai.com/v1` |
-| `OPENAI_API_KEY` | The key of the endpoint. It must not be empty. A local server that does not check keys still needs a value. | no default |
-| `DSPY_MODEL` | The name of the model. With it, the client also reads the context window and the effort levels from `GET <base>/models`. | `none` |
-| `DSPY_NATIVE_REASONING` | `true` tells the client that the model gives its reasoning apart from its text. | not set |
-| `DSPY_REASONING_EFFORT` | The effort level of a new session, for example `low`. It goes to the model as the option `reasoning_effort`. | `low` with native reasoning, else no effort |
-| `DSPY_CONTEXT_WINDOW` | The size of the context window in tokens (a whole number above 0), for the footer, `/status` and `/config`. It wins over the value of the endpoint. | the value of `GET <base>/models` |
-| `DSPY_SUMMARY_OPTIONS` | A JSON object: the provider options of each summary call of the memory. `{}` sends no option. | `{"reasoning_effort": "none"}` with native reasoning, else `{}` |
 | `DSPY_EXCHANGES` | `off` turns the exchange file of each session off. | on |
 | `NO_COLOR` | Any value that is not empty turns the colors of the client off. | colors on |
 
-With no key, the client still starts, and each turn fails with the error of the model. A value of
-`DSPY_SUMMARY_OPTIONS` that is not a JSON object stops the client with the exit code 2.
-
-This is a sample `.env` file. Put your values in place of the placeholders:
-
-```text
-OPENAI_BASE_URL=https://api.example.com/v1
-OPENAI_API_KEY=sk-...
-DSPY_MODEL=my-model
-# DSPY_NATIVE_REASONING=true
-# DSPY_REASONING_EFFORT=low
-# DSPY_CONTEXT_WINDOW=128000
-# DSPY_SUMMARY_OPTIONS={"chat_template_kwargs": {"enable_thinking": false}}
-```
-
-The rules of the file:
-
-- A line is `NAME=VALUE` or `export NAME=VALUE`. A blank line and a line that starts with `#` give no variable.
-- The client removes the spaces at the ends of a value, and a pair of quotes around it. It does not expand `$NAME`,
-  and it keeps a `#` in a value.
-- A line that is not right stops the client with its line number and the exit code 2.
-- A variable of the environment wins over the file. The base URL and the key are the exception: when the file gives
-  one of them, both come from the file.
-
-The last rule keeps the key of your shell away from an endpoint of the file. The client also masks the value of each
-secret variable (for example a name with `KEY` or `TOKEN`) in the journal and the exchange file. A value shorter than
-8 characters gets no mask.
+A provider file can also name a variable of the process for its key (`keyEnv`) or for a header (`headersEnv`). The
+client masks each key and each value of a header in the journal, in the exchange file and on the screen.
 
 ## The arguments
 
 ```text
-dspy4s-harness [--root DIR] [--session ID | --controller | --resume [--all]] [--script] [--no-memory-calls]
-               [--cell-wall-minutes N] [--unattended-turns N] [--port N] [FOLDER]
+dspy4s-harness [--root DIR] [--session ID | --controller | --resume [--all]] [--script] [--model NAME]
+               [--no-memory-calls] [--cell-wall-minutes N] [--unattended-turns N] [--port N] [FOLDER]
 dspy4s-harness [--root DIR] --list [--all] [FOLDER]
 dspy4s-harness [--root DIR] --inspect [--port N]
 ```
@@ -145,20 +135,21 @@ dspy4s-harness [--root DIR] --inspect [--port N]
 | `--all` | With `--list`, prints each session of the root, in a group for each folder. With `--resume`, the list starts with each folder. | off |
 | `--inspect` | Serves the inspector of the root on `127.0.0.1` until Ctrl-C. | off |
 | `--port N` | The port of the inspector of `--inspect`, and the first port of `/inspect` in a session. `0` takes a free port. | `7411` |
+| `--model NAME` | The model of a new session for this run: a full name or an id of an enabled model. With `--session` or `--resume`, the client sends `/model NAME` to the session after the open. A name that finds no enabled model stops the client with the exit code 2. | the default model |
 | `--script` | Reads plain lines from the standard input. Each line waits for the end of the turn before it. | off |
 | `--no-memory-calls` | The memory makes no summary call (`compress`, `merge` or `shorten`). Each message of the memory shows its first 512 bytes. | the calls run |
 | `--cell-wall-minutes N` | The wall time of one cell in minutes, with its guest API calls. `0` gives no limit. Long work goes in a job (`spawn` and `waitJob`). | `15` |
 | `--unattended-turns N` | The turns in a row that a session runs with no message of yours. After them, a message of another session, of the harness or of a job waits for your next message. `0` gives no limit. | `8` |
 
 `--session`, `--controller` and `--resume` do not go together, and `--resume` does not go with `--script`. `--all`
-needs `--list` or `--resume`. `--port` does not go with `--list`, and `--inspect` takes only
+needs `--list` or `--resume`. `--port` and `--model` do not go with `--list`, and `--inspect` takes only
 `--root` and `--port`. An unknown flag, for example `--help`, prints the usage, and the client ends with the exit code 2.
-`--list` and `--inspect` do not read the `.env` file.
+`--list` and `--inspect` do not read the provider files.
 
 ## Where the files go
 
 The host makes the root and its folder `sessions` at its first start. The sandbox hides the root from the commands of
-the cells. With the default root, it also hides the `.env` file.
+the cells. It also hides `~/.dspy4s/harness/providers` and `~/.dspy4s/harness/.env`, with each root.
 
 | Path | What it holds |
 |---|---|
@@ -192,6 +183,9 @@ A host can also make the folders `probes` and `archive` in the root, and the fol
     ```text
     The session <id> is open. Type a message, or /help for the commands.
     ```
+
+    With no default model, the client first prints `No default model is set, so a new session has no model.` Add a
+    provider and a model as [The model](#the-model) tells.
 
 3. Type a question:
 

@@ -299,8 +299,8 @@ After a restart, the session has a new REPL:
 The format of the journal can change before the first release. A journal of an older format does not open: the host
 refuses it with `the journal does not fold`, and `--list` can show `Not listed: <file>: <reason>` for its file. The
 journals before 2026-12-02 have an older format. To start with an empty root, move the old root away, and copy its
-file `.env` back: `mv ~/.dspy4s/harness ~/.dspy4s/harness-old`, then `mkdir ~/.dspy4s/harness` and
-`cp ~/.dspy4s/harness-old/.env ~/.dspy4s/harness/`.
+provider files back: `mv ~/.dspy4s/harness ~/.dspy4s/harness-old`, then `mkdir ~/.dspy4s/harness` and
+`cp -Rp ~/.dspy4s/harness-old/providers ~/.dspy4s/harness/`. When `settings.json` is in the old root, copy it too.
 
 ## Try it
 

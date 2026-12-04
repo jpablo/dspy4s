@@ -2,10 +2,11 @@
 # Runs the terminal client of the harness (CODE_HARNESS_DESIGN.md, 15, phase 7).
 #
 # Usage:
-#   scripts/dspy4s-harness [--root DIR] [--session ID] [--script] [FOLDER]
+#   scripts/dspy4s-harness [--root DIR] [--session ID] [--script] [--model NAME] [FOLDER]
 #
-# The folder of a new session is FOLDER, or the current folder. The CLI reads the variables of the model from the
-# environment and from ~/.dspy4s/harness/.env. A link to this script from a folder of the PATH also works, for example:
+# The folder of a new session is FOLDER, or the current folder. The CLI reads the providers of the model from
+# ~/.dspy4s/harness/providers (site/docs/harness/providers.md). Its first start imports the .env files of that folder
+# once. A link to this script from a folder of the PATH also works, for example:
 #   ln -s "$PWD/scripts/dspy4s-harness" ~/.local/bin/dspy4s-harness
 #
 # The script builds the CLI with sbt when one of these conditions is true:

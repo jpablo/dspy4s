@@ -5,10 +5,11 @@ import dspy4s.harness.kernel.{ArgMatch, GuardRule, Verdict, VerdictRule}
 /** The kind of a line of the terminal client that a cell gives to `command(line)` (phase 2 of the manual, the request
   * of 2026-12-02). The person chose which commands the model can run, and which ones need the approval of the person:
   *
-  *   - a view shows a state and changes nothing, so it runs at once: `/status`, `/config`, `/jobs`, `/reasoning` and
-  *     `/goal`;
-  *   - a change waits for the approval of the person (`AskRule`): `/reasoning LEVEL`, `/goal set TEXT`, `/goal off` and
-  *     `/inspect`;
+  *   - a view shows a state and changes nothing, so it runs at once: `/status`, `/config`, `/jobs`, `/reasoning`,
+  *     `/goal`, `/model`, `/models`, `/models --all` and `/providers`;
+  *   - a change waits for the approval of the person (`AskRule`): `/reasoning LEVEL`, `/goal set TEXT`, `/goal off`,
+  *     `/inspect`, `/model NAME` and `/models` with a word (docs/code-harness/PROVIDERS.md, 7);
+  *   - each `/providers` line with a word stays with the person, so no key goes through the model;
   *   - each other command of the client stays with the person, so a cell gets an error with the reason. The kernel
   *     starts a goal loop only for the person (`Rejection.NotPerson`), and it refuses `/close` while a turn is open,
   *     and a cell always runs in a turn.
@@ -45,13 +46,21 @@ object ClientCommand:
   private val ClientOnly: Set[String] =
     Set("/quit", "/wait", "/reasoning-display", "/help", "/show", "/sessions", "/open", "/reopen", "/controller")
 
+  /** The words after `/models` that change the models. */
+  private val ModelWords: Set[String] = Set("enable", "disable", "add", "refresh", "default")
+
   /** The kind of `line`. The words of the line are split at the spaces. */
   def kindOf(line: String): Kind =
     line.trim.split("\\s+").toList match
       case List("/status") | List("/config") | List("/jobs") | List("/reasoning") | List("/goal") => Kind.View
+      case List("/model") | List("/models") | List("/models", "--all") | List("/providers")       => Kind.View
       case List("/reasoning", _) | List("/goal", "off") | List("/inspect")                        => Kind.Change
       case "/goal" :: "set" :: text if text.nonEmpty                                              => Kind.Change
-      case "/goal" :: "on" :: _                                                                   =>
+      case List("/model", _)                                                                      => Kind.Change
+      case "/models" :: word :: _ if ModelWords.contains(word)                                    => Kind.Change
+      case "/providers" :: _ :: _                                                                 =>
+        Kind.PersonOnly("only the person changes a provider. Tell the person to type the /providers line.")
+      case "/goal" :: "on" :: _ =>
         Kind.PersonOnly("only the person starts a goal loop. Tell the person to type /goal on N.")
       case "/close" :: _ =>
         Kind.PersonOnly("a session cannot close itself during its turn. Tell the person to type /close after the turn.")
@@ -81,6 +90,7 @@ object ClientCommand:
           case _                 => None
         Some(renamed.getOrElse(
           s"${line.trim} is not a command that a cell can run. A cell can run /status, /config, /jobs, /reasoning, " +
-            "/goal, /reasoning LEVEL, /goal set TEXT, /goal off and /inspect."
+            "/goal, /model, /models, /models --all, /providers, /reasoning LEVEL, /goal set TEXT, /goal off, /inspect, " +
+            "/model NAME and /models with enable, disable, add, refresh or default."
         ))
       case Kind.View | Kind.Change => None

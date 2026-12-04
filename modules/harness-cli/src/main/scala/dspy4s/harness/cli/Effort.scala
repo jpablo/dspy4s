@@ -1,6 +1,5 @@
 package dspy4s.harness.cli
 
-import dspy4s.harness.host.WorkEnv
 import dspy4s.harness.kernel.ModelChoice
 import zio.blocks.schema.json.Json
 
@@ -14,12 +13,6 @@ object Effort:
   /** The key of the effort in the options of a model. */
   val Key: String = "reasoning_effort"
 
-  /** The variable of the effort of a new session. */
-  val Variable: String = "DSPY_REASONING_EFFORT"
-
-  /** The effort of a new session with native reasoning and no `DSPY_REASONING_EFFORT`: the default of the adapter. */
-  val Default: String = "low"
-
   /** The level that turns the reasoning off. The list of an endpoint does not give it, so the client adds it (14.3). */
   val Off: String = "none"
 
@@ -32,12 +25,3 @@ object Effort:
   /** `model` with the effort `level`. The other options stay. */
   def set(model: ModelChoice, level: String): ModelChoice =
     model.copy(options = model.options.updated(Key, Json.String(level)))
-
-  /** The options of the model of a new session of the variables `env`: the effort of `DSPY_REASONING_EFFORT`, else
-    * `Default` when `DSPY_NATIVE_REASONING` is `true`, else no option. So the configuration holds the effort that the
-    * requests send, and the footer shows it. The endpoint refuses a level that it does not know at the first call.
-    */
-  def startOptions(env: Map[String, String]): Map[String, Json] =
-    val stated = env.get(Variable).map(_.trim).filter(_.nonEmpty)
-    val native = env.get(WorkEnv.NativeReasoning).contains("true")
-    stated.orElse(Option.when(native)(Default)).fold(Map.empty[String, Json])(level => Map(Key -> Json.String(level)))

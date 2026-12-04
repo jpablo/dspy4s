@@ -8,6 +8,8 @@ import dspy4s.harness.kernel.TurnOutcome
 import dspy4s.harness.sandbox.Environment
 import zio.blocks.schema.json.Json
 
+import java.util.concurrent.atomic.AtomicReference
+
 /** The known secret values of CODE_HARNESS_DESIGN.md, 5.6, by name: the values behind `secretHeaders`, and the values
   * of the secret-like variables of the harness process. The writer masks each one in each string of an entry, as
   * `«secret:NAME»`. The mask is a second guard: it does not find a value that a command cuts or encodes.
@@ -17,17 +19,34 @@ import zio.blocks.schema.json.Json
   * because a second mask would change the first one. Nor is a value with the marks « or », because the end of a mask
   * and the text after it could make it.
   */
-final case class Secrets(values: Map[String, String]) derives CanEqual:
+final class Secrets private (initial: Map[String, String]) derives CanEqual:
 
-  /** The values, longest first, and by name for two values of one length. */
-  private val ordered: Vector[(String, String)] =
-    values.toVector.filter((_, value) => value.nonEmpty).sortBy((name, value) => (-value.length, name))
+  /** The values and their order. `add` puts more values in, so each holder of this mask gets them at once. */
+  private val known = AtomicReference(Secrets.Known.of(initial))
+
+  /** The known values by name. */
+  def values: Map[String, String] = known.get.values
+
+  /** Adds the values `more` by name, with the rules of `Secrets.known` for a header (docs/code-harness/PROVIDERS.md,
+    * 8): a key or the value of a header that the person types gets the mask at once. A name that is known already gets
+    * the new value, and the mask keeps the old value with a second name, so a text with the old value still gets it.
+    */
+  def add(more: Map[String, String]): Unit =
+    val kept = Secrets.known(Map.empty, more).values
+    known.updateAndGet { now =>
+      val renamed = kept.map { (name, value) =>
+        if now.values.get(name).exists(_ != value) then s"$name (new)" -> value else name -> value
+      }
+      Secrets.Known.of(now.values ++ renamed)
+    }: Unit
 
   /** The text with each known value as `«secret:NAME»`. A longer value goes first, so a value inside another value does
     * not cut it.
     */
   def maskText(text: String): String =
-    ordered.foldLeft(text) { case (masked, (name, value)) => masked.replace(value, Secrets.mark(name)) }
+    known.get.ordered.foldLeft(text) { case (masked, (name, value)) => masked.replace(value, Secrets.mark(name)) }
+
+  private def ordered: Vector[(String, String)] = known.get.ordered
 
   /** The entry with each string masked: each text field, each key of a map, and each string and key in a `Json`. With
     * no known value, the entry stays as it is. The configuration of `Activated` holds no secret (5.6), so only its free
@@ -155,7 +174,19 @@ final case class Secrets(values: Map[String, String]) derives CanEqual:
       case SessionOutcome.Merged | SessionOutcome.Parked | SessionOutcome.Replaced(_) => outcome
 
 object Secrets:
-  val none: Secrets = Secrets(Map.empty)
+
+  /** A mask with the known values `values` by name. */
+  def apply(values: Map[String, String]): Secrets = new Secrets(values)
+
+  /** A mask with no known value. Each call gives a new mask, so an `add` to one mask does not change another one. */
+  def none: Secrets = Secrets(Map.empty)
+
+  /** The values, and the values longest first, by name for two values of one length. */
+  private final case class Known(values: Map[String, String], ordered: Vector[(String, String)])
+
+  private object Known:
+    def of(values: Map[String, String]): Known =
+      Known(values, values.toVector.filter((_, value) => value.nonEmpty).sortBy((name, value) => (-value.length, name)))
 
   val minLength: Int = 8
 

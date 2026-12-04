@@ -28,8 +28,17 @@ object HarnessManual:
   final case class Page(name: String, title: String, text: String) derives CanEqual
 
   /** The names of the pages, in the order of the list of the pages of index.md. */
-  val Names: Vector[String] =
-    Vector("index", "first-run", "terminal-client", "guest-api", "sandbox", "sessions", "memory", "inspector")
+  val Names: Vector[String] = Vector(
+    "index",
+    "first-run",
+    "terminal-client",
+    "providers",
+    "guest-api",
+    "sandbox",
+    "sessions",
+    "memory",
+    "inspector"
+  )
 
   /** The most characters of one answer, with its note: the default output limit of a cell, less room for the notes that
     * the host adds after the output.

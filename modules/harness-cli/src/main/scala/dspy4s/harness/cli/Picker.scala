@@ -24,11 +24,13 @@ enum PickKey derives CanEqual:
   case Up, Down, PageUp, PageDown, Enter, Escape, Backspace, Toggle
   case Typed(text: String)
 
-/** What a key of the picker gives: the next state, the session to open, or the end with no session. */
-enum PickNext derives CanEqual:
-  case Stay(pick: Pick)
-  case Open(id: SessionId)
-  case Cancel
+/** What a key of a picker gives: the next state, the item to open, or the end with no item. The picker of `--resume`
+  * opens a session, and the picker of `/model` a model.
+  */
+enum PickNext[+A] derives CanEqual:
+  case Stay(pick: Pick) extends PickNext[Nothing]
+  case Open(item: A)
+  case Cancel extends PickNext[Nothing]
 
 /** The picker of `--resume` (the request of 2026-12-03), as the picker of `claude --resume`: a list of the sessions of
   * the folder of the client, with a search. The arrow keys move the selection, a typed text searches the sessions,
@@ -53,17 +55,29 @@ object Picker:
     * typed text and Backspace change the search, and select the first session. Ctrl+A keeps the selected session when
     * the other scope shows it. Enter with no shown session does nothing.
     */
-  def step(pick: Pick, key: PickKey, listed: Vector[Listed], folder: String, window: Int): PickNext =
-    val rows                              = shown(listed, folder, pick)
-    def moved(at: Int): PickNext          = PickNext.Stay(fitted(pick.copy(at = at), rows.size, window))
-    def searched(query: String): PickNext =
-      PickNext.Stay(Pick(query, pick.all))
+  def step(pick: Pick, key: PickKey, listed: Vector[Listed], folder: String, window: Int): PickNext[SessionId] =
+    val rows = shown(listed, folder, pick)
+    key match
+      case PickKey.Toggle =>
+        val other = pick.copy(all = !pick.all)
+        val after = shown(listed, folder, other)
+        val at    = rows.lift(pick.at).map(l => after.indexWhere(_.id == l.id)).filter(_ >= 0).getOrElse(0)
+        PickNext.Stay(fitted(other.copy(at = at, top = 0), after.size, window))
+      case _ => stepOver(pick, key, rows.map(_.id), window)
+
+  /** The step of `key` from `pick` over the shown items `rows`, for a window of `window` rows: the keys that each
+    * picker has. A move stops at the first and the last item. A typed text and Backspace change the search, and select
+    * the first item. Enter gives the selected item, and does nothing with no item. Ctrl+A changes nothing here.
+    */
+  def stepOver[A](pick: Pick, key: PickKey, rows: Vector[A], window: Int): PickNext[A] =
+    def moved(at      : Int): PickNext[A]    = PickNext.Stay(fitted(pick.copy(at = at), rows.size, window))
+    def searched(query: String): PickNext[A] = PickNext.Stay(Pick(query, pick.all))
     key match
       case PickKey.Up        => moved(pick.at - 1)
       case PickKey.Down      => moved(pick.at + 1)
       case PickKey.PageUp    => moved(pick.at - window.max(1))
       case PickKey.PageDown  => moved(pick.at + window.max(1))
-      case PickKey.Enter     => rows.lift(pick.at).fold(PickNext.Stay(pick))(listed => PickNext.Open(listed.id))
+      case PickKey.Enter     => rows.lift(pick.at).fold[PickNext[A]](PickNext.Stay(pick))(PickNext.Open(_))
       case PickKey.Escape    => PickNext.Cancel
       case PickKey.Backspace =>
         val query = pick.query
@@ -73,11 +87,7 @@ object Picker:
         // A control character is not text, so it changes no search.
         val typed = text.filterNot(_.isControl)
         if typed.isEmpty then PickNext.Stay(pick) else searched(pick.query + typed)
-      case PickKey.Toggle =>
-        val other = pick.copy(all = !pick.all)
-        val after = shown(listed, folder, other)
-        val at    = rows.lift(pick.at).map(l => after.indexWhere(_.id == l.id)).filter(_ >= 0).getOrElse(0)
-        PickNext.Stay(fitted(other.copy(at = at, top = 0), after.size, window))
+      case PickKey.Toggle => PickNext.Stay(pick)
 
   /** `pick` with the selection among `n` sessions, and with a window of `window` rows that holds the selection. The
     * window moves only as much as the selection needs.
@@ -182,7 +192,15 @@ object Picker:
     )
     built match
       case Some(terminal) if terminal.getType != Terminal.TYPE_DUMB && terminal.getType != Terminal.TYPE_DUMB_COLOR =>
-        try Right(on(terminal, listed, folder, place, all, color))
+        try Right(
+            session(
+              terminal,
+              color,
+              _ => if all then Pick(all = true) else start(listed, folder),
+              (pick, key, window) => step(pick, key, listed, folder, window),
+              (pick, width, window, glyphs) => rowsOf(listed, folder, place, pick, width, window, glyphs)
+            )
+          )
         finally terminal.close()
       case other =>
         other.foreach(_.close())
@@ -192,15 +210,19 @@ object Picker:
   private enum Bound derives CanEqual:
     case Up, Down, PageUp, PageDown, Enter, Escape, Backspace, Toggle, Cancel, Type, Ignore
 
-  private def on(
+  /** Runs a picker on `terminal` until it gives an item, and gives the item, or none after Esc, Ctrl-C or the end of
+    * the input. `initial` gives the first state for a window of N rows, `step` the next state of a key, and `rowsOf`
+    * the rows for a state, a width and a window. The second row is the search, and the cursor stays at its end. At its
+    * end, the picker removes its rows, and gives the terminal its modes and its resize handler back. `color` false
+    * gives no color.
+    */
+  private[cli] def session[A](
       terminal: Terminal,
-      listed  : Vector[Listed],
-      folder  : String,
-      place   : String,
-      all     : Boolean,
-      color   : Boolean
-  )
-      : Option[SessionId] =
+      color   : Boolean,
+      initial : Int => Pick,
+      step    : (Pick, PickKey, Int) => PickNext[A],
+      rowsOf  : (Pick, Int, Int, Glyphs) => Vector[Row]
+  ): Option[A] =
     val glyphs = if UTF_8.equals(terminal.encoding()) then Glyphs.unicode else Glyphs.ascii
     val saved  = terminal.enterRawMode()
     // Ctrl-C is a key of the picker, not a signal.
@@ -209,15 +231,15 @@ object Picker:
     terminal.setAttributes(raw)
     val display     = Display(terminal, false)
     val lock        = Object()
-    val state       = AtomicReference(if all then Pick(all = true) else start(listed, folder))
     def window: Int = (terminal.getSize.getRows - 5).min(15).max(3)
+    val state       = AtomicReference(initial(window))
     // A resize draws again on the thread of the signal, so the lock keeps one draw at a time.
     def draw(): Unit =
       lock.synchronized {
         val size  = terminal.getSize
         val width = if size.getColumns > 0 then size.getColumns else 80
         display.resize(Size.of(width, size.getRows.max(1)))
-        val rows = rowsOf(listed, folder, place, state.get, width, window, glyphs)
+        val rows = rowsOf(state.get, width, window, glyphs)
         // The cursor stays at the end of the search, the second row.
         display.update(rows.map(attributed(_, color)).asJava, size.cursorPos(1, MarkdownRows.columns(rows(1).plain)))
         terminal.flush()
@@ -226,7 +248,7 @@ object Picker:
     val keys    = keyMap(terminal)
     val reader  = BindingReader(terminal.reader())
     @tailrec
-    def readKeys(): Option[SessionId] =
+    def readKeys(): Option[A] =
       Option(reader.readBinding(keys)) match
         // The end of the input ends the picker.
         case None               => None
@@ -242,13 +264,13 @@ object Picker:
             case Bound.Toggle    => PickKey.Toggle
             case Bound.Type      => PickKey.Typed(reader.getLastBinding)
             case _               => PickKey.Escape
-          step(state.get, key, listed, folder, window) match
+          step(state.get, key, window) match
             case PickNext.Stay(pick) =>
               state.set(pick)
               draw()
               readKeys()
-            case PickNext.Open(id) => Some(id)
-            case PickNext.Cancel   => None
+            case PickNext.Open(item) => Some(item)
+            case PickNext.Cancel     => None
     try
       draw()
       readKeys()

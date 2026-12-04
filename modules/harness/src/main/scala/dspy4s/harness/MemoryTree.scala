@@ -170,9 +170,10 @@ final class MemoryTree(
     leafRunner: PolicyRunner,
     summaries : () => Budget,
     width     : Int,
-    progress  : MemoryProgress = MemoryProgress.none,
-    upTo      : Long           = Long.MaxValue,
-    readOnly  : Boolean        = false
+    progress  : MemoryProgress            = MemoryProgress.none,
+    upTo      : Long                      = Long.MaxValue,
+    readOnly  : Boolean                   = false,
+    options   : () => DynamicValue.Record = () => DynamicValue.Record.empty
 ) extends ContextStrategy:
   type D = MemoryState
 
@@ -335,7 +336,7 @@ final class MemoryTree(
     if text.getBytes(UTF_8).length <= MemoryLine.MaxBytes then kept(MemoryLine.of(text))
     else if budget.spend().isLeft then standIn
     else
-      leafRunner.run(() => shorten(ShortenInput(text)).left.map(_.message)).map(_.output.line) match
+      leafRunner.run(() => shorten(ShortenInput(text), options()).left.map(_.message)).map(_.output.line) match
         case Right(short)               => kept(MemoryLine.of(short))
         case Left(PolicyRunner.Stopped) => standIn
         case Left(_)                    => kept(MemoryLine.of(text))
@@ -350,11 +351,13 @@ final class MemoryTree(
   /** The line of a leaf for `id`: `compress` of its message, or `merge` of the lines of its halves. */
   private def summarize(m: Memory, id: NodeId)(using RuntimeContext): Either[String, String] =
     Memory.zoom(m, id) match
-      case Some(Left(message)) =>
-        leafRunner.run(() => compress(CompressInput(MemoryTree.compressSource(message.text))).left.map(_.message))
+      case Some(Left(message)) => leafRunner.run(() =>
+          compress(CompressInput(MemoryTree.compressSource(message.text)), options()).left.map(_.message)
+        )
           .map(_.output.line)
-      case Some(Right((older, newer))) =>
-        leafRunner.run(() => merge(MergeInput(older.text, newer.text)).left.map(_.message)).map(_.output.line)
+      case Some(Right((older, newer))) => leafRunner.run(() =>
+          merge(MergeInput(older.text, newer.text), options()).left.map(_.message)
+        ).map(_.output.line)
       case None => Left(s"the node ${id.ref} has no source")
 
 /** The count of the leaf calls of one update of the memory tree, for its progress (`MemoryTree.update`). A count of no
@@ -414,30 +417,31 @@ object MemoryTree:
 
   /** A memory tree with the three leaves of these instructions, the store `lines`, a view of at most `viewChars`
     * characters, the runner of the activation, the budget of the summaries of the turn, and at most `width` leaf calls
-    * at a time. A program call has `PolicyRunner.Direct`. Each leaf request has the option bag `options` of the
-    * provider, for example `{"chat_template_kwargs": {"enable_thinking": false}}` for a model of vLLM that reasons: a
-    * summary needs no reasoning, and the reasoning made a merge 50 times slower in the live run. The tree reads only
-    * the lines of the store up to the build number `upTo` (7.2, choice 3), so a replay of a `DerivedRead` reads the
-    * same lines.
+    * at a time. A program call has `PolicyRunner.Direct`. Each leaf request has the option bag that `options` gives at
+    * the time of the request, so a new model of the session applies to the next summary (PROVIDERS.md, rule 7). It is
+    * the option bag of the provider, for example `{"chat_template_kwargs": {"enable_thinking": false}}` for a model of
+    * vLLM that reasons: a summary needs no reasoning, and the reasoning made a merge 50 times slower in the live run.
+    * The tree reads only the lines of the store up to the build number `upTo` (7.2, choice 3), so a replay of a
+    * `DerivedRead` reads the same lines.
     */
   def withLeaves(
       lines     : LineStore,
-      viewChars : Int                 = DefaultViewChars,
-      leafRunner: PolicyRunner        = PolicyRunner.Direct,
-      summaries : () => Budget        = () => Budget(Int.MaxValue),
-      width     : Int                 = 4,
-      options   : DynamicValue.Record = DynamicValue.Record.empty,
-      progress  : MemoryProgress      = MemoryProgress.none,
-      upTo      : Long                = Long.MaxValue,
-      readOnly  : Boolean             = false
+      viewChars : Int                       = DefaultViewChars,
+      leafRunner: PolicyRunner              = PolicyRunner.Direct,
+      summaries : () => Budget              = () => Budget(Int.MaxValue),
+      width     : Int                       = 4,
+      options   : () => DynamicValue.Record = () => DynamicValue.Record.empty,
+      progress  : MemoryProgress            = MemoryProgress.none,
+      upTo      : Long                      = Long.MaxValue,
+      readOnly  : Boolean                   = false
   ): MemoryTree =
     val compress = Signature.derived[CompressInput, Summary]("compress", compressInstructions)
     val merge    = Signature.derived[MergeInput, Summary]("merge", mergeInstructions)
     val shorten  = Signature.derived[ShortenInput, Summary]("shorten", shortenInstructions)
     MemoryTree(
-      Predict(compress, name = Some("compress"), config = options),
-      Predict(merge, name = Some("merge"), config = options),
-      Predict(shorten, name = Some("shorten"), config = options),
+      Predict(compress, name = Some("compress")),
+      Predict(merge, name = Some("merge")),
+      Predict(shorten, name = Some("shorten")),
       lines,
       viewChars,
       leafRunner,
@@ -445,7 +449,8 @@ object MemoryTree:
       width.max(1),
       progress,
       upTo,
-      readOnly
+      readOnly,
+      options
     )
 
   /** The line that `pending` gives each node of its rounds. Only the set of the built nodes counts there. */

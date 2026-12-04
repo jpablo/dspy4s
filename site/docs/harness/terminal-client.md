@@ -131,20 +131,20 @@ turn the colors off.
 
 ## The context window and the effort levels
 
-When `DSPY_MODEL` is set, the client sends `GET <OPENAI_BASE_URL>/models` at the start, on its own thread, with a
-timeout of 5 s. The request sends the key of `OPENAI_API_KEY` to the same base URL as the model calls. The client
-reads the entry whose `id` is the model name, or ends with `/` and the model name. The window comes from
-`context_window`, else from `max_model_len` (the field that vLLM gives). The levels come from
-`reasoning_effort_levels`, else from `supported_levels` in the object `effort` (the form of the DeepSeek API). The
-start of the client does not wait for the request.
+The window and the levels of the model of the session come from the cache of its provider
+(`~/.dspy4s/harness/cache/models/NAME.json`). A refresh writes the cache: `/models refresh`, or `/providers add`. When
+the cache has no entry for the model, the client runs a refresh of that provider at the start, on its own thread, with
+a timeout of 5 s. The start of the client does not wait for it. The `window` of the model entry wins over the window
+of the cache. When the client knows no window, the footer has no window.
 
-`DSPY_CONTEXT_WINDOW`, a whole number above 0, wins over the window of the endpoint. When the request fails, the
-footer has no window.
+A change of the model with `/model` gives new levels and a new window to the footer, `/reasoning` and `/status`. The
+change runs no refresh, so a model with no entry in the cache has no levels until `/models refresh`.
+[Providers and models](providers.md) tells more.
 
 The levels that `/reasoning` takes are `none` and the levels of the endpoint. When the endpoint gives no levels, they are
-`none`, `low`, `medium` and `high`. The level `none` asks the model for no reasoning. A new session gets the effort of
-`DSPY_REASONING_EFFORT`. With no such variable and with `DSPY_NATIVE_REASONING=true`, it gets `low`. Else the
-session sends no effort.
+`none`, `low`, `medium` and `high`. The level `none` asks the model for no reasoning. A new session gets the options of the model
+entry, for example `{"reasoning_effort": "low"}`. With no effort in the options and with `nativeReasoning`, it gets
+`low`. Else the session sends no effort.
 
 ```text
 › /reasoning
@@ -181,6 +181,9 @@ gets the same text.
 | `/config` | show the settings: the model, the mode, the guard, the limits and the sandbox | [The settings](#the-settings) tells more. |
 | `/reasoning-display [off|line|short|full]` | show or set how much of the reasoning of a step the client shows | It changes only the screen. The history keeps the rows that it printed. |
 | `/reasoning [LEVEL]` | show the reasoning effort and its levels, or set the reasoning effort of the next steps | The level must be one of the levels of the model. |
+| `/model [NAME]` | show the model of the session and the enabled models, or change the model of the next steps | In the line editor, `/model` shows a picker. [Providers and models](providers.md#model) tells more. |
+| `/models [--all]` | list the enabled models of each provider, or each known model with its state | `/models enable`, `disable`, `add`, `refresh` and `default` change the files. [Providers and models](providers.md#models) tells more. |
+| `/providers` | list the providers, with no key and no value of a header | `/providers add`, `key`, `url`, `header`, `enable`, `disable`, `remove` and `import` change the files. [Providers and models](providers.md#providers) tells more. |
 | `/show ID` | show the cell ID or the call ID of the session in full, for example 12 or 12.0 | A cell shows its full form. A call shows all of its result. |
 | `/inspect` | start the inspector of the journals, and show the link to this session | When the port is taken, it uses the inspector of another client of the root, or a free port. [The inspector](inspector.md) tells more. |
 | `/goal` | show the goal and the goal loop | `/status` shows the same lines when the session has a goal or a loop. |
@@ -221,9 +224,9 @@ the client shows to you for the same line.
 
 | Commands | What happens |
 |---|---|
-| `/status`, `/config`, `/jobs`, `/reasoning` and `/goal` | They show a state, so they run at once. |
-| `/reasoning LEVEL`, `/goal set TEXT`, `/goal off` and `/inspect` | They change something, so the call waits for your approval. The turn ends, and you type `/allow` to run it. |
-| Each other command, for example `/allow`, `/goal on`, `/close`, `/stop` and `/open` | Only you type it. The cell gets an error with the reason. |
+| `/status`, `/config`, `/jobs`, `/reasoning`, `/goal`, `/model`, `/models`, `/models --all` and `/providers` | They show a state, so they run at once. |
+| `/reasoning LEVEL`, `/goal set TEXT`, `/goal off`, `/inspect`, `/model NAME`, and `/models` with `enable`, `disable`, `add`, `refresh` or `default` | They change something, so the call waits for your approval. The turn ends, and you type `/allow` to run it. |
+| Each other command, for example `/allow`, `/goal on`, `/close`, `/stop`, `/open` and each `/providers` line with a word after `/providers` | Only you type it. The cell gets an error with the reason. |
 
 The kernel starts a goal loop only for you, and it refuses `/close` while a turn is open, and a cell always runs in a
 turn. So `/goal on` and `/close` stay with you. Only a session that you own (a work session that you started, or the
@@ -241,14 +244,15 @@ controller) can run a change. A session that another session started can only ru
 | Ctrl-D on an empty line | Ends the client, as `/quit`. |
 | Ctrl-O | Switches the detail of the cells. |
 | Up and Down | Give the earlier lines. |
-| Tab | Completes the commands, `once`, `turn` and `session` after `/allow` (also after `/allow N`), the views after `/reasoning-display`, and the levels after `/reasoning`. |
+| Tab | Completes the commands, `once`, `turn` and `session` after `/allow` (also after `/allow N`), the views after `/reasoning-display`, the levels after `/reasoning`, the names of the visible models after `/model`, and the words after `/models` and `/providers`. |
 | Esc | The client gives it no action. |
 
 The line editor turns off the signals of the terminal, so Ctrl-C is a key and never a signal. A job of the session
 never gets a SIGINT from your Ctrl-C. A `kill -INT` of the client process does the same as Ctrl-C on an empty line.
 
 The client keeps the lines that you type in `<root>/history`, by default `~/.dspy4s/harness/history`. The file keeps
-the last 1000 lines, and the client masks each known secret in a line before it keeps the line.
+the last 1000 lines, and the client masks each known secret in a line before it keeps the line. A masked line, for
+example the key of `/providers add`, does not go into the file.
 
 ## The settings
 

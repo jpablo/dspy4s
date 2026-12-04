@@ -5,7 +5,6 @@ import dspy4s.harness.guest.JobStatus
 import dspy4s.harness.host.{Behind, Feed, HostError, SessionHandle}
 import dspy4s.harness.kernel.*
 import dspy4s.harness.kernel.TestStates.*
-import dspy4s.lm.providers.OpenAiLanguageModel
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.json.Json
 
@@ -367,7 +366,7 @@ class CliLaws extends munit.FunSuite:
     assert(!secrets.maskText("the token fake-token-value-0123456789").contains("fake-token-value"))
   }
 
-  // ── The variables file: <home>/.dspy4s/harness/.env ──
+  // ── The .env files of the import (docs/code-harness/PROVIDERS.md, 9) ──
 
   test("CLI: the variables file gives NAME=VALUE lines, skips blank lines and comments, and reads export and quotes") {
     val text = """# a comment
@@ -411,62 +410,37 @@ class CliLaws extends munit.FunSuite:
     Support.remove(dir)
   }
 
-  test("CLI: a variable of the process wins over the variables file") {
-    val file    = Map("DSPY_MODEL" -> "file-model", "DSPY_EXCHANGES" -> "off")
-    val process = Map("DSPY_MODEL" -> "process-model", "PATH" -> "/fake/bin")
-    assertEquals(
-      EnvFile.merge(file, process),
-      Map("DSPY_MODEL" -> "process-model", "DSPY_EXCHANGES" -> "off", "PATH" -> "/fake/bin")
-    )
+  test("CLI start: the first start imports the .env files once, and a later start does not import them again") {
+    val home   = Files.createTempDirectory("dspy4s-cli-home-")
+    val folder = Files.createDirectories(home.resolve(".dspy4s/harness"))
+    Files.writeString(folder.resolve(".env.fake"), "OPENAI_BASE_URL=http://127.0.0.1:9/v1\nDSPY_MODEL=fake-model\n")
+    Files.writeString(folder.resolve(".env"), "OPENAI_BASE_URL=http://127.0.0.1:9/v1\nDSPY_MODEL=fake-model\n")
+    def run(): String =
+      val cli = cliProcess(home, "--root", home.resolve("host").toString, "--script", home.toString)
+      cli.getOutputStream.write("/model\n/quit\n".getBytes(UTF_8))
+      cli.getOutputStream.close()
+      assert(cli.waitFor(120, TimeUnit.SECONDS), "the client did not end")
+      val output = String(cli.getInputStream.readAllBytes(), UTF_8)
+      assertEquals(cli.exitValue(), 0, output)
+      output
+    val first = run()
+    assert(first.contains("The import made the provider fake (http://127.0.0.1:9/v1)."), first)
+    assert(first.contains("The model of the session is fake/fake-model."), first)
+    assert(Files.isRegularFile(folder.resolve("providers/fake.json")), first)
+    val second = run()
+    assert(!second.contains("The import made"), second)
+    assert(second.contains("The model of the session is fake/fake-model."), second)
+    Support.remove(home)
   }
 
-  test("CLI: the base URL and the key come from one place, so a key of the process never goes to a URL of the file") {
-    val processBoth = Map("OPENAI_BASE_URL" -> "http://fake-process/v1", "OPENAI_API_KEY" -> "fake-process-key-0123")
-    val baseOnly    = EnvFile.merge(Map("OPENAI_BASE_URL" -> "http://fake-file/v1"), processBoth)
-    assertEquals(baseOnly.get("OPENAI_BASE_URL"), Some("http://fake-file/v1"))
-    assertEquals(baseOnly.get("OPENAI_API_KEY"), None)
-    val keyOnly = EnvFile.merge(Map("OPENAI_API_KEY" -> "fake-file-key-0123"), processBoth)
-    assertEquals(keyOnly.get("OPENAI_API_KEY"), Some("fake-file-key-0123"))
-    assertEquals(keyOnly.get("OPENAI_BASE_URL"), None)
-    assertEquals(EnvFile.merge(Map("DSPY_MODEL" -> "m"), processBoth) -- Set("DSPY_MODEL"), processBoth)
-  }
-
-  test("CLI: the mask covers the secrets of the process and of the variables file, also two values of one name") {
-    val secrets = Cli.secretsOf(
-      Map("OPENAI_API_KEY" -> "fake-process-key-0123"),
-      Map("OPENAI_API_KEY" -> "fake-file-key-4567", "FAKE_API_TOKEN" -> "fake-token-value-89ab")
-    )
-    val masked = secrets.maskText("fake-process-key-0123 fake-file-key-4567 fake-token-value-89ab")
-    assert(!masked.contains("fake-"), masked)
-  }
-
-  test("CLI: the model takes the base URL, the key and the reasoning flag from the variables, and fails with no key") {
-    val env = Map(
-      "OPENAI_BASE_URL"       -> "http://fake-endpoint/v1",
-      "OPENAI_API_KEY"        -> "fake-key-0123",
-      "DSPY_NATIVE_REASONING" -> "true"
-    )
-    Cli.modelOf("fake-model", env) match
-      case lm: OpenAiLanguageModel =>
-        assertEquals(
-          (lm.model, lm.client.baseUrl, lm.client.apiKey),
-          ("fake-model", "http://fake-endpoint/v1", "fake-key-0123")
-        )
-        assert(lm.supportsReasoning, "the reasoning flag did not apply")
-      case other => fail(s"not an OpenAI model: $other")
-    assertEquals(Cli.modelOf("fake-model", env - "OPENAI_API_KEY").id, "none")
-  }
-
-  test("CLI start: the client reads the variables file of its home folder, and a bad value there stops it") {
+  test("CLI start: --model with a name that no enabled model has stops the client with the exit code 2") {
     val home = Files.createTempDirectory("dspy4s-cli-home-")
-    Files.createDirectories(EnvFile.pathOf(home).getParent)
-    Files.writeString(EnvFile.pathOf(home), "DSPY_SUMMARY_OPTIONS=[1]\n")
-    val cli = cliProcess(home, "--root", home.resolve("host").toString, home.toString)
+    val cli  = cliProcess(home, "--root", home.resolve("host").toString, "--model", "fake-missing", home.toString)
     cli.getOutputStream.close()
     assert(cli.waitFor(120, TimeUnit.SECONDS), "the client did not end")
     val output = String(cli.getInputStream.readAllBytes(), UTF_8)
     assertEquals(cli.exitValue(), 2, output)
-    assert(output.contains("DSPY_SUMMARY_OPTIONS"), output)
+    assert(output.contains("No enabled model is named fake-missing."), output)
     Support.remove(home)
   }
 
@@ -478,7 +452,7 @@ class CliLaws extends munit.FunSuite:
     val command =
       Vector(java, s"-Duser.home=$home", "-cp", System.getProperty("java.class.path"), "dspy4s.harness.cli.Cli")
     val builder = ProcessBuilder((command ++ args)*).redirectErrorStream(true)
-    builder.environment().keySet().removeIf(name => name.startsWith("DSPY_") || EnvFile.connection.contains(name)): Unit
+    builder.environment().keySet().removeIf(name => name.startsWith("DSPY_") || name.startsWith("OPENAI_")): Unit
     builder.start()
 
   test("CLI start: the time from the start of a JVM to the first prompt, and the end at /quit, with no SLF4J warning") {
@@ -662,10 +636,11 @@ class CliLaws extends munit.FunSuite:
         false,
         None,
         "",
-        () => ModelFacts.unknown,
-        ClientFacts(root, "", false, port),
+        _ => ModelFacts.unknown,
+        ClientFacts(root, _ => "", false, port),
         _ => (),
-        _ => None
+        _ => None,
+        None
       ): Unit
     }
     try

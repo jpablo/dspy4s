@@ -165,23 +165,27 @@ dspy4s-harness --no-memory-calls
 
 ## The options of the summary requests
 
-`DSPY_SUMMARY_OPTIONS` holds a JSON object. Each summary request sends it as the option bag of the
-provider. The variable can come from the environment or from the file `~/.dspy4s/harness/.env`.
+The field `summaryOptions` of the model entry holds a JSON object. Each summary request sends it as the option bag of
+the provider. The summaries use the model of the session, so a change with `/model` also changes the summary requests.
+[Providers and models](providers.md#the-files) tells more.
 
-| `DSPY_SUMMARY_OPTIONS` | `DSPY_NATIVE_REASONING` | The options of each summary request |
+| `summaryOptions` | `nativeReasoning` | The options of each summary request |
 |---|---|---|
-| not set, or blank | `true` | `{"reasoning_effort": "none"}` |
-| not set, or blank | not set, or another value | no option |
+| not set | `true` | `{"reasoning_effort": "none"}` |
+| not set | `false` or not set | no option |
 | `{}` | any value | no option |
 | another JSON object | any value | that object |
-| a text that is not a JSON object | any value | the client stops with an error and the exit code 2 |
+
+A provider file with a `summaryOptions` that is not a JSON object is not right, and the client prints its problem.
 
 A summary line needs no reasoning. Set the options that turn off the reasoning on your endpoint. For example, a model
-on vLLM that reasons can take this object:
+on vLLM that reasons can take this entry:
 
-```bash
-export DSPY_SUMMARY_OPTIONS='{"chat_template_kwargs": {"enable_thinking": false}}'
+```json
+"my-model": { "enabled": true, "summaryOptions": { "chat_template_kwargs": { "enable_thinking": false } } }
 ```
+
+The first start imports `DSPY_SUMMARY_OPTIONS` of a `.env` file into `summaryOptions`.
 
 `/reasoning` changes only the policy calls. It does not change the summary requests.
 

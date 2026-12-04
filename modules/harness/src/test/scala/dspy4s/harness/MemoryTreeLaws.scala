@@ -568,13 +568,27 @@ class MemoryTreeLaws extends munit.FunSuite:
     )
     val lm = summaries()
     Models.withModel(lm) {
-      val tree = MemoryTree.withLeaves(LineStore.inMemory(), viewChars = AllMerges, options = options)
+      val tree = MemoryTree.withLeaves(LineStore.inMemory(), viewChars = AllMerges, options = () => options)
       updated(tree, chat(2, output = 700), tree.empty): Unit
     }
     assert(!lm.requests.isEmpty, "the update made no leaf call")
     lm.requests.asScala.foreach(request =>
       assert(request.options.fields.exists(_._1 == "chat_template_kwargs"), request.options.toString)
     )
+  }
+
+  test("Memory tree: each leaf request reads the option bag at its own time, so a new model of the session applies") {
+    // docs/code-harness/PROVIDERS.md, rule 7: `/model` changes the summary options of the next summary.
+    val made    = AtomicInteger(0)
+    val options = () => DynamicValues.record("fake_call" -> DynamicValues.string(made.incrementAndGet().toString))
+    val lm      = summaries()
+    Models.withModel(lm) {
+      val tree = MemoryTree.withLeaves(LineStore.inMemory(), viewChars = AllMerges, options = options)
+      updated(tree, chat(2, output = 700), tree.empty): Unit
+    }
+    val seen = lm.requests.asScala.toVector.flatMap(_.options.fields.collect { case ("fake_call", v) => v })
+    assert(seen.size >= 2, s"the update made ${seen.size} leaf calls")
+    assertEquals(seen.distinct.size, seen.size, seen.toString)
   }
 
   test("Memory tree: the store gets the lines of each round, so an update that breaks keeps the rounds before it") {
@@ -750,7 +764,7 @@ class MemoryTreeLaws extends munit.FunSuite:
     )
     val lm = tooLong(_ => Right("short"))
     Models.withModel(lm) {
-      val tree = MemoryTree.withLeaves(LineStore.inMemory(), viewChars = AllMerges, options = options)
+      val tree = MemoryTree.withLeaves(LineStore.inMemory(), viewChars = AllMerges, options = () => options)
       updated(tree, chat(1, output = 900), tree.empty): Unit
     }
     assert(shortenCalls(lm) > 0, "the update made no shorten call")

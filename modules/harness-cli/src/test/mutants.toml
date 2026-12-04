@@ -40,13 +40,6 @@ new = "else if wanted < 0 && served.port != wanted then"
 
 # ── The facts of the model (CLI_SCREEN.md, 14.8) ──
 
-[[mutant]]
-name = "Mutant: the levels come only from reasoning_effort_levels, not from effort.supported_levels"
-[[mutant.edit]]
-file = "ModelFacts.scala"
-old = "if listed.nonEmpty then listed else names(field(entry, \"effort\").flatMap(field(_, \"supported_levels\")))"
-new = "listed"
-
 # ── The Markdown of the text of the model (CLI_SCREEN.md, 15) ──
 
 [[mutant]]
@@ -551,8 +544,8 @@ new = "moved(pick.at - 1)"
 name = "Mutant: Enter opens the first session, not the selected session"
 [[mutant.edit]]
 file = "Picker.scala"
-old = "rows.lift(pick.at).fold(PickNext.Stay(pick))"
-new = "rows.lift(0).fold(PickNext.Stay(pick))"
+old = "rows.lift(pick.at).fold[PickNext[A]](PickNext.Stay(pick))"
+new = "rows.lift(0).fold[PickNext[A]](PickNext.Stay(pick))"
 
 [[mutant]]
 name = "Mutant: Esc does not end the picker"
@@ -739,3 +732,157 @@ name = "Mutant: a message of the person in a replay keeps its control characters
 file = "Screen.scala"
 old = "def typed(text: String, glyphs: Glyphs): Vector[Row] = marked(glyphs.prompt, Tone.Accent, text)"
 new = 'def typed(text: String, glyphs: Glyphs): Vector[Row] = Vector(Row(Vector(Span(s"${glyphs.prompt} ", Tone.Accent), Span(text, Tone.Plain))))'
+
+# ── The lines of the models and the providers (docs/code-harness/PROVIDERS.md, 6) ──
+#
+# The laws of ModelLinesLaws, ModelPickerLaws, ConsoleLaws and CliLaws kill these mutants. Each name holds "(models)",
+# so `--only "(models)"` runs only them.
+
+[[mutant]]
+name = "Mutant: (models) /models --all parses as /models"
+[[mutant.edit]]
+file = "Lines.scala"
+old = "=> Some(ModelsLine.All)"
+new = "=> Some(ModelsLine.Visible)"
+
+[[mutant]]
+name = "Mutant: (models) /model NAME with the model of the session sends a change (rule 4)"
+[[mutant.edit]]
+file = "ModelDesk.scala"
+old = 'if c.pairOf(current).contains(pair) then Right((None, s"The session already uses ${pair.fullName}."))'
+new = 'if false then Right((None, s"The session already uses ${pair.fullName}."))'
+
+[[mutant]]
+name = "Mutant: (models) /providers shows the key"
+[[mutant.edit]]
+file = "ModelDesk.scala"
+old = 'val key     = file.key.map(_ => "key set")'
+new = 'val key     = file.key.map(k => s"key $k")'
+
+[[mutant]]
+name = "Mutant: (models) a typed key gets no mask"
+[[mutant.edit]]
+file = "ModelDesk.scala"
+old = 'secrets.add(Map(s"provider $name key" -> key))'
+new = 'secrets.add(Map.empty)'
+
+[[mutant]]
+name = "Mutant: (models) a typed value of a header gets no mask"
+[[mutant.edit]]
+file = "ModelDesk.scala"
+old = """secrets.add(Map(s"provider $name header $header" -> value))
+                  s"The provider $name sends the header $header. The next call uses it.\""""
+new = """secrets.add(Map.empty)
+                  s"The provider $name sends the header $header. The next call uses it.\""""
+
+[[mutant]]
+name = "Mutant: (models) a removal asks no question"
+[[mutant.edit]]
+file = "ModelDesk.scala"
+old = 'if !answers.confirm(s"Type yes to delete the provider $name: its file and its list of models.") then'
+new = 'if false then'
+
+[[mutant]]
+name = "Mutant: (models) the plain console reads a key"
+[[mutant.edit]]
+file = "ModelDesk.scala"
+old = 'if !answers.masks then Left(s"Type the key in the line editor, or use /providers key $name env VARIABLE.")'
+new = 'if false then Left(s"Type the key in the line editor, or use /providers key $name env VARIABLE.")'
+
+[[mutant]]
+name = "Mutant: (models) a refresh reads the providers that are not enabled (rule 1)"
+[[mutant.edit]]
+file = "ModelDesk.scala"
+old = "provider.fold(c.names.filter(n => c.providers(n).enabled))(Vector(_))"
+new = "provider.fold(c.names)(Vector(_))"
+
+[[mutant]]
+name = "Mutant: (models) a failed refresh removes the cache of the provider"
+[[mutant.edit]]
+file = "ModelDesk.scala"
+old = "case (cat, _)                     => cat"
+new = "case (cat, (name, _))             => cat.copy(listed = cat.listed - name)"
+
+[[mutant]]
+name = "Mutant: (models) the facts keep a catalog for ever"
+[[mutant.edit]]
+file = "ModelDesk.scala"
+old = "if at > now() - FactsMillis then kept"
+new = "if at > now() - FactsMillis * 1_000_000L then kept"
+
+[[mutant]]
+name = "Mutant: (models) a change of the desk does not show in the facts at once"
+[[mutant.edit]]
+file = "ModelDesk.scala"
+old = "recent.set((Long.MinValue, ModelCatalog()))"
+new = "recent.set(recent.get)"
+
+[[mutant]]
+name = "Mutant: (models) the window of the cache wins over the window of the entry"
+[[mutant.edit]]
+file = "ModelDesk.scala"
+old = "ModelFacts(c.entry(pair).flatMap(_.window).orElse(listed.flatMap(_.window)), listed.fold(Vector.empty)(_.levels))"
+new = "ModelFacts(listed.flatMap(_.window).orElse(c.entry(pair).flatMap(_.window)), listed.fold(Vector.empty)(_.levels))"
+
+[[mutant]]
+name = "Mutant: (models) the picker marks no model of the session"
+[[mutant.edit]]
+file = "ModelDesk.scala"
+old = 'c.visible.map(p => ModelItem(p, factsWords(c, p).stripPrefix(", "), pair.contains(p)))'
+new = 'c.visible.map(p => ModelItem(p, factsWords(c, p).stripPrefix(", "), pair.isEmpty && pair.contains(p)))'
+
+[[mutant]]
+name = "Mutant: (models) the picker starts on the first model"
+[[mutant.edit]]
+file = "ModelPicker.scala"
+old = "Picker.fitted(Pick(at = items.indexWhere(_.current).max(0)), items.size, window)"
+new = "Picker.fitted(Pick(), items.size, window)"
+
+[[mutant]]
+name = "Mutant: (models) the search of the picker reads only the model id"
+[[mutant.edit]]
+file = "ModelPicker.scala"
+old = "items.filter(_.pair.fullName.toLowerCase(Locale.ROOT).contains(query))"
+new = "items.filter(_.pair.model.toLowerCase(Locale.ROOT).contains(query))"
+
+[[mutant]]
+name = "Mutant: (models) a text of the feed goes into the rows of a picker"
+[[mutant.edit]]
+file = "Console.scala"
+old = "case Some(texts) => held = Some(texts :+ text)"
+new = "case Some(texts) => printNow((texts :+ text).last)"
+
+[[mutant]]
+name = "Mutant: (models) a masked line shows the key"
+[[mutant.edit]]
+file = "Console.scala"
+old = "Some(reader.readLine(shown, '*'))"
+new = "Some(reader.readLine(shown))"
+
+[[mutant]]
+name = "Mutant: (models) the model of the picker does not go to the session"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "case Some(Some(chosen)) => change(chosen.fullName)"
+new = "case Some(Some(chosen)) => print(chosen.fullName)"
+
+[[mutant]]
+name = "Mutant: (models) --model goes with --list"
+[[mutant.edit]]
+file = "CliArgs.scala"
+old = "case Nil if got.list && got.model.nonEmpty"
+new = "case Nil if false && got.model.nonEmpty"
+
+[[mutant]]
+name = "Mutant: (models) the first start does not import the .env files"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "if !store.initialized then"
+new = "if false then"
+
+[[mutant]]
+name = "Mutant: (models) a cell changes a provider"
+[[mutant.edit]]
+file = "ModelCommands.scala"
+old = 'Left(s"$line: only the person changes a provider. Tell the person to type the /providers line.")'
+new = 'desk.flatMap(_.providers(ProvidersLine.Import, Answers.none))'

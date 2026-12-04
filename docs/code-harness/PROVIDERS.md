@@ -1,7 +1,7 @@
 # The providers and the models of the client: a proposal
 
-Status: spec, 2026-12-03. No code yet. The user asked for this feature on 2026-12-03 and took the choices of section
-11 on the same day.
+Status: built, 2026-12-03. The user asked for this feature on 2026-12-03 and took the choices of section 11 on the
+same day. The code has steps 1 to 7 of section 12. Section 14 gives the differences between the code and this spec.
 
 Now a person sets the model in `~/.dspy4s/harness/.env`, and changes the model with an edit of that file and a new
 start. This spec gives a model with three parts:
@@ -380,3 +380,31 @@ The laws come first in each step, and each law fails before its change.
   `openai`.
 - The keychain of the system for the keys (choice 2).
 - The query parameters of the URL, for example the `api-version` of Azure OpenAI (choice 10).
+
+## 14. What the code changed
+
+The code follows this spec, with these differences and additions:
+
+- **Rule 7.** A new model keeps the effort of the session only when the options of its entry have an effort. So a
+  model with no effort gets no effort. The levels of the new model are the levels that `/reasoning` takes for it:
+  `none`, and the levels of the cache, or `low`, `medium` and `high` when the cache lists no levels for it
+  (`ModelFacts.choices`).
+- **`/providers add`.** After the add, the client runs a refresh and prints a hint: `/models --all` and
+  `/models enable NAME`. The person does not pick the models in the same command.
+- **The plain console.** `/providers add` makes a provider with no key, as section 6.3 says. `/providers key` and
+  `/providers header` with no `env` give the error of section 6.3.
+- **The masked line.** JLine gives a masked read no history line, so the client needs no code of its own for the
+  history (`EditorConsole.secret`). Prints of other threads wait while the picker of `/model` has the terminal
+  (`ClientConsole.onTerminal`).
+- **The root model.** The `RuntimeContext` of the host holds a model that always fails (`NoModel`). Each call takes
+  the model of its session from the resolver, so a call that does not do so fails at once.
+- **The variables.** The client does not read `DSPY_SUMMARY_OPTIONS` and `DSPY_CONTEXT_WINDOW` of the process
+  anymore. Only the import reads them, from a `.env` file. `DSPY_EXCHANGES` and `NO_COLOR` stay.
+- **The errors of a provider file.** The error of a file that does not decode keeps only the words and the offset of
+  the codec, because the dump of the text can show a key (`ProviderStore.placeOf`).
+- **The facts.** The footer reads the provider files at most once a second. A change of a command of the client
+  shows at once.
+- **The names.** `ProviderConnection` is the URL, the key and the headers of a provider.
+  `EnvImport.ReasoningEffort` and `EnvImport.ContextWindow` are the names of the variables of the import.
+- **The pages.** `site/docs/harness/providers.md` tells the commands to a person. `first-run.md` and
+  `terminal-client.md` point to it.

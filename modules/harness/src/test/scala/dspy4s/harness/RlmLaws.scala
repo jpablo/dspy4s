@@ -52,6 +52,9 @@ class RlmLaws extends ScalaCheckSuite:
   private def owner(log: Vector[Logged]): Option[Owner] =
     log.collectFirst { case Logged(_, _, Entry.Activated(_, config)) => config.owner }
 
+  private def modelOf(log: Vector[Logged]): Option[ModelChoice] =
+    log.collectFirst { case Logged(_, _, Entry.Activated(_, config)) => config.model }
+
   /** The journal of the top session. */
   private def top(journals: Vector[Vector[Logged]]): Vector[Logged] =
     journals.filter(owner(_).contains(Owner.Optimizer)) match
@@ -245,13 +248,18 @@ class RlmLaws extends ScalaCheckSuite:
     }
   }
 
-  test("RLM: the inputs of rlm are String vals of the child, and the Input entry of the child holds them") {
+  test(
+    "RLM: the inputs of rlm are String vals of the child, the Input entry of the child holds them, and the child has the model of its parent"
+  ) {
     val parent = """submit(rlm[String]("FAKE-READ-TASK", Map("doc" -> "fake doc")))"""
     val model  = ScriptLm(policy("delegate", Some(parent)), policy("read", Some("submit(doc.toUpperCase)")))
     call(model) { (_, result, journals) =>
       assertEquals(result, Right(Answer("FAKE DOC")), journals.mkString("\n"))
       val child = kids(journals).headOption.getOrElse(fail("no child journal"))
       assertEquals(inputs(child), Vector(Map("doc" -> Json.String("fake doc"))))
+      // PROVIDERS.md, rule 8.
+      assertEquals(modelOf(child), modelOf(top(journals)))
+      assert(modelOf(child).nonEmpty, child.toString)
       assert(text(model, 1).contains("val doc: String"), text(model, 1).take(3_000))
     }
   }

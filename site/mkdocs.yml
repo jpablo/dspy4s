@@ -127,6 +127,7 @@ nav:
       - harness/index.md
       - First run: harness/first-run.md
       - The terminal client: harness/terminal-client.md
+      - Providers and models: harness/providers.md
       - The guest API: harness/guest-api.md
       - The sandbox and approvals: harness/sandbox.md
       - Sessions and the controller: harness/sessions.md

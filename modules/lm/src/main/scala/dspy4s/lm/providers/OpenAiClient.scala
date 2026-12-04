@@ -20,11 +20,16 @@ final case class OpenAiClient(
     /** The path of the completions API. A request in the mode `LmMode.Text` goes here (see [[invoke]], upstream
       * `litellm_text_completion` in `dspy/clients/lm.py`).
       */
-    completionsEndpoint: String = "/completions"
+    completionsEndpoint: String = "/completions",
+    /** More headers of each request and each stream of this client, for example a project header, or the key of a
+      * provider that reads it from a header of its own (docs/code-harness/PROVIDERS.md, 4.1). Their values can be
+      * secrets, as the key is.
+      */
+    headers: Map[String, String] = Map.empty
 ):
-  private val headers: Map[String, String] = Map(
-    "Authorization" -> s"Bearer $apiKey"
-  )
+  /** The headers of each request: [[headers]], and `Authorization: Bearer <key>` when the key is not empty. */
+  private val requestHeaders: Map[String, String] = headers ++
+    Option.when(apiKey.nonEmpty)("Authorization" -> s"Bearer $apiKey")
 
   /** The value of the `stream` key of a stream body. */
   private val streamOn: DynamicValue = Schema[Boolean].toDynamicValue(true)
@@ -42,7 +47,7 @@ final case class OpenAiClient(
     *   the model of the request, for the details of an error
     */
   def post(endpoint: String, body: DynamicValue, model: Option[String]): Either[DspyError, String] =
-    transport.sendJson(url(endpoint), headers, DynamicJson.encode(body))
+    transport.sendJson(url(endpoint), requestHeaders, DynamicJson.encode(body))
       .left.map(OpenAiErrors.withRequestDetails(_, model))
       .flatMap { response =>
         if response.isSuccess then Right(response.body)
@@ -103,7 +108,7 @@ final case class OpenAiClient(
       case LmMode.Responses => (body.updated(WireKeys.stream, streamOn), responsesEvent(model))
       case LmMode.Chat      => (withStreamOptions(body), chatChunk(model, _.toLmChunk))
       case LmMode.Text      => (withStreamOptions(body), chatChunk(model, _.toTextLmChunk))
-    transport.streamSse(url(endpointOf(mode)), headers, DynamicJson.encode(streamBody))
+    transport.streamSse(url(endpointOf(mode)), requestHeaders, DynamicJson.encode(streamBody))
       .left.map(OpenAiErrors.withRequestDetails(_, model))
       .flatMap { response =>
         if response.isSuccess then Right(parseSse(response.dataLines, response.failure, model, read))

@@ -109,7 +109,12 @@ final case class Harness[I, O](
       host   : HostThreads,
       id     : SessionId
   )(using RuntimeContext): Either[DspyError, TurnOutcome] =
-    val config  = sessionConfig(0, text, Scope.Fork(fork.toString, env.workspace.fold("")(_.toString)))
+    val config = sessionConfig(
+      0,
+      text,
+      Scope.Fork(fork.toString, env.workspace.fold("")(_.toString)),
+      ModelChoice(Harness.modelName, Map.empty)
+    )
     val profile = Profiles.forMode(env.mode, Layout.real(fork), layout, env.hosts, env.backend.exists(_.closesNames))
     val shell   = SandboxedShell(config, layout, env.hosts, env.backend, limits.execTimeout)
     val files   = LocalFiles(fork, profile, layout.secretNames)
@@ -230,7 +235,8 @@ final case class Harness[I, O](
     )
     val id      = Harness.newId()
     val journal = MemoryJournal(() => System.currentTimeMillis(), env.secrets)
-    val config  = sessionConfig(depth, text, tree.scope)
+    // A child starts with the model of its parent, with its options (PROVIDERS.md, rule 8).
+    val config  = sessionConfig(depth, text, tree.scope, parentJournal.state.config.model)
     val outcome =
       try
         val source = Source.Parent(parent, Harness.openCall(parentJournal))
@@ -246,9 +252,9 @@ final case class Harness[I, O](
       case Left(error) => throw IllegalStateException(s"rlm: the child failed: ${error.message}")
 
   /** The configuration of a session at `depth` (8.1): a program turn with the mode of `modeAt`, the owner `Optimizer`
-    * at the top and `Cell` for a child, and the preamble `text`.
+    * at the top and `Cell` for a child, the preamble `text`, and the model `model`.
     */
-  private def sessionConfig(depth: Int, text: String, scope: Scope)(using RuntimeContext): SessionConfig =
+  private def sessionConfig(depth: Int, text: String, scope: Scope, model: ModelChoice): SessionConfig =
     val mode = modeAt(depth)
     SessionConfig(
       kind = TurnKind.Program,
@@ -260,7 +266,7 @@ final case class Harness[I, O](
       owner = if depth == 0 then Owner.Optimizer else Owner.Cell,
       guard = Guard.allowAll,
       preamble = text,
-      model = ModelChoice(Harness.modelName, Map.empty),
+      model = model,
       goal = None,
       env = Set.empty
     )

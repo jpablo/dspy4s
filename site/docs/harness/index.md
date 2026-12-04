@@ -75,15 +75,16 @@ Each module is a folder in `modules/`. The table starts with the guest API and e
 | `harness-repl` | The Scala 3 REPL of the cells: capture checking, safe mode, the givens of the mode, and the API reference. |
 | `harness-sandbox` | The OS sandbox of the commands: Seatbelt, bubblewrap, the allowlist of variables, and the proxy of the host list. |
 | `harness` | The loop of a turn, the handlers of the guest API, the context strategies, and the mask of secrets. A `Harness` is also a dspy4s `Module[I, O]` for one task. |
-| `harness-host` | The session host: a SQLite file for each journal, the catalog, the feeds of the clients, the jobs, the scopes and the controller. |
+| `harness-host` | The session host: a SQLite file for each journal, the catalog, the feeds of the clients, the jobs, the scopes, the controller, and the provider files. |
 | `harness-inspect` | The inspector: a local web server that reads the journals and the exchange files of a root. |
-| `harness-cli` | The terminal client: the arguments, the `.env` file, the screen and the commands. |
+| `harness-cli` | The terminal client: the arguments, the screen, the commands, and the commands of the providers and the models. |
 | `harness-mcp` | An early MCP server. It gives another agent a REPL over stdio. Its cells can read files and keep values. |
 
 ## The pages of this section
 
 - [First run](first-run.md): build the client, give it a model, and run a first session.
 - [The terminal client](terminal-client.md): the screen, the commands and the keys of the client.
+- [Providers and models](providers.md): the endpoints and the models of the client, and the change of the model of a session.
 - [The guest API](guest-api.md): the functions that a cell calls, and the modes.
 - [The sandbox and approvals](sandbox.md): what a command can do, and how you allow a call that asks for approval.
 - [Sessions and the controller](sessions.md): the files of a host, the reopen of a session, and the controller.

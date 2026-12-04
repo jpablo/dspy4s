@@ -372,8 +372,13 @@ class ProfileLaws extends ScalaCheckSuite:
       ".config/git/credentials",
       ".pgpass",
       ".vault-token",
-      ".terraform.d/credentials.tfrc.json"
+      ".terraform.d/credentials.tfrc.json",
+      ".dspy4s/harness/providers/fake.json",
+      ".dspy4s/harness/.env"
     ).foreach(name => assert(found.exists(home.resolve(name).startsWith), name))
+    // The other files of the harness folder stay open: the cache of the model lists and the settings hold no secret.
+    Vector(".dspy4s/harness/cache/models/fake.json", ".dspy4s/harness/settings.json")
+      .foreach(name => assert(!found.exists(home.resolve(name).startsWith), name))
   }
 
   property("Index: after each change of the files, the index gives the secret files of a new walk") {

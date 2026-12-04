@@ -38,8 +38,12 @@ class PickerLaws extends ScalaCheckSuite:
   )
 
   /** The state after each key of `keys`, up to the first key that ends the picker, and how it ended. */
-  private def walk(listed: Vector[Listed], keys: List[PickKey], window: Int): (Vector[Pick], Option[PickNext]) =
-    keys.foldLeft((Vector(Picker.start(listed, folder)), Option.empty[PickNext])) {
+  private def walk(
+      listed: Vector[Listed],
+      keys  : List[PickKey],
+      window: Int
+  ): (Vector[Pick], Option[PickNext[SessionId]]) =
+    keys.foldLeft((Vector(Picker.start(listed, folder)), Option.empty[PickNext[SessionId]])) {
       case ((states, Some(end)), _) => (states, Some(end))
       case ((states, None), key)    => Picker.step(states.last, key, listed, folder, window) match
           case PickNext.Stay(next) => (states :+ next, None)

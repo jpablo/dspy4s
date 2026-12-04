@@ -114,6 +114,32 @@ class StateLaws extends ScalaCheckSuite:
     assertEquals(old.unattendedLimit, TurnLimit.AtMost(8))
   }
 
+  test("Journal codec: a model choice keeps its provider, and a choice from before the providers decodes with none") {
+    // PROVIDERS.md, 10, item 1: a journal from before the providers has no field `provider` in its model choices.
+    val codec  = Schema[Logged].jsonCodec
+    val effort = Map("reasoning_effort" -> Json.String("low"))
+    val old    = Logged(3L, Fixtures.meta, Entry.ModelChanged(ModelChoice("fake-model", effort)))
+    val text   = codec.encodeToString(old)
+    assert(!text.contains("\"provider\""), text)
+    assertEquals(codec.decode(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)), Right(old))
+    assertEquals(old.entry, Entry.ModelChanged(ModelChoice("fake-model", effort, provider = "")))
+    val now = Logged(3L, Fixtures.meta, Entry.ModelChanged(ModelChoice("fake-model", effort, provider = "fake-lab")))
+    assert(codec.encodeToString(now).contains("\"provider\":\"fake-lab\""), codec.encodeToString(now))
+    assertEquals(codec.decode(codec.encode(now)), Right(now))
+    val activated = Logged(
+      0L,
+      Fixtures.meta,
+      Fixtures.activated(Fixtures.config().copy(model =
+        ModelChoice(
+          "fake-model",
+          Map.empty,
+          provider = "fake-lab"
+        )
+      ))
+    )
+    assertEquals(codec.decode(codec.encode(activated)), Right(activated))
+  }
+
   test("Journal codec: each limit of the unattended turns comes back from the text of the facts") {
     val codec = Schema[Logged].jsonCodec
     Vector(Some(TurnLimit.AtMost(8)), Some(TurnLimit.AtMost(20)), Some(TurnLimit.NoLimit), None).foreach { limit =>

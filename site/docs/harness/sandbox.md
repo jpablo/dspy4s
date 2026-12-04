@@ -103,7 +103,8 @@ See [Sessions and the controller](sessions.md).
 ### Secret paths and secret names
 
 The secret paths of the home folder include `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.docker`, `~/.netrc`, `~/.npmrc`,
-`~/.git-credentials`, `~/.config/gh`, `~/.codex/auth.json`, `~/.claude/.credentials.json` and `~/Library/Keychains`.
+`~/.git-credentials`, `~/.config/gh`, `~/.codex/auth.json`, `~/.claude/.credentials.json`, `~/Library/Keychains`,
+`~/.dspy4s/harness/providers` and `~/.dspy4s/harness/.env`.
 `Layout.secretsUnder` in `modules/harness-sandbox/src/main/scala/dspy4s/harness/sandbox/Profile.scala` has the list.
 
 The secret name is `.env`. A file or a folder is secret when its name is `.env` or starts with `.env.`, for example
@@ -124,7 +125,7 @@ exists, on both systems. The two backends close the name for a command in differ
 A command gets only these variables of the harness process: `PATH`, `HOME`, `SHELL`, `TMPDIR`, `TMP`, `TEMP`, `LANG`,
 `LC_ALL`, `LC_CTYPE`, `LOGNAME`, `USER` and `TERM`. `TMPDIR`, `TMP` and `TEMP` point to the private temporary folder. A
 name with `KEY`, `SECRET`, `TOKEN`, `PASSWORD`, `PASSWD`, `CREDENTIAL` or `AUTH` in it never goes through. Thus the key
-of the model provider, for example `OPENAI_API_KEY`, never reaches a command.
+of a provider in a variable of the process (`keyEnv`), for example `OPENAI_API_KEY`, never reaches a command.
 
 ### The network
 

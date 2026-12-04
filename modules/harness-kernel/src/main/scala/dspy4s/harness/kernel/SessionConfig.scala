@@ -32,12 +32,19 @@ enum Owner derives Schema, CanEqual:
 enum TurnKind derives Schema, CanEqual:
   case Chat, Program
 
-/** The model of a session (8.1).
+/** The model of a session (8.1): the model id `model` of the provider `provider`, and the option bag `options` of that
+  * provider (docs/code-harness/PROVIDERS.md).
   *
-  * A proposal for the review: the design gives no type. `options` is the bag of the provider. It holds no key, because
-  * `Activated` holds the configuration (5.6). The host finds the key from the model name.
+  * It holds no key and no URL, because `Activated` holds the configuration (5.6). The host reads the URL and the key of
+  * the provider from the provider file at each call. A journal from before the providers has no `provider`, so it
+  * decodes with `""`, and the host finds the provider by the name search of the model. The default must not change,
+  * because the JSON codec leaves out a field with its default value.
   */
-final case class ModelChoice(model: String, options: Map[String, Json]) derives Schema, CanEqual
+final case class ModelChoice(model: String, options: Map[String, Json], provider: String = "")
+    derives Schema, CanEqual:
+
+  /** The full name `provider/model`, or the model id when the choice has no provider. */
+  def fullName: String = if provider.isEmpty then model else s"$provider/$model"
 
 /** One type for the four kinds of session: the controller, a work session, a child and a rollout (8.1). `Activated`
   * holds it, so it holds no secret (5.6).

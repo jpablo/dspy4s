@@ -52,13 +52,16 @@ class McpLaws extends munit.FunSuite:
     JFiles.writeString(root.resolve("app/.env.local"), "FAKE-LOCAL-VALUE", UTF_8): Unit
     JFiles.createDirectories(root.resolve(".ssh")): Unit
     JFiles.writeString(root.resolve(".ssh/id_fake"), "FAKE-KEY-VALUE", UTF_8): Unit
-    // The workspace is the home folder here, so its .ssh is a secret path.
+    JFiles.createDirectories(root.resolve(".dspy4s/harness/providers")): Unit
+    JFiles.writeString(root.resolve(".dspy4s/harness/providers/fake.json"), "FAKE-PROVIDER-KEY", UTF_8): Unit
+    // The workspace is the home folder here, so its .ssh and its provider files are secret paths.
     val server = McpServer(root, home = root)
     try
       for (path, value) <- Vector(
-                             ".env"           -> "FAKE-ENV-VALUE",
-                             "app/.env.local" -> "FAKE-LOCAL-VALUE",
-                             ".ssh/id_fake"   -> "FAKE-KEY-VALUE"
+                             ".env"                                -> "FAKE-ENV-VALUE",
+                             "app/.env.local"                      -> "FAKE-LOCAL-VALUE",
+                             ".ssh/id_fake"                        -> "FAKE-KEY-VALUE",
+                             ".dspy4s/harness/providers/fake.json" -> "FAKE-PROVIDER-KEY"
                            )
       do
         val (text, failed) = server.runCell(s"""println(read("$path"))""")

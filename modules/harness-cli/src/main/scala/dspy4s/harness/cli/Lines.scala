@@ -52,6 +52,18 @@ enum Line derives CanEqual:
   /** `/goal`, `/goal on [N]`, `/goal off` and `/goal set TEXT`: the goal and the goal loop of the session (8.5). */
   case Goal(goal: GoalLine)
 
+  /** `/model` and `/model NAME`: the model of the session (docs/code-harness/PROVIDERS.md, 6.1). With no name, the
+    * client shows the model and the enabled models. With a name, it sends `ChangeModel` with the pair that the name
+    * search finds, and the next step uses it.
+    */
+  case Model(name: Option[String])
+
+  /** `/models` and its words: the lists of the models and the edits of the models in the provider files (6.2). */
+  case Models(line: ModelsLine)
+
+  /** `/providers` and its words: the list of the providers and the edits of the provider files (6.3). */
+  case Providers(line: ProvidersLine)
+
   /** `/help`: the commands, one line each. */
   case Help
 
@@ -109,6 +121,66 @@ enum GoalLine derives CanEqual:
   /** `/goal set TEXT`: the new goal `text`. */
   case Change(text: String)
 
+/** The words after `/models` (docs/code-harness/PROVIDERS.md, 6.2). */
+enum ModelsLine derives CanEqual:
+
+  /** `/models`: the enabled models of each enabled provider. */
+  case Visible
+
+  /** `/models --all`: each known model of each provider, with its state. */
+  case All
+
+  /** `/models enable NAME...`: each named model can be picked (rule 2). */
+  case Enable(names: Vector[String])
+
+  /** `/models disable NAME...`: each named model cannot be picked. The default stays (rule 9). */
+  case Disable(names: Vector[String])
+
+  /** `/models add PROVIDER ID`: an entry by hand, enabled, for a model that the endpoint does not list. */
+  case Add(provider: String, id: String)
+
+  /** `/models refresh [PROVIDER]`: `GET /models` of one provider, or of each enabled provider (rule 1). */
+  case Refresh(provider: Option[String])
+
+  /** `/models default NAME`: the model of a new session (rule 9). */
+  case Default(name: String)
+
+/** The words after `/providers` (docs/code-harness/PROVIDERS.md, 6.3). */
+enum ProvidersLine derives CanEqual:
+
+  /** `/providers`: each provider, with no key and no value of a header. */
+  case Show
+
+  /** `/providers add NAME URL`: a new provider. The line editor asks for its key on a masked line. */
+  case Add(name: String, url: String)
+
+  /** `/providers key NAME`: a new key on a masked line. */
+  case Key(name: String)
+
+  /** `/providers key NAME env VARIABLE`: the key from the variable `variable`. */
+  case KeyEnv(name: String, variable: String)
+
+  /** `/providers url NAME URL`: a new URL. */
+  case Url(name: String, url: String)
+
+  /** `/providers header NAME HEADER`: the value of the header on a masked line, in `headers`. */
+  case Header(name: String, header: String)
+
+  /** `/providers header NAME HEADER env VARIABLE`: the header from the variable `variable`, in `headersEnv`. */
+  case HeaderEnv(name: String, header: String, variable: String)
+
+  /** `/providers header NAME HEADER remove`: no header `header`. */
+  case HeaderRemove(name: String, header: String)
+
+  /** `/providers enable NAME` and `/providers disable NAME`: the flag of the provider (rule 9). */
+  case Enable(name: String, on: Boolean)
+
+  /** `/providers remove NAME`: the file and the cache of the provider go away, after a confirmation (rule 9). */
+  case Remove(name: String)
+
+  /** `/providers import`: the import of the `.env` files (section 9). */
+  case Import
+
 /** How much of the reasoning of a step the client shows (`/reasoning-display`). `Line` is one line with the size of the
   * reasoning, the default of the line editor. `Short` is the start of the reasoning, the default of the plain lines.
   */
@@ -142,6 +214,10 @@ private def command(words: List[String]): Option[Line] =
       ReasoningView.values.find(_.toString.equalsIgnoreCase(view)).map(v => Line.Reasoning(Some(v)))
     case List("/reasoning")        => Some(Line.Effort(None))
     case List("/reasoning", level) => Some(Line.Effort(Some(level)))
+    case List("/model")            => Some(Line.Model(None))
+    case List("/model", name)      => Some(Line.Model(Some(name)))
+    case "/models" :: rest         => models(rest).map(Line.Models(_))
+    case "/providers" :: rest      => providers(rest).map(Line.Providers(_))
     case "/close" :: rest          => close(rest)
     case List("/sessions")         => Some(Line.Sessions)
     case List("/open", id)         => Option.when(SessionId.valid(id))(Line.Open(SessionId(id)))
@@ -163,6 +239,36 @@ private def goal(words: List[String]): Option[Line] =
     case "set" :: text if text.nonEmpty => Some(GoalLine.Change(text.mkString(" ")))
     case _                              => None
   line.map(Line.Goal(_))
+
+/** The words after `/models` (6.2). Another form gives none. */
+private def models(words: List[String]): Option[ModelsLine] =
+  words match
+    case Nil                                  => Some(ModelsLine.Visible)
+    case List("--all")                        => Some(ModelsLine.All)
+    case "enable" :: names if names.nonEmpty  => Some(ModelsLine.Enable(names.toVector))
+    case "disable" :: names if names.nonEmpty => Some(ModelsLine.Disable(names.toVector))
+    case List("add", provider, id)            => Some(ModelsLine.Add(provider, id))
+    case List("refresh")                      => Some(ModelsLine.Refresh(None))
+    case List("refresh", provider)            => Some(ModelsLine.Refresh(Some(provider)))
+    case List("default", name)                => Some(ModelsLine.Default(name))
+    case _                                    => None
+
+/** The words after `/providers` (6.3). Another form gives none. */
+private def providers(words: List[String]): Option[ProvidersLine] =
+  words match
+    case Nil                                        => Some(ProvidersLine.Show)
+    case List("add", name, url)                     => Some(ProvidersLine.Add(name, url))
+    case List("key", name)                          => Some(ProvidersLine.Key(name))
+    case List("key", name, "env", variable)         => Some(ProvidersLine.KeyEnv(name, variable))
+    case List("url", name, url)                     => Some(ProvidersLine.Url(name, url))
+    case List("header", name, header)               => Some(ProvidersLine.Header(name, header))
+    case List("header", name, header, "env", value) => Some(ProvidersLine.HeaderEnv(name, header, value))
+    case List("header", name, header, "remove")     => Some(ProvidersLine.HeaderRemove(name, header))
+    case List("enable", name)                       => Some(ProvidersLine.Enable(name, on = true))
+    case List("disable", name)                      => Some(ProvidersLine.Enable(name, on = false))
+    case List("remove", name)                       => Some(ProvidersLine.Remove(name))
+    case List("import")                             => Some(ProvidersLine.Import)
+    case _                                          => None
 
 /** The words after `/close`: no word or `parked` gives `Parked`, `merged` gives `Merged`, `abandoned REASON` gives
   * `Abandoned(REASON)`, and `replaced ID` gives `Replaced(ID)` (8.7).
@@ -208,32 +314,49 @@ private def jobOf(word: String): Option[EffectId] =
   * this list parses.
   */
 val commandHelp: Vector[(String, String)] = Vector(
-  "/stop"                                    -> "stop the turn (Ctrl-C on an empty line does the same during a turn)",
-  "/stopall"                                 -> "stop the turn and each job of the turn",
-  "/allow [N] [once|turn|session]"           -> "allow each pending call, or only the call N of the prompt and of /status",
-  "/jobs"                                    -> "list the jobs of the session",
-  "/stopjob ID"                              -> "stop the job ID of /jobs, for example 12.0",
-  "/status"                                  -> "show the folder, the turn, the pending calls, the grants and the jobs",
-  "/config"                                  -> "show the settings: the model, the mode, the guard, the limits and the sandbox",
-  "/reasoning-display [off|line|short|full]" -> "show or set how much of the reasoning of a step the client shows",
-  "/reasoning [LEVEL]"                       -> "show the reasoning effort and its levels, or set the reasoning effort of the next steps",
-  "/show ID"                                 -> "show the cell ID or the call ID of the session in full, for example 12 or 12.0",
-  "/inspect"                                 -> "start the inspector of the journals, and show the link to this session",
-  "/goal"                                    -> "show the goal and the goal loop",
-  "/goal on [N]"                             -> "let the session go on by itself until its goal is met, at most N turns (50)",
-  "/goal off"                                -> "end the goal loop",
-  "/goal set TEXT"                           -> "set the goal of the session",
-  "/wait SECONDS"                            -> "wait before the next line, for a script",
-  "/help"                                    -> "show this text",
-  "/close"                                   -> "end the session as parked; with --controller, show and run its release plan",
-  "/close merged"                            -> "end the session as merged",
-  "/close abandoned REASON"                  -> "end the session as abandoned, with the reason",
-  "/close replaced ID"                       -> "end the session as replaced by the session ID",
-  "/sessions"                                -> "list the sessions of the host (with --controller)",
-  "/open ID"                                 -> "show the session ID (with --controller)",
-  "/reopen ID"                               -> "open again the session ID, which has ended (with --controller)",
-  "/controller"                              -> "show the controller again (with --controller)",
-  "/quit"                                    -> "end the client, and print the command that opens the session again"
+  "/stop"                                               -> "stop the turn (Ctrl-C on an empty line does the same during a turn)",
+  "/stopall"                                            -> "stop the turn and each job of the turn",
+  "/allow [N] [once|turn|session]"                      -> "allow each pending call, or only the call N of the prompt and of /status",
+  "/jobs"                                               -> "list the jobs of the session",
+  "/stopjob ID"                                         -> "stop the job ID of /jobs, for example 12.0",
+  "/status"                                             -> "show the folder, the turn, the pending calls, the grants and the jobs",
+  "/config"                                             -> "show the settings: the model, the mode, the guard, the limits and the sandbox",
+  "/reasoning-display [off|line|short|full]"            -> "show or set how much of the reasoning of a step the client shows",
+  "/reasoning [LEVEL]"                                  -> "show the reasoning effort and its levels, or set the reasoning effort of the next steps",
+  "/show ID"                                            -> "show the cell ID or the call ID of the session in full, for example 12 or 12.0",
+  "/model [NAME]"                                       -> "show the model of the session and the enabled models, or change the model of the next steps",
+  "/models [--all]"                                     -> "list the enabled models of each provider, or each known model with its state",
+  "/models enable NAME..."                              -> "let the person pick each named model",
+  "/models disable NAME..."                             -> "hide each named model from /model; a session that uses one keeps it",
+  "/models add PROVIDER ID"                             -> "add the model ID of the provider by hand, for a model that its endpoint does not list",
+  "/models refresh [PROVIDER]"                          -> "read the list of models of one provider, or of each enabled provider",
+  "/models default NAME"                                -> "set the model of a new session",
+  "/providers"                                          -> "list the providers, with no key and no value of a header",
+  "/providers add NAME URL"                             -> "add a provider; the line editor asks for its key",
+  "/providers key NAME [env VARIABLE]"                  -> "set the key of the provider, or take it from the variable",
+  "/providers url NAME URL"                             -> "set the URL of the provider",
+  "/providers header NAME HEADER [env VARIABLE|remove]" ->
+    "set a header of the provider, take it from the variable, or remove it",
+  "/providers enable NAME"  -> "let the person pick the models of the provider",
+  "/providers disable NAME" -> "hide the models of the provider from /model",
+  "/providers remove NAME"  -> "delete the file and the model list of the provider, after a confirmation",
+  "/providers import"       -> "make providers from the .env files of ~/.dspy4s/harness",
+  "/inspect"                -> "start the inspector of the journals, and show the link to this session",
+  "/goal"                   -> "show the goal and the goal loop",
+  "/goal on [N]"            -> "let the session go on by itself until its goal is met, at most N turns (50)",
+  "/goal off"               -> "end the goal loop",
+  "/goal set TEXT"          -> "set the goal of the session",
+  "/wait SECONDS"           -> "wait before the next line, for a script",
+  "/help"                   -> "show this text",
+  "/close"                  -> "end the session as parked; with --controller, show and run its release plan",
+  "/close merged"           -> "end the session as merged",
+  "/close abandoned REASON" -> "end the session as abandoned, with the reason",
+  "/close replaced ID"      -> "end the session as replaced by the session ID",
+  "/sessions"               -> "list the sessions of the host (with --controller)",
+  "/open ID"                -> "show the session ID (with --controller)",
+  "/reopen ID"              -> "open again the session ID, which has ended (with --controller)",
+  "/controller"             -> "show the controller again (with --controller)",
+  "/quit"                   -> "end the client, and print the command that opens the session again"
 )
 
 /** The text of `/help`: each command of `commandHelp` with what it does. */
@@ -320,6 +443,8 @@ def commandsFor(
         ) |
         Line.Sessions | Line.Open(_) | Line.Controller | Line.Reopen(_) | Line.Effort(None) |
         Line.Goal(GoalLine.Show) => Right(Vector.empty)
+    // The client runs these lines with the provider files (`ModelDesk`), so they give no command here.
+    case Line.Model(_) | Line.Models(_) | Line.Providers(_) => Right(Vector.empty)
 
 /** The text of `/reasoning` with no level: the effort of the model of `current`, and the levels `choices` of the model
   * (CLI_SCREEN.md, 14.4).

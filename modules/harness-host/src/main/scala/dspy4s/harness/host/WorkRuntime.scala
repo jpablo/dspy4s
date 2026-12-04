@@ -22,7 +22,9 @@ import scala.util.Try
   * of the host, which holds the journals. A command can neither read nor write under the journals (5.4).
   * `summaryOptions` is the option bag of the provider for each summary request of the memory tree (7.1). With
   * `exchanges`, each activation writes the HTTP exchanges of its model calls to the exchange file of its session
-  * (docs/code-harness/OBSERVABILITY.md, 4).
+  * (docs/code-harness/OBSERVABILITY.md, 4). With `models`, each activation calls the model of the choice of its session
+  * through the provider files (docs/code-harness/PROVIDERS.md, 10), and the summaries get the summary options of that
+  * model. With no `models`, each call goes to the model of the runtime, with `summaryOptions`.
   */
 final case class WorkEnv(
     home          : Path,
@@ -30,9 +32,10 @@ final case class WorkEnv(
     backend       : Option[Backend],
     secrets       : Secrets,
     journals      : Path,
-    summaryOptions: DynamicValue.Record = DynamicValue.Record.empty,
-    exchanges     : Boolean             = true,
-    client        : ClientCommands      = ClientCommands.none
+    summaryOptions: DynamicValue.Record   = DynamicValue.Record.empty,
+    exchanges     : Boolean               = true,
+    client        : ClientCommands        = ClientCommands.none,
+    models        : Option[ModelResolver] = None
 )
 
 object WorkEnv:
@@ -135,8 +138,14 @@ final class WorkRuntime(
 
   def activate(session: SessionId, config: SessionConfig, journal: Journal, jobs: JobTable): Activation =
     // The context of the activation: the context of the runtime with the exchange file of the session
-    // (docs/code-harness/OBSERVABILITY.md, 4.2). The host threads capture it here, so `llmQuery` has it too.
-    val inSession = WorkRuntime.withExchanges(context, env, session, journal)
+    // (docs/code-harness/OBSERVABILITY.md, 4.2), and with the model of the choice of the session (PROVIDERS.md, 10).
+    // The host threads capture it here, so `llmQuery` has it too.
+    val chosen    = () => journal.state.config.model
+    val withModel = env.models.fold(context)(r => context.copy(lm = Some(SessionModel(chosen, r))))
+    val inSession = WorkRuntime.withExchanges(withModel, env, session, journal)
+    // The summary options of the model of the session at the time of each summary.
+    val summaryOptions = () =>
+      env.models.flatMap(_.of(chosen()).toOption).fold(env.summaryOptions)(_.summaryOptions)
     RuntimeEnvironment.withContext(inSession) {
       var layout  = Option.empty[Layout]
       var shell   = Option.empty[SandboxedShell]
@@ -179,7 +188,7 @@ final class WorkRuntime(
           calls,
           () => summary.current,
           limits.batch,
-          env.summaryOptions,
+          summaryOptions,
           meter,
           limits.viewChars,
           Option.when(limits.summaryCalls > 0)((leaves, zooms))
@@ -638,7 +647,7 @@ object WorkRuntime:
       leafRunner: PolicyRunner,
       summaries : () => Budget,
       width     : Int,
-      options   : DynamicValue.Record,
+      options   : () => DynamicValue.Record,
       progress  : MemoryProgress                     = MemoryProgress.none,
       viewChars : Int                                = MemoryTree.DefaultViewChars,
       background: Option[(PolicyRunner, ZoomSource)] = None

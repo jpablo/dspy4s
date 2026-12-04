@@ -123,6 +123,28 @@ class SandboxedShellLaws extends FunSuite:
     }
   }
 
+  test("Exec: with a root that is not the harness folder, a command cannot read the provider files or its .env file") {
+    // docs/code-harness/PROVIDERS.md, 8.
+    val backend = Backends.detect()
+    assume(backend.isDefined, "no OS sandbox works on this host")
+    withPlace { place =>
+      val home     = place.base.resolve("home")
+      val harness  = Files.createDirectories(home.resolve(".dspy4s/harness/providers")).getParent
+      val provider = Files.writeString(harness.resolve("providers/fake.json"), "FAKE-PROVIDER-KEY")
+      val env      = Files.writeString(harness.resolve(".env"), "FAKE-HARNESS-ENV")
+      val settings = Files.writeString(harness.resolve("settings.json"), "FAKE-SETTINGS")
+      val layout   = Layout.forSession(home, place.journals)
+      try
+        val config = Support.config(Mode.local, place.scope)
+        val sh     = SandboxedShell(config, layout, HostList.empty, backend, 30, 200_000, parentEnv)
+        assert(!sh.exec(s"cat '$provider'").contains("FAKE-PROVIDER-KEY"))
+        assert(!sh.exec(s"ls '${provider.getParent}'").contains("fake.json"))
+        assert(!sh.exec(s"cat '$env'").contains("FAKE-HARNESS-ENV"))
+        assert(sh.exec(s"cat '$settings'").contains("FAKE-SETTINGS"))
+      finally Support.deleteAll(layout.temp)
+    }
+  }
+
   test("Exec: on a backend that closes names, a command reaches no file and no folder with a secret name") {
     // Seatbelt closes the names with one rule, with no walk of the scope (5.4). A walk before each command made each
     // command wait in a large scope, and the commit that removed the walk left these files open (2026-11-12).

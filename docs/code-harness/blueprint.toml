@@ -382,10 +382,11 @@ id = "model-choice"
 group = "config"
 kind = "data"
 name = "ModelChoice"
+ops = ["fullName"]
 ref = "8.1"
 spec = true
 uses = []
-text = "The model of a session. The design gives no type yet."
+text = "The model of a session: the model id, the options of the provider, and the provider (PROVIDERS.md, 3). fullName is provider/model. A choice with no provider comes from a journal before the providers, and the catalog finds its pair by the model id."
 
 [[node]]
 id = "session-config"
@@ -2373,11 +2374,11 @@ id = "secrets"
 group = "secrets"
 kind = "data"
 name = "Secrets"
-ops = ["maskText", "mask", "known"]
+ops = ["maskText", "mask", "known", "add"]
 ref = "5.6"
 spec = true
 uses = ["entry", "release-step", "loop-end"]
-text = "The known secret values, by name: the values of the secret-like variables of the harness process and the values behind secretHeaders. mask replaces each one in each string of an entry with «secret:NAME», a longer value first. A proposal: a value shorter than 8 characters, or a part of a mask, is not a known value. The options of the model of a ModelChanged get the mask too."
+text = "The known secret values, by name: the values of the secret-like variables of the harness process and the values behind secretHeaders. mask replaces each one in each string of an entry with «secret:NAME», a longer value first. A proposal: a value shorter than 8 characters, or a part of a mask, is not a known value. The options of the model of a ModelChanged get the mask too. add puts a key or a header value that the person types in the client into the mask at once, and a new value of a known name keeps the mask of the old value (PROVIDERS.md, 8)."
 
 # ── Phase 4: the handlers of a call (5.3) ─────────────────────────────────────────────────────────────────────────
 
@@ -3434,8 +3435,8 @@ group = "work-runtime"
 kind = "data"
 name = "WorkEnv"
 ref = "8.1"
-uses = ["host-list", "backend", "secrets"]
-text = "The home folder, the host list, the backend of the sandbox and the secrets of a work session. With summary calls in the budget of a turn, the memory tree of the turn only reads, and a Builder runs a MemoryBuilder in the background, with its own runner of calls behind a PolicyGate that the policy calls pass (7.2, choices 1 and 4 to 6)."
+uses = ["host-list", "backend", "secrets", "model-resolver"]
+text = "With models, each call of an activation goes to the model of the choice of its session at that time (SessionModel), and each summary takes the summary options of that model. The home folder, the host list, the backend of the sandbox and the secrets of a work session. With summary calls in the budget of a turn, the memory tree of the turn only reads, and a Builder runs a MemoryBuilder in the background, with its own runner of calls behind a PolicyGate that the policy calls pass (7.2, choices 1 and 4 to 6)."
 
 [[node]]
 id = "work-runtime"
@@ -3446,7 +3447,7 @@ ops = ["activate", "defaultGuard", "config", "forWork", "taskOf", "shellWords", 
 ref = "8.1"
 spec = true
 uses = ["work-env", "harness-limits", "predict", "policy-input", "policy-step", "sub-query", "sub-answer", "runtime-context", "session-runtime", "session-id", "session-config", "journal-trait", "job-table", "activation", "mode", "guard", "access", "harness", "line-store", "file-lines", "memory-tree", "session-file", "peers", "host-sessions", "harness-probe", "scope", "strategy-name", "activity", "memory-progress", "memory-use", "drafts", "draft", "context-use", "project-files", "goal-answer", "goal-question", "builder", "built-derivation", "gated-runner", "memory-builder", "policy-gate"]
-proof_uses = ["harness-effects", "recorded", "recorder", "guarded", "window", "scala-repl", "job-shell", "sandboxed-shell", "leaf-llm", "budget", "local-files", "snapshot-store", "journal-turn", "preamble", "memory-tree", "controller", "project-files", "layout", "policy-gate"]
+proof_uses = ["session-model", "harness-effects", "recorded", "recorder", "guarded", "window", "scala-repl", "job-shell", "sandboxed-shell", "leaf-llm", "budget", "local-files", "snapshot-store", "journal-turn", "preamble", "memory-tree", "controller", "project-files", "layout", "policy-gate"]
 text = "A chat turn of the user with the effects of a harness: the policy leaf, the window with the earlier turns, a REPL for the activation, the handlers of workMode through recorded and guarded, and JobShell. workMode is local mode with no Sessions^ and no Children^, so a work session has no rlm. Each turn gets a new budget of model calls. The first rules of 5.5: git push gets Ask in a mode with Network^. The task of a session with a shell gives the words of the profile of its activation (shellWords), and tells the model to tell the person when a task needs a write that the shell refuses. config takes the option bag of the model, and contextUse gives the tokens of the last call to the policy (CLI_SCREEN.md, 14.4). The task of a work session also holds the files of the project (ProjectFiles), read once at each activation. When a rule of the guard of a work session can ask, its task also holds the rule of an approval of the controller (Controller.approvalRule): the person types /allow, and a message refuses the call. The default guard of a work session asks for no call, so its task has no such text. The task holds no instructions: they come one time, in the system message. The layout of an activation holds the hooks folder of the scope (Layout.hooksFolder, choice 19)."
 
 [[group]]
@@ -3464,7 +3465,7 @@ name = "CliArgs"
 ops = ["parse", "again", "rootArgs", "defaultRoot"]
 ref = "15"
 uses = ["session-id", "harness-limits"]
-text = "The folder of a new session, the root of the host, the session to open again, the script mode, the memory calls, the list of the sessions, and the controller (8.7). A session that opens again keeps its own configuration. --no-memory-calls gives the limits with no summary call of the memory tree (7.1). A proposal: [--root DIR] [--session ID | --controller] [--script] [--no-memory-calls] [--list] [FOLDER], with the root <home>/.dspy4s/harness, and the start of an id is enough when only one session has it. --port gives the port of --inspect, and the first port of /inspect in a session. again gives the arguments of the root and of the settings of the host that differ from the defaults, so the way back (Back) starts a client with the same settings, and parse of them gives the same settings. --resume shows the picker, and --all gives --list and --resume each folder."
+text = "--model NAME gives the model of a new session for one run, and it goes only with a session. The folder of a new session, the root of the host, the session to open again, the script mode, the memory calls, the list of the sessions, and the controller (8.7). A session that opens again keeps its own configuration. --no-memory-calls gives the limits with no summary call of the memory tree (7.1). A proposal: [--root DIR] [--session ID | --controller] [--script] [--no-memory-calls] [--list] [FOLDER], with the root <home>/.dspy4s/harness, and the start of an id is enough when only one session has it. --port gives the port of --inspect, and the first port of /inspect in a session. again gives the arguments of the root and of the settings of the host that differ from the defaults, so the way back (Back) starts a client with the same settings, and parse of them gives the same settings. --resume shows the picker, and --all gives --list and --resume each folder."
 
 [[group]]
 id = "back"
@@ -3541,11 +3542,11 @@ id = "picker"
 group = "picker"
 kind = "data"
 name = "Picker"
-ops = ["shown", "start", "step", "fitted", "rowsOf", "run"]
+ops = ["shown", "start", "step", "stepOver", "fitted", "rowsOf", "run", "session"]
 ref = "10.2"
 uses = ["pick", "listed", "session-id"]
 proof_uses = ["editor-console", "listed"]
-text = "The picker of --resume (2026-12-03), as claude --resume: the sessions of the folder with a message, or each session after Ctrl+A. The arrow keys and the page keys move the selection, a typed text searches the ids, the messages and the folders, Backspace takes its last character, Enter opens the selected session, and Esc, Ctrl-C or the end of the input end with none. step and rowsOf are pure; run reads the keys of the terminal in raw mode and draws the rows with a JLine Display, and it removes them at its end. Each row has fewer columns than the terminal. With no terminal, --resume gives an error."
+text = "The picker of --resume (2026-12-03), as claude --resume: the sessions of the folder with a message, or each session after Ctrl+A. The arrow keys and the page keys move the selection, a typed text searches the ids, the messages and the folders, Backspace takes its last character, Enter opens the selected session, and Esc, Ctrl-C or the end of the input end with none. step and rowsOf are pure; run reads the keys of the terminal in raw mode and draws the rows with a JLine Display, and it removes them at its end. Each row has fewer columns than the terminal. With no terminal, --resume gives an error. stepOver gives the keys that each picker has, and session runs a picker on a terminal, so the picker of /model (ModelPicker) shares them."
 
 [[group]]
 id = "screen"
@@ -3577,10 +3578,10 @@ id = "effort"
 group = "effort"
 kind = "data"
 name = "Effort"
-ops = ["startOptions"]
+ops = ["of"]
 ref = "10.6"
-uses = ["model-choice", "json", "work-env"]
-text = "The reasoning effort is the provider option reasoning_effort in the options of the model of a session. of reads it, and set changes only it. A new session gets the effort of DSPY_REASONING_EFFORT, else low with native reasoning, else no effort, so the configuration holds the effort that the requests send. The level none turns the reasoning off, and the client adds it to the levels of each model."
+uses = ["model-choice", "json"]
+text = "The reasoning effort is the provider option reasoning_effort in the options of the model of a session. of reads it, and set changes only it. A new session gets the start options of the entry of its model (ModelCatalog.startOptions): its options, and low with native reasoning and no effort, so the configuration holds the effort that the requests send. The level none turns the reasoning off, and the client adds it to the levels of each model."
 
 [[group]]
 id = "model-facts"
@@ -3594,10 +3595,10 @@ id = "model-facts"
 group = "model-facts"
 kind = "data"
 name = "ModelFacts"
-ops = ["choices", "withEnv", "fetch"]
+ops = ["choices", "parse"]
 ref = "10.6"
-uses = ["effort", "json"]
-text = "The context window of the model in tokens and its levels of the reasoning effort, from GET /models of the base URL: the entry whose id is the model or ends with / and the model, with context_window, else max_model_len. A failure gives no facts. DSPY_CONTEXT_WINDOW wins over the window of the endpoint. choices gives none and the levels of the model, or none, low, medium and high with no list."
+uses = ["effort", "listed-models"]
+text = "The context window of the model in tokens and its levels of the reasoning effort. ModelDesk.facts gives them from the provider files: the window of the entry of the model, else of the cache of GET /models, and the levels of the cache (PROVIDERS.md, 10, item 6). parse reads a reply of GET /models for one model. choices gives none and the levels of the model, or none, low, medium and high with no list."
 
 [[group]]
 id = "entry-text"
@@ -3629,8 +3630,8 @@ group = "lines"
 kind = "data"
 name = "Line"
 ref = "10.3"
-uses = ["grant-lifetime", "reasoning-view", "effect-id", "session-id", "session-outcome"]
-text = "A message, /stop, /stopall, /allow [N] [once|turn|session], /jobs, /stopjob ID, /status, /reasoning [LEVEL], /reasoning-display [off|line|short|full], /help, /close [merged|parked|abandoned REASON|replaced ID], /sessions, /open ID, /reopen ID, /controller, /inspect, /quit, /wait SECONDS, or an unknown command. N is the number of a pending call, and ID is the name of a job or the id of a session. /effort [LEVEL] shows the effort or sets it (CLI_SCREEN.md, 14.4)."
+uses = ["grant-lifetime", "reasoning-view", "effect-id", "session-id", "session-outcome", "models-line", "providers-line"]
+text = "/model [NAME], /models with its words (ModelsLine) and /providers with its words (ProvidersLine) give the lines of the models (PROVIDERS.md, 6). A message, /stop, /stopall, /allow [N] [once|turn|session], /jobs, /stopjob ID, /status, /reasoning [LEVEL], /reasoning-display [off|line|short|full], /help, /close [merged|parked|abandoned REASON|replaced ID], /sessions, /open ID, /reopen ID, /controller, /inspect, /quit, /wait SECONDS, or an unknown command. N is the number of a pending call, and ID is the name of a job or the id of a session. /effort [LEVEL] shows the effort or sets it (CLI_SCREEN.md, 14.4)."
 
 [[node]]
 id = "reasoning-view"
@@ -3793,10 +3794,10 @@ id = "editor-console"
 group = "console"
 kind = "data"
 name = "EditorConsole"
-ops = ["read", "print", "printRows", "onInterrupt", "watch", "onDetail", "close"]
+ops = ["read", "secret", "onTerminal", "print", "printRows", "onInterrupt", "watch", "onDetail", "close"]
 ref = "10.6"
 uses = ["console", "typed", "reasoning-view", "model-facts"]
-text = "The line editor of JLine for a person at a terminal: line edit, and a history file with the mask of the secrets. Enter after an odd number of backslashes goes on to the next line, and a paste stays as it is. Ctrl-C on a line with text clears it, and the read goes on. Before Enter or a Ctrl-C on an empty line ends a read, the prompt is only the mark, so the history keeps no live block (2026-11-16). A Ctrl-C outside a read runs the action of the client. During a turn, a timer redraws the line through a widget: a spinner, the time, the label of what runs and the activity of the host, and a blinking block cursor. close first ends a read that waits, so the terminal gets its modes and its cursor back. Tab after /effort completes the levels of the model."
+text = "secret reads a masked line: a * for each character, and no line in the history (PROVIDERS.md, 6.3). onTerminal lends the terminal to a picker: the console reads and draws nothing during it, and it prints each text of that time after it. The line editor of JLine for a person at a terminal: line edit, and a history file with the mask of the secrets. Enter after an odd number of backslashes goes on to the next line, and a paste stays as it is. Ctrl-C on a line with text clears it, and the read goes on. Before Enter or a Ctrl-C on an empty line ends a read, the prompt is only the mark, so the history keeps no live block (2026-11-16). A Ctrl-C outside a read runs the action of the client. During a turn, a timer redraws the line through a widget: a spinner, the time, the label of what runs and the activity of the host, and a blinking block cursor. close first ends a read that waits, so the terminal gets its modes and its cursor back. Tab after /effort completes the levels of the model."
 
 [[group]]
 id = "cli"
@@ -3812,9 +3813,9 @@ kind = "data"
 name = "Cli"
 ops = ["main", "loop", "listedOf", "listText", "deskStep", "inspectText", "backOf"]
 ref = "15"
-uses = ["session-handle", "console", "desk", "host-desk", "screen", "model-facts", "effort", "back", "session-list", "picker"]
-proof_uses = ["cli-args", "catalog-row", "local-host", "work-runtime", "work-env", "entry-text", "parse-line", "commands-for", "plain-console", "editor-console", "stop-notice", "jobs-text", "status-text", "job-starts", "pending-calls", "session-list", "picker", "resolve-session", "open-refusal", "plan-text", "host-error", "screen", "effort", "model-facts"]
-text = "main makes the model from the environment, makes the console, starts a LocalHost with a WorkRuntime, and opens the session. --list prints the sessions of the folder (SessionList) and opens none. --resume shows the picker, and opens the session that the person picks as --session does. loop prints the feed, and each text goes through printable. It sends a message, /stop and /stopall, and it runs /close, /allow and /stopjob so the person sees a refusal. Each error of the host prints in words (HostError.words). A Ctrl-C during a turn is /stop, and the stop notice follows a turn that a stop ended. With a desk, /sessions, /open, /reopen, /controller and /close go to deskStep (8.7). A proposal: JDK 21. A rich console gets the rows of Screen for each entry, and the live block and the footer of the session that it shows. A new session gets the effort of Effort.startOptions, a daemon thread reads the facts of the model, and /effort prints the effort or sends ChangeModel (CLI_SCREEN.md, 14.4). /inspect starts the inspector of the root, or takes the inspector of another client of that root, and prints the link to the page of the session (OBSERVABILITY.md, 5.6). The end of the loop stops the inspector that the client started. As its last line, the loop prints the way back to the session that the client shows at its end (backOf, with the owner from the catalog), and after a release that ran, it prints the /reopen line of the session that ended."
+uses = ["session-handle", "console", "desk", "host-desk", "screen", "model-facts", "effort", "back", "session-list", "picker", "model-desk", "model-choice"]
+proof_uses = ["model-picker", "model-resolver", "provider-store", "answers", "model-catalog", "model-desk", "cli-args", "catalog-row", "local-host", "work-runtime", "work-env", "entry-text", "parse-line", "commands-for", "plain-console", "editor-console", "stop-notice", "jobs-text", "status-text", "job-starts", "pending-calls", "session-list", "picker", "resolve-session", "open-refusal", "plan-text", "host-error", "screen", "effort", "model-facts"]
+text = "main reads the provider files of the home folder, imports the .env files at the first start, and starts a new session with the default model or the model of --model (PROVIDERS.md). /model, /models and /providers go to ModelDesk, and /model shows the picker in the line editor. main makes makes the console, starts a LocalHost with a WorkRuntime, and opens the session. --list prints the sessions of the folder (SessionList) and opens none. --resume shows the picker, and opens the session that the person picks as --session does. loop prints the feed, and each text goes through printable. It sends a message, /stop and /stopall, and it runs /close, /allow and /stopjob so the person sees a refusal. Each error of the host prints in words (HostError.words). A Ctrl-C during a turn is /stop, and the stop notice follows a turn that a stop ended. With a desk, /sessions, /open, /reopen, /controller and /close go to deskStep (8.7). A proposal: JDK 21. A rich console gets the rows of Screen for each entry, and the live block and the footer of the session that it shows. A new session gets the effort of Effort.startOptions, a daemon thread reads the facts of the model, and /effort prints the effort or sends ChangeModel (CLI_SCREEN.md, 14.4). /inspect starts the inspector of the root, or takes the inspector of another client of that root, and prints the link to the page of the session (OBSERVABILITY.md, 5.6). The end of the loop stops the inspector that the client started. As its last line, the loop prints the way back to the session that the client shows at its end (backOf, with the owner from the catalog), and after a release that ran, it prints the /reopen line of the session that ended."
 
 # ── Phase 7: the laws ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -5594,3 +5595,337 @@ name = "Goal client:"
 ref = "8.5"
 uses = ["parse-line", "commands-for", "status-text"]
 text = "/goal, /goal on [N], /goal off and /goal set TEXT parse, and N must be 1 or more. Each one gives its command. /status, a bare /goal and /config give the state of the loop."
+
+# ── The providers and the models (docs/code-harness/PROVIDERS.md) ─────────────────────────────────────────────────────
+
+[[group]]
+id = "providers"
+phase = "p7"
+module = "harness-host"
+file = "Providers.scala"
+title = "The providers and the models of a home folder (PROVIDERS.md)"
+
+[[node]]
+id = "model-entry"
+group = "providers"
+kind = "data"
+name = "ModelEntry"
+ref = "8.1"
+uses = ["json"]
+text = "A model entry of a provider file: enabled, nativeReasoning, the options of a new session, the summary options and the window in tokens, which wins over the endpoint (PROVIDERS.md, 4.1)."
+
+[[node]]
+id = "provider-file"
+group = "providers"
+kind = "data"
+name = "ProviderFile"
+ref = "8.1"
+spec = true
+uses = ["model-entry"]
+text = "A provider file: the base URL, a key or the variable of a key, more headers or the variables of their values, enabled, and the model entries. The name of the provider is the name of the file. Its text shows no key and no value of a header."
+
+[[node]]
+id = "model-pair"
+group = "providers"
+kind = "data"
+name = "ModelPair"
+ops = ["choice"]
+ref = "8.1"
+uses = ["model-choice", "json"]
+text = "A model of a provider: the provider name and the model id. fullName is provider/model, and choice gives the ModelChoice with the options."
+
+[[node]]
+id = "model-settings"
+group = "providers"
+kind = "data"
+name = "ModelSettings"
+ref = "8.1"
+uses = ["model-pair"]
+text = "The settings file: the default model of a new session, as a pair."
+
+[[node]]
+id = "listed-models"
+group = "providers"
+kind = "data"
+name = "ListedModels"
+ops = ["find", "parse"]
+ref = "8.1"
+uses = ["json"]
+text = "The cache of GET /models of a provider, with the time of the read: each listed id with its window (context_window, else max_model_len) and its levels of the reasoning effort."
+
+[[node]]
+id = "connection"
+group = "providers"
+kind = "data"
+name = "ProviderConnection"
+ops = ["secrets"]
+ref = "8.1"
+uses = []
+text = "The URL, the key and the headers of a provider at the time of a call, with the values of its variables. Its text shows no key and no value of a header."
+
+[[node]]
+id = "model-catalog"
+group = "providers"
+kind = "data"
+name = "ModelCatalog"
+ops = ["pairOf", "findVisible", "findKnown", "enable", "disable", "add", "withDefault", "refreshed", "addProvider", "withKey", "withHeader", "withoutHeader", "removeProvider", "find", "problems", "connection", "startOptions", "summaryOptions", "switched"]
+ref = "8.1"
+spec = true
+uses = ["provider-file", "listed-models", "model-pair", "model-settings", "model-choice", "connection", "json"]
+text = "The providers, the caches and the settings of a home folder, with pure functions. A model is visible when it and its provider are enabled, and the lists, the picker, Tab and the name search use only the visible models. The name search finds an id, a full name, or the end of an id after a /, with no order of preference. Rule 1: a refresh changes only the cache. Rule 2: a disabled model still resolves. Rule 7: a new model gets its start options and keeps the effort only when it has that level. Rule 9: the default and its provider stay. Rule 10: a new session gets the default only when it is visible."
+
+[[node]]
+id = "env-import"
+group = "providers"
+kind = "data"
+name = "EnvImport"
+ops = ["into", "of", "providerOf"]
+ref = "8.1"
+uses = ["provider-file", "model-pair", "model-catalog"]
+text = "The import of the .env files (PROVIDERS.md, 9): each .env.NAME gives the provider NAME, and .env gives the default model, or the provider default when no .env.NAME has its URL and its key. A provider that has a file stays, and the import keeps a default that exists."
+
+[[group]]
+id = "provider-store"
+phase = "p7"
+module = "harness-host"
+file = "ProviderStore.scala"
+title = "The files of the providers, the caches of the models and the settings"
+
+[[node]]
+id = "provider-store"
+group = "provider-store"
+kind = "data"
+name = "ProviderStore"
+ops = ["read", "provider", "stamps", "of"]
+ref = "8.1"
+spec = true
+uses = ["model-catalog", "provider-file", "schema"]
+text = "The files of ~/.dspy4s/harness: providers/NAME.json, cache/models/NAME.json and settings.json. read gives the catalog and a problem for each file that is not right, and a problem shows no key. save writes each changed file through a temporary file and a move, and a provider file and its folder are for the owner only. stamps gives the time, the file key and the size of each file."
+
+[[group]]
+id = "model-resolver"
+phase = "p7"
+module = "harness-host"
+file = "ModelResolver.scala"
+title = "The model of a session at each call"
+
+[[node]]
+id = "resolved-model"
+group = "model-resolver"
+kind = "data"
+name = "ResolvedModel"
+ops = ["summaryOptions"]
+ref = "8.1"
+uses = ["model-pair", "model-entry"]
+proof_uses = ["model-catalog"]
+text = "A model of the provider files, with its pair and its entry, and the summary options of its entry."
+
+[[node]]
+id = "model-resolver"
+group = "model-resolver"
+kind = "data"
+name = "ModelResolver"
+ops = ["catalog", "of", "secrets", "failure"]
+ref = "8.1"
+spec = true
+uses = ["provider-store", "resolved-model", "model-choice", "model-catalog", "dspy-error"]
+proof_uses = ["connection", "model-catalog"]
+text = "From a ModelChoice to the model of its provider, with the URL, the key and the headers of the files of now (rule 5). It reads the files again when a stamp changes, so a new key applies to the next call. A provider that is gone gives the error of rule 6. secrets gives the key and the value of each header of each provider, for the mask."
+
+[[node]]
+id = "session-model"
+group = "model-resolver"
+kind = "data"
+name = "SessionModel"
+ops = ["call", "stream"]
+ref = "8.1"
+spec = true
+uses = ["model-choice", "model-resolver", "runtime-context", "dspy-error"]
+text = "The model of the context of an activation: each call resolves the choice of the session at that time, and the request gets the id of that model. So /model applies to the next call of the policy, of llmQuery, of a summary and of the builder."
+
+[[group]]
+id = "provider-laws"
+phase = "p7"
+module = "harness-host"
+file = "ProviderLaws.scala"
+where = "tests"
+title = "The laws of the catalog, the store and the import"
+
+[[node]]
+id = "law-providers"
+group = "provider-laws"
+kind = "law"
+name = "Providers:"
+ref = "8.1"
+uses = ["model-catalog", "provider-store", "env-import", "listed-models"]
+text = "The search gives each pair that the name matches and no other, with no order of preference, and a part of an id finds nothing. Rules 1, 2, 7, 9 and 10 hold for each edit. The files go through their Schema, a provider file is for the owner, and a problem shows no key. The import makes a provider of each .env file once."
+
+[[group]]
+id = "model-resolver-laws"
+phase = "p7"
+module = "harness-host"
+file = "ModelResolverLaws.scala"
+where = "tests"
+title = "The laws of the resolver and the calls"
+
+[[node]]
+id = "law-resolver"
+group = "model-resolver-laws"
+kind = "law"
+name = "Resolver:"
+ref = "8.1"
+uses = ["model-resolver", "session-model", "work-runtime"]
+text = "Each call goes to the URL, the key and the headers of the provider of the choice at that time. A new key in the file applies to the next call, also with the same size in the same tick of the clock. A provider that is gone fails the next call and sends nothing. A provider with no key sends no Authorization header. In a work session, after ChangeModel the next calls go to the other provider, a summary takes the summary options of the new model, and the exchange file shows each URL and no secret."
+
+[[group]]
+id = "model-desk"
+phase = "p7"
+module = "harness-cli"
+file = "ModelDesk.scala"
+title = "The lines /model, /models and /providers on the provider files"
+
+[[node]]
+id = "answers"
+group = "model-desk"
+kind = "data"
+name = "Answers"
+ops = ["of"]
+ref = "10.6"
+uses = ["console"]
+text = "The answers of the person to a /providers line: a masked line for a key or the value of a header, and yes to confirm a removal. The plain console and the script mode have no masked line."
+
+[[node]]
+id = "model-desk"
+group = "model-desk"
+kind = "data"
+name = "ModelDesk"
+ops = ["facts", "names", "pickItems", "modelText", "switch", "models", "refresh", "providers", "importEnv", "envFiles", "fetchModels"]
+ref = "10.6"
+spec = true
+uses = ["provider-store", "model-resolver", "secrets", "connection", "model-choice", "model-catalog", "answers", "model-facts", "model-item", "models-line", "providers-line"]
+proof_uses = ["env-import", "listed-models", "model-catalog", "provider-store"]
+text = "The lines of the models on the provider files (PROVIDERS.md, 6). The files are the truth, so a change shows in each client. /model NAME gives a new choice, or none for the same pair (rule 4). /providers shows no key and no value of a header, and a key goes only through a masked line or a variable, into the mask at once. A removal asks first, after the checks of rule 9. facts read a catalog of at most 1 s, and a change of the desk shows at once."
+
+[[node]]
+id = "models-line"
+group = "lines"
+kind = "data"
+name = "ModelsLine"
+ref = "10.6"
+uses = []
+text = "/models, /models --all, /models enable NAME..., /models disable NAME..., /models add PROVIDER ID, /models refresh [PROVIDER] and /models default NAME."
+
+[[node]]
+id = "providers-line"
+group = "lines"
+kind = "data"
+name = "ProvidersLine"
+ref = "10.6"
+uses = []
+text = "/providers, and /providers with add, key, key env, url, header, header env, header remove, enable, disable, remove or import."
+
+[[group]]
+id = "model-picker"
+phase = "p7"
+module = "harness-cli"
+file = "ModelPicker.scala"
+title = "The picker of /model"
+
+[[node]]
+id = "model-item"
+group = "model-picker"
+kind = "data"
+name = "ModelItem"
+ref = "10.6"
+uses = ["model-pair"]
+text = "An enabled model in the picker, with its window and its levels in words, and a mark on the model of the session."
+
+[[node]]
+id = "model-picker"
+group = "model-picker"
+kind = "data"
+name = "ModelPicker"
+ops = ["shown", "start", "step", "rowsOf", "run"]
+ref = "10.6"
+uses = ["model-item", "pick", "model-pair"]
+proof_uses = ["picker"]
+text = "The picker of /model in the line editor, as the picker of --resume: it starts on the model of the session, a typed text searches the full names, Enter gives the selected model, and Esc or Ctrl-C gives none."
+
+[[group]]
+id = "model-lines-laws"
+phase = "p7"
+module = "harness-cli"
+file = "ModelLinesLaws.scala"
+where = "tests"
+title = "The laws of /model, /models and /providers"
+
+[[node]]
+id = "law-model-lines"
+group = "model-lines-laws"
+kind = "law"
+name = "Model lines:"
+ref = "10.6"
+uses = ["parse-line", "cli-args"]
+text = "Each form of section 6 parses to its line, and each other form is unknown. --model goes with a session, and not with --list or --inspect."
+
+[[node]]
+id = "law-model-line"
+group = "model-lines-laws"
+kind = "law"
+name = "/model:"
+ref = "10.6"
+uses = ["model-desk"]
+text = "The text names the pair of the session, its options and the visible models, and a provider that is gone gives the error of rule 6. The same pair changes nothing (rule 4), and a new pair keeps the effort only for a listed level (rule 7). The window of an entry wins over the cache, and the facts keep a catalog for at most 1 s."
+
+[[node]]
+id = "law-models-line"
+group = "model-lines-laws"
+kind = "law"
+name = "/models:"
+ref = "10.6"
+uses = ["model-desk"]
+text = "The view shows the visible models, and --all each known model with its state. enable, disable, add and default change the files, and the default stays enabled. A refresh changes only the cache, and a provider that fails keeps its cache."
+
+[[node]]
+id = "law-providers-line"
+group = "model-lines-laws"
+kind = "law"
+name = "/providers:"
+ref = "10.6"
+uses = ["model-desk", "secrets"]
+text = "The view shows no key and no value of a header. A key and a header value go only through a masked line or a variable, and into the mask at once. A removal asks first, and the provider of the default stays. The import makes each provider once."
+
+[[node]]
+id = "law-model-loop"
+group = "model-lines-laws"
+kind = "law"
+name = "Model loop:"
+ref = "10.6"
+uses = ["cli", "model-desk", "model-picker"]
+text = "/model NAME and the model of the picker go to the session as ChangeModel, and Ctrl-C in the picker changes nothing. A ModelChanged after an Activated prints the new pair."
+
+[[node]]
+id = "law-model-cells"
+group = "model-lines-laws"
+kind = "law"
+name = "Model cells:"
+ref = "10.6"
+uses = ["model-desk"]
+text = "A cell gets the views of /model, /models and /providers, /model NAME sends ChangeModel, and a /providers line with a word is for the person only."
+
+[[group]]
+id = "model-picker-laws"
+phase = "p7"
+module = "harness-cli"
+file = "ModelPickerLaws.scala"
+where = "tests"
+title = "The laws of the picker of /model"
+
+[[node]]
+id = "law-model-picker"
+group = "model-picker-laws"
+kind = "law"
+name = "ModelPicker:"
+ref = "10.6"
+uses = ["model-picker", "editor-console"]
+text = "The picker starts on the model of the session. After each key, the selection is a shown model in the window, and Enter gives that model. On a terminal, the keys pick a model, and the terminal gets its modes back. The line editor prints no text into the rows of the picker."
