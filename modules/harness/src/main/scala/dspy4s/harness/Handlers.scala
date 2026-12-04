@@ -285,8 +285,17 @@ object JournalTurn:
   * `llmQueryBatched`) and the children (`rlm`, `rlmBatched`). The value of each call goes into the journal through its
   * `Data`. A child has its own journal, so the journal of the parent has one effect for each `rlm`. Since phase 9 the
   * calls of `Sessions` have a record too (`recordedSessions`). A binding of the network is an error until its phase.
+  *
+  * `check` gives the error of a change line of `command` that the client would refuse (`ClientCommands.check` of
+  * harness-host), or `Right(())`. Such a line fails before the record, so the guard does not ask the person for it. The
+  * default finds no error.
   */
-def recorded(bindings: Bindings, recorder: Recorder, root: Option[Path] = None): Bindings =
+def recorded(
+    bindings: Bindings,
+    recorder: Recorder,
+    root    : Option[Path]                   = None,
+    check   : String => Either[String, Unit] = _ => Right(())
+): Bindings =
   if bindings.network.isDefined then
     throw IllegalArgumentException(
       "recorded has a record only for files, shell, store, llm, children, sessions and turn"
@@ -302,10 +311,13 @@ def recorded(bindings: Bindings, recorder: Recorder, root: Option[Path] = None):
       def input(name  : String): Option[Json] = turn.input(name)
       def zoom(ref    : String): String       = recorder.call("zoom", args("ref" -> text(ref)))(turn.zoom(ref))
       def manual(topic: String): String       = recorder.call("manual", args("topic" -> text(topic)))(turn.manual(topic))
-      // A line that a cell cannot run fails before the record. The kind tells the guard a view from a change.
+      // A line that a cell cannot run fails before the record. The kind tells the guard a view from a change. A change
+      // that the client would refuse also fails before the record, so the person does not approve a call that fails.
       def command(line: String): String =
-        val kind = ClientCommand.word(ClientCommand.kindOf(line))
-        kind.fold(turn.command(line)) { word =>
+        val kind = ClientCommand.kindOf(line)
+        ClientCommand.word(kind).fold(turn.command(line)) { word =>
+          if kind == ClientCommand.Kind.Change then
+            check(line.trim).left.foreach(error => throw IllegalArgumentException(s"command: $error"))
           recorder.call("command", args("line" -> text(line.trim), "kind" -> text(word)))(turn.command(line))
         }
     ,

@@ -177,7 +177,7 @@ gets the same text.
 | `/allow [N] [once|turn|session]` | allow each pending call, or only the call N of the prompt and of /status | The lifetime is `once` when you give none. |
 | `/jobs` | list the jobs of the session | One line for each job, for example `2.1 runs: "sbt ~test"`. |
 | `/stopjob ID` | stop the job ID of /jobs, for example 12.0 | A job that has ended keeps its end, and the client prints `The session refused the command: the job ID has ended`. |
-| `/status` | show the folder, the turn, the pending calls, the grants and the jobs | It also shows the reasoning effort, the context, and the turns in a row with no message of yours. |
+| `/status` | show the id of the session, the folder, the turn, the pending calls, the grants and the jobs | It also shows the reasoning effort, the context, and the turns in a row with no message of yours. |
 | `/config` | show the settings: the model, the mode, the guard, the limits and the sandbox | [The settings](#the-settings) tells more. |
 | `/reasoning-display [off|line|short|full]` | show or set how much of the reasoning of a step the client shows | It changes only the screen. The history keeps the rows that it printed. |
 | `/reasoning [LEVEL]` | show the reasoning effort and its levels, or set the reasoning effort of the next steps | The level must be one of the levels of the model. |
@@ -227,6 +227,10 @@ the client shows to you for the same line.
 | `/status`, `/config`, `/jobs`, `/reasoning`, `/goal`, `/model`, `/models`, `/models --all` and `/providers` | They show a state, so they run at once. |
 | `/reasoning LEVEL`, `/goal set TEXT`, `/goal off`, `/inspect`, `/model NAME`, and `/models` with `enable`, `disable`, `add`, `refresh` or `default` | They change something, so the call waits for your approval. The turn ends, and you type `/allow` to run it. |
 | Each other command, for example `/allow`, `/goal on`, `/close`, `/stop`, `/open` and each `/providers` line with a word after `/providers` | Only you type it. The cell gets an error with the reason. |
+
+Before a change waits for your approval, the client checks the line with no change. A line that the client refuses,
+for example `/models enable` with a name that no provider knows, fails at once in its cell with the error. So you do
+not approve a call that fails.
 
 The kernel starts a goal loop only for you, and it refuses `/close` while a turn is open, and a cell always runs in a
 turn. So `/goal on` and `/close` stay with you. Only a session that you own (a work session that you started, or the
@@ -356,7 +360,7 @@ its process.
    it.`, and `reasoning high` in the footer. (When the effort is already `high`, or the list has no `high`, use another level.)
 3. Type `Write a story of 3000 words.`. While the live block shows the text, press Ctrl-C. You must see a last line
    that starts with `■ Stopped`.
-4. Type `/status`. You must see `The folder: ...`, `No turn is open.` and `The effort: high.`. Then type `/show N`
+4. Type `/status`. You must see `The id of the session: ...`, `The folder: ...`, `No turn is open.` and `The effort: high.`. Then type `/show N`
    with the cell id of task 1. You must see the code, each call and the output of that cell.
 5. Type `/config`. You must see the parts from `Session` to `Files`, `option reasoning_effort: "high"` in the part
    `Model`, and `network: off` in the part `Sandbox`.

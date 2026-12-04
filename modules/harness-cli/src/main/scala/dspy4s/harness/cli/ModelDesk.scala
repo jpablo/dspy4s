@@ -165,19 +165,30 @@ final class ModelDesk(
   // ── `/models` (6.2) ──
 
   /** Runs a `/models` line, and gives its text or an error. */
-  def models(line: ModelsLine): Either[String, String] =
+  def models(line: ModelsLine): Either[String, String] = planned(line).flatMap(action => action())
+
+  /** A `/models` line in two parts. The first part works on the catalog now, and writes and fetches nothing: it gives
+    * the error of the line, or the action. The action shows a view, writes the new catalog, or fetches the lists.
+    * `models` runs the action. The check of a cell (`ModelCommands.check`) stops before it, so the two find the same
+    * error.
+    */
+  private[cli] def planned(line: ModelsLine): Either[String, () => Either[String, String]] =
+    val before = catalog
+    // The action of an edit writes the new catalog over `before`, and gives the text of the new catalog.
+    def edited(after: Either[String, ModelCatalog])(text: ModelCatalog => String) =
+      after.map(c => () => saved(before, c).map(_ => text(c)))
     line match
-      case ModelsLine.Visible       => Right(visibleText(catalog))
-      case ModelsLine.All           => Right(allText(catalog))
+      case ModelsLine.Visible       => Right(() => Right(visibleText(before)))
+      case ModelsLine.All           => Right(() => Right(allText(before)))
       case ModelsLine.Enable(names) =>
-        changed(_.enable(names)).map(c => s"Enabled: ${fullNames(c, names)}. Type /model NAME to use one.")
-      case ModelsLine.Disable(names) => changed(_.disable(names)).map(c =>
+        edited(before.enable(names))(c => s"Enabled: ${fullNames(c, names)}. Type /model NAME to use one.")
+      case ModelsLine.Disable(names) => edited(before.disable(names))(c =>
           s"Not enabled: ${fullNames(c, names)}. A session that uses one of them keeps it."
         )
       case ModelsLine.Add(provider, id) =>
-        changed(_.add(provider, id)).map(_ => s"The model $provider/$id is added and enabled.")
-      case ModelsLine.Refresh(provider) => refresh(provider)
-      case ModelsLine.Default(name)     => changed(_.withDefault(name)).map(c =>
+        edited(before.add(provider, id))(_ => s"The model $provider/$id is added and enabled.")
+      case ModelsLine.Refresh(provider) => refreshNames(before, provider).map(names => () => fetched(before, names))
+      case ModelsLine.Default(name)     => edited(before.withDefault(name))(c =>
           s"The default model of a new session is now ${c.settings.defaultModel.fold(name)(_.fullName)}."
         )
 
@@ -185,32 +196,39 @@ final class ModelDesk(
     * new cache, also when another provider fails.
     */
   def refresh(provider: Option[String]): Either[String, String] =
-    val c     = catalog
+    val c = catalog
+    refreshNames(c, provider).flatMap(fetched(c, _))
+
+  /** The providers of `c` that a refresh of `provider` fetches, or the error of the refresh. It fetches nothing. */
+  private def refreshNames(c: ModelCatalog, provider: Option[String]): Either[String, Vector[String]] =
     val names = provider.fold(c.names.filter(n => c.providers(n).enabled))(Vector(_))
     if names.isEmpty then Left("No provider is enabled. Type /providers to see each one.")
     else
       provider.filterNot(c.providers.contains) match
         case Some(name) => Left(s"The provider $name does not exist. Type /providers to see each one.")
-        case None       =>
-          val results = names.map { name =>
-            val listed = ModelCatalog.connection(name, c.providers(name), env)
-              .flatMap(fetch)
-              .flatMap(ListedModels.parse(_, now()))
-            name -> listed
-          }
-          val before = catalog
-          val after  = results.foldLeft(before) {
-            case (cat, (name, Right(models))) => cat.refreshed(name, models)
-            case (cat, _)                     => cat
-          }
-          saved(before, after).map { _ =>
-            results.map {
-              case (name, Right(models)) =>
-                val known = models.models.size
-                s"The provider $name lists $known ${if known == 1 then "model" else "models"}."
-              case (name, Left(error)) => s"The refresh of the provider $name failed: $error"
-            }.mkString("\n")
-          }
+        case None       => Right(names)
+
+  /** `GET /models` of each provider of `names`, with the connections of `c`, and the new caches in the files. */
+  private def fetched(c: ModelCatalog, names: Vector[String]): Either[String, String] =
+    val results = names.map { name =>
+      val listed = ModelCatalog.connection(name, c.providers(name), env)
+        .flatMap(fetch)
+        .flatMap(ListedModels.parse(_, now()))
+      name -> listed
+    }
+    val before = catalog
+    val after  = results.foldLeft(before) {
+      case (cat, (name, Right(models))) => cat.refreshed(name, models)
+      case (cat, _)                     => cat
+    }
+    saved(before, after).map { _ =>
+      results.map {
+        case (name, Right(models)) =>
+          val known = models.models.size
+          s"The provider $name lists $known ${if known == 1 then "model" else "models"}."
+        case (name, Left(error)) => s"The refresh of the provider $name failed: $error"
+      }.mkString("\n")
+    }
 
   // ── `/providers` (6.3) ──
 

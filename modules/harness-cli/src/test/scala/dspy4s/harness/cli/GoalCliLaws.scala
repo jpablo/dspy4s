@@ -58,11 +58,12 @@ class GoalCliLaws extends munit.FunSuite:
                   "The blocker, 1 of 3 checks: FAKE-BLOCKER"
                 )
     do assert(text.contains(part), s"$part is not in:\n$text")
-    assert(statusText(s, Map.empty, Vector.empty).contains(text))
+    assert(statusText(SessionId("fake-1"), s, Map.empty, Vector.empty).contains(text))
     val ended = folded(looping :+ at(6, Source.User, Entry.GoalLoopEnded(LoopEnd.Off)))
     assert(loopText(ended).contains("The goal loop is off. " + LoopEnd.Off.report), loopText(ended))
-    val none = folded(Vector(at(0, Source.Harness, Entry.Activated(Support.versions, config.copy(goal = None)))))
-    assert(!statusText(none, Map.empty, Vector.empty).contains("goal"), statusText(none, Map.empty, Vector.empty))
+    val none  = folded(Vector(at(0, Source.Harness, Entry.Activated(Support.versions, config.copy(goal = None)))))
+    val plain = statusText(SessionId("fake-1"), none, Map.empty, Vector.empty)
+    assert(!plain.contains("goal"), plain)
   }
 
   test("Goal client: /config gives the goal and the limit of the loop, or off") {

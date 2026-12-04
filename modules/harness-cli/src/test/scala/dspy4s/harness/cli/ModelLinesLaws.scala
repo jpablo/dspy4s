@@ -233,13 +233,13 @@ class ModelLinesLaws extends munit.FunSuite:
         d.desk.switch("m8", ModelChoice("m1", effort("medium"), "a")).map(_._1),
         Right(Some(ModelChoice("m8", effort("medium"), "b")))
       )
-      Vector("m6", "m2", "m3", "zz").foreach { name =>
-        assertEquals(
-          d.desk.switch(name, high),
-          Left(s"No enabled model is named $name. Type /models --all to see each model."),
-          name
-        )
-      }
+      // A known model that is not visible gives the lines that enable it. An unknown name gives the general error.
+      Vector(
+        "m6" -> "c/m6 is not enabled. Type /providers enable c first.",
+        "m2" -> "a/m2 is not enabled. Type /models enable a/m2 first.",
+        "m3" -> "a/m3 is not enabled. Type /models enable a/m3 first.",
+        "zz" -> "No enabled model is named zz. Type /models --all to see each model."
+      ).foreach((name, error) => assertEquals(d.desk.switch(name, high), Left(error), name))
     }
   }
 
@@ -344,7 +344,7 @@ class ModelLinesLaws extends munit.FunSuite:
       assertEquals(d.catalog.settings.defaultModel, Some(ModelPair("b", "m4")))
       assertEquals(
         d.desk.models(ModelsLine.Default("m2")),
-        Left("No enabled model is named m2. Type /models --all to see each model.")
+        Left("a/m2 is not enabled. Type /models enable a/m2 first.")
       )
     }
   }
@@ -661,6 +661,43 @@ class ModelLinesLaws extends munit.FunSuite:
       )
       assert(run("/models enable m3").isRight)
       assert(d.catalog.isVisible(ModelPair("a", "m3")))
+    }
+  }
+
+  // The live session 3e49e531 (2026-12-03): a change line with an unknown model asked the person first, and failed
+  // after /allow. The check runs the line on the files with no write, so the error comes before the approval.
+  test("Model cells: the check of a change line finds its error before the approval, and changes nothing") {
+    withDesk { d =>
+      val choice = ModelChoice("m1", Map.empty, "a")
+      val handle = LogHandle(
+        Vector.empty,
+        SessionState.initial.edit(config = Support.config().copy(model = choice)),
+        Map.empty,
+        endAfter = false
+      )
+      val cells =
+        ModelCommands(_ => Right(handle), d.desk.facts, ClientFacts.unknown, "/tmp/fake-home", _ => "", Some(d.desk))
+      val before                                    = d.catalog
+      def check(line: String): Either[String, Unit] = cells.check(handle.id, line)
+      assert(
+        check("/models enable m3 a/zz").left.exists(_.startsWith("No known model is named a/zz.")),
+        check("/models enable m3 a/zz")
+      )
+      assertEquals(check("/models enable m3"), Right(()))
+      assert(check("/models disable m1").isLeft) // the default model stays enabled (rule 9)
+      assert(check("/models add zz m9").isLeft)
+      assert(check("/models default m2").isLeft)
+      assert(check("/models refresh zz").isLeft)
+      assertEquals(check("/models refresh a"), Right(()))
+      assert(check("/model zz").isLeft)
+      assertEquals(check("/model m4"), Right(()))
+      assert(check("/reasoning turbo").isLeft)
+      assertEquals(check("/reasoning high"), Right(()))
+      assertEquals(check("/status"), Right(()))
+      // A check writes no file, runs no refresh and sends no command.
+      assertEquals(d.catalog, before)
+      assertEquals(d.fetched.asScala.toVector, Vector.empty)
+      assertEquals(handle.ran.asScala.toVector, Vector.empty)
     }
   }
 

@@ -687,3 +687,41 @@ name = "Mutant: (models) a summary takes the options of the runtime and not of t
 file = "WorkRuntime.scala"
 old = "env.models.flatMap(_.of(chosen()).toOption).fold(env.summaryOptions)(_.summaryOptions)"
 new = "env.summaryOptions"
+
+# ── The gaps of the live session 3e49e531 (2026-12-03): the check of a change line before the approval, the close
+# names of a search, and the id of the session in the task ──
+
+[[mutant]]
+name = "Mutant: (models) a cell does not check a change line before the approval"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "line => env.client.check(session, line)"
+new = "_ => Right(())"
+
+[[mutant]]
+name = "Mutant: (models) the error of a search gives four close names"
+[[mutant.edit]]
+file = "Providers.scala"
+old = ".take(3)"
+new = ".take(4)"
+
+[[mutant]]
+name = "Mutant: (models) a close name has no limit of edits"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "val limit = name.length / 3"
+new = "val limit = name.length"
+
+[[mutant]]
+name = "Mutant: (models) a model of a provider that is not enabled gets only the line that enables the model"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "val providerOn = providers.get(pair.provider).exists(_.enabled)"
+new = "val providerOn = providers.contains(pair.provider)"
+
+[[mutant]]
+name = "Mutant: the task of a work session gives the folder in place of the id of the session"
+[[mutant.edit]]
+file = "WorkTask.scala"
+old = 's"The id of the session: ${c.id}."'
+new = 's"The id of the session: ${c.folder}."'

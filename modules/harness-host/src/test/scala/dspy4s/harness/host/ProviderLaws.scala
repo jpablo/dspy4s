@@ -123,6 +123,82 @@ class ProviderLaws extends ScalaCheckSuite:
     assertEquals(catalog.findVisible("zz"), Left("No enabled model is named zz. Type /models --all to see each model."))
   }
 
+  // The live session 3e49e531 (2026-12-03): `/models enable openai/gpt-6.1-luna` said only "No known model", and the
+  // model guessed a wrong name. `/model openai/gpt-6.2-sol` said "No enabled model" for a model that the cache lists.
+  test("Providers: the error of a search names the close names, the /models add line, and the line that enables") {
+    val ids     = Vector("gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna", "gpt-5.6-luna", "gpt-4.1")
+    val catalog = ModelCatalog(
+      Map(
+        "openai" -> ProviderFile(url, models = Map("gpt-6.1-terra" -> ModelEntry(enabled = true))),
+        "off"    -> ProviderFile(
+          url,
+          enabled = false,
+          models = Map("on-m" -> ModelEntry(enabled = true), "off-m" -> ModelEntry())
+        )
+      ),
+      Map("openai" -> ListedModels(1L, ids.map(ListedModel(_))))
+    )
+    // At most three close names: the least edits from the name first, and the full name after a tie.
+    assertEquals(
+      catalog.findKnown("openai/gpt-6.1-luna"),
+      Left(
+        "No known model is named openai/gpt-6.1-luna. Close names: openai/gpt-5.6-luna, openai/gpt-6-luna, " +
+          "openai/gpt-6.1-sol. Type /models --all to see each model, or /models add openai gpt-6.1-luna for a model " +
+          "that the endpoint does not list."
+      )
+    )
+    // A name with no provider part gets no /models add line, and a name far from each model gets no close names.
+    assertEquals(
+      catalog.findKnown("gpt-6.1-luna"),
+      Left(
+        "No known model is named gpt-6.1-luna. Close names: openai/gpt-5.6-luna, openai/gpt-6-luna, " +
+          "openai/gpt-6.1-sol. Type /models --all to see each model."
+      )
+    )
+    assertEquals(catalog.findKnown("zz"), Left("No known model is named zz. Type /models --all to see each model."))
+    // The close names of the visible search come from the visible models.
+    assertEquals(
+      catalog.findVisible("openai/gpt-6.1-luna"),
+      Left(
+        "No enabled model is named openai/gpt-6.1-luna. Close names: openai/gpt-6.1-terra. Type /models --all to " +
+          "see each model."
+      )
+    )
+    // A known model that is not visible: the error gives the lines that make it visible.
+    assertEquals(
+      catalog.findVisible("openai/gpt-6.2-sol"),
+      Left("openai/gpt-6.2-sol is not enabled. Type /models enable openai/gpt-6.2-sol first.")
+    )
+    assertEquals(
+      catalog.findVisible("gpt-6.2-sol"),
+      Left("openai/gpt-6.2-sol is not enabled. Type /models enable openai/gpt-6.2-sol first.")
+    )
+    assertEquals(catalog.findVisible("on-m"), Left("off/on-m is not enabled. Type /providers enable off first."))
+    assertEquals(
+      catalog.findVisible("off-m"),
+      Left("off/off-m is not enabled. Type /providers enable off and /models enable off/off-m first.")
+    )
+    assertEquals(catalog.findVisible("gpt-6.1-terra"), Right(ModelPair("openai", "gpt-6.1-terra")))
+  }
+
+  property("Providers: the error of a search names only models of the search set, and at most three") {
+    Prop.forAll(catalogGen, nameGen) { (catalog, name) =>
+      def closeOf(error: String): Vector[String] =
+        error.split("Close names: ", 2).lift(1).fold(Vector.empty)(_.takeWhile(_ != '.').split(", ").toVector)
+      // A model id can hold a `.`, but the ids of the generator have none.
+      catalog.findKnown(name).left.foreach { e =>
+        val close = closeOf(e)
+        assert(close.size <= 3, e)
+        assert(close.forall(n => catalog.known.exists(_.fullName == n)), e)
+      }
+      catalog.findVisible(name).left.foreach { e =>
+        val close = closeOf(e)
+        assert(close.size <= 3, e)
+        assert(close.forall(n => catalog.visible.exists(_.fullName == n)), e)
+      }
+    }
+  }
+
   // ── The rules of the catalog (5) ──
 
   property("Providers: rule 1, a refresh changes only the listed models") {

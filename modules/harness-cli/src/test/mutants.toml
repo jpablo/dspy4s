@@ -202,8 +202,8 @@ new = 'Right(command).map(_ => ())'
 name = "Mutant: the view /goal of a cell gives the text of another view"
 [[mutant.edit]]
 file = "ModelCommands.scala"
-old = "case Line.Goal(GoalLine.Show) => Right(loopText(state))"
-new = "case Line.Goal(GoalLine.Show) => Right(effortText(state, facts().choices))"
+old = "case Line.Goal(GoalLine.Show) => shown(loopText(state))"
+new = "case Line.Goal(GoalLine.Show) => shown(effortText(state, factsNow().choices))"
 
 # ── The names of the commands of the reasoning, and the reports of the commands (the request of 2026-12-02) ──
 
@@ -886,3 +886,20 @@ name = "Mutant: (models) a cell changes a provider"
 file = "ModelCommands.scala"
 old = 'Left(s"$line: only the person changes a provider. Tell the person to type the /providers line.")'
 new = 'desk.flatMap(_.providers(ProvidersLine.Import, Answers.none))'
+
+# ── The gaps of the live session 3e49e531 (2026-12-03): the check of a change line before the approval, and the id of
+# the session in /status ──
+
+[[mutant]]
+name = "Mutant: (models) the check of a cell finds no error"
+[[mutant.edit]]
+file = "ModelCommands.scala"
+old = "planned(session, line).map(_ => ())"
+new = "planned(session, line).map(_ => ()).orElse(Right(()))"
+
+[[mutant]]
+name = "Mutant: /status gives another id of the session"
+[[mutant.edit]]
+file = "Views.scala"
+old = 'val id     = s"The id of the session: ${session.value}."'
+new = 'val id     = s"The id of the session: ${session.value.reverse}."'

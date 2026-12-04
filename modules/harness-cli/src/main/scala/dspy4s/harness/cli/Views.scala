@@ -93,12 +93,16 @@ def heldText(s: SessionState): Option[String] =
       )
     case _ => None
 
-/** The text of `/status`: the folder of the session, where the turn stands, the turns in a row with no message of the
-  * person and the notice of a message that waits (`heldText`), the reasoning effort, the context of the model
-  * (`context`, with the window of `facts`), the pending calls `calls` with their numbers for `/allow N`, and how many
-  * jobs run. A part with no value does not show.
+/** The text of `/status`: the id `session` of the session, the folder of the session, where the turn stands, the turns
+  * in a row with no message of the person and the notice of a message that waits (`heldText`), the reasoning effort,
+  * the context of the model (`context`, with the window of `facts`), the pending calls `calls` with their numbers for
+  * `/allow N`, and how many jobs run. A part with no value does not show.
+  *
+  * In the live session 3e49e531, the model ran `command("/status")` to find the id of its session, and `/status` did
+  * not show it. So the id is the first line.
   */
 def statusText(
+    session: SessionId,
     current: SessionState,
     status : Map[EffectId, JobStatus],
     calls  : Vector[(Long, GuardRule)],
@@ -133,12 +137,13 @@ def statusText(
   val effort = Effort.of(current.config.model).map(level => s"The reasoning effort: $level.")
   val tokens = context.map(use => s"The context: ${Screen.contextWords(use, facts.window, " tokens")}.")
   val closed = Option.when(current.closed)("The session is closed.")
+  val id     = s"The id of the session: ${session.value}."
   val folder = s"The folder: ${SandboxedShell.pathOf(current.config.scope)}."
   val goal   = Option.when(current.config.goal.nonEmpty || current.loop.nonEmpty || current.loopEnd.nonEmpty)(
     loopText(current)
   )
-  (Vector(folder, turn) ++ unattended ++ heldText(current) ++ effort ++ tokens ++ stop ++ pending ++ grants ++ jobs ++
-    goal ++ closed).mkString("\n")
+  (Vector(id, folder, turn) ++ unattended ++ heldText(current) ++ effort ++ tokens ++ stop ++ pending ++ grants ++
+    jobs ++ goal ++ closed).mkString("\n")
 
 /** The text of `/goal`, and the goal part of `/status` (8.5): the goal, the loop on or off, the turns used of N, the
   * last check, and the count of the same blocker of `GoalLoop.BlockedChecks`. With no loop, it gives how the last loop

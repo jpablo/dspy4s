@@ -189,11 +189,13 @@ final case class ModelCatalog(
           s"The provider ${pair.provider} has no model ${pair.model}. $PickHint"
         )
 
-  /** Searches the visible models for `name`, for `/model` and `/models default`. */
-  def findVisible(name: String): Either[String, ModelPair] = searched(name, visible, "enabled")
+  /** Searches the visible models for `name`, for `/model` and `/models default`. A known model that is not visible
+    * gives the lines that enable it.
+    */
+  def findVisible(name: String): Either[String, ModelPair] = searched(name, SearchSet.Visible)
 
   /** Searches the known models for `name`, for `/models enable` and `/models disable`. */
-  def findKnown(name: String): Either[String, ModelPair] = searched(name, known, "known")
+  def findKnown(name: String): Either[String, ModelPair] = searched(name, SearchSet.Known)
 
   // ── The edits of `/models` (PROVIDERS.md, 6.2) ──
 
@@ -280,12 +282,53 @@ final case class ModelCatalog(
 
   // ── Helpers ──
 
-  private def searched(name: String, pairs: Vector[ModelPair], kind: String): Either[String, ModelPair] =
+  private def searched(name: String, set: SearchSet): Either[String, ModelPair] =
+    val pairs = set match
+      case SearchSet.Visible => visible
+      case SearchSet.Known   => known
     find(name, pairs) match
       case ModelSearch.Found(pair)    => Right(pair)
-      case ModelSearch.Missing        => Left(s"No $kind model is named ${name.trim}. Type /models --all to see each model.")
+      case ModelSearch.Missing        => Left(notFound(name.trim, pairs, set))
       case ModelSearch.Several(found) =>
         Left(s"${name.trim} names more than one model: ${found.map(_.fullName).mkString(", ")}. Type the full name.")
+
+  /** The error of a search that finds no pair of `pairs` for `name`. A known model that is not visible gives the lines
+    * that enable it. Each other name gives the close names, and the known search also gives the `/models add` line.
+    */
+  private def notFound(name: String, pairs: Vector[ModelPair], set: SearchSet): String =
+    val hidden = set match
+      case SearchSet.Visible => find(name, known) match
+          case ModelSearch.Found(pair) =>
+            enableLines(pair).map(lines => s"${pair.fullName} is not enabled. Type $lines first.")
+          case _ => None
+      case SearchSet.Known => None
+    hidden.getOrElse {
+      val close = closeNames(name, pairs)
+      val names = if close.isEmpty then "" else s" Close names: ${close.mkString(", ")}."
+      val add   = set match
+        case SearchSet.Known =>
+          addLine(name).fold("")(line => s", or $line for a model that the endpoint does not list")
+        case SearchSet.Visible => ""
+      s"No ${set.kind} model is named $name.$names Type /models --all to see each model$add."
+    }
+
+  /** The lines that make the known pair `pair` visible: the line that enables its provider, the line that enables its
+    * model, or both. A visible pair gives none.
+    */
+  private def enableLines(pair: ModelPair): Option[String] =
+    val providerOn = providers.get(pair.provider).exists(_.enabled)
+    val modelOn    = entry(pair).exists(_.enabled)
+    val lines      = Vector(
+      Option.when(!providerOn)(s"/providers enable ${pair.provider}"),
+      Option.when(!modelOn)(s"/models enable ${pair.fullName}")
+    ).flatten
+    Option.when(lines.nonEmpty)(lines.mkString(" and "))
+
+  /** The `/models add` line for `name` in the form `P/ID`, when the provider `P` exists and `ID` is not empty. */
+  private def addLine(name: String): Option[String] =
+    name.split("/", 2) match
+      case Array(provider, id) if providers.contains(provider) && id.nonEmpty => Some(s"/models add $provider $id")
+      case _                                                                  => None
 
   private def pairsOf(names: Vector[String]): Either[String, Vector[ModelPair]] =
     if names.isEmpty then Left("Name one model or more.")
@@ -354,6 +397,33 @@ object ModelCatalog:
       case Vector(pair) => ModelSearch.Found(pair)
       case Vector()     => ModelSearch.Missing
       case several      => ModelSearch.Several(several)
+
+  /** The set of pairs that a name search uses, and the word for it in an error. */
+  private enum SearchSet(val kind: String) derives CanEqual:
+    case Visible extends SearchSet("enabled")
+    case Known   extends SearchSet("known")
+
+  /** The full names of at most three pairs of `pairs` close to `name`. The distance of a pair is the smaller edit
+    * distance from `name` to its full name or to its id. A close pair has a distance of `name.length / 3` or less. The
+    * least distance comes first, and the full name orders a tie.
+    */
+  private def closeNames(name: String, pairs: Vector[ModelPair]): Vector[String] =
+    val limit = name.length / 3
+    pairs.distinct
+      .map(p => (math.min(distance(name, p.fullName), distance(name, p.model)), p.fullName))
+      .filter(_._1 <= limit)
+      .sorted
+      .take(3)
+      .map(_._2)
+
+  /** The Levenshtein distance from `a` to `b`: the least count of character inserts, deletes and changes. */
+  private def distance(a: String, b: String): Int =
+    a.indices.foldLeft(Vector.range(0, b.length + 1)) { (row, i) =>
+      b.indices.foldLeft(Vector(i + 1)) { (line, j) =>
+        val change = if a(i) == b(j) then 0 else 1
+        line :+ math.min(math.min(line(j) + 1, row(j + 1) + 1), row(j) + change)
+      }
+    }.last
 
   /** The problems of the provider file `file` of the provider `name` (PROVIDERS.md, 4.1). None is a good file. */
   def problems(name: String, file: ProviderFile): Vector[String] =

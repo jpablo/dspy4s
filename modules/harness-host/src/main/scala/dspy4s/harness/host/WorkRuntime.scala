@@ -227,7 +227,9 @@ final class WorkRuntime(
             )
           )
         )
-        val handlers = recorded(bindings, recorder, Some(scope))
+        // The client checks a change line before the record, so the guard does not ask the person for a line that
+        // the client would refuse.
+        val handlers = recorded(bindings, recorder, Some(scope), line => env.client.check(session, line))
         val newRepl  = () =>
           ScalaRepl(
             config.mode,
@@ -457,13 +459,13 @@ object WorkRuntime:
     if session == Controller.id then policy.copy(signature = policy.signature.withInstructions(Controller.instructions))
     else policy
 
-  /** The task of each chat turn of a work session of the person in the folder `scope`: the folder,
-    * `Controller.approvalRule` when `asks` is true, the words of its shell `shell` (`shellWords`), the section of the
-    * files `project` of the project (`ProjectFiles.render`), when it is not empty, and the manual of a work session
-    * (`Manual.forWork`). `WorkTask.render` gives the text. The instructions are the instructions of the policy
-    * signature, so they come one time, in the system message. A chat turn ends with a step with no code, and its text
-    * is the reply. So the task has no text about input fields and no text about `submit`. The task of a program call
-    * (`Harness.task`) has both.
+  /** The task of each chat turn of the work session `session` of the person in the folder `scope`: the folder, the id
+    * of the session, `Controller.approvalRule` when `asks` is true, the words of its shell `shell` (`shellWords`), the
+    * section of the files `project` of the project (`ProjectFiles.render`), when it is not empty, and the manual of a
+    * work session (`Manual.forWork`). `WorkTask.render` gives the text. The instructions are the instructions of the
+    * policy signature, so they come one time, in the system message. A chat turn ends with a step with no code, and its
+    * text is the reply. So the task has no text about input fields and no text about `submit`. The task of a program
+    * call (`Harness.task`) has both.
     *
     * `asks` is true when a rule of the guard of the session can ask (`taskOf`). The default guard of a work session
     * asks for no call (`defaultGuard`), so its task has no `approvalRule`, and that text costs no tokens. The guard of
@@ -471,12 +473,14 @@ object WorkRuntime:
     * valid.
     */
   def chatTask(
+      session: SessionId,
       scope  : Path,
       shell  : String,
       project: Vector[ProjectFiles.Part] = Vector.empty,
       asks   : Boolean                   = false
   ): String =
-    WorkTask.render.render(WorkTask.Chat(scope.toString, asks, shell, project, None, person = true)).layout
+    WorkTask.render.render(WorkTask.Chat(scope.toString, session.value, asks, shell, project, None, person = true))
+      .layout
 
   /** What the model does when the shell refuses a write. In the live session 00429ec8, each `git worktree add` failed
     * with "Operation not permitted", and the model used three steps to find the cause. It never told the person.
@@ -545,6 +549,7 @@ object WorkRuntime:
         case _                           => if looping then WorkTask.GoalRule.Loop else WorkTask.GoalRule.Plain
       WorkTask.Chat(
         scope.toString,
+        session.value,
         asks = config.guard.rules.exists(_.verdict == Verdict.Ask),
         shell,
         project,

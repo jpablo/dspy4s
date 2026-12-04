@@ -14,13 +14,15 @@ enum WorkTask derives CanEqual:
   /** The task of the controller of the person with the home `home` (`Controller.task`). */
   case Control(home: String)
 
-  /** The task of a chat turn of a work session in the folder `folder` (`WorkRuntime.chatTask`). `asks` is true when a
-    * rule of the guard of the session can ask, `shell` is the words of its shell, `project` the files of the project,
-    * and `goal` the goal of the session with the rule of its owner. `person` is true when the owner of the session is
-    * the person, who talks to it in the client. Then the task has the manual of a work session (`Manual.forWork`).
+  /** The task of a chat turn of a work session in the folder `folder` (`WorkRuntime.chatTask`). `id` is the id of the
+    * session (`SessionId.value`). `asks` is true when a rule of the guard of the session can ask, `shell` is the words
+    * of its shell, `project` the files of the project, and `goal` the goal of the session with the rule of its owner.
+    * `person` is true when the owner of the session is the person, who talks to it in the client. Then the task has the
+    * manual of a work session (`Manual.forWork`).
     */
   case Chat(
       folder : String,
+      id     : String,
       asks   : Boolean,
       shell  : String,
       project: Vector[ProjectFiles.Part],
@@ -72,9 +74,13 @@ object WorkTask:
   val goal: Render[Goal] = Render.text.contramap[Goal](g => s"The goal of the session: ${g.text}").label("text") ++
     Render.text.contramap[Goal](g => ruleText(g.rule)).label("rule")
 
-  /** The first line of a chat task: the folder, and `Controller.approvalRule` when a rule of the guard can ask. */
+  /** The first line of a chat task: the folder, the id of the session, and `Controller.approvalRule` when a rule of the
+    * guard can ask. In the live session 3e49e531, the model did not know the id of its session. It ran
+    * `command("/status")` to find the id, and `/status` did not show it.
+    */
   private val folderLine: Render[Chat] = Render.join(" ")(
     Render.text.contramap[Chat](c => s"The folder of the session: ${c.folder}.").label("folder"),
+    Render.text.contramap[Chat](c => s"The id of the session: ${c.id}.").label("id"),
     Render.text.contramap[Chat](c => if c.asks then Controller.approvalRule else "").label("approval")
   )
 

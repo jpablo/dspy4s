@@ -76,7 +76,13 @@ The result of a search:
 
 - One pair: the search found it.
 - No pair: an error with the hint `/models --all`. `/model` says `No enabled model is named NAME.`, and `/models
-  enable` and `/models disable` say `No known model is named NAME.`
+  enable` and `/models disable` say `No known model is named NAME.` The error gives at most three close names of the
+  set of the search, after `Close names:`. A close name is a pair whose id or full name is at most `n / 3` edits
+  (Levenshtein) from the name, with `n` the length of the name. The fewest edits come first, and the full name orders
+  a tie. For the known models, a name `PROVIDER/ID` with a provider that exists also gets the hint
+  `/models add PROVIDER ID` (the live session 3e49e531, 2026-12-03).
+- No visible pair, and one known pair: the error `P/M is not enabled.` with the lines that make the pair visible:
+  `/models enable P/M`, `/providers enable P`, or both.
 - Two or more pairs: the error `NAME names more than one model:`, and the full names of the pairs, in order.
 
 The search has no order of preference. An exact id and a full name have the same weight. So the rule is the same for
@@ -257,6 +263,11 @@ A cell runs the commands with `command(line)`. `ClientCommand.kindOf` gives thes
 The text of a person-only line: `only the person changes a provider. Tell the person to type /providers ...`. So the
 model can read each list and change the model of its own session, but no key goes through the model. A view never
 shows a key. The manual of the commands (`command(line)` in the API reference) lists the new lines.
+
+Before the guard asks the person, the harness checks a change line with `ClientCommands.check`. The client runs the
+pure part of the line on its files: the search, the edit of the catalog or the level, with no write, no refresh and no
+command. A line with an error fails at once in its cell, with no record and no approval. In the live session 3e49e531
+(2026-12-03), `/models enable` with a name that no provider knew asked the person first, and failed after `/allow`.
 
 ## 8. Security
 

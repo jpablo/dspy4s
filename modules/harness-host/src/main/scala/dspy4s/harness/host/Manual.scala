@@ -118,7 +118,8 @@ object Manual:
       "/allow [N] [once|turn|session] allows each call that waits for an approval, or only the call N of /status. " +
       "The last word sets how long the approval stays. The default is once.\n" +
       "/jobs lists the jobs of the session. /stopjob ID stops the job ID of /jobs.\n" +
-      "/status shows the folder, the turn, the calls that wait for an approval, the approvals and the jobs.\n" +
+      "/status shows the id of the session, the folder, the turn, the calls that wait for an approval, the approvals " +
+      "and the jobs.\n" +
       "/config shows the settings of the session: the model, the mode, the guard, the limits and the sandbox.\n" +
       "/reasoning [LEVEL] shows the reasoning effort and its levels, or sets the reasoning effort of the next " +
       "steps.\n" +
@@ -154,8 +155,9 @@ object Manual:
       "/config, /jobs, /reasoning, /goal, /model, /models, /models --all and /providers show a state at once, for " +
       "example println(command(\"/status\")). /reasoning LEVEL, /goal set TEXT, /goal off, /inspect, /model NAME and " +
       "/models with a word change something, so the call waits for the approval of the person: end the turn, and ask " +
-      "the person to type /allow. Only the person types the other commands, for example /allow, /goal on, /close, " +
-      "/stop and each /providers line with a word."
+      "the person to type /allow. The client checks a change first, so a change with an error, for example a name " +
+      "that no provider knows, fails at once with the error, and the person does not approve it. Only the person " +
+      "types the other commands, for example /allow, /goal on, /close, /stop and each /providers line with a word."
 
   /** How the controller and the work sessions work. The first sentences tell the model which kind of session it is: the
     * controller when `controller` is true, and else a work session.

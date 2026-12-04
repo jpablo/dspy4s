@@ -51,18 +51,35 @@ class ConfigLaws extends munit.FunSuite:
 
   private def lines(text: String): Vector[String] = text.linesIterator.toVector
 
+  // The live session 3e49e531 (2026-12-03): the model ran /status to find the id of the session, and found none.
+  test("CLI: /status names the id of the session, for the person and for a cell") {
+    val handle = LogHandle(Vector.empty, work(), Map.empty, endAfter = false)
+    val idLine = s"The id of the session: ${handle.id.value}."
+    val out    = java.io.ByteArrayOutputStream()
+    Cli.loop(
+      handle,
+      java.io.BufferedReader(java.io.StringReader("/status\n")),
+      java.io.PrintStream(out, true, java.nio.charset.StandardCharsets.UTF_8)
+    ): Unit
+    val shown = out.toString(java.nio.charset.StandardCharsets.UTF_8)
+    assert(shown.contains(idLine), shown)
+    val cells =
+      ModelCommands(_ => Right(handle), _ => ModelFacts.unknown, ClientFacts.unknown, "/tmp/fake-home", _ => "")
+    assert(cells.run(handle.id, "/status").exists(_.linesIterator.contains(idLine)), cells.run(handle.id, "/status"))
+  }
+
   test("CLI: /status lists the active grants with their lifetimes, and no grant gives no part") {
     val turn  = GuardRule("exec", ArgMatch.Exact(Json.Object(Chunk(("command", Json.String("git push"))))))
     val state =
       work().edit(grants = Set(ActiveGrant(start, GrantLifetime.Session), ActiveGrant(turn, GrantLifetime.Turn)))
-    val text = lines(statusText(state, Map.empty, Vector.empty))
+    val text = lines(statusText(SessionId("abc"), state, Map.empty, Vector.empty))
     val from = text.indexOf("Active grants:")
     assert(from >= 0, text.mkString("\n"))
     assertEquals(
       text.slice(from + 1, from + 3),
       Vector("  for this turn: exec \"git push\"", s"  for this session: ${callText(start)}")
     )
-    assert(!statusText(work(), Map.empty, Vector.empty).contains("grant"))
+    assert(!statusText(SessionId("abc"), work(), Map.empty, Vector.empty).contains("grant"))
   }
 
   test(
@@ -133,17 +150,17 @@ class ConfigLaws extends munit.FunSuite:
 
   test("CLI: /status gives the turns with no person, and the notice of a message that waits for the person (8.7)") {
     assertEquals(heldText(work()), None)
-    assert(!statusText(work(), Map.empty, Vector.empty).contains("with no message of yours"))
-    val three = lines(statusText(work().edit(unattended = 3), Map.empty, Vector.empty))
+    assert(!statusText(SessionId("abc"), work(), Map.empty, Vector.empty).contains("with no message of yours"))
+    val three = lines(statusText(SessionId("abc"), work().edit(unattended = 3), Map.empty, Vector.empty))
     assert(three.contains("Turns in a row with no message of yours: 3 of 8."), three.mkString("\n"))
     val free = work(Some(facts.copy(limits = facts.limits.copy(unattendedTurns = Some(TurnLimit.NoLimit)))))
-    val any  = lines(statusText(free.edit(unattended = 3), Map.empty, Vector.empty))
+    val any  = lines(statusText(SessionId("abc"), free.edit(unattended = 3), Map.empty, Vector.empty))
     assert(any.contains("Turns in a row with no message of yours: 3 (no limit)."), any.mkString("\n"))
     val waits  = work().edit(unattended = 8, waiting = 1)
     val notice = heldText(waits).getOrElse(fail("no notice for a message that waits"))
     Vector("A message waits for you", "8 turns in a row", "Type a message", "--unattended-turns")
       .foreach(part => assert(notice.contains(part), s"no [$part] in $notice"))
-    val status = statusText(waits, Map.empty, Vector.empty)
+    val status = statusText(SessionId("abc"), waits, Map.empty, Vector.empty)
     assert(status.contains(notice), status)
     assert(lines(status).contains("Turns in a row with no message of yours: 8 of 8."), status)
     // After a restart with a lower limit, the count is above the limit, and the notice gives both numbers.

@@ -50,7 +50,9 @@ class WorkTaskLaws extends munit.FunSuite:
 
     private def grouped(n: Int): String = "%,d".formatLocal(java.util.Locale.ROOT, n)
 
+    // The id of the session came later (the live session 3e49e531, 2026-12-03). It is the only change.
     def chatTask(
+        session: SessionId,
         scope  : Path,
         shell  : String,
         project: String  = "",
@@ -60,7 +62,7 @@ class WorkTaskLaws extends munit.FunSuite:
       val files    = if project.isEmpty then "" else s"\n\n$project"
       val approval = if asks then s" ${Controller.approvalRule}" else ""
       val commands = if manual then s"\n\n${Manual.forWork}" else ""
-      s"The folder of the session: $scope.$approval\n\n$shell$files$commands"
+      s"The folder of the session: $scope. The id of the session: ${session.value}.$approval\n\n$shell$files$commands"
 
     def controllerTask(home: Path): String =
       s"The home of the person: $home. ${Controller.approvalRule}\n\n${Manual.forController}"
@@ -79,7 +81,8 @@ class WorkTaskLaws extends munit.FunSuite:
         val ofPerson = config.owner match
           case Owner.Session(_) => false
           case _                => true
-        val chat = chatTask(scope, shell, project, config.guard.rules.exists(_.verdict == Verdict.Ask), ofPerson)
+        val chat =
+          chatTask(session, scope, shell, project, config.guard.rules.exists(_.verdict == Verdict.Ask), ofPerson)
         (config.owner, config.goal) match
           case (Owner.Session(_), Some(goal)) if looping =>
             val owner =
@@ -156,8 +159,8 @@ class WorkTaskLaws extends munit.FunSuite:
         projects.foreach(project =>
           Vector(true, false).foreach(asks =>
             assertEquals(
-              WorkRuntime.chatTask(scope, shell, project, asks),
-              Old.chatTask(scope, shell, Old.section(project), asks)
+              WorkRuntime.chatTask(SessionId("fake-1"), scope, shell, project, asks),
+              Old.chatTask(SessionId("fake-1"), scope, shell, Old.section(project), asks)
             )
           )
         )
@@ -182,6 +185,7 @@ class WorkTaskLaws extends munit.FunSuite:
       doc.outline.map(_.path),
       Vector(
         Vector("folder"),
+        Vector("id"),
         Vector("approval"),
         Vector("shell"),
         Vector("project"),
@@ -193,6 +197,7 @@ class WorkTaskLaws extends munit.FunSuite:
       )
     )
     assertEquals(found(Vector("folder")), s"The folder of the session: $scope.")
+    assertEquals(found(Vector("id")), "The id of the session: fake-1.")
     assertEquals(found(Vector("approval")), Controller.approvalRule)
     assertEquals(found(Vector("shell")), shells(1))
     assertEquals(found(Vector("project")), ProjectFiles.section(projects(2)))
@@ -208,7 +213,7 @@ class WorkTaskLaws extends munit.FunSuite:
     val task  = WorkRuntime.taskParts(SessionId("fake-1"), plain, scope, shells.head)
     assertEquals(
       WorkTask.render.render(task).outline.map(_.path),
-      Vector(Vector("folder"), Vector("shell"), Vector("commands"))
+      Vector(Vector("folder"), Vector("id"), Vector("shell"), Vector("commands"))
     )
   }
 

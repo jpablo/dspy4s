@@ -282,10 +282,17 @@ class EffortLaws extends munit.FunSuite:
   }
 
   test("/status: it gives the effort and the context of the model") {
-    val text = statusText(work(effort("high")), Map.empty, Vector.empty, Some(ContextUse(18_432L, 100L)), facts)
+    val text = statusText(
+      SessionId("fake-1"),
+      work(effort("high")),
+      Map.empty,
+      Vector.empty,
+      Some(ContextUse(18_432L, 100L)),
+      facts
+    )
     assert(text.contains("The reasoning effort: high."), text)
     assert(text.contains("The context: 18k of 1M tokens (2%)."), text)
-    val none = statusText(work(Map.empty), Map.empty, Vector.empty)
+    val none = statusText(SessionId("fake-1"), work(Map.empty), Map.empty, Vector.empty)
     assert(!none.contains("The reasoning effort") && !none.contains("The context"), none)
   }
 

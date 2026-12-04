@@ -133,7 +133,7 @@ class WorkLaws extends munit.FunSuite:
     val mine = WorkRuntime.config(scope, "fake-model", limits)
     assertEquals(
       WorkRuntime.taskOf(id(1), mine, scope, "FAKE-SHELL", owes = false),
-      WorkRuntime.chatTask(scope, "FAKE-SHELL", asks = true)
+      WorkRuntime.chatTask(id(1), scope, "FAKE-SHELL", asks = true)
     )
   }
 
@@ -171,6 +171,49 @@ class WorkLaws extends munit.FunSuite:
           assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
           assert(outputs(handle).exists(_.contains("FAKE-VIEW of /goal")), outputs(handle).toString)
           assertEquals(seen.asScala.toVector, Vector(id(1) -> "/goal"))
+        }
+      }
+    finally place.close()
+  }
+
+  // The live session 3e49e531 (2026-12-03): the person asked for the id of the session. The task named only the
+  // folder, and /status gave no id, so the model said that it could not see the id.
+  test("Work: the task of a work session names the id of the session") {
+    val model = sessionModel(policy("FAKE-HELLO", None))
+    work(model) { (_, handle) =>
+      assertEquals(handle.send(message("m1")), Right(()))
+      assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+      val text = promptOf(model, 0)
+      assert(text.contains(s"The id of the session: ${handle.id.value}."), text)
+    }
+  }
+
+  // The live session 3e49e531 (2026-12-03): `/models enable openai/gpt-6.2-sol openai/gpt-6.1-luna` asked the person
+  // first, and after /allow it failed, because the endpoint lists no gpt-6.1-luna. The failure used the grant, so the
+  // next call asked again. The check of the client finds such an error before the guard asks.
+  test("Work: a change line that the check of the client refuses fails at once in its cell, with no approval") {
+    val seen  = ConcurrentLinkedQueue[String]()
+    val model = sessionModel(
+      policy("I'll enable it.", Some("println(command(\"/models enable FAKE-UNKNOWN\"))")),
+      policy("FAKE-REPLY", None)
+    )
+    val place = Place()
+    try withRoot { root =>
+        val client = new ClientCommands:
+          def run(session: SessionId, line: String): Either[String, String] =
+            seen.add(line): Unit
+            Right(s"FAKE-DONE $line")
+          override def check(session: SessionId, line: String): Either[String, Unit] =
+            if line.contains("FAKE-UNKNOWN") then Left("No known model is named FAKE-UNKNOWN.") else Right(())
+        val env = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root, client = client)
+        withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, limits))) { host =>
+          val handle = opened(host, id(1), Some(WorkRuntime.config(place.root, "fake-model", limits)))
+          assert(host.runAs(id(1), message("m1", "FAKE-ASK"), Source.User).isRight)
+          assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+          assert(outputs(handle).exists(_.contains("No known model is named FAKE-UNKNOWN.")), outputs(handle).toString)
+          assertEquals(handle.state.pending, Set.empty[GuardRule])
+          assertEquals(seen.asScala.toVector, Vector.empty)
+          assertEquals(outcomes(handle), Vector(TurnOutcome.Replied("FAKE-REPLY")))
         }
       }
     finally place.close()
@@ -255,7 +298,7 @@ class WorkLaws extends munit.FunSuite:
     val mine  = WorkRuntime.config(scope, "fake-model", limits)
     assertEquals(
       WorkRuntime.taskOf(id(1), mine, scope, "FAKE-SHELL"),
-      WorkRuntime.chatTask(scope, "FAKE-SHELL", asks = true)
+      WorkRuntime.chatTask(id(1), scope, "FAKE-SHELL", asks = true)
     )
     assertEquals(
       WorkRuntime.taskOf(Controller.id, Controller.config(home, "fake-model", limits), home, "FAKE-SHELL"),
@@ -1277,7 +1320,7 @@ class WorkLaws extends munit.FunSuite:
     val mine  = WorkRuntime.config(scope, "fake-model", limits)
     val files = Vector(ProjectFiles.Part("FAKE.md", "FAKE-PROJECT\n", 13))
     val task  = WorkRuntime.taskOf(id(1), mine, scope, "FAKE-SHELL", files)
-    assertEquals(task, WorkRuntime.chatTask(scope, "FAKE-SHELL", files, asks = true))
+    assertEquals(task, WorkRuntime.chatTask(id(1), scope, "FAKE-SHELL", files, asks = true))
     assert(task.indexOf("FAKE-PROJECT") > task.indexOf("FAKE-SHELL"), task)
     val owned   = mine.copy(owner = Owner.Session(Controller.id), goal = Some("fake goal"))
     val ownTask = WorkRuntime.taskOf(SessionId("fake-owned"), owned, scope, "FAKE-SHELL", files)
@@ -1285,7 +1328,10 @@ class WorkLaws extends munit.FunSuite:
     assert(ownTask.indexOf("FAKE-PROJECT") < ownTask.indexOf("The goal of the session"), ownTask)
     val control = Controller.config(home, "fake-model", limits)
     assert(!WorkRuntime.taskOf(Controller.id, control, home, "FAKE-SHELL", files).contains("FAKE-PROJECT"))
-    assertEquals(WorkRuntime.chatTask(scope, "FAKE-SHELL", Vector.empty), WorkRuntime.chatTask(scope, "FAKE-SHELL"))
+    assertEquals(
+      WorkRuntime.chatTask(id(1), scope, "FAKE-SHELL", Vector.empty),
+      WorkRuntime.chatTask(id(1), scope, "FAKE-SHELL")
+    )
   }
 
   test("Work: the task holds AGENTS.md and the README of the folder from the open, and a reopen reads them again") {

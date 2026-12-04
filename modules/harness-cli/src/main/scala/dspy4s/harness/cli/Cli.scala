@@ -195,7 +195,13 @@ object Cli:
           cli.root,
           DynamicValue.Record.empty,
           ExchangeFile.enabled(env),
-          client = (session, line) => forCells.get.run(session, line),
+          // Each call goes to the commands that `forCells` holds at the time of the call. A lambda would give only
+          // `run` to them, and the host would get the default `check`.
+          client = new ClientCommands:
+            def run(session: SessionId, line: String): Either[String, String]          = forCells.get.run(session, line)
+            override def check(session: SessionId, line: String): Either[String, Unit] =
+              forCells.get.check(session, line)
+          ,
           models = Some(resolver)
         )
         LocalHost.startWith(cli.root, peers => WorkRuntime.forHost(work, cli.limits)(peers), secrets) match
@@ -583,6 +589,7 @@ object Cli:
         case Line.Status        =>
           val now = current.state
           print(statusText(
+            current.id,
             now,
             current.jobStatus,
             pendingCalls(now, current.read(now.lastTurn)),

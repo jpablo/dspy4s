@@ -141,7 +141,7 @@ command has no network in each mode.
 
 ## What the model reads about the limits
 
-The task of each turn starts with the folder of the session and the rules of its shell. The rules come from the profile
+The task of each turn starts with the folder and the id of the session, and the rules of its shell. The rules come from the profile
 of the sandbox, so they agree with the host. The task holds the rules in one paragraph, and here each part has its own
 line. On Linux, the list of control paths holds only the paths that exist at the open. The example is for a folder
 with `.git` and no other control path, and for a guard with no `Ask` rule ([Approvals](#approvals)).
@@ -149,7 +149,7 @@ with `.git` and no other control path, and for a guard with no `Ask` rule ([Appr
 === "macOS"
 
     ```text
-    The folder of the session: <folder>.
+    The folder of the session: <folder>. The id of the session: <id>.
 
     A command and the calls write and edit can change files only under the folder of the session and the temporary folder in TMPDIR.
     So a tool that keeps its own folder or a lock file in the home folder needs an option that puts it in TMPDIR.
@@ -165,7 +165,7 @@ with `.git` and no other control path, and for a guard with no `Ask` rule ([Appr
 === "Linux"
 
     ```text
-    The folder of the session: <folder>.
+    The folder of the session: <folder>. The id of the session: <id>.
 
     A command and the calls write and edit can change files only under the folder of the session and the temporary folder in TMPDIR.
     So a tool that keeps its own folder or a lock file in the home folder needs an option that puts it in TMPDIR.

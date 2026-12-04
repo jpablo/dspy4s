@@ -295,7 +295,7 @@ class ViewLaws extends munit.FunSuite:
     Vector(
       jobsText(state, bad, running),
       stopNotice(state, 0L, bad, running).getOrElse(fail("no notice")),
-      statusText(state, running, Vector(7L -> exact("exec", hostile)))
+      statusText(SessionId("fake-1"), state, running, Vector(7L -> exact("exec", hostile)))
     ).foreach(text => assert(clean(text) && text.contains("\\u001b]52"), text))
   }
 
@@ -345,6 +345,7 @@ class ViewLaws extends munit.FunSuite:
       pending = Set(rmRule, pushRule)
     )
     val text = statusText(
+      SessionId("fake-1"),
       state,
       Map(first -> JobStatus.Running, second -> JobStatus.Exited(1)),
       Vector(4L -> rmRule, 7L                -> pushRule)
@@ -353,8 +354,9 @@ class ViewLaws extends munit.FunSuite:
     assert(text.contains("Step 2 of 30") && text.contains("cell"), text)
     assert(text.contains("4. exec \"rm -rf build\"") && text.contains("7. exec \"git push\""), text)
     assert(text.contains("1 of 3 jobs"), text)
-    assert(statusText(SessionState.initial.edit(closed = false), Map.empty, Vector.empty).contains("No turn"))
-    val model = statusText(state.edit(position = Position.InPolicy(1)), Map.empty, Vector.empty)
+    val idle = statusText(SessionId("fake-1"), SessionState.initial.edit(closed = false), Map.empty, Vector.empty)
+    assert(idle.contains("No turn"), idle)
+    val model = statusText(SessionId("fake-1"), state.edit(position = Position.InPolicy(1)), Map.empty, Vector.empty)
     assert(model.contains("Step 2 of 30.") && !model.contains("model") && !model.contains("works"), model)
   }
 

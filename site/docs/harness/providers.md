@@ -29,6 +29,17 @@ full name of each, and you type one of them:
 qwen3-32b names more than one model: cloud/qwen3-32b, lab/qwen3-32b. Type the full name.
 ```
 
+When a name finds no model, the error gives at most three close names: the models with the fewest edits from the name.
+A known model that is not visible gives the lines that make it visible. A name with a provider gets the `/models add`
+line for a model that the endpoint does not list:
+
+```text
+› /model slow-chat
+cloud/slow-chat is not enabled. Type /models enable cloud/slow-chat first.
+› /models enable lab/qwen3-23b
+No known model is named lab/qwen3-23b. Close names: lab/qwen3-32b. Type /models --all to see each model, or /models add lab qwen3-23b for a model that the endpoint does not list.
+```
+
 ## The files
 
 The files are in `~/.dspy4s/harness`, also when you give another `--root`. Each file is JSON. The client writes a file
@@ -264,7 +275,7 @@ A cell can run these lines with `command(line)`:
 | Lines | What happens |
 |---|---|
 | `/model`, `/models`, `/models --all` and `/providers` | They show a state, so they run at once. |
-| `/model NAME`, and `/models` with `enable`, `disable`, `add`, `refresh` or `default` | They change something, so the call waits for your approval. |
+| `/model NAME`, and `/models` with `enable`, `disable`, `add`, `refresh` or `default` | They change something, so the call waits for your approval. First the client checks the line with no change. A line with an error, for example a name that no provider knows, fails at once in its cell, and you do not approve it. |
 | Each `/providers` line with a word after `/providers` | Only you type it. The cell gets the error `only the person changes a provider. Tell the person to type the /providers line.` |
 
 So the model of a session can read the lists and change its model, but no key goes through the model. A list never
