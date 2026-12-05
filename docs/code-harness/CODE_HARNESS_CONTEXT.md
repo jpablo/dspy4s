@@ -269,6 +269,7 @@ These facts come from the code on `main` at 4ea2f819, and from the review of ses
    for a large output with a hint to read it (pi, opencode, deepseek-harness).
 6. **How does the model get the detail back?** dspy4s already has `zoom` and the journal. A prefix summary can keep
    `zoom` over the hidden part, as uniichat does, which no prefix-summary harness has.
+   The [memory study](CODE_HARNESS_MEMORY.md) looks at how the agent can find the right reference before it calls `zoom`.
 7. **How does the prompt cache stay?** A compaction always breaks the cache, so it must be rare. A change of the
    instructions goes at the end.
 8. **Does the memory tree change for the controller?** For example: show a long message in full while the view has
