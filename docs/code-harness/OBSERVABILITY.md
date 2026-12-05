@@ -435,16 +435,15 @@ views of an exchange each have a `Download` link (5.4).
 
 ### 5.6 The inspector of a client (`/inspect`)
 
-The person types `/inspect` in the terminal client, and the client prints the link to the page of the session that it
-shows, for example `http://127.0.0.1:7411/s/<id>`. The user asked for this on 2026-11-22: a person who sees a slow turn
-wants its page with no second terminal. The user chose a command and not a server that always runs:
+A new root starts with the inspector off. In a session, `/inspect` or `/inspect on` starts the inspector and creates
+the file `inspect.enabled` in the root. Each subsequent CLI session for that root starts the inspector and prints its
+own session link, for example `http://127.0.0.1:7411/s/<id>`.
 
-- Each client would take a port, and two clients would clash on 7411.
-- The journals and the exact requests hold the prompts, and a local port has no password. So the data is on a port
-  only when the person asks for it.
+`/inspect off` stops the server if this client started it and turns off automatic startup. Starting a session
+with `--no-inspect` also saves the off setting. The standalone `--inspect` command serves the root independently.
 
-The first `/inspect` of a client runs `Inspector.serve` with the root of the client and the port of `--port`, 7411 by
-default:
+Both automatic startup and the slash command use `Inspector.serve`. The preferred port comes from `--port` and
+defaults to 7411.
 
 1. It starts the inspector on that port.
 2. When the port is taken, it asks that port for `/root`. When the answer is the real path of the same root, the
@@ -830,7 +829,8 @@ The inspector:
   an inspector of the same root starts no server, and its close leaves that inspector. `serve` on a port of another
   program, or of the inspector of another root, starts the inspector on a free port. In the client, `/inspect` prints
   the link to the page of the session, a second `/inspect` prints the same link, the text names a port that was
-  taken, and the end of the client frees the port of its inspector.
+  taken, and the end of the client frees the port of its inspector. A new client of the same root starts the inspector
+  automatically. Both `/inspect off` and `--no-inspect` disable startup for subsequent clients of that root.
 - **L23. The chat and the trajectory.** For any journal and any exchanges, each entry and each exchange is in exactly
   one item, and the items keep the order of the journal. A turn holds its message, and a step holds its policy calls,
   its `Acted`, its API calls with their ends, and its `Observed`. The numbers of a turn are the counts and the sums of

@@ -13,23 +13,23 @@ sources = "modules/harness-cli/src/main/scala/dspy4s/harness/cli"
 [[mutant]]
 name = "Mutant: /inspect does not try the port of --port first"
 [[mutant.edit]]
-file = "Cli.scala"
-old = "case None      => Inspector.serve(client.root, client.inspectPort)"
-new = "case None      => Inspector.serve(client.root, 0)"
+file = "ClientInspector.scala"
+old = "case None      => Inspector.serve(root, port)"
+new = "case None      => Inspector.serve(root, 0)"
 
 [[mutant]]
 name = "Mutant: a second /inspect does not use the inspector that the first one started"
 [[mutant.edit]]
-file = "Cli.scala"
-old = "val next = served.get.filter(_.owned) match"
-new = "val next = served.get.filter(_ => false) match"
+file = "ClientInspector.scala"
+old = "val next = served.filter(_.owned) match"
+new = "val next = served.filter(_ => false) match"
 
 [[mutant]]
 name = "Mutant: the end of the client leaves the inspector that it started"
 [[mutant.edit]]
-file = "Cli.scala"
-old = "served.get.foreach(_.close())"
-new = "served.get.foreach(_ => ())"
+file = "ClientInspector.scala"
+old = "served.foreach(_.close())"
+new = "served.foreach(_ => ())"
 
 [[mutant]]
 name = "Mutant: the text of /inspect does not name the port that was taken"

@@ -185,7 +185,7 @@ gets the same text.
 | `/models [--all]` | list the enabled models of each provider, or each known model with its state | `/models enable`, `disable`, `add`, `refresh` and `default` change the files. [Providers and models](providers.md#models) tells more. |
 | `/providers` | list the providers, with no key and no value of a header | `/providers add`, `key`, `url`, `header`, `enable`, `disable`, `remove` and `import` change the files. [Providers and models](providers.md#providers) tells more. |
 | `/show ID` | show the cell ID or the call ID of the session in full, for example 12 or 12.0 | A cell shows its full form. A call shows all of its result. |
-| `/inspect` | start the inspector of the journals, and show the link to this session | When the port is taken, it uses the inspector of another client of the root, or a free port. [The inspector](inspector.md) tells more. |
+| `/inspect`, `/inspect on`, `/inspect off` | Start the inspector and show the session link, or turn it off. | The CLI remembers the setting for each root. [The inspector](inspector.md) |
 | `/goal` | show the goal and the goal loop | `/status` shows the same lines when the session has a goal or a loop. |
 | `/goal on [N]` | let the session go on by itself until its goal is met, at most N turns (50) | N must be 1 or more. A restart ends the loop. [Sessions](sessions.md#the-goal-loop) tells more. |
 | `/goal off` | end the goal loop | |
@@ -225,7 +225,7 @@ the client shows to you for the same line.
 | Commands | What happens |
 |---|---|
 | `/status`, `/config`, `/jobs`, `/reasoning`, `/goal`, `/model`, `/models`, `/models --all` and `/providers` | They show a state, so they run at once. |
-| `/reasoning LEVEL`, `/goal set TEXT`, `/goal off`, `/inspect`, `/model NAME`, and `/models` with `enable`, `disable`, `add`, `refresh` or `default` | They change something, so the call waits for your approval. The turn ends, and you type `/allow` to run it. |
+| `/reasoning LEVEL`, `/goal set TEXT`, `/goal off`, `/inspect` (with or without `on` or `off`), `/model NAME`, and `/models` with `enable`, `disable`, `add`, `refresh` or `default` | They change something, so the call waits for your approval. The turn ends, and you type `/allow` to run it. |
 | Each other command, for example `/allow`, `/goal on`, `/close`, `/stop`, `/open` and each `/providers` line with a word after `/providers` | Only you type it. The cell gets an error with the reason. |
 
 Before a change waits for your approval, the client checks the line with no change. A line that the client refuses,

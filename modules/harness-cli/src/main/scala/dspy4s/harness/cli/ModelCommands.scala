@@ -24,7 +24,7 @@ import java.util.UUID
   * @param facts
   *   the facts of the model of a session
   * @param inspect
-  *   the link of `/inspect` to the page of a session, from the loop of the client
+  *   the action of `/inspect [on|off]` in the client that shows the session
   * @param models
   *   the provider files of the client, or none for a client with no such files
   */
@@ -33,7 +33,7 @@ final class ModelCommands(
     facts   : ModelChoice => ModelFacts,
     client  : ClientFacts,
     home    : String,
-    inspect : SessionId => String,
+    inspect : (SessionId, Boolean) => String,
     models  : Option[ModelDesk] = None
 ) extends ClientCommands:
 
@@ -78,7 +78,7 @@ final class ModelCommands(
       case Line.Jobs                => shown(jobsText(state, jobStarts(handle.read(-1)), handle.jobStatus))
       case Line.Effort(None)        => shown(effortText(state, factsNow().choices))
       case Line.Goal(GoalLine.Show) => shown(loopText(state))
-      case Line.Inspect             => shown(inspect(handle.id))
+      case Line.Inspect(on)         => shown(inspect(handle.id, on))
       // A change that would change nothing reports it, and sends nothing (`noChange`).
       case change @ (Line.Effort(Some(_)) | Line.Goal(GoalLine.Change(_)) | Line.Goal(GoalLine.Off))
           if noChange(change, state).nonEmpty => shown(noChange(change, state).mkString)

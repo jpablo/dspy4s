@@ -647,7 +647,7 @@ class ModelLinesLaws extends munit.FunSuite:
         d.desk.facts,
         ClientFacts.unknown,
         "/tmp/fake-home",
-        id => s"FAKE-LINK ${id.value}",
+        (id, _) => s"FAKE-LINK ${id.value}",
         Some(d.desk)
       )
       def run(line: String): Either[String, String] = cells.run(handle.id, line)
@@ -676,8 +676,14 @@ class ModelLinesLaws extends munit.FunSuite:
         Map.empty,
         endAfter = false
       )
-      val cells =
-        ModelCommands(_ => Right(handle), d.desk.facts, ClientFacts.unknown, "/tmp/fake-home", _ => "", Some(d.desk))
+      val cells = ModelCommands(
+        _ => Right(handle),
+        d.desk.facts,
+        ClientFacts.unknown,
+        "/tmp/fake-home",
+        (_, _) => "",
+        Some(d.desk)
+      )
       val before                                    = d.catalog
       def check(line: String): Either[String, Unit] = cells.check(handle.id, line)
       assert(

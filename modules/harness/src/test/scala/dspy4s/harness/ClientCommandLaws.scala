@@ -54,7 +54,14 @@ class ClientCommandLaws extends munit.FunSuite:
     Vector("/status", " /config ", "/jobs", "/reasoning", "/goal").foreach(line =>
       assertEquals(ClientCommand.kindOf(line), Kind.View, line)
     )
-    Vector("/reasoning high", "/goal set Fix the build", "/goal off", "/inspect").foreach(line =>
+    Vector(
+      "/reasoning high",
+      "/goal set Fix the build",
+      "/goal off",
+      "/inspect",
+      "/inspect on",
+      "/inspect off"
+    ).foreach(line =>
       assertEquals(ClientCommand.kindOf(line), Kind.Change, line)
     )
     // The kernel starts a goal loop only for the person, and it refuses /close during a turn (choice of 2026-12-02).

@@ -545,6 +545,7 @@ class ConsoleLaws extends munit.FunSuite:
     assert(complete("/re").contains("/reasoning"), complete("/re").toString)
     assert(complete("/re").contains("/reasoning-display"), complete("/re").toString)
     assert(complete("/sh").contains("/show"), complete("/sh").toString)
+    assert(Set("on", "off").subsetOf(complete("/inspect o")))
     assert(complete("/allow se").contains("session"), complete("/allow se").toString)
     assert(complete("/allow 12 tu").contains("turn"), complete("/allow 12 tu").toString)
     assert(complete("/reasoning-display l").contains("line"), complete("/reasoning-display l").toString)

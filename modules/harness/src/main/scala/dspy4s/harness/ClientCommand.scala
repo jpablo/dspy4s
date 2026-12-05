@@ -8,7 +8,7 @@ import dspy4s.harness.kernel.{ArgMatch, GuardRule, Verdict, VerdictRule}
   *   - a view shows a state and changes nothing, so it runs at once: `/status`, `/config`, `/jobs`, `/reasoning`,
   *     `/goal`, `/model`, `/models`, `/models --all` and `/providers`;
   *   - a change waits for the approval of the person (`AskRule`): `/reasoning LEVEL`, `/goal set TEXT`, `/goal off`,
-  *     `/inspect`, `/model NAME` and `/models` with a word (docs/code-harness/PROVIDERS.md, 7);
+  *     `/inspect [on|off]`, `/model NAME` and `/models` with a word (docs/code-harness/PROVIDERS.md, 7);
   *   - each `/providers` line with a word stays with the person, so no key goes through the model;
   *   - each other command of the client stays with the person, so a cell gets an error with the reason. The kernel
   *     starts a goal loop only for the person (`Rejection.NotPerson`), and it refuses `/close` while a turn is open,
@@ -55,6 +55,7 @@ object ClientCommand:
       case List("/status") | List("/config") | List("/jobs") | List("/reasoning") | List("/goal") => Kind.View
       case List("/model") | List("/models") | List("/models", "--all") | List("/providers")       => Kind.View
       case List("/reasoning", _) | List("/goal", "off") | List("/inspect")                        => Kind.Change
+      case List("/inspect", "on" | "off")                                                         => Kind.Change
       case "/goal" :: "set" :: text if text.nonEmpty                                              => Kind.Change
       case List("/model", _)                                                                      => Kind.Change
       case "/models" :: word :: _ if ModelWords.contains(word)                                    => Kind.Change
@@ -90,7 +91,7 @@ object ClientCommand:
           case _                 => None
         Some(renamed.getOrElse(
           s"${line.trim} is not a command that a cell can run. A cell can run /status, /config, /jobs, /reasoning, " +
-            "/goal, /model, /models, /models --all, /providers, /reasoning LEVEL, /goal set TEXT, /goal off, /inspect, " +
+            "/goal, /model, /models, /models --all, /providers, /reasoning LEVEL, /goal set TEXT, /goal off, /inspect [on|off], " +
             "/model NAME and /models with enable, disable, add, refresh or default."
         ))
       case Kind.View | Kind.Change => None

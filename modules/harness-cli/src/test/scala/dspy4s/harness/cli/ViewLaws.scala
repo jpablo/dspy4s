@@ -532,6 +532,8 @@ class ViewLaws extends munit.FunSuite:
       "/reasoning high",
       "/show 3",
       "/inspect",
+      "/inspect on",
+      "/inspect off",
       "/goal",
       "/goal on 5",
       "/goal off",
@@ -580,10 +582,11 @@ class ViewLaws extends munit.FunSuite:
           )
         case ClientCommand.Kind.Change => assert(
             parsed match
-              case Line.Effort(Some(_)) | Line.Goal(GoalLine.Change(_)) | Line.Goal(GoalLine.Off) | Line.Inspect => true
-              case Line.Model(Some(_))                                                                           => true
-              case Line.Models(m)                                                                                => m != ModelsLine.Visible && m != ModelsLine.All
-              case _                                                                                             => false,
+              case Line.Effort(Some(_)) | Line.Goal(GoalLine.Change(_)) | Line.Goal(GoalLine.Off) | Line.Inspect(_) =>
+                true
+              case Line.Model(Some(_)) => true
+              case Line.Models(m)      => m != ModelsLine.Visible && m != ModelsLine.All
+              case _                   => false,
             s"$line is a change, and the client parses $parsed"
           )
         case ClientCommand.Kind.PersonOnly(_) => parsed match
@@ -601,7 +604,7 @@ class ViewLaws extends munit.FunSuite:
       _ => facts,
       ClientFacts.unknown,
       "/tmp/fake-home",
-      id => s"FAKE-LINK ${id.value}"
+      (id, on) => if on then s"FAKE-LINK ${id.value}" else "FAKE-OFF"
     )
     def run(line: String): Either[String, String] = model.run(handle.id, line)
     assertEquals(run("/goal"), Right(loopText(handle.state)))
@@ -611,6 +614,8 @@ class ViewLaws extends munit.FunSuite:
       Right(configText(handle.id, handle.state, ClientFacts.unknown, facts, "/tmp/fake-home"))
     )
     assertEquals(run("/inspect"), Right("FAKE-LINK fake-log"))
+    assertEquals(run("/inspect on"), Right("FAKE-LINK fake-log"))
+    assertEquals(run("/inspect off"), Right("FAKE-OFF"))
     assertEquals(run("/reasoning high"), Right("The reasoning effort of the next steps is now high."))
     assertEquals(run("/goal set Fix the build"), Right("The goal of the session is now: Fix the build"))
     val sent = handle.ran.asScala.toVector

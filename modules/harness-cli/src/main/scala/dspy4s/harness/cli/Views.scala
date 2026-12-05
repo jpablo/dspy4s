@@ -174,13 +174,15 @@ private def grantLines(current: SessionState): Vector[String] =
 
 /** What the client knows apart from the journal, for `/config` and `/inspect`: the root of the host, the base URL of
   * the provider of a model (docs/code-harness/PROVIDERS.md, 4.1), whether the host writes the exchange file of each
-  * session (`DSPY_EXCHANGES`), and the port that `/inspect` tries first (`--port`). An empty root or URL is not known.
+  * session (`DSPY_EXCHANGES`), the preferred inspector port and the `--no-inspect` startup option. An empty root or URL
+  * is not known.
   */
 final case class ClientFacts(
     root       : Path,
     endpoint   : ModelChoice => String,
     exchanges  : Boolean,
-    inspectPort: Int = Inspector.DefaultPort
+    inspectPort: Int     = Inspector.DefaultPort,
+    noInspect  : Boolean = false
 )
 
 object ClientFacts:

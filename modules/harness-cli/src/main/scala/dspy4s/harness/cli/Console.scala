@@ -538,7 +538,7 @@ object EditorConsole:
   private[cli] def completerOf(levels: () => Vector[String], names: () => Vector[String] = () => Vector.empty)
       : Completer =
     val words = commandHelp.map(_._1.takeWhile(_ != ' ')).distinct
-      .filterNot(Set("/allow", "/reasoning-display", "/reasoning", "/model", "/models", "/providers"))
+      .filterNot(Set("/allow", "/reasoning-display", "/reasoning", "/model", "/models", "/providers", "/inspect"))
     val shown = new java.util.function.Supplier[java.util.Collection[String]]:
       def get(): java.util.Collection[String] = levels().asJava
     val models = new java.util.function.Supplier[java.util.Collection[String]]:
@@ -558,6 +558,7 @@ object EditorConsole:
       ArgumentCompleter(StringsCompleter("/allow"), NullCompleter.INSTANCE, lifetimes, NullCompleter.INSTANCE)
     numbered.setStrict(false)
     AggregateCompleter(
+      ArgumentCompleter(StringsCompleter("/inspect"), StringsCompleter("on", "off"), NullCompleter.INSTANCE),
       ArgumentCompleter(StringsCompleter("/allow"), lifetimes, NullCompleter.INSTANCE),
       numbered,
       ArgumentCompleter(

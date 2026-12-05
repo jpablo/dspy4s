@@ -67,10 +67,8 @@ enum Line derives CanEqual:
   /** `/help`: the commands, one line each. */
   case Help
 
-  /** `/inspect`: the client starts the inspector of its root, or finds the inspector of another client of that root,
-    * and prints the link to the page of the session that it shows (docs/code-harness/OBSERVABILITY.md, 5.6).
-    */
-  case Inspect
+  /** `/inspect [on|off]` sets automatic startup for the root. With no argument it turns on the inspector. */
+  case Inspect(on: Boolean)
 
   /** `/close`: the end of the session with an outcome (8.7). `/close` and `/close parked` give `Parked`,
     * `/close merged` gives `Merged`, `/close abandoned REASON` gives `Abandoned(REASON)`, and `/close replaced ID`
@@ -198,19 +196,20 @@ def parseLine(text: String): Line =
 /** The command of the words of a line, or none for a line that is not a command. */
 private def command(words: List[String]): Option[Line] =
   words match
-    case List("/stop")                    => Some(Line.Stop)
-    case List("/stopall")                 => Some(Line.StopAll)
-    case "/allow" :: rest                 => allow(rest)
-    case List("/jobs")                    => Some(Line.Jobs)
-    case List("/stopjob", job)            => jobOf(job).map(Line.StopJob(_))
-    case List("/status")                  => Some(Line.Status)
-    case List("/config")                  => Some(Line.Config)
-    case List("/show", id)                => Some(Line.Show(id))
-    case List("/help")                    => Some(Line.Help)
-    case List("/inspect")                 => Some(Line.Inspect)
-    case "/goal" :: rest                  => goal(rest)
-    case List("/reasoning-display")       => Some(Line.Reasoning(None))
-    case List("/reasoning-display", view) =>
+    case List("/stop")                             => Some(Line.Stop)
+    case List("/stopall")                          => Some(Line.StopAll)
+    case "/allow" :: rest                          => allow(rest)
+    case List("/jobs")                             => Some(Line.Jobs)
+    case List("/stopjob", job)                     => jobOf(job).map(Line.StopJob(_))
+    case List("/status")                           => Some(Line.Status)
+    case List("/config")                           => Some(Line.Config)
+    case List("/show", id)                         => Some(Line.Show(id))
+    case List("/help")                             => Some(Line.Help)
+    case List("/inspect") | List("/inspect", "on") => Some(Line.Inspect(true))
+    case List("/inspect", "off")                   => Some(Line.Inspect(false))
+    case "/goal" :: rest                           => goal(rest)
+    case List("/reasoning-display")                => Some(Line.Reasoning(None))
+    case List("/reasoning-display", view)          =>
       ReasoningView.values.find(_.toString.equalsIgnoreCase(view)).map(v => Line.Reasoning(Some(v)))
     case List("/reasoning")        => Some(Line.Effort(None))
     case List("/reasoning", level) => Some(Line.Effort(Some(level)))
@@ -341,7 +340,8 @@ val commandHelp: Vector[(String, String)] = Vector(
   "/providers disable NAME" -> "hide the models of the provider from /model",
   "/providers remove NAME"  -> "delete the file and the model list of the provider, after a confirmation",
   "/providers import"       -> "make providers from the .env files of ~/.dspy4s/harness",
-  "/inspect"                -> "start the inspector of the journals, and show the link to this session",
+  "/inspect"                -> "start the inspector now and on future launches of this root. /inspect on does the same",
+  "/inspect off"            -> "stop this client's inspector and turn off automatic startup for this root",
   "/goal"                   -> "show the goal and the goal loop",
   "/goal on [N]"            -> "let the session go on by itself until its goal is met, at most N turns (50)",
   "/goal off"               -> "end the goal loop",
@@ -437,7 +437,7 @@ def commandsFor(
     case Line.Goal(GoalLine.Change(go)) => Right(Vector(Command.ChangeGoal(go)))
     case Line.Unknown(text)             => Left(renamed(text).getOrElse(s"$text is not a command. /help lists the commands."))
     // These lines change only the client.
-    case Line.Jobs | Line.Status | Line.Config | Line.Reasoning(_) | Line.Show(_) | Line.Help | Line.Inspect |
+    case Line.Jobs | Line.Status | Line.Config | Line.Reasoning(_) | Line.Show(_) | Line.Help | Line.Inspect(_) |
         Line.Quit | Line.Wait(
           _
         ) |

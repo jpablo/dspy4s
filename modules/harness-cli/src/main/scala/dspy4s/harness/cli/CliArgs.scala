@@ -51,6 +51,8 @@ import scala.concurrent.duration.*
   *   `--model NAME`: the model of a new session for one run, a full name or a model id of an enabled model
   *   (docs/code-harness/PROVIDERS.md, 6.4). With `--session` or `--resume`, the client sends `/model NAME` to the
   *   session after the open.
+  * @param noInspect
+  *   `--no-inspect`: turn off automatic inspector startup for this root
   */
 final case class CliArgs(
     scope          : Path,
@@ -66,7 +68,8 @@ final case class CliArgs(
     unattendedTurns: Option[Int]    = None,
     all            : Boolean        = false,
     resume         : Boolean        = false,
-    model          : Option[String] = None
+    model          : Option[String] = None,
+    noInspect      : Boolean        = false
 ) derives CanEqual:
 
   /** The limits of the sessions of the host: the default limits, with no summary call of the memory tree (7.1) when
@@ -139,12 +142,14 @@ object CliArgs:
         case Nil
             if got.inspect &&
               (got.session.nonEmpty || got.controller || got.list || got.script || !got.memoryCalls || got.all ||
-                got.resume || got.model.nonEmpty ||
+                got.resume || got.model.nonEmpty || got.noInspect ||
                 got.cellWallMinutes.nonEmpty || got.unattendedTurns.nonEmpty || folder.nonEmpty) =>
           Left(s"Give --inspect with only --root and --port.\n$usage")
         case Nil if got.list && got.model.nonEmpty                                    => Left(s"Give --model with a session, not with --list.\n$usage")
+        case Nil if got.list && got.noInspect                                         => Left(s"Give --no-inspect with a session.\n$usage")
         case Nil                                                                      => Right(folder.fold(got)(f => got.copy(scope = f)))
         case "--inspect" :: more                                                      => walk(more, got.copy(inspect = true), folder, port)
+        case "--no-inspect" :: more                                                   => walk(more, got.copy(noInspect = true), folder, port)
         case "--port" :: n :: more if n.toIntOption.exists(p => p >= 0 && p <= 65535) =>
           walk(more, got.copy(port = n.toInt), folder, port = true)
         case "--root" :: dir :: more if !dir.startsWith("--")                       => walk(more, got.copy(root = at(dir)), folder, port)

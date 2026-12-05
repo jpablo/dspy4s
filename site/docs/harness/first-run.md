@@ -119,7 +119,7 @@ client masks each key and each value of a header in the journal, in the exchange
 
 ```text
 dspy4s-harness [--root DIR] [--session ID | --controller | --resume [--all]] [--script] [--model NAME]
-               [--no-memory-calls] [--cell-wall-minutes N] [--unattended-turns N] [--port N] [FOLDER]
+               [--no-memory-calls] [--cell-wall-minutes N] [--unattended-turns N] [--no-inspect] [--port N] [FOLDER]
 dspy4s-harness [--root DIR] --list [--all] [FOLDER]
 dspy4s-harness [--root DIR] --inspect [--port N]
 ```
@@ -134,6 +134,7 @@ dspy4s-harness [--root DIR] --inspect [--port N]
 | `--list` | Prints the sessions of the folder that have a message, the newest first, and ends. | off |
 | `--all` | With `--list`, prints each session of the root, in a group for each folder. With `--resume`, the list starts with each folder. | off |
 | `--inspect` | Serves the inspector of the root on `127.0.0.1` until Ctrl-C. | off |
+| `--no-inspect` | Turns off automatic inspector startup for this root, including future CLI sessions. Use `/inspect on` to enable it again. | the saved setting, initially off |
 | `--port N` | The port of the inspector of `--inspect`, and the first port of `/inspect` in a session. `0` takes a free port. | `7411` |
 | `--model NAME` | The model of a new session for this run: a full name or an id of an enabled model. With `--session` or `--resume`, the client sends `/model NAME` to the session after the open. A name that finds no enabled model stops the client with the exit code 2. | the default model |
 | `--script` | Reads plain lines from the standard input. Each line waits for the end of the turn before it. | off |

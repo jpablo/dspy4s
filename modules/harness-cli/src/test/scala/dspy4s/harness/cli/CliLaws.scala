@@ -56,6 +56,22 @@ class CliLaws extends munit.FunSuite:
     assert(CliArgs.usage.contains("/inspect"), CliArgs.usage)
   }
 
+  test("CLI: --no-inspect applies to session launches and is not repeated in a resume command") {
+    for extra <- Vector(
+                   Vector.empty,
+                   Vector("--session", "fake-id"),
+                   Vector("--controller"),
+                   Vector("--resume"),
+                   Vector("--script")
+                 )
+    do
+      val args = CliArgs.parse(Vector("--no-inspect") ++ extra, home, cwd).fold(fail(_), identity)
+      assert(args.noInspect)
+      assert(!args.again(home).contains("--no-inspect"))
+    assert(CliArgs.parse(Vector("--no-inspect", "--inspect"), home, cwd).isLeft)
+    assert(CliArgs.parse(Vector("--list", "--no-inspect"), home, cwd).isLeft)
+  }
+
   test("CLI: --port takes a port from 0 to 65535, and --inspect takes no session, list or folder") {
     Vector(
       Vector("--inspect", "--port", "65536"),
@@ -594,9 +610,12 @@ class CliLaws extends munit.FunSuite:
   // ── /inspect (docs/code-harness/OBSERVABILITY.md, 5.6) ──
 
   test("CLI: parseLine reads /inspect, and /inspect gives no command to the session") {
-    assertEquals(parseLine("/inspect"), Line.Inspect)
+    assertEquals(parseLine("/inspect"), Line.Inspect(true))
+    assertEquals(parseLine("/inspect on"), Line.Inspect(true))
+    assertEquals(parseLine("/inspect off"), Line.Inspect(false))
     assertEquals(parseLine("/inspect now"), Line.Unknown("/inspect now"))
-    assertEquals(commandsFor(Line.Inspect, SessionState.initial, request), Right(Vector.empty))
+    for on <- Vector(true, false) do
+      assertEquals(commandsFor(Line.Inspect(on), SessionState.initial, request), Right(Vector.empty))
   }
 
   /** A root with the journal of the session `fake-session` of `FakeHandle`, so the inspector has its page. */
@@ -623,11 +642,7 @@ class CliLaws extends munit.FunSuite:
     try socket.getLocalPort
     finally socket.close()
 
-  /** Runs the loop of `FakeHandle` with a root and the port `port` of `/inspect`, types `/inspect` two times, and gives
-    * the two texts, the status of a GET of the link of the first text, and the port of that link. It checks that the
-    * end of the loop frees that port when this client started the inspector.
-    */
-  private def inspectTwice(root: Path, port: Int): (String, String, Int, Int) =
+  private def withInspectorClient[A](root: Path, port: Int, noInspect: Boolean = false)(body: QueueConsole => A): A =
     val console = QueueConsole()
     val loop    = Thread.ofPlatform().start { () =>
       Cli.loop(
@@ -637,13 +652,20 @@ class CliLaws extends munit.FunSuite:
         None,
         "",
         _ => ModelFacts.unknown,
-        ClientFacts(root, _ => "", false, port),
+        ClientFacts(root, _ => "", false, port, noInspect),
         _ => (),
         _ => None,
         None
       ): Unit
     }
-    try
+    try body(console)
+    finally
+      console.end()
+      loop.join(10_000)
+      assert(!loop.isAlive, "the client did not exit")
+
+  private def inspectTwice(root: Path, port: Int): (String, String, Int, Int) =
+    withInspectorClient(root, port) { console =>
       console.give("/inspect")
       val first = console.next(_.contains("http://"))
       console.give("/inspect")
@@ -655,12 +677,66 @@ class CliLaws extends munit.FunSuite:
         java.net.http.HttpResponse.BodyHandlers.discarding()
       ).statusCode()
       (first, second, status, link.group(1).toInt)
-    finally
-      console.end()
-      loop.join(10_000)
+    }
 
   private def refused(port: Int): Boolean =
     scala.util.Try(java.net.Socket("127.0.0.1", port).close()).isFailure
+
+  /** Wait until the client handles input, and detect any inspector link printed during startup. */
+  private def assertNoStartupLink(console: QueueConsole): Unit =
+    console.give("/jobs")
+    assertEquals(console.next(s => s.contains("http://") || s == "The session has no job."), "The session has no job.")
+
+  test("CLI: the next client of the same root starts the inspector until /inspect off or --no-inspect") {
+    withSessionRoot { root =>
+      val port = freePort()
+      withInspectorClient(root, port) { console =>
+        assertNoStartupLink(console)
+        assert(refused(port))
+        console.give("/inspect")
+        assert(console.next(_.contains("http://")).contains(s":$port/s/fake-session"))
+      }
+      assert(refused(port))
+      withSessionRoot { other =>
+        withInspectorClient(other, port)(assertNoStartupLink)
+      }
+      withInspectorClient(root, port) { console =>
+        assert(console.next(_.contains("http://")).contains(s":$port/s/fake-session"))
+        assert(!refused(port))
+        console.give("/inspect off")
+        console.next(_.contains("startup is off")): Unit
+        assert(refused(port))
+      }
+      withInspectorClient(root, port) { console =>
+        assertNoStartupLink(console)
+        console.give("/inspect on")
+        console.next(_.contains("http://")): Unit
+      }
+      withInspectorClient(root, port, noInspect = true) { console =>
+        assertNoStartupLink(console)
+        assert(refused(port))
+      }
+      withInspectorClient(root, port)(assertNoStartupLink)
+    }
+  }
+
+  test("CLI: /inspect off in a client that shares the inspector leaves the owner running") {
+    withSessionRoot { root =>
+      val port = freePort()
+      withInspectorClient(root, port) { owner =>
+        owner.give("/inspect")
+        owner.next(_.contains("http://")): Unit
+        withInspectorClient(root, port) { guest =>
+          assert(guest.next(_.contains("http://")).contains("another client"))
+          guest.give("/inspect off")
+          guest.next(_.contains("startup is off")): Unit
+        }
+        assert(!refused(port))
+        withInspectorClient(root, port)(assertNoStartupLink)
+      }
+      assert(refused(port))
+    }
+  }
 
   test("CLI: /inspect prints the link to the page of the session, the same link again, and the end stops it") {
     withSessionRoot { root =>

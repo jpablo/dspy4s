@@ -243,7 +243,8 @@ object Cli:
                   // `--model` with a session that opens again: the same change as `/model NAME`.
                   if cli.session.nonEmpty || cli.controller then
                     cli.model.foreach(name => console.print(printable(switchTo(models, handle, name))))
-                  val client                                 = ClientFacts(cli.root, endpointOf(resolver), ExchangeFile.enabled(env), cli.port)
+                  val client =
+                    ClientFacts(cli.root, endpointOf(resolver), ExchangeFile.enabled(env), cli.port, cli.noInspect)
                   def register(registered: Registered): Unit =
                     shown.set(() => registered.shown().state.config.model)
                     val open = (id: SessionId) => host.open(id, None).left.map(_.words)
@@ -445,10 +446,9 @@ object Cli:
     *     Ctrl-C while no read waits does the same (`ClientConsole.onInterrupt`).
     *   - Each text goes through `printable` before it reaches the console, so no text sends a control character.
     *   - `/help` prints `helpText`.
-    *   - `/inspect` prints `inspectText`: the link to the page of the session that the client shows. The first
-    *     `/inspect` starts the inspector of the root of `client` on its port, or takes the inspector of another client
-    *     of that root on that port, or starts one on a free port (`Inspector.serve`). The end of the loop stops the
-    *     inspector that this client started.
+    *   - `/inspect` and `/inspect on` start the inspector and save the choice for the next client of this root. The
+    *     client prints the link to its session. `/inspect off` and `--no-inspect` clear the saved choice. The end of
+    *     the loop stops the inspector that this client started.
     *   - A message, `/stop` and `/stopall` go through `send`. `/close`, `/allow` and `/stopjob` go through `run`, so
     *     the person sees a refusal, for example `Close` during a turn.
     *   - `/jobs`, `/status` and `/config` print `jobsText`, `statusText` and `configText`, with the facts `client` of
@@ -552,23 +552,7 @@ object Cli:
           done.await(200, TimeUnit.MILLISECONDS): Unit
       done.countDown()
     }
-    // The inspector of `/inspect` (docs/code-harness/OBSERVABILITY.md, 5.6). The first `/inspect` starts it, or finds
-    // the inspector of another client of the root. The end of the loop stops the inspector that this client started.
-    val served                              = AtomicReference[Option[Served]](None)
-    def inspect(session: SessionId): String =
-      if client.root.toString.isEmpty then "This client knows no root, so it has no inspector."
-      else
-        val next = served.get.filter(_.owned) match
-          case Some(own) => Right(own)
-          case None      => Inspector.serve(client.root, client.inspectPort)
-        next match
-          case Left(error) => s"The inspector did not start: $error"
-          case Right(now)  =>
-            served.set(Some(now))
-            inspectText(now, session, client.inspectPort)
-    // A cell runs the commands of the client with `command(line)` (`ModelCommands`), with this `/inspect`. The client
-    // also reads the session that the loop shows, for Tab after /reasoning.
-    register(Registered(inspect, () => view.handle))
+    val inspector = ClientInspector(client.root, client.inspectPort)
     // The script mode: the reader waits until the session has no open turn, until its feed ends, or until the loop
     // ends.
     def idle(): Unit =
@@ -598,7 +582,7 @@ object Cli:
           ))
         case Line.Config              => print(configText(current.id, current.state, client, factsNow(), home))
         case Line.Help                => print(helpText)
-        case Line.Inspect             => print(inspect(current.id))
+        case Line.Inspect(on)         => print(inspector.setEnabled(current.id, on))
         case Line.Effort(None)        => print(effortText(current.state, factsNow().choices))
         case Line.Goal(GoalLine.Show) => print(loopText(current.state))
         // The model and the provider files (docs/code-harness/PROVIDERS.md, 6).
@@ -648,26 +632,29 @@ object Cli:
         print("No turn is open. /quit ends the client, and the session stays open.")
       else act(Line.Stop)
     console.onInterrupt(() => interrupt())
-    // The reader can wait for a line with no end, so it is a daemon thread, and the loop does not wait for it.
-    Thread.ofPlatform().daemon(true).name("harness-cli-reader").start { () =>
-      try
-        var typed = console.read()
-        while typed != Typed.End && done.getCount > 0 do
-          typed match
-            case Typed.Text(text) => line(text)
-            case _                => interrupt()
-          if done.getCount > 0 then typed = console.read()
-        // The turn of the last line of a script ends before the loop.
-        if script then idle()
-      catch case NonFatal(e) => Try(print(s"The input of the client failed: $e")): Unit
-      finally done.countDown()
-    }: Unit
-    done.await()
-    printer.join(1_000)
+    try
+      inspector.atStartup(view.handle.id, client.noInspect).foreach(print)
+      register(Registered(inspector.setEnabled, () => view.handle))
+      // The reader can wait for a line with no end, so it is a daemon thread, and the loop does not wait for it.
+      Thread.ofPlatform().daemon(true).name("harness-cli-reader").start { () =>
+        try
+          var typed = console.read()
+          while typed != Typed.End && done.getCount > 0 do
+            typed match
+              case Typed.Text(text) => line(text)
+              case _                => interrupt()
+            if done.getCount > 0 then typed = console.read()
+          // The turn of the last line of a script ends before the loop.
+          if script then idle()
+        catch case NonFatal(e) => Try(print(s"The input of the client failed: $e")): Unit
+        finally done.countDown()
+      }: Unit
+      done.await()
+      printer.join(1_000)
+    finally inspector.close()
     view.drain()
     val failed = view.ended && !view.handle.state.closed
     view.close()
-    served.get.foreach(_.close())
     if failed then print("The session stopped: its host can write no more. The journal keeps each committed entry.")
     back(view.handle).foreach(print)
     !failed
@@ -965,10 +952,8 @@ private final class Shown(start: Long):
       else None
     }
 
-/** What the loop gives the client at its start: the link of `/inspect` to the page of a session, and the session that
-  * the loop shows now.
-  */
-final case class Registered(inspect: SessionId => String, shown: () => SessionHandle)
+/** The inspector action for a session and the session that the client currently shows. */
+final case class Registered(inspect: (SessionId, Boolean) => String, shown: () => SessionHandle)
 
 /** The text of a line of the models in a client with no provider files, as in the laws. */
 private val NoFiles: String = "This client has no provider files."

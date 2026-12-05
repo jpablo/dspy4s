@@ -29,7 +29,7 @@ object Manual:
   val usage
       : String = "Usage: dspy4s-harness [--root DIR] [--session ID | --controller | --resume [--all]] [--script]\n" +
     "                      [--model NAME] [--no-memory-calls] [--cell-wall-minutes N] [--unattended-turns N]\n" +
-    "                      [--port N] [FOLDER]\n" +
+    "                      [--no-inspect] [--port N] [FOLDER]\n" +
     "       dspy4s-harness [--root DIR] --list [--all] [FOLDER]\n" +
     "       dspy4s-harness [--root DIR] --inspect [--port N]\n" +
     "  --root DIR     the root of the host, by default ~/.dspy4s/harness\n" +
@@ -41,6 +41,7 @@ object Manual:
     "  --list         list the sessions of the folder with a message, the newest first\n" +
     "  --all          with --list, list each session of the root by folder; with --resume, start with each folder\n" +
     "  --inspect      serve the inspector of the journals and the exchange files of the root on 127.0.0.1\n" +
+    "  --no-inspect   turn off automatic inspector startup for this root. /inspect on turns it on again\n" +
     s"  --port N       the port of the inspector of --inspect and of /inspect, by default $InspectorPort; 0 takes a\n" +
     "                 free port. When /inspect finds the port taken, it takes a free port\n" +
     "  --model NAME   the model of a new session for this run: a full name PROVIDER/MODEL or the id of an\n" +
@@ -136,8 +137,8 @@ object Manual:
       "person changes a provider: /providers add NAME URL, /providers key NAME, /providers url NAME URL, /providers " +
       "header NAME HEADER, /providers enable NAME, /providers disable NAME, /providers remove NAME and /providers " +
       "import.\n" +
-      "/inspect starts the inspector of the journals and the model calls, a page in the browser, and shows the link " +
-      "to the page of the session.\n" +
+      "/inspect or /inspect on starts the inspector, shows the session link and saves the choice for this root. " +
+      "The next client starts the inspector automatically. /inspect off or --no-inspect turns off automatic startup.\n" +
       "/goal shows the goal and the goal loop. /goal set TEXT sets the goal. /goal on [N] lets the session go on by " +
       "itself until its goal is met, for at most N turns with no message of the person (50 with no N). /goal off " +
       "ends the loop. In the controller, /goal on lets the reports of the sessions start turns, and it gives turns " +
@@ -153,7 +154,7 @@ object Manual:
       "/quit ends the client. The sessions stay open.\n" +
       "A cell runs some of these commands with command(line), and gets the text that the client shows. /status, " +
       "/config, /jobs, /reasoning, /goal, /model, /models, /models --all and /providers show a state at once, for " +
-      "example println(command(\"/status\")). /reasoning LEVEL, /goal set TEXT, /goal off, /inspect, /model NAME and " +
+      "example println(command(\"/status\")). /reasoning LEVEL, /goal set TEXT, /goal off, /inspect [on|off], /model NAME and " +
       "/models with a word change something, so the call waits for the approval of the person: end the turn, and ask " +
       "the person to type /allow. The client checks a change first, so a change with an error, for example a name " +
       "that no provider knows, fails at once with the error, and the person does not approve it. Only the person " +

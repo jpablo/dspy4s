@@ -55,12 +55,12 @@ DSPY_EXCHANGES=off dspy4s-harness
 
 ## Start the inspector
 
-In a session, type `/inspect`. The client starts the inspector of its root and prints the link to the page of the
-session:
+In a session, type `/inspect` or `/inspect on`. The CLI prints the link to the current session. The next time you
+open a session with the same root, the CLI starts the inspector and prints the new link automatically.
 
 ```text
 › /inspect
-The inspector runs at http://127.0.0.1:7411/s/<id> . It stops when this client ends.
+The inspector runs at http://127.0.0.1:7411/s/<id> . It stops when this client ends. Automatic inspector startup is on for this root.
 ```
 
 - When another client of the same root already serves the inspector on the port, the client uses it, and the text
@@ -68,6 +68,10 @@ The inspector runs at http://127.0.0.1:7411/s/<id> . It stops when this client e
 - When another program has the port, the client starts the inspector on a free port, and the text names the port that
   was taken.
 - `--port N` of the session sets the first port, and `--port 0` takes a free port.
+
+Type `/inspect off` to stop the inspector that this client started and turn off automatic startup. To turn it off
+when you launch the CLI, use `dspy4s-harness --no-inspect`. Both commands save the setting for the root. A new
+root starts with the inspector off.
 
 To run the inspector with no session, start it on its own:
 

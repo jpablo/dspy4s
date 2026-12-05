@@ -64,7 +64,7 @@ class ConfigLaws extends munit.FunSuite:
     val shown = out.toString(java.nio.charset.StandardCharsets.UTF_8)
     assert(shown.contains(idLine), shown)
     val cells =
-      ModelCommands(_ => Right(handle), _ => ModelFacts.unknown, ClientFacts.unknown, "/tmp/fake-home", _ => "")
+      ModelCommands(_ => Right(handle), _ => ModelFacts.unknown, ClientFacts.unknown, "/tmp/fake-home", (_, _) => "")
     assert(cells.run(handle.id, "/status").exists(_.linesIterator.contains(idLine)), cells.run(handle.id, "/status"))
   }
 
