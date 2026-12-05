@@ -238,6 +238,23 @@ class InspectorLaws extends ScalaCheckSuite:
     assertEquals(card(JobEnd.Stopped), "<p>The job 12.0 stopped.</p>")
   }
 
+  test("Inspect: a ReasoningProved gives the line of PROVIDERS.md 15.2 in its card, its summary and its words") {
+    val file = "~/.dspy4s/harness/providers/openai.json"
+    Vector(true, false).foreach { wrote =>
+      val proof  = ReasoningProof("openai", "gpt-6-luna", ReasoningSign.Tokens(335L), file, wrote)
+      val logged = Logged(7L, Meta(Start, Source.Harness, Taint.Trusted, true), Entry.ReasoningProved(proof))
+      val card   = EntryViews.card(logged)
+      assert(card.startsWith(s"<p>${Html.escape(proof.words)}</p>"), card)
+      assert(card.contains(file) && card.contains("a reply had 335 reasoning tokens"), card)
+      assertEquals(EntryViews.depth(logged.entry), 1)
+      val row = SessionFile.Row(7L, true, "", Right(logged))
+      assertEquals(Story.words(row).map(_._1), Some("Native reasoning"))
+      assert(Story.words(row).exists(_._2.endsWith(" · " + proof.words)), Story.words(row).toString)
+    }
+    val written = ReasoningProof("openai", "gpt-6-luna", ReasoningSign.Text, file, wrote = true)
+    assertEquals(EntryViews.summary(Entry.ReasoningProved(written)), Html.escape(written.words))
+  }
+
   test("Inspect: the card of an Activated gives the mode, the guard, the limits and the sandbox of the activation") {
     val facts = HostFacts(
       Limits(30_000L, Some(900_000L), 10_000, 300, 600, 4_000, 40_000, 60, 0, 4, 2, Some(TurnLimit.AtMost(8))),
@@ -1008,6 +1025,12 @@ object InspectorLaws:
       text.map(t =>
         Entry.PromptRecorded(Vector(PromptField("task", t, Vector(PromptPart(0, t.length, Vector("all"))))))
       ),
+      for
+        m     <- text
+        sign  <- Gen.oneOf(Gen.choose(1L, 9_999L).map(ReasoningSign.Tokens(_)), Gen.const(ReasoningSign.Text))
+        f     <- text
+        wrote <- Gen.oneOf(true, false)
+      yield Entry.ReasoningProved(ReasoningProof("fake", m, sign, f, wrote)),
       text.map(t => Entry.Releasing(Vector(ReleaseItem.Keep(t, "fake")))),
       text.map(t => Entry.Released(ReleaseStep(ReleaseItem.Keep(t, "fake"), ReleaseResult.Failed(t)))),
       Gen.oneOf(

@@ -55,7 +55,7 @@ class ModelLinesLaws extends munit.FunSuite:
         key = Some(keyA),
         headers = Map("X-Fake-A" -> headerA),
         models = Map(
-          "m1" -> ModelEntry(enabled = true, nativeReasoning = true, window = Some(64_000L)),
+          "m1" -> ModelEntry(enabled = true, nativeReasoning = Some(true), window = Some(64_000L)),
           "m2" -> ModelEntry()
         )
       ),
@@ -63,7 +63,8 @@ class ModelLinesLaws extends munit.FunSuite:
         "http://127.0.0.1:9/b",
         keyEnv = Some("FAKE_B_KEY"),
         headersEnv = Map("X-Fake-B" -> "FAKE_B_HEADER"),
-        models = Map("m4" -> ModelEntry(enabled = true, nativeReasoning = true), "m5" -> ModelEntry(enabled = true))
+        models =
+          Map("m4" -> ModelEntry(enabled = true, nativeReasoning = Some(true)), "m5" -> ModelEntry(enabled = true))
       ),
       "c" -> ProviderFile("http://127.0.0.1:9/c", enabled = false, models = Map("m6" -> ModelEntry(enabled = true)))
     ),
@@ -224,7 +225,7 @@ class ModelLinesLaws extends munit.FunSuite:
         d.catalog.providers.updated(
           "b",
           d.catalog.providers("b").copy(models =
-            d.catalog.providers("b").models.updated("m8", ModelEntry(enabled = true, nativeReasoning = true))
+            d.catalog.providers("b").models.updated("m8", ModelEntry(enabled = true, nativeReasoning = Some(true)))
           )
         )
       )
@@ -275,7 +276,7 @@ class ModelLinesLaws extends munit.FunSuite:
           start.providers("a").copy(models =
             start.providers("a").models.updated(
               "m1",
-              ModelEntry(enabled = true, nativeReasoning = true, window = Some(8_000L))
+              ModelEntry(enabled = true, nativeReasoning = Some(true), window = Some(8_000L))
             )
           )
         )
@@ -698,6 +699,36 @@ class ModelLinesLaws extends munit.FunSuite:
       assertEquals(d.catalog, before)
       assertEquals(d.fetched.asScala.toVector, Vector.empty)
       assertEquals(handle.ran.asScala.toVector, Vector.empty)
+    }
+  }
+
+  // ── The native reasoning of a model (PROVIDERS.md, 15.2) ──
+
+  test("Native lines: a ReasoningProved gives the line of 15.2 in the plain lines and on the screen") {
+    val path    = "~/.dspy4s/harness/providers/openai.json"
+    val written = ReasoningProof("openai", "gpt-6-luna", ReasoningSign.Tokens(335L), path, wrote = true)
+    val told    = written.copy(wrote = false)
+    val text    = written.copy(sign = ReasoningSign.Text)
+    val lines   = Vector(
+      written ->
+        ("openai/gpt-6-luna reasons on its own: a reply had 335 reasoning tokens. The client wrote " +
+          """"nativeReasoning": true in ~/.dspy4s/harness/providers/openai.json."""),
+      told ->
+        ("openai/gpt-6-luna reasons on its own: a reply had 335 reasoning tokens, but " +
+          """~/.dspy4s/harness/providers/openai.json says "nativeReasoning": false. Correct that line if the model """ +
+          "reasons on its own."),
+      text ->
+        ("openai/gpt-6-luna reasons on its own: a reply had a reasoning text. The client wrote " +
+          """"nativeReasoning": true in ~/.dspy4s/harness/providers/openai.json.""")
+    )
+    lines.foreach { (proof, words) =>
+      val logged = Support.logOf(1000L, Entry.ReasoningProved(proof)).head
+      assertEquals(entryText(logged), Some(words))
+      val rows = Screen.after(Screen.empty, logged, Look(Detail.Compact, ReasoningView.Line, Glyphs.unicode))._2
+      assert(rows.exists(_.plain.contains(words)), rows.map(_.plain).mkString("\n"))
+      // A `false` in the file is a warning, because the person must correct it. A write of the client is a note.
+      val tones = rows.flatMap(_.spans.map(_.tone)).toSet
+      assertEquals(tones, Set(if proof.wrote then Tone.Dim else Tone.Warn), words)
     }
   }
 

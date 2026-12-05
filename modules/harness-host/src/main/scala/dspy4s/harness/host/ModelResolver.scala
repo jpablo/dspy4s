@@ -1,12 +1,20 @@
 package dspy4s.harness.host
 
-import dspy4s.core.contracts.{ConfigurationError, DspyError, DynamicValues, RuntimeContext}
-import dspy4s.harness.kernel.ModelChoice
+import dspy4s.core.contracts.{
+  ClosableIterator, ConfigurationError, DspyError, DynamicValues, LmInvalidRequestError, LmUsage, RuntimeContext,
+  TokenCategory
+}
+import dspy4s.harness.Journal
+import dspy4s.harness.kernel.{Entry, ModelChoice, ReasoningProof, ReasoningSign}
+import dspy4s.harness.kernel.Moves.recordProof
 import dspy4s.lm.contracts.*
 import dspy4s.lm.providers.{HttpTransport, OpenAiClient, OpenAiLanguageModel}
 import zio.blocks.schema.DynamicValue
 
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
+import scala.util.control.NonFatal
 
 /** A model of the provider files, with the entry of its pair (docs/code-harness/PROVIDERS.md, 10, item 4). */
 final case class ResolvedModel(pair: ModelPair, entry: ModelEntry, model: LanguageModel):
@@ -62,6 +70,14 @@ final class ModelResolver(
             model
     }
 
+  /** Writes `true` in the entry of `pair` with no `nativeReasoning` field, after a reply that proved native reasoning
+    * (`ProviderStore.fillNative`, rule 12). The write changes the stamp of the file, so the next call reads it.
+    */
+  def fillNative(pair: ModelPair): Either[String, NativeFill] = store.fillNative(pair)
+
+  /** The provider file of `provider` as a person types its path (`ProviderStore.shownPath`). */
+  def fileOf(provider: String): String = store.shownPath(provider)
+
   /** The secrets of each provider: its key and the value of each header, for the mask of the client (PROVIDERS.md, 8).
     */
   def secrets: Vector[(String, String)] =
@@ -76,7 +92,7 @@ final class ModelResolver(
   private def modelOf(pair: ModelPair, entry: ModelEntry, connection: ProviderConnection): LanguageModel =
     val client = OpenAiClient(connection.key.getOrElse(""), connection.url, transport(), headers = connection.headers)
     val model  = OpenAiLanguageModel(pair.model, client = client)
-    if entry.nativeReasoning then model.copy(capabilities = Some(LmCapabilities(reasoning = true))) else model
+    if entry.native then model.copy(capabilities = Some(LmCapabilities(reasoning = true))) else model
 
   /** The catalog and the models of the files of now. A change of the stamps reads the files again. */
   private def fresh(): Known =
@@ -101,10 +117,25 @@ object ModelResolver:
   * A call resolves the choice once, and the request gets the id of that model, so a change of the choice during the
   * call does not send the id of one model to the endpoint of another. A choice that does not resolve fails the call
   * with the error of the resolver.
+  *
+  * Each reply of a call or of a stream can prove native reasoning (PROVIDERS.md, rules 12 and 13, `signOf`). After such
+  * a reply, an entry with no `nativeReasoning` field gets `true` in its file (`ModelResolver.fillNative`), so the next
+  * call of each session uses native reasoning. The call that gave the proof keeps its plan: the adapter fixed its
+  * prompt form and its effort before the call. The proof never changes the result of the call.
+  *
+  * `journal` is the journal of the session (15.2). It records `ReasoningProved` for the write of the client, and for an
+  * entry that says `false`. The entry for a `false` comes one time for each pair in a session: also a new activation of
+  * the session reads the log, and records none when the log has one.
   */
-final class SessionModel(choice: () => ModelChoice, resolver: ModelResolver) extends StreamingLanguageModel:
+final class SessionModel(choice: () => ModelChoice, resolver: ModelResolver, journal: Option[Journal] = None)
+    extends StreamingLanguageModel:
+  import SessionModel.*
 
-  private def current: Either[String, LanguageModel] = resolver.of(choice()).map(_.model)
+  /** The pairs whose `false` this activation told, or found in the log. A later proof of such a pair does no IO. */
+  private val told = ConcurrentHashMap.newKeySet[ModelPair]()
+
+  private def resolved: Either[String, ResolvedModel] = resolver.of(choice())
+  private def current: Either[String, LanguageModel]  = resolved.map(_.model)
 
   def id: String   = current.fold(_ => choice().model, _.id)
   def mode: LmMode = current.fold(_ => LmMode.Chat, _.mode)
@@ -117,17 +148,139 @@ final class SessionModel(choice: () => ModelChoice, resolver: ModelResolver) ext
   override def cacheIdentity: DynamicValue.Record  = current.fold(_ => DynamicValue.Record.empty, _.cacheIdentity)
 
   def call(request: LmRequest)(using RuntimeContext): Either[DspyError, LmResponse] =
-    current match
-      case Left(error) => Left(ModelResolver.failure(error))
-      case Right(lm)   => lm.call(request.copy(model = lm.id))
+    resolved match
+      case Left(error)  => Left(ModelResolver.failure(error))
+      case Right(model) =>
+        val lm = model.model
+        lm.call(request.copy(model = lm.id)).left.map(refused(model, _)).map { response =>
+          signOf(response).foreach(proved(model, _))
+          response
+        }
 
   def stream(request: LmRequest)(using RuntimeContext): Iterator[LmChunk] =
-    current match
-      case Left(error)                       => Iterator.single(LmChunk.failure(ModelResolver.failure(error)))
-      case Right(lm: StreamingLanguageModel) => lm.stream(request.copy(model = lm.id))
-      case Right(lm)                         => Iterator.single(LmChunk.failure(ModelResolver.failure(s"the model ${lm.id} cannot stream")))
+    resolved match
+      case Left(error)  => Iterator.single(LmChunk.failure(ModelResolver.failure(error)))
+      case Right(model) => model.model match
+          case lm: StreamingLanguageModel =>
+            Watched(lm.stream(request.copy(model = lm.id)), proved(model, _), refused(model, _))
+          case lm => Iterator.single(LmChunk.failure(ModelResolver.failure(s"the model ${lm.id} cannot stream")))
 
   override def streamsToListener(predictName: String, outputFields: Vector[String]): Boolean =
     current match
       case Right(lm: StreamingLanguageModel) => lm.streamsToListener(predictName, outputFields)
       case _                                 => false
+
+  /** `error` of a call of `model`, with the hint of a refused effort (PROVIDERS.md, 15.2) when the entry says `true`
+    * and `error` is an HTTP 400 that names the reasoning (`namesReasoning`). The hint names the entry and its file, so
+    * the person can write `false` there. The client does not change the file, because each provider writes this error
+    * in other words. Other errors do not change.
+    */
+  private def refused(model: ResolvedModel, error: DspyError): DspyError =
+    error match
+      case e: LmInvalidRequestError if model.entry.native && namesReasoning(e) =>
+        e.copy(message = s"${e.message} ${refusedHint(model.pair, resolver.fileOf(model.pair.provider))}")
+      case other => other
+
+  /** A reply of `model` gave the sign `sign` of native reasoning. An entry with no field gets the write of rule 12
+    * (`ModelResolver.fillNative`), and the journal records it. An entry that says `false` gets no write, and the
+    * journal records it one time in the session (rule 13). An entry that says `true` needs nothing. An exception of
+    * this step does not reach the call.
+    */
+  private def proved(model: ResolvedModel, sign: ReasoningSign): Unit =
+    try
+      model.entry.nativeReasoning match
+        case Some(true)  => ()
+        case Some(false) => tell(model.pair, sign)
+        case None        => resolver.fillNative(model.pair) match
+            case Right(NativeFill.Filled)    => record(model.pair, sign, wrote = true)
+            case Right(NativeFill.SaysFalse) => tell(model.pair, sign)
+            case _                           => ()
+    catch case NonFatal(_) => ()
+
+  /** Records the `false` of `pair` when this activation did not tell it, and the log of the session has no such entry.
+    */
+  private def tell(pair: ModelPair, sign: ReasoningSign): Unit =
+    if told.add(pair) then
+      journal.filterNot(_.log.exists(logged => toldIn(logged.entry, pair))).foreach(_ =>
+        record(pair, sign, wrote = false)
+      )
+
+  /** Commits `ReasoningProved` in the journal of the session, when the session is open. */
+  private def record(pair: ModelPair, sign: ReasoningSign, wrote: Boolean): Unit =
+    journal.foreach { j =>
+      val proof = ReasoningProof(pair.provider, pair.model, sign, resolver.fileOf(pair.provider), wrote)
+      j.state.asOpen.foreach(open => j.commit(open.recordProof(proof)): Unit)
+    }
+
+object SessionModel:
+
+  /** The sign of native reasoning of `response` (PROVIDERS.md, 15.2): its reasoning tokens when they are more than 0,
+    * else a reasoning text of one of its outputs that is not blank, else none. A reply with no reasoning proves
+    * nothing.
+    */
+  def signOf(response: LmResponse): Option[ReasoningSign] =
+    signOf(response.usage, response.outputs.exists(output => hasText(output.reasoning)))
+
+  /** The sign of a reply with the usage `usage`, and with a reasoning text when `text` is true. */
+  def signOf(usage: Option[LmUsage], text: Boolean): Option[ReasoningSign] =
+    usage.flatMap(_.extras.get(TokenCategory.Reasoning)).filter(_ > 0).map(ReasoningSign.Tokens(_))
+      .orElse(Option.when(text)(ReasoningSign.Text))
+
+  /** True when `text` holds a character that is not a space or a line end. */
+  private[host] def hasText(text: String): Boolean = text.exists(!_.isWhitespace)
+
+  /** The hint of a refused effort for the entry `pair` in the provider file `file` (PROVIDERS.md, 15.2). */
+  def refusedHint(pair: ModelPair, file: String): String =
+    s"""The entry ${pair.fullName} in $file says "nativeReasoning": true. If the model does not take an effort, set it """ +
+      "to false there."
+
+  /** True when `error` is an HTTP 400 whose message or provider code names the reasoning, with no regard to case. The
+    * message holds the message of the provider, or a part of the body when the provider gave no message
+    * (`OpenAiErrors.fromResponse`), and `reasoning` is a part of `reasoning_effort`.
+    */
+  private def namesReasoning(error: LmInvalidRequestError): Boolean =
+    error.details.status.contains(400) &&
+      (error.message +: error.details.providerCode.toVector).exists(_.toLowerCase(Locale.ROOT).contains("reasoning"))
+
+  /** True when `entry` tells that the file says `false` for `pair`. */
+  private def toldIn(entry: Entry, pair: ModelPair): Boolean =
+    entry match
+      case Entry.ReasoningProved(p) => !p.wrote && p.provider == pair.provider && p.model == pair.model
+      case _                        => false
+
+/** The chunks of a stream, as they come. At the end of the stream, or at its close, `proved` gets the sign of native
+  * reasoning of the stream, one time: the chunks with a reasoning text, and the usage of the last chunk with a usage.
+  * The error of a chunk goes through `refused`.
+  */
+private final class Watched(
+    chunks : Iterator[LmChunk],
+    proved : ReasoningSign => Unit,
+    refused: DspyError => DspyError
+) extends ClosableIterator[LmChunk]:
+  import SessionModel.{hasText, signOf}
+
+  private var text  = false
+  private var usage = Option.empty[LmUsage]
+  private var ended = false
+
+  override def hasNext: Boolean =
+    val more = chunks.hasNext
+    if !more then end()
+    more
+
+  override def next(): LmChunk =
+    val chunk = chunks.next()
+    if hasText(chunk.reasoning) then text = true
+    chunk.usage.foreach(u => usage = Some(u))
+    chunk.error.fold(chunk)(e => chunk.copy(error = Some(refused(e))))
+
+  override def close(): Unit =
+    end()
+    chunks match
+      case closable: ClosableIterator[?] => closable.close()
+      case _                             => ()
+
+  private def end(): Unit =
+    if !ended then
+      ended = true
+      signOf(usage, text).foreach(proved)

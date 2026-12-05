@@ -23,8 +23,9 @@ class ProviderLaws extends ScalaCheckSuite:
   private val providerNames = Vector("a", "b", "lab")
   private val modelIds      = Vector("m", "m2", "x/m", "a/m", "Q/Q3", "Q3", "b/m2")
 
-  private val entryGen: Gen[ModelEntry] =
-    Gen.zip(Gen.oneOf(true, false), Gen.oneOf(true, false)).map((on, native) => ModelEntry(on, native))
+  private val entryGen: Gen[ModelEntry] = Gen.zip(Gen.oneOf(true, false), Gen.oneOf(None, Some(true), Some(false))).map(
+    (on, native) => ModelEntry(on, native)
+  )
 
   private val providerGen: Gen[ProviderFile] =
     for
@@ -285,7 +286,7 @@ class ProviderLaws extends ScalaCheckSuite:
   ) {
     val low     = Map(ModelCatalog.EffortKey -> Json.String("low"))
     val current = ModelChoice("old", Map(ModelCatalog.EffortKey -> Json.String("high")), "a")
-    val native  = ModelEntry(enabled = true, nativeReasoning = true)
+    val native  = ModelEntry(enabled = true, nativeReasoning = Some(true))
     val pair    = ModelPair("b", "new")
     assertEquals(
       ModelCatalog.switched(current, pair, native, Vector("low", "high")).options.get(ModelCatalog.EffortKey),
@@ -386,7 +387,7 @@ class ProviderLaws extends ScalaCheckSuite:
       models = Map(
         "deepseek-flash" -> ModelEntry(
           enabled = true,
-          nativeReasoning = true,
+          nativeReasoning = Some(true),
           options = Map(ModelCatalog.EffortKey -> Json.String("low")),
           summaryOptions = Some(Map(ModelCatalog.EffortKey -> Json.String("none"))),
           window = Some(1048576L)
@@ -516,7 +517,7 @@ class ProviderLaws extends ScalaCheckSuite:
     val ds = result.providers.toMap.apply("deepseek")
     assertEquals(ds.url, "https://api.deepseek.com")
     assertEquals(ds.key, Some("FAKE-DS-KEY"))
-    assertEquals(ds.models, Map("deepseek-flash" -> ModelEntry(enabled = true, nativeReasoning = true)))
+    assertEquals(ds.models, Map("deepseek-flash" -> ModelEntry(enabled = true, nativeReasoning = Some(true))))
     val labEntry = result.providers.toMap.apply("lab").models("lab-model")
     assertEquals(labEntry.summaryOptions, Some(Map("temperature" -> Json.Number(0))))
     assertEquals(labEntry.window, Some(4096L))

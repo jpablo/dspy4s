@@ -87,6 +87,12 @@ final class Secrets private (initial: Map[String, String]) derives CanEqual:
         // A derivation and a build number hold no text.
         case Entry.DerivedRead(_, _)      => entry
         case Entry.PromptRecorded(fields) => Entry.PromptRecorded(fields.map(promptField))
+        // A proof of native reasoning holds the names of a pair and a path, and no text of a reply.
+        case Entry.ReasoningProved(p) => Entry.ReasoningProved(p.copy(
+            provider = maskText(p.provider),
+            model = maskText(p.model),
+            file = maskText(p.file)
+          ))
 
   /** A recorded field with its text masked (docs/code-harness/PROMPT_PARTS.md, 4.3). A mask can change the length of
     * the text, so the mask cuts the text at each start and each end of a part, masks each piece, and moves each start

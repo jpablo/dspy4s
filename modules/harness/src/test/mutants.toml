@@ -1660,3 +1660,12 @@ name = "Mutant: (models) a child gets another model than its parent (rule 8)"
 file = "Harness.scala"
 old = "val config  = sessionConfig(depth, text, tree.scope, parentJournal.state.config.model)"
 new = 'val config  = sessionConfig(depth, text, tree.scope, parentJournal.state.config.model.copy(model = "other"))'
+
+# ── The native reasoning of a model (docs/code-harness/PROVIDERS.md, 15.2) ──
+
+[[mutant]]
+name = "Mutant: (native) the mask does not reach the file of a proof of native reasoning"
+[[mutant.edit]]
+file = "Secrets.scala"
+old = "file = maskText(p.file)"
+new = "file = p.file"

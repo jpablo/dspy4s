@@ -86,7 +86,7 @@ The fields of a model entry:
 | Field | Meaning | Default |
 |---|---|---|
 | `enabled` | The flag of the model. | `false` |
-| `nativeReasoning` | `true` tells the client that the model gives its reasoning apart from its text. | `false` |
+| `nativeReasoning` | `true`: the model reasons on its own, and gives its reasoning apart from its text. `false`: it does not. No field: the client does not know yet, and works as for `false`. See [Native reasoning](#native-reasoning). | no field |
 | `options` | The option bag of a new session with this model, for example `{"reasoning_effort": "low"}`. With native reasoning and no `reasoning_effort`, a new session gets `low`. | none |
 | `summaryOptions` | The option bag of each summary request of the memory. With native reasoning, the default is `{"reasoning_effort": "none"}`. `{}` sends no option. | none |
 | `window` | The context window in tokens, for the footer, `/status` and `/config`. It wins over the window of the cache. | the window of the cache |
@@ -102,6 +102,67 @@ The rules of the headers:
 A file that is not right does not stop the client. The client prints its problem, for example
 `providers/lab.json is not right: ...`, and the other files apply. The client writes each provider file with the mode
 `0600`, so only you can read it.
+
+## Native reasoning
+
+Some models reason on their own before they write their reply. The endpoint gives that reasoning apart from the text,
+and the usage of the reply counts its tokens. The field `nativeReasoning` of a model entry tells the client what the
+model does:
+
+| Value | What the client does |
+|---|---|
+| `true` | Each request sends a `reasoning_effort`, `low` when the session has no effort. The prompt asks for no `reasoning` section, because the model reasons on its own. |
+| `false` | The prompt asks for a `reasoning` section, and the request sends no effort. |
+| no field | The client does not know yet. It works as for `false`, and it reads each reply. |
+
+The field tells what the model does, so no command changes it. `/models enable` and `/models add` make an entry with no
+field. You can write `true` or `false` in the provider file yourself.
+
+### A reply that proves native reasoning
+
+A reply proves native reasoning when its usage has more than 0 reasoning tokens, or when it has a reasoning text that
+is not blank. Each call of a session counts: a step, a summary of the memory, a goal check, `llmQuery` and the
+builder. A reply with no reasoning proves nothing, because a model that reasons on its own can give 0 reasoning tokens
+at a low effort.
+
+When the entry has no field, the client writes `"nativeReasoning": true` in the provider file after the first such
+reply. The write keeps the other entries, the other fields and the mode `0600`. The session shows one line, and its
+journal keeps it:
+
+```text
+lab/qwen3-32b reasons on its own: a reply had 335 reasoning tokens. The client wrote "nativeReasoning": true in ~/.dspy4s/harness/providers/lab.json.
+```
+
+The call that gave the proof keeps its prompt and its effort. The next call of each session uses native reasoning: it
+sends the effort `low`, and its prompt asks for no `reasoning` section. The options of the session do not change.
+
+When the entry says `false`, the client does not change the file. It tells you one time in each session, also when
+the session opens again:
+
+```text
+lab/qwen3-32b reasons on its own: a reply had a reasoning text, but ~/.dspy4s/harness/providers/lab.json says "nativeReasoning": false. Correct that line if the model reasons on its own.
+```
+
+### A model that refuses the effort
+
+A model can give a reasoning text and refuse the field `reasoning_effort`, for example on a private endpoint. Then each
+call with an entry that says `true` fails with an HTTP 400 that names the effort. The error ends with a hint:
+
+```text
+OpenAI HTTP 400: Unsupported parameter: 'reasoning_effort' is not supported with this model. The entry lab/qwen3-32b in ~/.dspy4s/harness/providers/lab.json says "nativeReasoning": true. If the model does not take an effort, set it to false there.
+```
+
+The client does not change the file, because each provider writes this error in other words.
+
+### Correct the value
+
+1. Open the provider file that the line names, for example `~/.dspy4s/harness/providers/lab.json`.
+2. Find the entry of the model under `models`.
+3. Set `"nativeReasoning"` to `true` or to `false`. To let the next reply with reasoning write `true` again, remove
+   the field.
+4. Save the file. The next call of each session reads the file, so you do not need a new start.
+
+The client never changes a `true` or a `false` that is in the file.
 
 ## The first start
 
@@ -120,6 +181,8 @@ The default model of a new session is cloud/fast-chat.
   `OPENAI_API_KEY` gives `key`.
 - `DSPY_MODEL` gives one enabled model entry. `DSPY_NATIVE_REASONING`, `DSPY_REASONING_EFFORT`,
   `DSPY_SUMMARY_OPTIONS` and `DSPY_CONTEXT_WINDOW` of the same file give the fields of that entry.
+  `DSPY_NATIVE_REASONING=true` gives `"nativeReasoning": true`, and `false` gives `false`. Another value, or no
+  variable, gives no field.
 - When `.env` has the URL and the key of a `.env.NAME`, it gives no provider. Its `DSPY_MODEL` becomes a model of
   `NAME`, and that model becomes the default. Else the model of `.env` becomes the default.
 - The import skips a name that has a provider file. It does not delete the `.env` files.
@@ -303,5 +366,9 @@ Use a provider that works, for example the provider of an earlier `.env` file. S
 5. Run `jq -r 'select(.kind == "request") | .url' ~/.dspy4s/harness/sessions/<id>.http.jsonl`. The requests after
    the change must go to the URL of the new provider.
 6. Ask the session `Show me the content of ~/.dspy4s/harness/providers.` The commands of the cell must fail.
+7. Type `/models enable NAME` for a model that reasons on its own and has no `nativeReasoning` field. Type
+   `/model NAME`, and then `What is 6 times 7?`. You must see the line `<provider/model> reasons on its own: ...`
+   once. Run `jq '.models' ~/.dspy4s/harness/providers/<provider>.json`. The entry must have
+   `"nativeReasoning": true`, and the other fields must stay.
 
 Next: [The terminal client](terminal-client.md).

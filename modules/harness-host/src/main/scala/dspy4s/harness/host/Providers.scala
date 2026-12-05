@@ -10,14 +10,21 @@ import scala.util.Try
 /** A model entry of a provider file (docs/code-harness/PROVIDERS.md, 4.1): the flag `enabled`, and the settings of the
   * model. `options` is the option bag of a new session with this model, `summaryOptions` the option bag of each summary
   * of the memory, and `window` the context window in tokens, which wins over the endpoint.
+  *
+  * `nativeReasoning` tells whether the model reasons on its own (rules 11 to 13). `None` is no field in the file: the
+  * value is not known yet. The codec leaves out only `None`, so a `false` that a person wrote stays in the file after a
+  * write of the client. Each reader takes `None` as `false` (`native`).
   */
 final case class ModelEntry(
     enabled        : Boolean                   = false,
-    nativeReasoning: Boolean                   = false,
+    nativeReasoning: Option[Boolean]           = None,
     options        : Map[String, Json]         = Map.empty,
     summaryOptions : Option[Map[String, Json]] = None,
     window         : Option[Long]              = None
-) derives Schema, CanEqual
+) derives Schema, CanEqual:
+
+  /** True when the entry says that the model reasons on its own. A value that is not known is false (rule 11). */
+  def native: Boolean = nativeReasoning.contains(true)
 
 /** A provider file (PROVIDERS.md, 4.1): the base URL, the key or the variable of the key, more headers, the flag
   * `enabled`, and the model entries. The name of the provider is the name of its file, not a field.
@@ -116,6 +123,18 @@ final case class ProviderConnection(url: String, key: Option[String], headers: M
 
   /** Each secret of this connection: the key and the value of each header. */
   def secrets: Vector[String] = (key.toVector ++ headers.values).filter(_.nonEmpty)
+
+/** What a reply that proves native reasoning does to the entry of its model (PROVIDERS.md, rules 12 and 13). */
+enum NativeFill derives CanEqual:
+
+  /** The entry had no `nativeReasoning` field, and the file now says `true` (rule 12). */
+  case Filled
+
+  /** The entry says `false`. The file stays as it is, and the client tells the person (rule 13). */
+  case SaysFalse
+
+  /** The entry says `true`, or the provider has no entry for the model. Nothing changes. */
+  case Unchanged
 
 /** The result of a name search (PROVIDERS.md, 3.1): one pair, no pair, or two or more pairs. */
 enum ModelSearch derives CanEqual:
@@ -481,7 +500,7 @@ object ModelCatalog:
     * and no effort (CLI_SCREEN.md, 14.4).
     */
   def startOptions(entry: ModelEntry): Map[String, Json] =
-    if entry.nativeReasoning && !entry.options.contains(EffortKey) then
+    if entry.native && !entry.options.contains(EffortKey) then
       entry.options.updated(EffortKey, Json.String(DefaultEffort))
     else entry.options
 
@@ -490,8 +509,19 @@ object ModelCatalog:
     */
   def summaryOptions(entry: ModelEntry): Map[String, Json] =
     entry.summaryOptions.getOrElse(
-      if entry.nativeReasoning then Map(EffortKey -> Json.String(NoEffort)) else Map.empty
+      if entry.native then Map(EffortKey -> Json.String(NoEffort)) else Map.empty
     )
+
+  /** The provider file `file` after a reply of its model `model` proved native reasoning (rules 12 and 13). Only an
+    * entry with no `nativeReasoning` field changes: it gets `true`, and the other entries and fields stay. An entry
+    * with a value, and a model with no entry, keep the file as it is.
+    */
+  def proved(file: ProviderFile, model: String): (NativeFill, ProviderFile) =
+    file.models.get(model) match
+      case Some(entry) if entry.nativeReasoning.isEmpty =>
+        (NativeFill.Filled, file.copy(models = file.models.updated(model, entry.copy(nativeReasoning = Some(true)))))
+      case Some(entry) if entry.nativeReasoning.contains(false) => (NativeFill.SaysFalse, file)
+      case _                                                    => (NativeFill.Unchanged, file)
 
   /** The choice of a session that changes from `current` to `pair` with `entry` (rule 7): the start options of the
     * entry, and the effort of `current` when the new model has an effort and `levels` has that level.
@@ -571,6 +601,16 @@ object EnvImport:
                 EnvImport(providers :+ (DefaultName -> file), model.map(ModelPair(DefaultName, _)), notes)
               case Left(error) => EnvImport(providers, None, notes :+ s".env gives no provider: $error")
 
+  /** The `nativeReasoning` of the value `value` of `DSPY_NATIVE_REASONING` (PROVIDERS.md, 9): `true` gives true,
+    * `false` gives false, and no variable gives no field (rule 11). Another value also gives no field, so it works as
+    * `false`, as before the import, and a reply can fill it (rule 12).
+    */
+  private def nativeOf(value: Option[String]): Option[Boolean] =
+    value.map(_.trim).collect {
+      case "true"  => true
+      case "false" => false
+    }
+
   /** The URL and the key of the variables `vars` of one `.env` file. */
   private def connectionOf(vars: Map[String, String], defaultUrl: String): (String, Option[String]) =
     (vars.get(BaseUrl).filter(_.nonEmpty).getOrElse(defaultUrl), vars.get(ApiKey).filter(_.nonEmpty))
@@ -585,7 +625,7 @@ object EnvImport:
     summary.map { summaryOptions =>
       val entry = ModelEntry(
         enabled = true,
-        nativeReasoning = vars.get(Native).contains("true"),
+        nativeReasoning = nativeOf(vars.get(Native)),
         options = vars.get(ReasoningEffort).map(_.trim).filter(_.nonEmpty).fold(Map.empty)(l =>
           Map(ModelCatalog.EffortKey -> Json.String(l))
         ),

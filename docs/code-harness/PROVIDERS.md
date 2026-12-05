@@ -2,7 +2,8 @@
 
 Status: built, 2026-12-03. The user asked for this feature on 2026-12-03 and took the choices of section 11 on the
 same day. The code has steps 1 to 7 of section 12. Section 14 gives the differences between the code and this spec.
-Section 15 (2026-12-03, after the live session 0bac937d) gives the rules of `nativeReasoning`: proposed, not built.
+Section 15 (2026-12-03, after the live session 0bac937d) gives the rules of `nativeReasoning`: built on 2026-12-03.
+Section 15.5 gives the differences between the code and section 15.
 
 Now a person sets the model in `~/.dspy4s/harness/.env`, and changes the model with an edit of that file and a new
 start. This spec gives a model with three parts:
@@ -442,7 +443,7 @@ The code follows this spec, with these differences and additions:
 
 ## 15. The native reasoning of a model
 
-Status: proposed on 2026-12-03, not built.
+Status: built, 2026-12-03. Section 15.5 gives the differences between the code and this section.
 
 ### 15.1 Why
 
@@ -514,3 +515,47 @@ The laws come first in each step, and each law fails before its change.
 4. **The refused effort.** A fake HTTP 400 that names `reasoning_effort` gives the hint for `true`, and no hint for
    another error.
 5. **The rest.** The mutants, the nodes of the blueprint, and the page `site/docs/harness/providers.md`.
+
+### 15.5 What the code changed
+
+The code follows section 15, with these differences and additions:
+
+- **The proof of a text.** A reasoning text proves native reasoning only when it is not blank. A text of spaces and
+  line ends proves nothing, because an endpoint can send such a field with no reasoning (`SessionModel.signOf`).
+- **A stream.** The proof of a stream acts one time, when the stream ends or when it closes
+  (`SessionModel.Watched`). A stream that closes before its end counts the chunks that it read.
+- **The write.** `ProviderStore.fillNative` holds one lock of the process for the read and the write. So two sessions
+  of one client give one write, and only the session whose reply made the write records an entry with `wrote` true. A
+  session whose reply comes after that write records no entry, because the file says `true`. Two clients of one home
+  folder have no common lock. Each one can write `true`, and each of their sessions then records one entry.
+- **A change during the call.** When the entry had no field at the start of the call, and a person writes `false`
+  before the reply, the client writes nothing. The session tells the `false`, as for an entry that said `false`
+  (`NativeFill.SaysFalse`).
+- **The entry of the journal.** `Entry.ReasoningProved(ReasoningProof(provider, model, sign, file, wrote))`. The
+  sign is `Tokens(count)` or `Text`. `file` is the path as a person types it, with `~` for the home folder
+  (`ProviderStore.shownPath`). A store outside the home folder gives the whole path. A commit of the harness gives
+  the entry at each place of an open session, and it changes only the next `seq`. The mask of the journal masks its
+  strings, as for each other entry.
+- **One line for a `false`.** The model of an activation keeps the pairs that it told. A new activation reads the log
+  of the session, and records no entry when the log has one for the pair. So the line comes one time for each pair in
+  a session, also after the session opens again.
+- **The words.** One token gives `a reply had 1 reasoning token`. A count of 1,000 or more has commas, as each other
+  count of the client.
+- **The screen.** A write is a note, with the mark and the tone of a `ModelChanged`. A `false` is a warning, with the
+  warning mark and tone, because the person must correct the file. The inspector shows the line in the card, in the
+  summary of the entry and in the chat, with the title `Native reasoning`.
+- **The refused effort.** The hint goes on an `LmInvalidRequestError` with the status 400 whose message or provider
+  code holds `reasoning`, with no regard to case. `reasoning_effort` holds `reasoning`. The message holds the message
+  of the provider, or a part of the body when the provider gave no message (`OpenAiErrors.fromResponse`). The error
+  of OpenAI does not keep the field `param`, so a body that names the effort only in `param` gives no hint. A 400 that
+  the client reads as a context window error or as an unknown model gives no hint. In a stream, the error chunk gets
+  the same hint.
+- **The import.** `DSPY_NATIVE_REASONING` gives `true` for `true` and `false` for `false`, after a trim. Another
+  value gives no field, so a reply can fill it.
+- **An error of the proof.** An error or an exception of the write or of the journal does not reach the call. The
+  call keeps its result.
+- **No journal.** `SessionModel` takes the journal of the session as an option. With no journal, the client writes
+  the file and records nothing.
+- **An open point.** `ModelResolver.modelOf` gives a model with native reasoning `LmCapabilities(reasoning = true)`.
+  For a model of `api.openai.com`, these capabilities have no function calling and no response schema, as before this
+  section. The write of `true` now makes this case more frequent.

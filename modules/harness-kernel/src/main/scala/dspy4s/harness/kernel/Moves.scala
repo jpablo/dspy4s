@@ -259,6 +259,10 @@ object Moves:
     def recordScope(head: String, clean: Boolean): Move[L] =
       Move.of(s, Entry.ScopeRecorded(head, clean), At(stepped(s.common), s.life))
 
+    /** A proof of native reasoning (docs/code-harness/PROVIDERS.md, 15.2). It changes no part of the state. */
+    def recordProof(proof: ReasoningProof): Move[L] =
+      Move.of(s, Entry.ReasoningProved(proof), At(stepped(s.common), s.life))
+
     /** None with no loop. The end of a loop starts no turn by itself: a message that waits then waits for the person
       * (8.5).
       */

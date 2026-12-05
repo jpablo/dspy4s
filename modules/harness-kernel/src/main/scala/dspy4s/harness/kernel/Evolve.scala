@@ -48,6 +48,7 @@ private[kernel] def routed(s: SessionState, logged: Logged): Either[EntryRefused
     case (l: OpenLife, Entry.JobEnded(job, end))            => Some(At[OpenLife](c, l).endJob(job, end))
     case (l: OpenLife, Entry.JobsStopRequested(which, why)) => Some(At[OpenLife](c, l).stopJobs(which, why))
     case (l: OpenLife, Entry.ScopeRecorded(head, clean))    => Some(At[OpenLife](c, l).recordScope(head, clean))
+    case (l: OpenLife, Entry.ReasoningProved(proof))        => Some(At[OpenLife](c, l).recordProof(proof))
     case (l: OpenLife, Entry.GoalLoopEnded(end))            => At[OpenLife](c, l).endLoop(end)
     case _                                                  => None
   // A transition computes some data of its entry: the step, and the id of a call. The entry on disk must have the same.
@@ -105,7 +106,7 @@ private[kernel] def committable(entry: Entry): Boolean =
   entry match
     case Entry.ScopeRecorded(_, _) | Entry.Releasing(_) | Entry.Released(_) | Entry.StepStarted(_) |
         Entry.Acted(_, _, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.EffectStarted(_, _, _) |
-        Entry.EffectDone(_, _) | Entry.Observed(_, _, _) | Entry.TurnEnded(_) => true
+        Entry.EffectDone(_, _) | Entry.Observed(_, _, _) | Entry.TurnEnded(_) | Entry.ReasoningProved(_) => true
     case _ => false
 
 /** The meta of an entry whose source the fold does not read. */

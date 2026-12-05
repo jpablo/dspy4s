@@ -504,8 +504,28 @@ kind = "data"
 name = "Entry"
 ref = "4.1"
 spec = true
-uses = ["versions", "session-config", "request-id", "json", "effect-id", "effect-result", "cell-outcome", "job-selector", "guard-rule", "grant-lifetime", "turn-outcome", "session-outcome", "release-step", "job-end", "goal-check", "loop-end", "derivation-name", "source"]
-text = "The 18 kinds of entry. The entries of one turn form the small language of 4.1. Releasing and Released come with phase 9 (8.7). ModelChanged changes the model of the configuration, for example its reasoning effort (CLI_SCREEN.md, 14.4). JobEnded records the end of a job, so a later host gives its status and not Lost (10.3, 2026-11-15). DerivedRead, the last case, records the derived data that the first step of a turn read, with its newest build number (7.2, choice 3)."
+uses = ["versions", "session-config", "request-id", "json", "effect-id", "effect-result", "cell-outcome", "job-selector", "guard-rule", "grant-lifetime", "turn-outcome", "session-outcome", "release-step", "job-end", "goal-check", "loop-end", "derivation-name", "source", "reasoning-proof"]
+text = "The 25 kinds of entry. The entries of one turn form the small language of 4.1. Releasing and Released come with phase 9 (8.7). ModelChanged changes the model of the configuration, for example its reasoning effort (CLI_SCREEN.md, 14.4). JobEnded records the end of a job, so a later host gives its status and not Lost (10.3, 2026-11-15). DerivedRead records the derived data that the first step of a turn read, with its newest build number (7.2, choice 3). ReasoningProved, the last case, records a reply that proved native reasoning, and whether the client wrote the provider file (PROVIDERS.md, 15.2)."
+
+[[node]]
+id = "reasoning-sign"
+group = "journal"
+kind = "data"
+name = "ReasoningSign"
+ops = ["words"]
+ref = "8.1"
+uses = []
+text = "The sign of native reasoning in a reply (PROVIDERS.md, 15.2): its reasoning tokens when they are more than 0, else a reasoning text. words gives the sign in the words of the screen, with 1 reasoning token in the singular."
+
+[[node]]
+id = "reasoning-proof"
+group = "journal"
+kind = "data"
+name = "ReasoningProof"
+ops = ["fullName", "words"]
+ref = "8.1"
+uses = ["reasoning-sign"]
+text = "A reply of provider/model that proved native reasoning: the sign, the provider file as a person types its path, and whether the client wrote true in it. words gives the line of the screen of 15.2: the write, or the false of the file to correct."
 
 [[node]]
 id = "derivation-name"
@@ -3615,7 +3635,7 @@ name = "entryText"
 ref = "10.1"
 uses = ["logged", "reasoning-view", "effort"]
 proof_uses = ["job-name", "text-prefix", "in-quotes", "session-outcome", "turn-outcome", "cell-outcome", "grant-lifetime"]
-text = "The reasoning of a step, the text and the code of a step, the command of an exec or a spawn in quotes when it starts, and the output of a cell after its outcome in words (CellOutcome.words). A pending call shows in quotes, with its number and the commands that answer it. The end of a turn with the text of its report (TurnOutcome.report), apart from a reply, the stops, a stopped job by its name, and a grant with its lifetime in words (GrantLifetime.words). The other entries give none. Each text loses its control characters."
+text = "The reasoning of a step, the text and the code of a step, the command of an exec or a spawn in quotes when it starts, and the output of a cell after its outcome in words (CellOutcome.words). A pending call shows in quotes, with its number and the commands that answer it. The end of a turn with the text of its report (TurnOutcome.report), apart from a reply, the stops, a stopped job by its name, and a grant with its lifetime in words (GrantLifetime.words). A ReasoningProved gives the line of PROVIDERS.md, 15.2. The other entries give none. Each text loses its control characters."
 
 [[group]]
 id = "lines"
@@ -5612,7 +5632,17 @@ kind = "data"
 name = "ModelEntry"
 ref = "8.1"
 uses = ["json"]
-text = "A model entry of a provider file: enabled, nativeReasoning, the options of a new session, the summary options and the window in tokens, which wins over the endpoint (PROVIDERS.md, 4.1)."
+ops = ["native"]
+text = "A model entry of a provider file: enabled, nativeReasoning, the options of a new session, the summary options and the window in tokens, which wins over the endpoint (PROVIDERS.md, 4.1). nativeReasoning has three values: true, false, and no field for a model that no reply proved yet. native reads no field as false (rule 11)."
+
+[[node]]
+id = "native-fill"
+group = "providers"
+kind = "data"
+name = "NativeFill"
+ref = "8.1"
+uses = []
+text = "What a reply that proves native reasoning does to the entry of its model: Filled when the entry had no field and the file now says true (rule 12), SaysFalse when the file says false and stays (rule 13), and Unchanged for true or no entry."
 
 [[node]]
 id = "provider-file"
@@ -5668,11 +5698,11 @@ id = "model-catalog"
 group = "providers"
 kind = "data"
 name = "ModelCatalog"
-ops = ["pairOf", "findVisible", "findKnown", "enable", "disable", "add", "withDefault", "refreshed", "addProvider", "withKey", "withHeader", "withoutHeader", "removeProvider", "find", "problems", "connection", "startOptions", "summaryOptions", "switched"]
+ops = ["pairOf", "findVisible", "findKnown", "enable", "disable", "add", "withDefault", "refreshed", "addProvider", "withKey", "withHeader", "withoutHeader", "removeProvider", "find", "problems", "connection", "startOptions", "summaryOptions", "proved", "switched"]
 ref = "8.1"
 spec = true
-uses = ["provider-file", "listed-models", "model-pair", "model-settings", "model-choice", "connection", "json"]
-text = "The providers, the caches and the settings of a home folder, with pure functions. A model is visible when it and its provider are enabled, and the lists, the picker, Tab and the name search use only the visible models. The name search finds an id, a full name, or the end of an id after a /, with no order of preference. Rule 1: a refresh changes only the cache. Rule 2: a disabled model still resolves. Rule 7: a new model gets its start options and keeps the effort only when it has that level. Rule 9: the default and its provider stay. Rule 10: a new session gets the default only when it is visible."
+uses = ["provider-file", "listed-models", "model-pair", "model-settings", "model-choice", "connection", "json", "native-fill"]
+text = "The providers, the caches and the settings of a home folder, with pure functions. A model is visible when it and its provider are enabled, and the lists, the picker, Tab and the name search use only the visible models. The name search finds an id, a full name, or the end of an id after a /, with no order of preference. Rule 1: a refresh changes only the cache. Rule 2: a disabled model still resolves. Rule 7: a new model gets its start options and keeps the effort only when it has that level. Rule 9: the default and its provider stay. Rule 10: a new session gets the default only when it is visible. Rules 12 and 13: proved gives true to an entry with no nativeReasoning field, and changes no other entry or field."
 
 [[node]]
 id = "env-import"
@@ -5696,11 +5726,11 @@ id = "provider-store"
 group = "provider-store"
 kind = "data"
 name = "ProviderStore"
-ops = ["read", "provider", "stamps", "of"]
+ops = ["read", "provider", "stamps", "of", "fillNative", "shownPath"]
 ref = "8.1"
 spec = true
-uses = ["model-catalog", "provider-file", "schema"]
-text = "The files of ~/.dspy4s/harness: providers/NAME.json, cache/models/NAME.json and settings.json. read gives the catalog and a problem for each file that is not right, and a problem shows no key. save writes each changed file through a temporary file and a move, and a provider file and its folder are for the owner only. stamps gives the time, the file key and the size of each file."
+uses = ["model-catalog", "provider-file", "schema", "model-pair", "native-fill"]
+text = "The files of ~/.dspy4s/harness: providers/NAME.json, cache/models/NAME.json and settings.json. read gives the catalog and a problem for each file that is not right, and a problem shows no key. save writes each changed file through a temporary file and a move, and a provider file and its folder are for the owner only. stamps gives the time, the file key and the size of each file. fillNative writes the true of rule 12 with one lock of the process for the read and the write, so two sessions give one write. shownPath gives the path of a provider file with ~ for the home folder (PROVIDERS.md, 15.2)."
 
 [[group]]
 id = "model-resolver"
@@ -5725,23 +5755,24 @@ id = "model-resolver"
 group = "model-resolver"
 kind = "data"
 name = "ModelResolver"
-ops = ["catalog", "of", "secrets", "failure"]
+ops = ["catalog", "of", "secrets", "failure", "fillNative", "fileOf"]
 ref = "8.1"
 spec = true
-uses = ["provider-store", "resolved-model", "model-choice", "model-catalog", "dspy-error"]
-proof_uses = ["connection", "model-catalog"]
-text = "From a ModelChoice to the model of its provider, with the URL, the key and the headers of the files of now (rule 5). It reads the files again when a stamp changes, so a new key applies to the next call. A provider that is gone gives the error of rule 6. secrets gives the key and the value of each header of each provider, for the mask."
+uses = ["provider-store", "resolved-model", "model-choice", "model-catalog", "dspy-error", "model-pair", "native-fill"]
+proof_uses = ["connection", "model-catalog", "provider-store"]
+text = "From a ModelChoice to the model of its provider, with the URL, the key and the headers of the files of now (rule 5). It reads the files again when a stamp changes, so a new key applies to the next call. A provider that is gone gives the error of rule 6. secrets gives the key and the value of each header of each provider, for the mask. fillNative and fileOf give the write of rule 12 and the path of a provider file to the session model."
 
 [[node]]
 id = "session-model"
 group = "model-resolver"
 kind = "data"
 name = "SessionModel"
-ops = ["call", "stream"]
+ops = ["call", "stream", "signOf", "refusedHint"]
 ref = "8.1"
 spec = true
-uses = ["model-choice", "model-resolver", "runtime-context", "dspy-error"]
-text = "The model of the context of an activation: each call resolves the choice of the session at that time, and the request gets the id of that model. So /model applies to the next call of the policy, of llmQuery, of a summary and of the builder."
+uses = ["model-choice", "model-resolver", "runtime-context", "dspy-error", "journal-trait"]
+proof_uses = ["model-resolver", "reasoning-proof", "reasoning-sign", "moves", "entry", "native-fill", "model-entry"]
+text = "The model of the context of an activation: each call resolves the choice of the session at that time, and the request gets the id of that model. So /model applies to the next call of the policy, of llmQuery, of a summary and of the builder. A reply with reasoning tokens or a reasoning text proves native reasoning (PROVIDERS.md, 15.2): an entry with no field gets true in its file, and the journal of the session records ReasoningProved. A false in the file gives one entry in each session. An HTTP 400 that names the reasoning, for an entry that says true, ends with the hint that names the file."
 
 [[group]]
 id = "provider-laws"
@@ -5776,6 +5807,23 @@ name = "Resolver:"
 ref = "8.1"
 uses = ["model-resolver", "session-model", "work-runtime"]
 text = "Each call goes to the URL, the key and the headers of the provider of the choice at that time. A new key in the file applies to the next call, also with the same size in the same tick of the clock. A provider that is gone fails the next call and sends nothing. A provider with no key sends no Authorization header. In a work session, after ChangeModel the next calls go to the other provider, a summary takes the summary options of the new model, and the exchange file shows each URL and no secret."
+
+[[group]]
+id = "native-reasoning-laws"
+phase = "p7"
+module = "harness-host"
+file = "NativeReasoningLaws.scala"
+where = "tests"
+title = "The laws of the native reasoning of a model"
+
+[[node]]
+id = "law-native"
+group = "native-reasoning-laws"
+kind = "law"
+name = "Native:"
+ref = "8.1"
+uses = ["model-entry", "model-catalog", "env-import", "provider-store", "model-resolver", "session-model", "work-runtime"]
+text = "No field, false and true go through the Schema of the file, and no field works as false. The import gives the three forms, and /models enable and add give no field. A reply with reasoning tokens or a reasoning text, in a call and in a stream, writes true for an entry with no field, keeps the other fields and the mode 0600, and the next request sends the effort with no reasoning section. A false or a true stays. The journal of the session records one entry, a false gives one entry in each session, also after a reopen, and many sessions at the same time give one write. An HTTP 400 that names the effort gives the hint only for an entry that says true."
 
 [[group]]
 id = "model-desk"
@@ -5867,6 +5915,15 @@ name = "Model lines:"
 ref = "10.6"
 uses = ["parse-line", "cli-args"]
 text = "Each form of section 6 parses to its line, and each other form is unknown. --model goes with a session, and not with --list or --inspect."
+
+[[node]]
+id = "law-native-lines"
+group = "model-lines-laws"
+kind = "law"
+name = "Native lines:"
+ref = "10.6"
+uses = ["entry-text", "screen", "reasoning-proof"]
+text = "A ReasoningProved gives the line of PROVIDERS.md, 15.2, in the plain lines and on the screen: a write of the client is a note, and a false in the file is a warning."
 
 [[node]]
 id = "law-model-line"

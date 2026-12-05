@@ -42,6 +42,8 @@ private val CommandChars = 160
   *   - `StopRequested`, `JobsStopRequested`, `Granted` and `Ended`: one line each. A stopped job has its `jobName`.
   *     `Granted` gives the lifetime of the grant in words (`GrantLifetime.words`), for example `Allowed for this turn:
   *     `. `Ended` gives the text of `SessionOutcome.report`, as the report to the owner.
+  *   - `ReasoningProved`: the line of docs/code-harness/PROVIDERS.md, 15.2, with the model, the proof and the provider
+  *     file (`ReasoningProof.words`).
   *   - An `Input` from a source that is not `User`, for example the message at the end of a job: its text after the
   *     sender in words (`sourceWords`), for example `[the session s9] text`.
   *   - The other entries give none. A `StepStarted` gives none too: the status line of the editor shows the step while
@@ -145,6 +147,7 @@ private def rawText(logged: Logged, reasoning: ReasoningView): Option[String] =
     case Entry.GoalChanged(goal)                              => Some(s"The goal of the session: $goal")
     case Entry.GoalLoopStarted(limit)                         => Some(loopStartText(limit))
     case Entry.GoalLoopEnded(why)                             => Some(why.report)
+    case Entry.ReasoningProved(proof)                         => Some(proof.words)
     case Entry.Input(_, text, _, from) if from != Source.User => Some(s"[${sourceWords(from)}] $text")
     case _                                                    => None
 

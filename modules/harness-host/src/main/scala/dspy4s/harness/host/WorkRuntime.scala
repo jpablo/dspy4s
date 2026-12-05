@@ -139,9 +139,10 @@ final class WorkRuntime(
   def activate(session: SessionId, config: SessionConfig, journal: Journal, jobs: JobTable): Activation =
     // The context of the activation: the context of the runtime with the exchange file of the session
     // (docs/code-harness/OBSERVABILITY.md, 4.2), and with the model of the choice of the session (PROVIDERS.md, 10).
-    // The host threads capture it here, so `llmQuery` has it too.
+    // The host threads capture it here, so `llmQuery` has it too. The journal of the session records each proof of
+    // native reasoning (PROVIDERS.md, 15.2).
     val chosen    = () => journal.state.config.model
-    val withModel = env.models.fold(context)(r => context.copy(lm = Some(SessionModel(chosen, r))))
+    val withModel = env.models.fold(context)(r => context.copy(lm = Some(SessionModel(chosen, r, Some(journal)))))
     val inSession = WorkRuntime.withExchanges(withModel, env, session, journal)
     // The summary options of the model of the session at the time of each summary.
     val summaryOptions = () =>

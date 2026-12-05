@@ -89,6 +89,17 @@ class SecretLaws extends ScalaCheckSuite:
     assertEquals(known.mask(Entry.GoalLoopStarted(5)), Entry.GoalLoopStarted(5))
   }
 
+  test("Secret: the mask reaches the names and the file of a proof of native reasoning (PROVIDERS.md, 15.2)") {
+    val v     = "fake-secret-value-5"
+    val known = Secrets(Map("FAKE_KEY" -> v))
+    val m     = "«secret:FAKE_KEY»"
+    val proof = ReasoningProof(s"p-$v", s"m-$v", ReasoningSign.Tokens(3L), s"~/$v/lab.json", wrote = true)
+    assertEquals(
+      known.mask(Entry.ReasoningProved(proof)),
+      Entry.ReasoningProved(proof.copy(provider = s"p-$m", model = s"m-$m", file = s"~/$m/lab.json"))
+    )
+  }
+
   property("Secret: the mask of a recorded field masks its text, and each part covers the masked text of the part") {
     // A mask changes the length of the text, so the parts move (docs/code-harness/PROMPT_PARTS.md, 4.3, P9).
     import dspy4s.core.prompt.Doc

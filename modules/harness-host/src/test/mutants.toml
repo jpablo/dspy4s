@@ -17,7 +17,7 @@
 module = "harness-host"
 project = "harnessHost"
 sources = "modules/harness-host/src/main/scala/dspy4s/harness/host"
-tests = "dspy4s.harness.host.ProviderLaws dspy4s.harness.host.ModelResolverLaws dspy4s.harness.host.ExchangeFileLaws dspy4s.harness.host.SessionFileLaws dspy4s.harness.host.ScopesLaws dspy4s.harness.host.JobLaws dspy4s.harness.host.ControllerLaws dspy4s.harness.host.GoalHostLaws dspy4s.harness.host.CloseLaws dspy4s.harness.host.WorkLaws dspy4s.harness.host.WorkTaskLaws"
+tests = "dspy4s.harness.host.ProviderLaws dspy4s.harness.host.ModelResolverLaws dspy4s.harness.host.ExchangeFileLaws dspy4s.harness.host.SessionFileLaws dspy4s.harness.host.ScopesLaws dspy4s.harness.host.JobLaws dspy4s.harness.host.ControllerLaws dspy4s.harness.host.GoalHostLaws dspy4s.harness.host.CloseLaws dspy4s.harness.host.WorkLaws dspy4s.harness.host.WorkTaskLaws dspy4s.harness.host.NativeReasoningLaws"
 
 # ── The labels (4.2) ──
 
@@ -600,14 +600,14 @@ new = ".filter(level => levels.contains(level))"
 name = "Mutant: (models) a model with native reasoning starts with no effort"
 [[mutant.edit]]
 file = "Providers.scala"
-old = "if entry.nativeReasoning && !entry.options.contains(EffortKey) then"
+old = "if entry.native && !entry.options.contains(EffortKey) then"
 new = "if false then"
 
 [[mutant]]
 name = "Mutant: (models) a summary of a model with native reasoning reasons"
 [[mutant.edit]]
 file = "Providers.scala"
-old = "if entry.nativeReasoning then Map(EffortKey -> Json.String(NoEffort)) else Map.empty"
+old = "if entry.native then Map(EffortKey -> Json.String(NoEffort)) else Map.empty"
 new = "Map.empty"
 
 [[mutant]]
@@ -663,8 +663,8 @@ new = "if last.stamps.nonEmpty then last"
 name = "Mutant: (models) a call sends the model id of the request and not of the resolved model"
 [[mutant.edit]]
 file = "ModelResolver.scala"
-old = "case Right(lm)   => lm.call(request.copy(model = lm.id))"
-new = "case Right(lm)   => lm.call(request)"
+old = "lm.call(request.copy(model = lm.id)).left.map"
+new = "lm.call(request).left.map"
 
 [[mutant]]
 name = "Mutant: (models) the value of a header is not a secret of the client"
@@ -678,7 +678,7 @@ new = """c.key.map(k => s"provider $name key" -> k).toVector"""
 name = "Mutant: (models) a work session calls the model of the runtime and not the model of its choice"
 [[mutant.edit]]
 file = "WorkRuntime.scala"
-old = "val withModel = env.models.fold(context)(r => context.copy(lm = Some(SessionModel(chosen, r))))"
+old = "val withModel = env.models.fold(context)(r => context.copy(lm = Some(SessionModel(chosen, r, Some(journal)))))"
 new = "val withModel = env.models.fold(context)(_ => context)"
 
 [[mutant]]
@@ -725,3 +725,139 @@ name = "Mutant: the task of a work session gives the folder in place of the id o
 file = "WorkTask.scala"
 old = 's"The id of the session: ${c.id}."'
 new = 's"The id of the session: ${c.folder}."'
+
+# ── The native reasoning of a model (docs/code-harness/PROVIDERS.md, rules 11 to 13 and 15.2) ──
+# The laws of NativeReasoningLaws kill these mutants.
+
+[[mutant]]
+name = "Mutant: (native) an entry with no nativeReasoning field works as true"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "def native: Boolean = nativeReasoning.contains(true)"
+new = "def native: Boolean = !nativeReasoning.contains(false)"
+
+[[mutant]]
+name = "Mutant: (native) a reply writes true over a false of the file"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "case Some(entry) if entry.nativeReasoning.isEmpty =>"
+new = "case Some(entry) if !entry.native =>"
+
+[[mutant]]
+name = "Mutant: (native) the import reads false as true"
+[[mutant.edit]]
+file = "Providers.scala"
+old = 'case "false" => false'
+new = 'case "false" => true'
+
+[[mutant]]
+name = "Mutant: (native) a proof of a reply writes no file"
+[[mutant.edit]]
+file = "ProviderStore.scala"
+old = "if fill == NativeFill.Filled then save(one(file), one(after)).map(_ => fill) else Right(fill)"
+new = "if fill == NativeFill.SaysFalse then save(one(file), one(after)).map(_ => fill) else Right(fill)"
+
+[[mutant]]
+name = "Mutant: (native) the entry names the provider file with its whole path, not with ~"
+[[mutant.edit]]
+file = "ProviderStore.scala"
+old = 's"~/${home.relativize(path)}"'
+new = "path.toString"
+
+[[mutant]]
+name = "Mutant: (native) a reply with 0 reasoning tokens proves native reasoning"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = ".filter(_ > 0)"
+new = ".filter(_ >= 0)"
+
+[[mutant]]
+name = "Mutant: (native) a blank reasoning text proves native reasoning"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "text.exists(!_.isWhitespace)"
+new = "text.nonEmpty"
+
+[[mutant]]
+name = "Mutant: (native) the reasoning text of a stream does not prove native reasoning"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "if hasText(chunk.reasoning) then text = true"
+new = "if hasText(chunk.reasoning) && chunk.isFinal then text = true"
+
+[[mutant]]
+name = "Mutant: (native) the usage of a stream does not prove native reasoning"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "signOf(usage, text).foreach(proved)"
+new = "signOf(usage.filter(_ => false), text).foreach(proved)"
+
+[[mutant]]
+name = "Mutant: (native) an entry that says true records a proof"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "case Some(true)  => ()"
+new = "case Some(true)  => tell(model.pair, sign)"
+
+[[mutant]]
+name = "Mutant: (native) the entry of a write says that the client wrote nothing"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "case Right(NativeFill.Filled)    => record(model.pair, sign, wrote = true)"
+new = "case Right(NativeFill.Filled)    => record(model.pair, sign, wrote = false)"
+
+[[mutant]]
+name = "Mutant: (native) a false that a person writes during the call is not told"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "case Right(NativeFill.SaysFalse) => tell(model.pair, sign)"
+new = "case Right(NativeFill.SaysFalse) => ()"
+
+[[mutant]]
+name = "Mutant: (native) a new activation of a session tells a false again"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "journal.filterNot(_.log.exists(logged => toldIn(logged.entry, pair)))"
+new = "journal.filterNot(_.log.exists(logged => toldIn(logged.entry, pair) && false))"
+
+[[mutant]]
+name = "Mutant: (native) the entry of a proof names the provider, not its file"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "ReasoningProof(pair.provider, pair.model, sign, resolver.fileOf(pair.provider), wrote)"
+new = "ReasoningProof(pair.provider, pair.model, sign, pair.provider, wrote)"
+
+[[mutant]]
+name = "Mutant: (native) the model of a work session records no proof in the journal"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "SessionModel(chosen, r, Some(journal))"
+new = "SessionModel(chosen, r)"
+
+[[mutant]]
+name = "Mutant: (native) the hint of a refused effort comes also for an entry that does not say true"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "if model.entry.native && namesReasoning(e) =>"
+new = "if namesReasoning(e) =>"
+
+[[mutant]]
+name = "Mutant: (native) the hint of a refused effort comes for each refusal, not only an HTTP 400"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "error.details.status.contains(400) &&"
+new = "error.details.status.isDefined &&"
+
+[[mutant]]
+name = "Mutant: (native) the hint of a refused effort does not read the code of the provider"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "(error.message +: error.details.providerCode.toVector)"
+new = "Vector(error.message)"
+
+[[mutant]]
+name = "Mutant: (native) the error of a stream gets no hint of a refused effort"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "chunk.error.fold(chunk)(e => chunk.copy(error = Some(refused(e))))"
+new = "chunk.error.fold(chunk)(e => chunk.copy(error = Some(refused(e)))).copy(error = chunk.error)"

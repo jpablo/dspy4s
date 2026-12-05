@@ -567,6 +567,7 @@ object Story:
           case Entry.TurnEnded(outcome)      => Some(("Turn ended", s"$minute · ${first(outcome.report)}"))
           case Entry.DerivedRead(_, _)       => None
           case Entry.PromptRecorded(_)       => None
+          case Entry.ReasoningProved(proof)  => Some(("Native reasoning", s"$minute · ${proof.words}"))
 
   /** The words of the outcome of a cell. */
   private def outcomeWords(outcome: CellOutcome): String =

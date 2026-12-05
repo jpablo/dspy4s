@@ -30,6 +30,33 @@ final class ProviderStore(val folder: Path):
   def providerPath(name: String): Path = providersDir.resolve(s"$name.json")
   def cachePath(name   : String): Path = cacheDir.resolve(s"$name.json")
 
+  /** The path of the provider file of `name` as a person types it: `~` for the home folder of the process, for example
+    * `~/.dspy4s/harness/providers/openai.json` (PROVIDERS.md, 15.2). A store outside the home folder gives the whole
+    * path.
+    */
+  def shownPath(name: String): String =
+    val path = providerPath(name).toAbsolutePath.normalize
+    Option(System.getProperty("user.home")).filter(_.nonEmpty).map(h => Path.of(h).toAbsolutePath.normalize) match
+      case Some(home) if path.startsWith(home) && !path.equals(home) => s"~/${home.relativize(path)}"
+      case _                                                         => path.toString
+
+  /** Writes `"nativeReasoning": true` in the entry of `pair` after a reply of its model proved native reasoning, when
+    * the entry in the provider file of now has no such field (PROVIDERS.md, rule 12). The write goes through `save`, so
+    * it keeps the other entries and fields, and the mode `0600`. An entry with a value, and a provider or a model with
+    * no file or no entry, change nothing (rule 13). One lock of the process holds the read and the write, so two calls
+    * at the same time give one `Filled`.
+    */
+  def fillNative(pair: ModelPair): Either[String, NativeFill] =
+    ProviderStore.synchronized {
+      provider(pair.provider).flatMap {
+        case None       => Right(NativeFill.Unchanged)
+        case Some(file) =>
+          val (fill, after) = ModelCatalog.proved(file, pair.model)
+          val one           = (f: ProviderFile) => ModelCatalog(Map(pair.provider -> f))
+          if fill == NativeFill.Filled then save(one(file), one(after)).map(_ => fill) else Right(fill)
+      }
+    }
+
   /** The catalog of the files, and a problem for each file that does not read or that is not right. A provider file
     * with a problem is not in the catalog. A cache with a problem is not in it either, and the next refresh makes it
     * again.

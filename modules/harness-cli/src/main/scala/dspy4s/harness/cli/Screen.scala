@@ -218,7 +218,11 @@ object Screen:
         (screen, Vector(Row.of(s"  ${g.arrow} ${printable(loopStartText(limit))}", Tone.Dim)))
       case Entry.GoalLoopEnded(why)     => (screen, marked(g.reply, Tone.Accent, why.report))
       case Entry.Ended(outcome, reason) => (screen, marked(g.reply, Tone.Accent, outcome.report(reason)))
-      case _                            => (screen, Vector.empty)
+      // A write of the client is a note. A `false` in the file is a warning, because the person must correct it.
+      case Entry.ReasoningProved(proof) =>
+        val (glyph, tone) = if proof.wrote then (g.arrow, Tone.Dim) else (g.warn, Tone.Warn)
+        (screen, Vector(Row.of(s"  $glyph ${printable(proof.words)}", tone)))
+      case _ => (screen, Vector.empty)
 
   /** The rows of a message of the person in a replay (the report of 2026-12-03): the line that the person typed, as the
     * editor showed it. The prompt mark `glyphs.prompt` in the accent tone comes before the first line, and each other

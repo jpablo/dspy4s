@@ -1878,3 +1878,30 @@ name = "Mutant: the TOTAL row shows in the chat view"
 file = "Html.scala"
 old = '''body:not(.mode-trajectory) #story .totals{display:none}'''
 new = '''body:not(.mode-trajectory) #story .cols{display:none}'''
+
+# ── The native reasoning of a model (docs/code-harness/PROVIDERS.md, 15.2) ──
+
+[[mutant]]
+name = "Mutant: (native) the card of a ReasoningProved does not give its line"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "case Entry.ReasoningProved(proof) => paragraph(proof.words) +"
+new = "case Entry.ReasoningProved(proof) => paragraph(proof.fullName) +"
+
+[[mutant]]
+name = "Mutant: (native) the words of a ReasoningProved do not give its line"
+[[mutant.edit]]
+file = "Story.scala"
+old = 'Some(("Native reasoning", s"$minute · ${proof.words}"))'
+new = 'Some(("Native reasoning", s"$minute · ${proof.fullName}"))'
+
+[[mutant]]
+name = "Mutant: (native) a ReasoningProved is a part of a step"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "Entry.GoalLoopStarted(_) | Entry.GoalChecked(_) | Entry.GoalLoopEnded(_) | Entry.ReasoningProved(_) => 1"
+new = "Entry.GoalLoopStarted(_) | Entry.GoalChecked(_) | Entry.GoalLoopEnded(_) => 1"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => 2"
+new = "Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.ReasoningProved(_) => 2"

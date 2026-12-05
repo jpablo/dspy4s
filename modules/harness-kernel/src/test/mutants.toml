@@ -513,3 +513,40 @@ name = "Mutant: the texts of a recorded field keep a part that does not fit in t
 file = "Entry.scala"
 old = "parts.filter(p => 0 <= p.start && p.start <= p.end && p.end <= text.length)"
 new = "parts.filter(p => 0 <= p.start && p.start <= p.end).map(p => p.copy(end = p.end.min(text.length + 1)))"
+
+# ── The native reasoning of a model (docs/code-harness/PROVIDERS.md, 15.2) ──
+
+[[mutant]]
+name = "Mutant: (native) the fold refuses a ReasoningProved"
+[[mutant.edit]]
+file = "Evolve.scala"
+old = "case (l: OpenLife, Entry.ReasoningProved(proof))        => Some(At[OpenLife](c, l).recordProof(proof))"
+new = "case (_: OpenLife, Entry.ReasoningProved(_))            => None"
+
+[[mutant]]
+name = "Mutant: (native) a commit cannot give a ReasoningProved"
+[[mutant.edit]]
+file = "Evolve.scala"
+old = "Entry.TurnEnded(_) | Entry.ReasoningProved(_) => true"
+new = "Entry.TurnEnded(_) => true"
+
+[[mutant]]
+name = "Mutant: (native) a ReasoningProved does not move the next seq"
+[[mutant.edit]]
+file = "Moves.scala"
+old = "Move.of(s, Entry.ReasoningProved(proof), At(stepped(s.common), s.life))"
+new = "Move.of(s, Entry.ReasoningProved(proof), At(s.common, s.life))"
+
+[[mutant]]
+name = "Mutant: (native) the words of one reasoning token are plural"
+[[mutant.edit]]
+file = "Entry.scala"
+old = 'case Tokens(1)     => "a reply had 1 reasoning token"'
+new = 'case Tokens(1)     => "a reply had 1 reasoning tokens"'
+
+[[mutant]]
+name = "Mutant: (native) the line of a write does not name the file"
+[[mutant.edit]]
+file = "Entry.scala"
+old = "The client wrote \"nativeReasoning\": true in $file."
+new = "The client wrote \"nativeReasoning\": true."

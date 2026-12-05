@@ -290,6 +290,45 @@ enum Entry derives Schema, CanEqual:
     */
   case PromptRecorded(fields: Vector[PromptField])
 
+  /** A reply of the model of the session proved native reasoning (docs/code-harness/PROVIDERS.md, rules 12 and 13). The
+    * host records it when it wrote `"nativeReasoning": true` in the provider file, and one time for each pair in a
+    * session when the file says `false`. It can occur at any place of an open session, and the fold ignores it. This
+    * case is the last one, so the earlier cases keep their places.
+    */
+  case ReasoningProved(proof: ReasoningProof)
+
+/** The sign of native reasoning in a reply (docs/code-harness/PROVIDERS.md, 15.2). */
+enum ReasoningSign derives Schema, CanEqual:
+
+  /** The usage of the reply has `count` reasoning tokens, more than 0. */
+  case Tokens(count: Long)
+
+  /** An output of the reply has a reasoning text, and the usage has no reasoning tokens. */
+  case Text
+
+  /** The sign in words, for example `a reply had 335 reasoning tokens`. */
+  def words: String =
+    this match
+      case Tokens(1)     => "a reply had 1 reasoning token"
+      case Tokens(count) => s"a reply had ${grouped(count)} reasoning tokens"
+      case Text          => "a reply had a reasoning text"
+
+/** A reply of the model `provider/model` that proved native reasoning (docs/code-harness/PROVIDERS.md, 15.2): the sign,
+  * the provider file as a person types its path, and `wrote`. `wrote` is true when the client wrote
+  * `"nativeReasoning": true` in the file, and false when the file says `false`.
+  */
+final case class ReasoningProof(provider: String, model: String, sign: ReasoningSign, file: String, wrote: Boolean)
+    derives Schema, CanEqual:
+
+  def fullName: String = s"$provider/$model"
+
+  /** The line of the screen (PROVIDERS.md, 15.2): what the client wrote, or the line of the file to correct. */
+  def words: String =
+    if wrote then s"""$fullName reasons on its own: ${sign.words}. The client wrote "nativeReasoning": true in $file."""
+    else
+      s"""$fullName reasons on its own: ${sign.words}, but $file says "nativeReasoning": false. Correct that line if """ +
+        "the model reasons on its own."
+
 /** A labeled part of a recorded field (docs/code-harness/PROMPT_PARTS.md, 4.3): the characters from `start` up to `end`
   * of the text of the field, and its labels, from the outermost one to the innermost one. It is a span of the `Doc` of
   * the field (docs/signatures/PROMPT_FORMS.md, 4).

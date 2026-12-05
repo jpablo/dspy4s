@@ -45,7 +45,7 @@ object EntryViews:
           Entry.Releasing(_) | Entry.Released(_) => 0
       case Entry.StepStarted(_) | Entry.StopRequested(_) | Entry.JobsStopRequested(_, _) | Entry.Granted(_, _, _) |
           Entry.ScopeRecorded(_, _) | Entry.ModelChanged(_) | Entry.JobEnded(_, _) | Entry.GoalChanged(_) |
-          Entry.GoalLoopStarted(_) | Entry.GoalChecked(_) | Entry.GoalLoopEnded(_) => 1
+          Entry.GoalLoopStarted(_) | Entry.GoalChecked(_) | Entry.GoalLoopEnded(_) | Entry.ReasoningProved(_) => 1
       case Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | Entry.EffectDone(_, _) | Entry.Observed(_, _, _) |
           Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => 2
 
@@ -119,6 +119,8 @@ object EntryViews:
       case Entry.DerivedRead(derivation, build) =>
         paragraph(s"The step reads ${readWords(derivation)} up to the build number $build.")
       case Entry.PromptRecorded(fields) => fields.map(recordCard).mkString
+      case Entry.ReasoningProved(proof) => paragraph(proof.words) +
+          facts("model" -> proof.fullName, "sign" -> proof.sign.words, "file" -> proof.file)
 
   /** The head of the lines of the Entries view (5.2, L34): the name of each column. */
   val Head: String =
@@ -230,6 +232,7 @@ object EntryViews:
       case Entry.GoalLoopEnded(why)             => text(why.report)
       case Entry.DerivedRead(derivation, build) => text(s"${readWords(derivation)}, build $build")
       case Entry.PromptRecorded(fields)         => text(fields.map(recordWords).mkString("; "))
+      case Entry.ReasoningProved(proof)         => text(proof.words)
 
   /** The words of a call on its line, before the text that the line cuts. */
   private def call(id: EffectId): String = escape(s"call ${id.cell}.${id.n} · ")

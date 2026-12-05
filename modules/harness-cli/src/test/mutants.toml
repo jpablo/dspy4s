@@ -903,3 +903,26 @@ name = "Mutant: /status gives another id of the session"
 file = "Views.scala"
 old = 'val id     = s"The id of the session: ${session.value}."'
 new = 'val id     = s"The id of the session: ${session.value.reverse}."'
+
+# ── The native reasoning of a model (docs/code-harness/PROVIDERS.md, 15.2) ──
+
+[[mutant]]
+name = "Mutant: (native) a ReasoningProved gives no plain line"
+[[mutant.edit]]
+file = "EntryText.scala"
+old = "case Entry.ReasoningProved(proof)                         => Some(proof.words)"
+new = "case Entry.ReasoningProved(_)                             => None"
+
+[[mutant]]
+name = "Mutant: (native) a ReasoningProved gives no row on the screen"
+[[mutant.edit]]
+file = "Screen.scala"
+old = '(screen, Vector(Row.of(s"  $glyph ${printable(proof.words)}", tone)))'
+new = '(screen, Vector.empty[Row].filter(_ => glyph.isEmpty && tone == Tone.Dim && proof.wrote))'
+
+[[mutant]]
+name = "Mutant: (native) a false in the file is a note on the screen, not a warning"
+[[mutant.edit]]
+file = "Screen.scala"
+old = "if proof.wrote then (g.arrow, Tone.Dim) else (g.warn, Tone.Warn)"
+new = "if proof.wrote then (g.arrow, Tone.Dim) else (g.warn, Tone.Dim)"

@@ -1,7 +1,7 @@
 package dspy4s.harness.kernel
 
 import TestStates.*
-import Moves.startCall
+import Moves.{recordProof, startCall}
 
 import munit.ScalaCheckSuite
 import org.scalacheck.Prop.forAll
@@ -98,6 +98,36 @@ class DecideLaws extends ScalaCheckSuite:
     assertEquals(field.texts, Vector(Vector("folder") -> "The folder."))
     // A part that does not fit in the text is left out.
     assertEquals(field.copy(text = "The").texts, Vector.empty)
+  }
+
+  test(
+    "Decide table: a ReasoningProved is valid at each place of an open session, and it changes no part of the state"
+  ) {
+    // The host records a proof of native reasoning during a call of the model (docs/code-harness/PROVIDERS.md, 15.2).
+    val proof    = ReasoningProof("openai", "gpt-6-luna", ReasoningSign.Tokens(335), "~/p/openai.json", wrote = true)
+    val proved   = Entry.ReasoningProved(proof)
+    val inPolicy = commit(inTurn, Vector(Entry.StepStarted(0)))
+    Vector(inTurn, inPolicy, inCell, afterTurn, releasing).foreach { s =>
+      assertEquals(decide(commitOf(s, proved), s), Right(Vector(proved)))
+      assertEquals(commit(s, Vector(proved)), s.edit(nextSeq = s.nextSeq + 1))
+      assertEquals(
+        s.asOpen.map(open => checkedMove(s, proved).map(_.after) == Right(open.recordProof(proof).after)),
+        Some(true)
+      )
+    }
+    assertEquals(checkedMove(ended, proved).left.map(_.entry), Left(proved))
+    assertEquals(
+      proof.words,
+      "openai/gpt-6-luna reasons on its own: a reply had 335 reasoning tokens. The client wrote \"nativeReasoning\": " +
+        "true in ~/p/openai.json."
+    )
+    assertEquals(
+      proof.copy(sign = ReasoningSign.Text, wrote = false).words,
+      "openai/gpt-6-luna reasons on its own: a reply had a reasoning text, but ~/p/openai.json says " +
+        "\"nativeReasoning\": false. Correct that line if the model reasons on its own."
+    )
+    assertEquals(ReasoningSign.Tokens(1).words, "a reply had 1 reasoning token")
+    assertEquals(ReasoningSign.Tokens(1200).words, "a reply had 1,200 reasoning tokens")
   }
 
   test("Decide table: an EffectStarted with the id of an open effect is refused") {

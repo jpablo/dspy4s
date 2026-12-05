@@ -13,6 +13,9 @@ import Schedules.*
 /** The laws of the typed state for step 1 (SESSION_STATE.md, 3): S1 Language, S2 Same states, S5 Stop and S6 Finish. */
 class TypedStateLaws extends ScalaCheckSuite:
 
+  /** A proof of native reasoning, for the probes (docs/code-harness/PROVIDERS.md, 15.2). */
+  private val proof = ReasoningProof("p", "m", ReasoningSign.Text, "~/p.json", wrote = false)
+
   /** The fields of the flat state. `lastCall` counts only in a cell, because the flat state kept the value of the last
     * cell after the cell.
     */
@@ -144,7 +147,7 @@ class TypedStateLaws extends ScalaCheckSuite:
       case Entry.Input(_, _, _, _) | Entry.Granted(_, _, _) | Entry.GoalLoopStarted(_) => idle || inTurn
       case Entry.GoalChecked(_)                                                        => idle
       case Entry.ModelChanged(_) | Entry.GoalChanged(_) | Entry.JobEnded(_, _) | Entry.JobsStopRequested(_, _) |
-          Entry.ScopeRecorded(_, _) | Entry.GoalLoopEnded(_) => !closed
+          Entry.ScopeRecorded(_, _) | Entry.GoalLoopEnded(_) | Entry.ReasoningProved(_) => !closed
 
   /** One entry of each kind, with data that fits the state `s` where data can fit. */
   private def probes(s: SessionState): Vector[Entry] =
@@ -178,7 +181,8 @@ class TypedStateLaws extends ScalaCheckSuite:
       Entry.GoalChecked(GoalCheck(met = false, "", "", same = false)),
       Entry.GoalLoopEnded(LoopEnd.Off),
       Entry.DerivedRead(DerivationName.Memory, 0L),
-      Entry.PromptRecorded(Vector.empty)
+      Entry.PromptRecorded(Vector.empty),
+      Entry.ReasoningProved(proof)
     )
 
   property("S1 Language: each journal of a run folds") {
@@ -282,7 +286,8 @@ class TypedStateLaws extends ScalaCheckSuite:
     val single = Vector(
       s.asIdle.map(_.release(Vector.empty)),
       s.asReleasing.map(_.released(step)),
-      s.asOpen.map(_.recordScope("head", clean = true))
+      s.asOpen.map(_.recordScope("head", clean = true)),
+      s.asOpen.map(_.recordProof(proof))
     ).flatten
     val work = next(s) match
       case Next.CallPolicy(turn, _) => Vector(turn.startStep)
