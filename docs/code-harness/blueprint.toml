@@ -5827,7 +5827,7 @@ kind = "law"
 name = "Resolver:"
 ref = "8.1"
 uses = ["model-resolver", "session-model", "work-runtime"]
-text = "Each call goes to the URL, the key and the headers of the provider of the choice at that time. A new key in the file applies to the next call, also with the same size in the same tick of the clock. A provider that is gone fails the next call and sends nothing. A provider with no key sends no Authorization header. In a work session, after ChangeModel the next calls go to the other provider, a summary takes the summary options of the new model, and the exchange file shows each URL and no secret."
+text = "Each call goes to the URL, the key and the headers of the provider of the choice at that time. A new key in the file applies to the next call, also with the same size in the same tick of the clock. A provider that is gone fails the next call and sends nothing. A provider with no key sends no Authorization header. A model has the capabilities of the URL of its provider, and nativeReasoning true adds reasoning to them. In a work session, after ChangeModel the next calls go to the other provider, a summary takes the summary options of the new model, and the exchange file shows each URL and no secret."
 
 [[group]]
 id = "native-reasoning-laws"

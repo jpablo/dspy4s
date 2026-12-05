@@ -152,6 +152,40 @@ class ModelResolverLaws extends ScalaCheckSuite:
     }
   }
 
+  // ── The capabilities of a model ──
+
+  test(
+    "Resolver: a model has the capabilities of the URL of its provider, and nativeReasoning adds reasoning to them"
+  ) {
+    for
+      url    <- Vector(OpenAiUrl, s"http://${A.provider}.invalid/v1")
+      native <- Vector(None, Some(false), Some(true))
+    do
+      withRoot { root =>
+        val store   = ProviderStore(root.resolve("store"))
+        val entry   = ModelEntry(enabled = true, nativeReasoning = native)
+        val catalog = Catalog.copy(providers =
+          Catalog.providers.updatedWith(A.provider)(_.map(_.copy(url = url, models = Map(A.model -> entry))))
+        )
+        assertEquals(store.save(ModelCatalog(), catalog), Right(()))
+        val resolver = ModelResolver(store, Env, () => Recorded())
+        val official = url == OpenAiUrl
+        val expected = (official, official, native.contains(true))
+        val model    = resolver.of(A.choice(Map.empty)).map(_.model)
+        assertEquals(
+          model.map(m => (m.supportsFunctionCalling, m.supportsResponseSchema, m.supportsReasoning)),
+          Right(expected),
+          s"$url, nativeReasoning $native"
+        )
+        val lm = SessionModel(() => A.choice(Map.empty), resolver)
+        assertEquals(
+          (lm.supportsFunctionCalling, lm.supportsResponseSchema, lm.supportsReasoning),
+          expected,
+          s"$url, nativeReasoning $native"
+        )
+      }
+  }
+
   // ── A work session ──
 
   test(
@@ -212,6 +246,9 @@ object ModelResolverLaws:
   val SummaryA    = "fake_summary_a"
   val SummaryB    = "fake_summary_b"
   val Env         = Map(KeyVariable -> KeyB, ValueVar -> ValueB)
+
+  /** The base URL of the official OpenAI API. The port declares function calling and a response schema for it. */
+  val OpenAiUrl = "https://api.openai.com/v1"
 
   def urlOf(pair: ModelPair): String = s"http://${pair.provider}.invalid/v1/chat/completions"
   def keyOf(pair: ModelPair): String = if pair == A then KeyA else KeyB

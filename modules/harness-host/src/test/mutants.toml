@@ -675,6 +675,13 @@ old = """c.key.map(k => s"provider $name key" -> k).toVector ++
 new = """c.key.map(k => s"provider $name key" -> k).toVector"""
 
 [[mutant]]
+name = "Mutant: (models) a model with native reasoning gets only the capability of reasoning"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "LmCapabilities.forBaseUrl(client.baseUrl).copy(reasoning = true)"
+new = "LmCapabilities(reasoning = true)"
+
+[[mutant]]
 name = "Mutant: (models) a work session calls the model of the runtime and not the model of its choice"
 [[mutant.edit]]
 file = "WorkRuntime.scala"

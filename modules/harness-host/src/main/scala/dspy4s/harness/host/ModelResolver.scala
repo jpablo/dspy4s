@@ -92,7 +92,9 @@ final class ModelResolver(
   private def modelOf(pair: ModelPair, entry: ModelEntry, connection: ProviderConnection): LanguageModel =
     val client = OpenAiClient(connection.key.getOrElse(""), connection.url, transport(), headers = connection.headers)
     val model  = OpenAiLanguageModel(pair.model, client = client)
-    if entry.native then model.copy(capabilities = Some(LmCapabilities(reasoning = true))) else model
+    if entry.native then
+      model.copy(capabilities = Some(LmCapabilities.forBaseUrl(client.baseUrl).copy(reasoning = true)))
+    else model
 
   /** The catalog and the models of the files of now. A change of the stamps reads the files again. */
   private def fresh(): Known =

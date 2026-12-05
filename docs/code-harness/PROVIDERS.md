@@ -556,6 +556,6 @@ The code follows section 15, with these differences and additions:
   call keeps its result.
 - **No journal.** `SessionModel` takes the journal of the session as an option. With no journal, the client writes
   the file and records nothing.
-- **An open point.** `ModelResolver.modelOf` gives a model with native reasoning `LmCapabilities(reasoning = true)`.
-  For a model of `api.openai.com`, these capabilities have no function calling and no response schema, as before this
-  section. The write of `true` now makes this case more frequent.
+- **The capabilities.** `ModelResolver.modelOf` gives a model with native reasoning the capabilities of the URL of its
+  provider (`LmCapabilities.forBaseUrl`), and adds reasoning to them. So a model of `api.openai.com` keeps function
+  calling and the response schema. A model with no field or with `false` has only the capabilities of its URL.
