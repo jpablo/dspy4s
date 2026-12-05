@@ -206,6 +206,31 @@ class GoalLeafLaws extends FunSuite:
     assertEquals(GoalAnswer(met = true, "r", "", same = false).check, GoalCheck(met = true, "r", "", same = false))
   }
 
+  // The live session de4b77a3 of 2026-12-03: the leaves that read the chat format had no repair of the markers, so a
+  // near-marker became a part of a value or hid a field. The goal leaf reads its reply with the same rules as the policy.
+  test("Goal leaf: a reply with near-markers gives the check of its fields, with one model call") {
+    val reply = "[[ ## met ## ]]\ntrue\n\n[[ ## reason ## ]]\nFAKE-REASON\n\n[[ ## blocker ##]]\nFAKE-NEW\n\n" +
+      "[[## same ## ]]\nfalse\n\n[[ ## completed ##]]"
+    val model = KeptLm(reply)
+    val j     = journal()
+    open(j, config(kind = TurnKind.Chat), "FAKE-MESSAGE")
+    j.commitEntries(
+      Entry.StepStarted(0),
+      Entry.Acted("", "FAKE-STEP-TEXT", None),
+      Entry.TurnEnded(TurnOutcome.Replied("x"))
+    ): Unit
+    Models.withModel(model) {
+      val effects = effectsOf(j, leaf = true)
+      try
+        assertEquals(
+          effects.checkGoal("FAKE-GOAL", "FAKE-BLOCKER"),
+          Right(GoalCheck(met = true, "FAKE-REASON", "FAKE-NEW", same = false))
+        )
+        assertEquals(model.requests.size, 1)
+      finally effects.close()
+    }
+  }
+
   test("Goal leaf: the effects of a harness ask the leaf with the goal, the last turn and the blocker") {
     val reply = "[[ ## met ## ]]\ntrue\n\n[[ ## reason ## ]]\nFAKE-REASON\n\n[[ ## blocker ## ]]\nFAKE-NEW\n\n" +
       "[[ ## same ## ]]\nfalse\n\n[[ ## completed ## ]]"

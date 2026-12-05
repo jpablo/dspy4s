@@ -350,7 +350,9 @@ How it works:
   it can still become such a marker, for example `[[ ## co` after the text. Also since 2026-12-03, a near-marker, for
   example `[[ ## completed ##]]` with no space before `]]`, counts as the exact marker of its name at the start and at
   the end of a line, as in the parse of the step. The end of a last line also waits while it can still become a
-  near-marker, for example `[[ ## code ##]`.
+  near-marker, for example `[[ ## code ##]`. A third rule of 2026-12-03: a marker in the middle of a line, after
+  other text, with ```` ``` ```` right after it, starts its section, as in the parse of the step. The end of a last
+  line waits while it can still become such a marker, for example `[[ ## code ## ]]` with two backquotes after it.
 - The stream of the policy is a preview: its tokens do not count as output that a person saw. So the predictor still
   tries the fallback adapter after a parse error, and a step does not depend on a client. A new model call of the same
   step, for example the call of the fallback adapter, starts a new draft.

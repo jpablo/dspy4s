@@ -635,6 +635,77 @@ class HarnessLaws extends FunSuite:
     }
   }
 
+  // The live session de4b77a3 of 2026-12-03 (gpt-6-luna, effort high): the model put the code marker in the middle of
+  // the line of the text, with the fence right after it: `... summary. [[ ## code ## ]]```scala`. No rule of `apart`
+  // saw that marker, so the parse failed, the fallback call lost the code, and the turn ended with the text of a
+  // promise ("I'll retrieve ...") as the reply. 1 of 533 stored policy replies of 39 sessions had this form.
+  private def midLine: String =
+    "I compute it. [[ ## code ## ]]```scala\nsubmit(\"42\")\n```[[ ## completed ##]]"
+
+  Vector(
+    "no native reasoning"  -> (() => ScriptLm(midLine)),
+    "its native reasoning" -> (() => ThinkingLm("a native fake thought", midLine))
+  ).foreach { (name, model) =>
+    test(s"Harness: a code marker with a fence after it on the line of the text starts its field, with $name") {
+      call(model()) { (_, result, journal) =>
+        assertEquals(acted(journal), Vector(("I compute it.", Some("submit(\"42\")"))), journal.mkString("\n"))
+        assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+      }
+    }
+  }
+
+  test("Harness: a near-marker with spaces and tabs and a fence after it in the middle of a line starts its field") {
+    val reply = "I compute it.\t[[ ## code ##]] \t```scala\nsubmit(\"42\")\n```\n[[ ## completed ## ]]"
+    call(ScriptLm(reply)) { (_, result, journal) =>
+      assertEquals(acted(journal), Vector(("I compute it.", Some("submit(\"42\")"))), journal.mkString("\n"))
+      assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+    }
+  }
+
+  test("Harness: apart gives a marker in the middle of a line with a fence after it a line of its own, and no more") {
+    val names = Set("reasoning", "text", "code", "completed")
+    // The text before the marker stays on its line, the spaces and the tabs stay after the marker, and the fence starts
+    // the next line.
+    assertEquals(
+      PolicyAdapter.apart("I compute it. [[ ## code ##]] \t```scala\nsubmit(\"42\")\n```[[ ## completed ##]]", names),
+      "I compute it. \n[[ ## code ## ]] \t\n```scala\nsubmit(\"42\")\n```\n[[ ## completed ## ]]"
+    )
+    // A marker with other text between it and the fence, a marker with two backquotes after it, and a marker of a name
+    // that is not in `names` stay as they are, exact or near.
+    for kept <- Vector(
+                  "The marker [[ ## code ## ]] x```scala stays.",
+                  "The marker [[ ## code ##]] ``x`` stays.",
+                  "The marker [[ ## answer ## ]]```scala stays.",
+                  "The marker [[## answer ##]] ```scala stays."
+                )
+    do assertEquals(PolicyAdapter.apart(kept, names), kept)
+  }
+
+  test("Harness: a marker with other text before the fence, or of another name with a fence, stays in its field") {
+    // `answer` is no field of the policy. The rule of a marker with a fence after it does not apply to these markers.
+    val text  = "The form [[ ## code ##]] x```scala stays, as [[ ## answer ## ]]```scala does."
+    val model = ScriptLm(policy(text, Some("submit(\"42\")")))
+    call(model) { (_, result, journal) =>
+      assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+      assertEquals(acted(journal), Vector((text, Some("submit(\"42\")"))))
+    }
+  }
+
+  // The live session de4b77a3 of 2026-12-03: the leaves that read the chat format had no repair of the markers, so a
+  // near-marker of the end became a part of the value. The finisher reads its reply with the same rules as the policy.
+  Vector(
+    "an end marker with no space before ]]"                    -> "[[ ## answer ## ]]\n42\n\n[[ ## completed ##]]",
+    "a field marker and an end marker with no space before ]]" -> "[[ ## answer ##]]\n42\n\n[[ ## completed ##]]"
+  ).foreach { (name, reply) =>
+    test(s"Harness: a reply of the finisher with $name gives its output with no marker and no fallback call") {
+      val model = ThinkingLm("a native fake thought", "It is 42.", reply)
+      call(model) { (_, result, journal) =>
+        assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+        assertEquals(model.requests.size, 2)
+      }
+    }
+  }
+
   test("Harness: a marker with more text after it on its line, or a marker of another name, stays in its field") {
     // The marker of the end in a string of the cell has a quote after it, and `answer` is no field of the policy.
     val text  = "The marker [[ ## code ## ]] starts a field, as [[ ## answer ## ]]"
@@ -716,7 +787,7 @@ class HarnessLaws extends FunSuite:
   test("Harness: the start of a reply in the error of a failed turn holds no known secret") {
     val secret = "fake-secret-9876"
     val reply  = s"Here is $secret.\n\n```scala\nval a = 1\n```\n\n```scala\nval b = 2\n```"
-    val model  = ThinkingLm("a native fake thought", reply, reply)
+    val model  = ThinkingLm("a native fake thought", Vector.fill(8)(reply)*)
     call(model, secrets = Secrets(Map("FAKE_KEY" -> secret))) { (_, result, journal) =>
       val failed = journal.collect { case Logged(_, _, Entry.TurnEnded(TurnOutcome.Failed(error))) => error }
       assert(failed.exists(_.contains(s"Here is ${Secrets.mark("FAKE_KEY")}.")), journal.mkString("\n"))
@@ -728,7 +799,7 @@ class HarnessLaws extends FunSuite:
   test("Harness: the start of a reply in the error of a failed turn cuts no surrogate pair in two") {
     // The JSON writer of a session file refuses a surrogate with no pair, and a failed write ends the session.
     val reply = ("a" * 199) + "😀 and more.\n\n```scala\nval a = 1\n```\n\n```scala\nval b = 2\n```"
-    call(ThinkingLm("a native fake thought", reply, reply)) { (_, _, journal) =>
+    call(ThinkingLm("a native fake thought", Vector.fill(8)(reply)*)) { (_, _, journal) =>
       val failed = journal.collect { case Logged(_, _, Entry.TurnEnded(TurnOutcome.Failed(error))) => error }
       assertEquals(failed.size, 1, journal.mkString("\n"))
       val lone = failed.head.indices.filter { i =>

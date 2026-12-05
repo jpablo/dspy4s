@@ -1081,8 +1081,8 @@ new = "if moved == reply then exact(reply, Set.empty) else"
 name = "Mutant: a near-marker at the end of a line, after other text, stays on that line"
 [[mutant.edit]]
 file = "PolicyAdapter.scala"
-old = 'raw"""(\S[ \t]*)($Near)'
-new = 'raw"""(\S[ \t]*)(\[\[ ## (\w+) ## \]\])'
+old = 'raw"""(\S[ \t]*)($Near)(?='
+new = 'raw"""(\S[ \t]*)(\[\[ ## (\w+) ## \]\])(?='
 
 [[mutant]]
 name = "Mutant: a near-marker needs a space after [["
@@ -1160,6 +1160,108 @@ name = "Mutant: the draft waits for the start of a near-marker of any name"
 file = "PolicyAdapter.scala"
 old = 'near(StepNames.toVector.sorted.map(Regex.quote).mkString("(?:", "|", ")")).r'
 new = 'near("""\w+""").r'
+
+# ── A marker in the middle of a line with a fence after it (CODE_HARNESS_DESIGN.md, 9, and CLI_SCREEN.md, 13) ──
+
+[[mutant]]
+name = "Mutant: a marker in the middle of a line with a fence after it stays on that line"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "def apart(reply: String, names: Set[String]): String = glued(fenced(reply, names), names)"
+new = "def apart(reply: String, names: Set[String]): String = glued(fenced(reply, Set.empty), names)"
+
+[[mutant]]
+name = "Mutant: a near-marker in the middle of a line with a fence after it stays on that line"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = 'raw"""(\S[ \t]*)($Near)([ \t]*)'
+new = 'raw"""(\S[ \t]*)(\[\[ ## (\w+) ## \]\])([ \t]*)'
+
+[[mutant]]
+name = "Mutant: a marker of any name in the middle of a line with a fence after it gets a line of its own"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "Regex.quoteReplacement(if names(m.group(3)) then moved else m.matched)"
+new = "Regex.quoteReplacement(if names.nonEmpty then moved else m.matched)"
+
+[[mutant]]
+name = "Mutant: a marker in the middle of a line with any text after it gets a line of its own"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = '([ \t]*)(?=$Fence)""".r'
+new = '([ \t]*)""".r'
+
+[[mutant]]
+name = "Mutant: a marker in the middle of a line with spaces or tabs before the fence stays on that line"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = '([ \t]*)(?=$Fence)""".r'
+new = '()(?=$Fence)""".r'
+
+[[mutant]]
+name = "Mutant: the fence after a marker in the middle of a line stays on the line of the marker"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = 'val moved = s"${m.group(1)}\n${m.group(2)}${m.group(4)}\n"'
+new = 'val moved = s"${m.group(1)}\n${m.group(2)}${m.group(4)}"'
+
+[[mutant]]
+name = "Mutant: the draft shows a marker with a part of a fence after it at the end of a last line"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = 'raw"$StepMarker(?:[ \t]*$Fence)?".r'
+new = 'raw"$StepMarker".r'
+
+[[mutant]]
+name = "Mutant: the draft shows a marker with spaces or tabs and a part of a fence after it"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = 'raw"$StepMarker(?:[ \t]*$Fence)?".r'
+new = 'raw"$StepMarker(?:$Fence)?".r'
+
+[[mutant]]
+name = "Mutant: the draft hides a marker with any text after it at the end of a last line"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = 'raw"$StepMarker(?:[ \t]*$Fence)?".r'
+new = 'raw"$StepMarker(?:.*)?".r'
+
+# ── The markers of the other leaves (CODE_HARNESS_DESIGN.md, 7.1 and 9) ──
+
+[[mutant]]
+name = "Mutant: the marker adapter gives the delegate the reply before apart"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "delegate.parse(invocation, MarkerAdapter.marked(invocation, output))"
+new = "delegate.parse(invocation, output)"
+
+[[mutant]]
+name = "Mutant: the summaries of the memory tree read the markers of a reply with no repair"
+[[mutant.edit]]
+file = "MemoryTree.scala"
+old = "val leaves = MarkerAdapter.leafContext(summon[RuntimeContext])"
+new = "val leaves = summon[RuntimeContext]"
+
+[[mutant]]
+name = "Mutant: the goal leaf reads the markers of a reply with no repair"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "private val goalContext: RuntimeContext = MarkerAdapter.leafContext(summon[RuntimeContext])"
+new = "private val goalContext: RuntimeContext = summon[RuntimeContext]"
+
+[[mutant]]
+name = "Mutant: the finisher reads the markers of a reply with no repair"
+[[mutant.edit]]
+file = "Harness.scala"
+old = "finisher(finish)(using MarkerAdapter.leafContext(summon[RuntimeContext]))"
+new = "finisher(finish)"
+
+[[mutant]]
+name = "Mutant: the subQuery leaf reads the markers of a reply with no repair"
+[[mutant.edit]]
+file = "SubQueries.scala"
+old = "host.run(leaf(SubQuery(prompt))(using MarkerAdapter.leafContext(summon[RuntimeContext])))"
+new = "host.run(leaf(SubQuery(prompt))(using summon[RuntimeContext]))"
 
 # ── The model of a session (CLI_SCREEN.md, 14.4) ──
 

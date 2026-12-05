@@ -98,6 +98,9 @@ final class HarnessEffects[T](
   /** The context of a policy call: the context of the effects, with the adapter in a `PolicyAdapter` (9). */
   private val policyContext: RuntimeContext = PolicyAdapter.around(summon[RuntimeContext])
 
+  /** The context of a call of the goal leaf: the context of the effects, with the adapter in a `MarkerAdapter` (9). */
+  private val goalContext: RuntimeContext = MarkerAdapter.leafContext(summon[RuntimeContext])
+
   /** The seq of the `TurnStarted` of the turn of the last update, so the derived data stays the same for the whole turn
     * (7.2, choice 2).
     */
@@ -155,13 +158,14 @@ final class HarnessEffects[T](
 
   /** The answer of `goalLeaf` about `goal` after the last turn of the journal (8.5): one call with the text of the last
     * turn (`turnText`), `blocker`, and the options of the model of the session. It runs through `runner`, so a stop of
-    * the session cuts it. Effects with no leaf give an error.
+    * the session cuts it. Effects with no leaf give an error. The call has the adapter of the context in a
+    * `MarkerAdapter`, so a near-marker of the reply, for example `[[ ## completed ##]]`, counts as the exact marker.
     */
   override def checkGoal(goal: String, blocker: String): Either[String, GoalCheck] =
     goalLeaf.toRight("this session has no goal leaf").flatMap { leaf =>
       val question = GoalQuestion(goal, turnText(journal.log), blocker)
       val options  = HarnessEffects.optionsOf(journal.state.config.model.options)
-      runner.run(() => leaf(question, options).map(_.output.check).left.map(_.message))
+      runner.run(() => leaf(question, options)(using goalContext).map(_.output.check).left.map(_.message))
     }
 
   def runCell(cell: Long, code: String): CellResult =

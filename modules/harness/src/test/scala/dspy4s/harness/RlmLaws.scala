@@ -133,6 +133,20 @@ class RlmLaws extends ScalaCheckSuite:
     }
   }
 
+  // The live session de4b77a3 of 2026-12-03: the leaves that read the chat format had no repair of the markers, so a
+  // near-marker of the end became a part of the value. The subQuery leaf reads its reply with the same rules as the
+  // policy.
+  test("LLM: an answer of the subQuery leaf with an end marker with no space before ]] is the answer with no marker") {
+    val model = ScriptLm(
+      policy("ask", Some("""submit(llmQuery("FAKE-QUESTION"))""")),
+      "[[ ## answer ## ]]\nFAKE-ANSWER\n\n[[ ## completed ##]]"
+    )
+    call(model) { (_, result, _) =>
+      assertEquals(result, Right(Answer("FAKE-ANSWER")))
+      assertEquals(model.requests.size, 2)
+    }
+  }
+
   test("LLM: the trace of a query on the thread of the cell reaches the trace of the program call") {
     val model = ScriptLm(policy("ask", Some("""submit(llmQuery("FAKE-QUESTION"))""")), answer("FAKE-ANSWER"))
     val place = Place()

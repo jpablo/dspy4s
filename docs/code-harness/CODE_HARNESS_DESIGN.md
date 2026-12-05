@@ -1547,6 +1547,19 @@ off (CLI_SCREEN.md, 14.6). The list of levels of the endpoint gave only `low` an
   message of a failed summary.
 - The law `Work: with native reasoning and no DSPY_SUMMARY_OPTIONS, ...` holds the rule.
 
+**Near-markers in the summaries (2026-12-03).** In the live session de4b77a3, gpt-6-luna ended its summaries with
+`[[ ## completed ##]]`, with no space before `]]`. The leaves read each reply with the chat adapter of the context, and
+that adapter finds only the exact marker. So the near-marker became a part of three lines of the memory, and each later
+prompt showed them. With `[[ ## line ##]]` as the header, the single-output fallback of the chat parser makes the whole
+reply the line.
+
+- Each leaf call of an update has the adapter of the context in a `MarkerAdapter` (9). Its parse reads the markers of
+  the reply with the rules of `PolicyAdapter.apart` first, with the names `line` and `completed`. Then the chat adapter
+  parses the reply. So a near-marker counts as the exact marker, and it is no part of the line.
+- The repair is in `MemoryTree.update`, so each caller gets it: the effects of a turn, the builder (7.2) and a law
+  with a chat adapter in its context. The chat adapter stays strict, as in DSPy.
+- The laws `Memory tree: a summary with ... gives its line with no marker` hold the rule.
+
 ### 7.2 The builder (choice 20)
 
 The memory tree of 7.1 builds its lines in `update`, before each policy call, so each step waits for the summary
@@ -2511,6 +2524,26 @@ The proofs of phase 4 added these points, also for the review:
   line.
 - Also since 2026-12-03, the first rule above fits a reply with the fields `text` and `code` and no field `reasoning`.
   The prompt of a model with no native reasoning asks for that field, and the chat adapter needs it.
+- A third note of 2026-12-03: before the parse, a marker in the middle of a line, after other text, with spaces or
+  tabs and then ```` ``` ```` right after it, gets a line end before it and a line end after it (`PolicyAdapter.apart`,
+  the rule `Fenced`). So the marker is alone on its line, the text before it stays in the section before, and the
+  fence starts the next line. The rule applies to a marker of an output field or of the end, exact or near. A marker
+  with other text between it and the fence, for example a word, stays text, and so does a marker of another name. The
+  draft of the live block has the same rule, and the end of a last line waits while it can still become such a marker
+  with a fence after it.
+- The reason for that rule: in the live session de4b77a3 (gpt-6-luna, effort high), the model wrote the marker
+  `[[ ## code ## ]]` after the text of a line, with ```` ```scala ```` right after it on the same line. No rule saw
+  that marker, so the parse failed, and the JSON fallback call lost the code. The turn ended with the text of a
+  promise as its reply. A test of the rule on 533 stored policy replies of 39 sessions changed only this one reply.
+- A fourth note of 2026-12-03: each other leaf of the harness that reads the chat format reads the markers of its
+  reply with the rules of `PolicyAdapter.apart` (`MarkerAdapter`). These leaves are the summary leaves `compress`,
+  `merge` and `shorten` (7.1), the `goal` leaf (8.5), the `finisher` leaf and the `subQuery` leaf. Only the policy
+  has the rules of `PolicyAdapter.values`. The chat adapter is a port of DSPy, so it stays strict, and the rules stay
+  in the harness. The names of the rules are the output fields of the leaf and `completed`.
+- The reason for that rule: in the same session, the replies of the summary leaves ended with `[[ ## completed ##]]`,
+  so the near-marker became a part of three lines of the memory (7.1). A check of the code found the same gap in the
+  `finisher`, `goal` and `subQuery` leaves: a near-marker became a part of a value, or hid a field, so the call failed
+  or needed the JSON fallback. A law with a fake model holds the rule for each of these leaves.
 
 A code review of phase 4 on 2026-11-09 added these rules:
 

@@ -274,7 +274,9 @@ final case class Harness[I, O](
   /** The strategy of the top session, and the window for a child (8.1). */
   private def strategyAt(depth: Int): ContextStrategy = if depth == 0 then strategy else Window
 
-  /** The output of the call from the outcome of its turn. */
+  /** The output of the call from the outcome of its turn. The call of the finisher has the adapter of the context in a
+    * `MarkerAdapter`, so a near-marker of its reply, for example `[[ ## completed ##]]`, counts as the exact marker.
+    */
   private def result(outcome: TurnOutcome, fields: Vector[(String, Json)], journal: MemoryJournal)(using
       RuntimeContext
   ): Either[DspyError, Prediction[O]] =
@@ -285,7 +287,7 @@ final case class Harness[I, O](
           Harness.task(Harness.instructions(signature), fields),
           Harness.transcript(journal.log, limits.budget)
         )
-        finisher(finish)
+        finisher(finish)(using MarkerAdapter.leafContext(summon[RuntimeContext]))
     }
 
   /** The error of a command that the journal refused, with the refusal in words (`Rejection.words`). */

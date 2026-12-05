@@ -81,6 +81,27 @@ class MemoryTreeLaws extends munit.FunSuite:
       case sequence: DynamicValue.Sequence                  => sequence.elements.toVector.flatMap(strings)
       case _                                                => Vector.empty
 
+  // The live session de4b77a3 of 2026-12-03: gpt-6-luna ended its summaries with `[[ ## completed ##]]`, with no space
+  // before `]]`. The leaves use the chat format with no repair, so the marker became a part of the line. Three lines of
+  // the memory ended with it, and each later prompt showed them.
+  Vector(
+    "an end marker with no space before ]]"                    -> ((line: String) => s"[[ ## line ## ]]\n$line\n\n[[ ## completed ##]]"),
+    "a field marker and an end marker with no space before ]]" ->
+      ((line: String) => s"[[ ## line ##]]\n$line\n\n[[ ## completed ##]]")
+  ).foreach { (name, reply) =>
+    test(s"Memory tree: a summary with $name gives its line with no marker") {
+      val lm = RequestLm(text => Right(reply(s"S${(text.hashCode & 0x7fffffff) % 100000}")))
+      Models.withModel(lm) {
+        val tree = MemoryTree.withLeaves(LineStore.inMemory(), viewChars = AllMerges)
+        val d    = updated(tree, chat(4, output = 900), tree.empty)
+        assert(calls(lm, MemoryTree.compressInstructions) > 0, "no compress call")
+        val lines = d.memory.built.values.map(_.text).toVector
+        assert(lines.exists(_.startsWith("S")), lines.mkString("\n"))
+        assert(lines.forall(!_.contains("[[")), lines.mkString("\n"))
+      }
+    }
+  }
+
   test("Memory tree: a message of 512 bytes or less is its own line, with no compress call") {
     val lm = summaries()
     Models.withModel(lm) {

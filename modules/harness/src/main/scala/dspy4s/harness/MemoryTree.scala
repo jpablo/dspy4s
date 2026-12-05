@@ -151,6 +151,10 @@ object MemoryProgress:
   *     that is a stand-in gets the line of its source as a stand-in too, with no leaf call. A stand-in never goes to
   *     the store, so the next update with a call in its budget builds the node again, with a leaf call or from the
   *     store.
+  *   - Each leaf call has the adapter of the context in a `MarkerAdapter`, so the parse of its reply reads the markers
+  *     with the rules of `PolicyAdapter.apart`: a near-marker of `line` or of the end, for example
+  *     `[[ ## completed ##]]`, counts as the exact marker, and it is no part of the line (the live session de4b77a3 of
+  *     2026-12-03).
   *   - Before its first round, `update` counts the leaf calls of its rounds. Then `progress` gets 0 of that total, each
   *     end of a leaf call, and the end of the update, also after a failed or a stopped call (10.6). A node with a
   *     `shorten` call is one summary in this count. An update with no leaf call reports nothing.
@@ -204,7 +208,9 @@ final class MemoryTree(
     val limit  = ViewLimit.chars(viewChars)
     val view   = View.advance(d.view, shape, limit, MemoryLog.beforeOpenTurn(journal))
     val needed = View.needed(View.advance(view, shape, limit, start.log.size.toLong))
-    val memory = counted(start, needed, bound)(count => settle(start, needed, budget, count, bound))
+    // Each leaf call reads the markers of its reply with the rules of `PolicyAdapter.apart` (`MarkerAdapter`).
+    val leaves = MarkerAdapter.leafContext(summon[RuntimeContext])
+    val memory = counted(start, needed, bound)(count => settle(start, needed, budget, count, bound)(using leaves))
     pinned = bound.max(written.get).min(upTo)
     Right(MemoryState(memory, view))
 

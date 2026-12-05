@@ -50,14 +50,15 @@ class DraftLaws extends ScalaCheckSuite:
     * (`PolicyAdapter.apart`): form 5 is the form of the live session 33594be9 of 2026-12-03, and form 6 has no marker
     * of `text`. The forms 7 and 8 have near-markers (`PolicyAdapter.apart`): form 7 is the form of the live session
     * 0bac937d of 2026-12-03, with the marker of the end at the start of a line, and form 8 has its near-markers at the
-    * ends of lines.
+    * ends of lines. Form 9 is the form of the live session de4b77a3 of 2026-12-03: the marker of `code` in the middle
+    * of the last line of the text, with the fence right after it (`PolicyAdapter.apart`).
     */
   private val reply: Gen[String] =
     for
       t     <- text
       c     <- code
       after <- Gen.oneOf(Gen.const(""), text)
-      form  <- Gen.choose(0, 8)
+      form  <- Gen.choose(0, 9)
     yield form match
       case 0 => policy(t, Some(c))
       case 1 => policy(t, None)
@@ -67,7 +68,8 @@ class DraftLaws extends ScalaCheckSuite:
       case 5 => s"[[ ## text ## ]]\n$t[[ ## code ## ]]\n```scala\n$c\n```[[ ## completed ## ]]"
       case 6 => s"$t [[ ## code ## ]]\n$c[[ ## completed ## ]]"
       case 7 => s"[[ ##reasoning## ]]\nFAKE\n[[## text ## ]]\n$t\n[[ ## code##]]\n$c\n\n[[ ## completed ##]]"
-      case _ => s"[[ ## text ##]]\n$t[[ ##code ##]]\n```scala\n$c\n```[[\t##  completed ##]]"
+      case 8 => s"[[ ## text ##]]\n$t[[ ##code ##]]\n```scala\n$c\n```[[\t##  completed ##]]"
+      case _ => s"$t [[ ## code ## ]]```scala\n$c\n```[[ ## completed ##]]"
 
   /** True when `shown` has a part of a marker, of a fence or of a code of `code`. */
   private def leaks(shown: String): Boolean =
@@ -144,6 +146,21 @@ class DraftLaws extends ScalaCheckSuite:
     assertEquals(Draft("", near).text, stepOf(ScriptLm(near)).text)
     assertEquals(Draft("", near).thought, "")
     assertEquals(Draft("", "[[ ##reasoning## ]]\nthe first part of a fa").thought, "the first part of a fa")
+  }
+
+  // The live session de4b77a3 of 2026-12-03: the model wrote the marker of code in the middle of the line of its text,
+  // with the fence right after it. The draft reads that marker as the parse of the step does.
+  test("Draft: a code marker with a fence after it in the middle of a line ends the text, and no marker shows") {
+    val live = "I compute it. [[ ## code ## ]]```scala\nval y = 41\n```[[ ## completed ##]]"
+    assertEquals(Draft("", live).text, "I compute it.")
+    assertEquals(Draft("", live).text, stepOf(ScriptLm(live)).text)
+    // The end of a last line waits while it can still become a marker with a fence after it.
+    assertEquals(Draft("", "I compute it. [[ ## code ## ]]`").text, "I compute it.")
+    assertEquals(Draft("", "I compute it. [[ ## code ##]] \t``").text, "I compute it.")
+    assertEquals(Draft("", "I compute it. [[ ## code ## ]]```sc").text, "I compute it.")
+    // A marker with other text before the fence, or a marker of another name, shows.
+    assertEquals(Draft("", "I compute it. [[ ## code ## ]] x``").text, "I compute it. [[ ## code ## ]] x``")
+    assertEquals(Draft("", "I compute it. [[ ## answer ## ]]``").text, "I compute it. [[ ## answer ## ]]``")
   }
 
   test("Draft: the end of a last line with no line end waits while it can still become a near-marker of a field") {
