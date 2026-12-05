@@ -773,14 +773,46 @@ class HarnessLaws extends FunSuite:
     }
   }
 
-  test("Harness: a step that fits no rule fails the turn with the start of the reply, so a person sees what it was") {
-    // Two fences: the harness cannot know which one is the cell.
-    val reply = "Here are two cells.\n\n```scala\nsubmit(\"1\")\n```\n\n```scala\nsubmit(\"2\")\n```"
-    call(ThinkingLm("a native fake thought", reply, reply)) { (_, result, journal) =>
+  // The live session de4b77a3 of 2026-12-03: a reply did not parse, and the JSON fallback call of the adapter lost the
+  // code of the step, so the turn ended with no cell. The user chose on 2026-12-03 that a policy reply that does not
+  // parse goes back to the model as the result of its step, in the chat format, as the error of a cell does, and the
+  // turn goes on. The policy makes no JSON fallback call (CODE_HARNESS_DESIGN.md, 9).
+
+  /** A reply that fits no rule: two fences, so the harness cannot know which one is the cell. */
+  private def twoCells: String = "Here are two cells.\n\n```scala\nsubmit(\"1\")\n```\n\n```scala\nsubmit(\"2\")\n```"
+
+  /** The number of `StepStarted` entries of a journal. */
+  private def stepsOf(journal: Vector[Logged]): Int =
+    journal.count { case Logged(_, _, Entry.StepStarted(_)) => true; case _ => false }
+
+  /** True when the last message of `request` asks for the JSON format of the fallback adapter. */
+  private def asksForJson(request: dspy4s.lm.contracts.LmRequest): Boolean =
+    request.messages.lastOption.flatMap(_.text).exists(_.contains("Respond with a JSON object"))
+
+  test("Harness: a reply that fits no rule goes back to the model at the next step, and the turn goes on") {
+    val model = ThinkingLm("a native fake thought", twoCells, thinking("compute", Some("submit(\"42\")")))
+    call(model) { (_, result, journal) =>
+      assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+      assertEquals(model.requests.size, 2, journal.mkString("\n"))
+      assert(!model.requests.exists(asksForJson), "a policy call asked for the JSON format")
+      // The failed reply is a step of its own, and the next step sees the start of that reply.
+      assertEquals(stepsOf(journal), 2, journal.mkString("\n"))
+      val second = model.requests(1).messages.flatMap(_.text).mkString("\n")
+      assert(second.contains("Here are two cells."), second.takeRight(3_000))
+    }
+  }
+
+  test("Harness: a turn whose replies all fit no rule fails at its last step with the start of the reply") {
+    val model = ThinkingLm("a native fake thought", Vector.fill(8)(twoCells)*)
+    call(model) { (_, result, journal) =>
       assert(result.isLeft, result.toString)
       val failed = journal.collect { case Logged(_, _, Entry.TurnEnded(TurnOutcome.Failed(error))) => error }
       assertEquals(failed.size, 1, journal.mkString("\n"))
       assert(failed.head.contains("Here are two cells."), failed.head)
+      // Each step made one call, so the steps of the turn limit the calls, and no call asked for the JSON format.
+      assert(stepsOf(journal) > 1, journal.mkString("\n"))
+      assertEquals(model.requests.size, stepsOf(journal), journal.mkString("\n"))
+      assert(!model.requests.exists(asksForJson), "a policy call asked for the JSON format")
     }
   }
 
@@ -809,6 +841,16 @@ class HarnessLaws extends FunSuite:
       }
       assertEquals(lone, Vector.empty, failed.head)
     }
+  }
+
+  test("Harness: the start of a reply that did not parse has no white space at its ends, and at most 200 characters") {
+    val long = ("a" * 300) + "\n\n```scala\nval a = 1\n```\n\n```scala\nval b = 2\n```"
+    for (reply, start) <- Vector(long -> (("a" * 200) + " [cut]"), s" \n$twoCells\n\t" -> twoCells) do
+      call(ThinkingLm("a native fake thought", reply, thinking("compute", Some("submit(\"42\")")))) {
+        (_, result, journal) =>
+          assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+          assertEquals(journal.collect { case Logged(_, _, Entry.Unparsed(_, s)) => s }, Vector(start))
+      }
   }
 
   test("Harness: callPolicy gives its progress the size of its projection and the budget") {

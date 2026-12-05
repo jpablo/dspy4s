@@ -550,3 +550,33 @@ name = "Mutant: (native) the line of a write does not name the file"
 file = "Entry.scala"
 old = "The client wrote \"nativeReasoning\": true in $file."
 new = "The client wrote \"nativeReasoning\": true."
+
+# ── A reply that does not parse (CODE_HARNESS_DESIGN.md, 9; the choice of 2026-12-03) ──
+
+[[mutant]]
+name = "Mutant: a reply that did not parse stays at its step"
+[[mutant.edit]]
+file = "Moves.scala"
+old = "val later: Phase.BeforeStep = Phase.BeforeStep(t.life.phase.step + 1)"
+new = "val later: Phase.BeforeStep = Phase.BeforeStep(t.life.phase.step)"
+
+[[mutant]]
+name = "Mutant: the last step is one step after the last call to the policy"
+[[mutant.edit]]
+file = "Moves.scala"
+old = "def lastStep: Boolean = !callsPolicy(r.turn.config, r.turn.life.phase.step + 1)"
+new = "def lastStep: Boolean = !callsPolicy(r.turn.config, r.turn.life.phase.step + 2)"
+
+[[mutant]]
+name = "Mutant: a reply that did not parse commits in a turn that stops"
+[[mutant.edit]]
+file = "Evolve.scala"
+old = "Running.of(turnState(c, live, p, st)).map(_.unparsed(error, start))"
+new = "Running.of(turnState(c, live, p, st && false)).map(_.unparsed(error, start))"
+
+[[mutant]]
+name = "Mutant: a Commit cannot give a reply that did not parse"
+[[mutant.edit]]
+file = "Evolve.scala"
+old = "    case Entry.Unparsed(_, _) => true"
+new = "    case Entry.Unparsed(_, _) => false"

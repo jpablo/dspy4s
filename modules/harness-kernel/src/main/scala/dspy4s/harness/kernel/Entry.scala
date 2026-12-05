@@ -189,7 +189,7 @@ enum LoopEnd derives Schema, CanEqual:
 /** The entries of a journal (4.1). The entries of one turn form a small language:
   * {{{
   * Turn ::= TurnStarted Step* TurnEnded
-  * Step ::= StepStarted ( DerivedRead | PromptRecorded )* [ Acted [ Cell ] ]
+  * Step ::= StepStarted ( DerivedRead | PromptRecorded )* [ Acted [ Cell ] | Unparsed ]
   * Cell ::= ( EffectStarted | EffectDone )* Observed
   * }}}
   * `Input`, `StopRequested`, `JobsStopRequested`, `JobEnded`, `Granted`, `ScopeRecorded`, `ModelChanged` and the
@@ -296,6 +296,12 @@ enum Entry derives Schema, CanEqual:
     * case is the last one, so the earlier cases keep their places.
     */
   case ReasoningProved(proof: ReasoningProof)
+
+  /** The outcome of an LM call whose reply did not parse (CODE_HARNESS_DESIGN.md, 9; the choice of 2026-12-03): the
+    * message of the parse error, and the start of the reply. It comes in place of the `Acted` of the step, so no cell
+    * runs, and the turn goes to the next step. This case is the last one, so the earlier cases keep their places.
+    */
+  case Unparsed(error: String, start: String)
 
 /** The sign of native reasoning in a reply (docs/code-harness/PROVIDERS.md, 15.2). */
 enum ReasoningSign derives Schema, CanEqual:

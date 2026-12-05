@@ -172,6 +172,7 @@ stateDiagram-v2
     BeforeStep --> InPolicy: StepStarted
     InPolicy --> InCell: Acted with code
     InPolicy --> Answered: Acted with no code
+    InPolicy --> BeforeStep: Unparsed
     InCell --> InCell: EffectStarted, EffectDone
     InCell --> BeforeStep: Observed
     InCell --> Finished: Observed(Submitted)
@@ -250,6 +251,7 @@ The types hold most of the table. Four rules about data stay as checks at runtim
 | `StepStarted` | `Running[Phase.BeforeStep]` | `startStep` | |
 | `DerivedRead`, `PromptRecorded` | `Running[Phase.InPolicy]` | `note` | |
 | `Acted` | `Running[Phase.InPolicy]` | `act` | |
+| `Unparsed` | `Running[Phase.InPolicy]` | `unparsed` | |
 | `EffectStarted` | `Running[Phase.InCell]` | `startCall` | |
 | `EffectDone` | `Turn[Phase.InCell]` | `endCall` | the call is open |
 | `Observed` | `Turn[Phase.InCell]` | `observe` | no call is open |
@@ -259,6 +261,11 @@ The types hold most of the table. Four rules about data stay as checks at runtim
 | `GoalChecked` | `At[Life.Idle]` | `checkGoal` | a loop is on |
 | `ModelChanged`, `GoalChanged`, `JobEnded`, `JobsStopRequested`, `ScopeRecorded` | `At[L]` for `L <: Open` | `changeModel`, `changeGoal`, `endJob`, `stopJobs`, `recordScope` | |
 | `GoalLoopEnded` | `At[L]` for `L <: Open` | `endLoop` | a loop is on |
+
+`Unparsed` (2026-12-03) is the outcome of a call to the policy whose reply did not parse
+([CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md), 9). It goes to `BeforeStep` of the next step, so the step counts
+toward the limit, and no cell runs. `Moves.lastStep` tells the worker when a step is the last call to the policy of
+its turn: then the worker ends the turn `Failed` in place of an `Unparsed`.
 
 A transition with a check at runtime returns an `Option[Move]`. An `EffectDone` of a call that is not open gives `None`:
 a late outcome after a stop adds nothing, as today.

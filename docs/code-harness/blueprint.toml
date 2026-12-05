@@ -505,7 +505,7 @@ name = "Entry"
 ref = "4.1"
 spec = true
 uses = ["versions", "session-config", "request-id", "json", "effect-id", "effect-result", "cell-outcome", "job-selector", "guard-rule", "grant-lifetime", "turn-outcome", "session-outcome", "release-step", "job-end", "goal-check", "loop-end", "derivation-name", "source", "reasoning-proof"]
-text = "The 25 kinds of entry. The entries of one turn form the small language of 4.1. Releasing and Released come with phase 9 (8.7). ModelChanged changes the model of the configuration, for example its reasoning effort (CLI_SCREEN.md, 14.4). JobEnded records the end of a job, so a later host gives its status and not Lost (10.3, 2026-11-15). DerivedRead records the derived data that the first step of a turn read, with its newest build number (7.2, choice 3). ReasoningProved, the last case, records a reply that proved native reasoning, and whether the client wrote the provider file (PROVIDERS.md, 15.2)."
+text = "The 26 kinds of entry. The entries of one turn form the small language of 4.1. Releasing and Released come with phase 9 (8.7). ModelChanged changes the model of the configuration, for example its reasoning effort (CLI_SCREEN.md, 14.4). JobEnded records the end of a job, so a later host gives its status and not Lost (10.3, 2026-11-15). DerivedRead records the derived data that the first step of a turn read, with its newest build number (7.2, choice 3). ReasoningProved records a reply that proved native reasoning, and whether the client wrote the provider file (PROVIDERS.md, 15.2). Unparsed, the last case, records a reply of the policy that did not parse: the parse error and the start of the reply. It takes the place of Acted, and it ends its step (9, 2026-12-03)."
 
 [[node]]
 id = "reasoning-sign"
@@ -816,7 +816,7 @@ kind = "data"
 name = "Moves"
 ref = "4.2"
 uses = ["at", "running", "move", "entry"]
-text = "The transitions. The ones that a Commit can give are public, and the others come only from decide and react."
+text = "The transitions. The ones that a Commit can give are public, and the others come only from decide and react. unparsed takes a turn in its policy call to the next step, and lastStep is true when no policy call comes after that step (9)."
 
 [[group]]
 id = "commands"
@@ -1062,7 +1062,7 @@ name = "Decide table:"
 ref = "4.5"
 spec = true
 uses = ["decide", "state"]
-text = "Each row of the table of decide in 4.5 holds, for example: a Send to a session that has ended commits nothing and gets SessionClosed. A DerivedRead is valid only during a policy call, and it changes no part of the state."
+text = "Each row of the table of decide in 4.5 holds, for example: a Send to a session that has ended commits nothing and gets SessionClosed. A DerivedRead is valid only during a policy call, and it changes no part of the state. An Unparsed is valid only during the policy call of a turn that does not stop, and it takes the turn to the next step."
 
 [[node]]
 id = "law-input"
@@ -1120,7 +1120,7 @@ name = "Next rules:"
 ref = "4.3"
 spec = true
 uses = ["next", "state"]
-text = "The rules of next in 4.3: the step limit of both kinds of turn, a stop, an answer, and a submit."
+text = "The rules of next in 4.3: the step limit of both kinds of turn, a stop, an answer, and a submit. After an Unparsed, next calls the policy for the next step, and lastStep is true exactly when no such call comes: at the step steps of a chat and at the step steps - 1 of a program call."
 
 [[node]]
 id = "law-stop"
@@ -2322,6 +2322,16 @@ uses = []
 text = "The reply of the policy for one step: the thought, the text, and the code of a cell, if any."
 
 [[node]]
+id = "unparsed-reply"
+group = "worker"
+kind = "data"
+name = "UnparsedReply"
+ops = ["failure"]
+ref = "9"
+uses = []
+text = "A reply of the policy that did not parse: the parse error and the start of the reply. failure is the error of a turn that fails at its last step: the parse error, then the start of the reply (2026-12-03)."
+
+[[node]]
 id = "cell-result"
 group = "worker"
 kind = "data"
@@ -2336,8 +2346,8 @@ group = "worker"
 kind = "data"
 name = "TurnEffects"
 ref = "4.6"
-uses = ["policy-reply", "cell-result", "goal-check"]
-text = "The effects of a turn: callPolicy and runCell. A test gives a script, and a harness gives its policy leaf and a REPL."
+uses = ["policy-reply", "unparsed-reply", "cell-result", "goal-check"]
+text = "The effects of a turn: callPolicy and runCell. A test gives a script, and a harness gives its policy leaf and a REPL. callPolicy gives a reply, a reply that did not parse, or an error (9)."
 
 [[node]]
 id = "journal-trait"
@@ -2359,7 +2369,7 @@ ref = "4.6"
 spec = true
 uses = ["journal-trait", "turn-effects", "session-state", "running"]
 proof_uses = ["next", "moves", "rejection"]
-text = "Runs the open turn to its end, and gives the state at Next.Wait. The worker holds no decision: next says what comes, and the journal holds each result. An exception of the effects leaves the turn open, as after a crash."
+text = "Runs the open turn to its end, and gives the state at Next.Wait. The worker holds no decision: next says what comes, and the journal holds each result. An exception of the effects leaves the turn open, as after a crash. A reply that did not parse commits Unparsed from the source Policy, and the next step comes. At the last step it ends the turn Failed with the failure of the reply, and during a stop it commits nothing, so the stop ends the turn Aborted (9)."
 
 # ── Phase 4: the journal in memory and the mask of secrets (9, 5.6) ───────────────────────────────────────────────
 
@@ -2541,7 +2551,17 @@ ops = ["render", "of", "seconds"]
 ref = "7"
 uses = ["logged"]
 proof_uses = ["entry", "meta"]
-text = "The times of the open turn for the status, from the times of the journal alone (2026-11-15): the time of the turn since the last TurnStarted, and the time of the last call to the model, from its StepStarted to its Acted. Before the first Acted of the open turn, there are no times. The seconds have one decimal and a dot in each locale. In session 00429ec8, the model saw no times, so it gave a false reason for a slow turn."
+text = "The times of the open turn for the status, from the times of the journal alone (2026-11-15): the time of the turn since the last TurnStarted, and the time of the last call to the model, from its StepStarted to its Acted or its Unparsed. Before the first Acted or Unparsed of the open turn, there are no times. The seconds have one decimal and a dot in each locale. In session 00429ec8, the model saw no times, so it gave a false reason for a slow turn."
+
+[[node]]
+id = "unparsed-note"
+group = "context"
+kind = "data"
+name = "UnparsedNote"
+ops = ["text"]
+ref = "9"
+uses = []
+text = "The note of a reply that did not parse, for the next step: it tells the model that no cell ran, gives the parse error and the start of the reply, and asks for the field format. placeholder is the fixed text of that step in the history (2026-12-03)."
 
 [[group]]
 id = "texts"
@@ -2620,8 +2640,9 @@ name = "Window"
 ops = ["update", "project", "cut", "cellNote", "leftOutNote"]
 ref = "7"
 uses = ["context-strategy"]
-proof_uses = ["status", "turn-times", "projection", "state", "text-prefix", "turn-outcome", "folded-prefix"]
-text = "No derived data, and the last steps of the open turn that fit the budget, oldest first. The last observation is always in it, cut to half of the budget, with a note of the rest. An earlier turn of a chat with no reply has the text of its report (TurnOutcome.report). The first step of a chat turn whose start cleared pending calls names each refused call in its observation (RefusedCallNote, 2026-11-16), and the memory tree gets the note through openTurn. In a chat, the newest step comes first, then each step that heard a message, newest first, whole or in a short form with leftOutNote in place of the cell output, so a long turn keeps the question of the person (2026-11-19). Then the other steps and the earlier turns come, newest first. A proposal: the budget counts characters."
+proof_uses = ["status", "turn-times", "projection", "state", "text-prefix", "turn-outcome", "folded-prefix",
+              "unparsed-note"]
+text = "No derived data, and the last steps of the open turn that fit the budget, oldest first. The last observation is always in it, cut to half of the budget, with a note of the rest. An earlier turn of a chat with no reply has the text of its report (TurnOutcome.report). The first step of a chat turn whose start cleared pending calls names each refused call in its observation (RefusedCallNote, 2026-11-16), and the memory tree gets the note through openTurn. In a chat, the newest step comes first, then each step that heard a message, newest first, whole or in a short form with leftOutNote in place of the cell output, so a long turn keeps the question of the person (2026-11-19). Then the other steps and the earlier turns come, newest first. A step whose reply did not parse has the fixed text of UnparsedNote and no code, and its observation is the note of UnparsedNote, so the next step tells the model what went wrong (9). A proposal: the budget counts characters."
 
 # ── Phase 4: the harness (9) ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -2651,7 +2672,7 @@ uses = ["turn-effects", "predict", "policy-input", "policy-step", "context-strat
         "policy-runner", "zoom-source", "memory-progress", "drafts", "goal-answer", "goal-check", "goal-question"]
 proof_uses = ["cell-result", "policy-reply", "window", "recorder", "snapshot-store", "lost-names", "budget",
               "host-threads", "zoom-source", "memory-progress", "policy-stream", "turn-text"]
-text = "callPolicy projects the log with the strategy, spends one call of the budget, and calls the policy leaf through the PolicyRunner, so the trace reaches the RuntimeContext. A spent budget fails the call, and the turn ends Failed. runCell starts the calls of the cell, takes the snapshot of the store, runs the code in the REPL, and joins the trace of the host threads. After the error of the compiler defect, it starts a new REPL and adds the note of the lost names. With drafts, the call to the policy streams its draft through a PolicyStream, and the step does not change. Each call to the policy has the options of the model of the session in the state of the journal, so a ModelChanged of the activation applies to the next call, and the progress gets the tokens of its last model call (CLI_SCREEN.md, 14.4). callPolicy updates the derived data only at the first step of a turn, and that step commits a DerivedRead for each derivation that the strategy reads (7.2, choices 2 and 3)."
+text = "callPolicy projects the log with the strategy, spends one call of the budget, and calls the policy leaf through the PolicyRunner, so the trace reaches the RuntimeContext. A spent budget fails the call, and the turn ends Failed. runCell starts the calls of the cell, takes the snapshot of the store, runs the code in the REPL, and joins the trace of the host threads. After the error of the compiler defect, it starts a new REPL and adds the note of the lost names. With drafts, the call to the policy streams its draft through a PolicyStream, and the step does not change. Each call to the policy has the options of the model of the session in the state of the journal, so a ModelChanged of the activation applies to the next call, and the progress gets the tokens of its last model call (CLI_SCREEN.md, 14.4). callPolicy updates the derived data only at the first step of a turn, and that step commits a DerivedRead for each derivation that the strategy reads (7.2, choices 2 and 3). A ParseError of the policy is the result of its step: callPolicy gives an UnparsedReply with the parse error and the start of the reply, with no white space at its ends and cut to 200 characters. The policy makes no fallback call (9, 2026-12-03)."
 
 [[group]]
 id = "harness"
@@ -2746,7 +2767,7 @@ kind = "law"
 name = "Drive:"
 ref = "4.6"
 uses = ["drive", "memory-journal"]
-text = "With scripts of TurnEffects: a chat answer, submit, the step limit of both kinds, a failed cell, a failed LM call, a stop during a cell and a crash during a cell give the journals of section 12. A policy call that fails during a stop ends the turn Aborted, not Failed. For each script, the turn ends, and it is a word of the language of 4.1."
+text = "With scripts of TurnEffects: a chat answer, submit, the step limit of both kinds, a failed cell, a failed LM call, a stop during a cell and a crash during a cell give the journals of section 12. A policy call that fails during a stop ends the turn Aborted, not Failed. A reply that did not parse commits Unparsed in place of Acted, and the next step comes. At the last step of a program call or of a chat, it ends the turn Failed, and a stop during that call ends the turn Aborted. For each script, the turn ends, and it is a word of the language of 4.1."
 
 [[group]]
 id = "journal-laws"
@@ -2780,7 +2801,7 @@ kind = "law"
 name = "Secret:"
 ref = "4.7"
 uses = ["secrets"]
-text = "No known secret value is in a masked text or entry, and a second mask changes nothing. A longer value goes first. known takes only the secret-like variables and the headers."
+text = "No known secret value is in a masked text or entry, and a second mask changes nothing. A longer value goes first. known takes only the secret-like variables and the headers. The mask reaches the parse error and the start of a reply that did not parse."
 
 [[group]]
 id = "handler-laws"
@@ -2841,7 +2862,7 @@ kind = "law"
 name = "Window:"
 ref = "7"
 uses = ["window"]
-text = "project depends only on the entries, the time between them and the derived data, fits the budget, keeps the last observation and the newest steps, oldest first, keeps the last step also with a long text and code, gives each message an empty reasoning, and cuts a long value with a note. The output of each cell ends with its time, also after a cut, a cell with no Observed has no time, and a chat and a program call give the same times. The first step after a message that refused a waiting call names the call, and a grant gives no note. update gives no derived data."
+text = "project depends only on the entries, the time between them and the derived data, fits the budget, keeps the last observation and the newest steps, oldest first, keeps the last step also with a long text and code, gives each message an empty reasoning, and cuts a long value with a note. The output of each cell ends with its time, also after a cut, a cell with no Observed has no time, and a chat and a program call give the same times. The first step after a message that refused a waiting call names the call, and a grant gives no note. After a reply that did not parse, the observation is its note with the start and no time note, and the history shows that step with a fixed text and no code. update gives no derived data."
 
 [[node]]
 id = "law-status"
@@ -2867,7 +2888,7 @@ kind = "law"
 name = "Harness:"
 ref = "9"
 uses = ["harness"]
-text = "A policy that submits gives the output through Data, and in RawPrediction.values. A reply with no code and the step limit run the finisher. A marker at the end of a line, after other text, starts its field, so the step runs its code. A near-marker, for example [[ ## completed ##]] with no space before ]], counts as the exact marker of its name at the start and at the end of a line. A marker in the middle of a line, after other text, with ``` right after it, also starts its field (the live session de4b77a3 of 2026-12-03). A marker with more text after it on its line, or a marker of another name, stays in its field, exact or near. The finisher reads a near-marker of its reply as the exact marker, so its output has no marker and needs no fallback call. The call works in a copy of the workspace, exec runs in the sandbox, and a failed model call gives a DspyError. The store keeps only the writes of a cell that completed. A code of null or None is no code. The task of the policy shows the preamble, and the reasoning of a reply, native or written, goes into the Acted. After the heap guard closes the REPL, the turn stops. The policy sees the hint of a compile error and the note of a timeout. After a cell that confuses the compiler, a new REPL runs the next cells, and the policy learns the lost names; another compile error starts no new REPL. A full REPL leads to a new REPL, and the hint of a compile error stays in the observation after the cut. A workspace that cannot be copied gives a DspyError and leaves no copy, and the copy leaves out a named pipe. The journal of a call is one turn, and it holds no known secret. The REPL has only the givens of the task mode. callPolicy gives its progress the size of its projection and the budget. The strategy updates only at the first step of a turn, and that step commits a DerivedRead for each derivation that the strategy reads."
+text = "A policy that submits gives the output through Data, and in RawPrediction.values. A reply with no code and the step limit run the finisher. A marker at the end of a line, after other text, starts its field, so the step runs its code. A near-marker, for example [[ ## completed ##]] with no space before ]], counts as the exact marker of its name at the start and at the end of a line. A marker in the middle of a line, after other text, with ``` right after it, also starts its field (the live session de4b77a3 of 2026-12-03). A marker with more text after it on its line, or a marker of another name, stays in its field, exact or near. The finisher reads a near-marker of its reply as the exact marker, so its output has no marker and needs no fallback call. A reply that fits no rule goes back to the model at the next step, and the turn goes on. A turn whose replies all fit no rule fails at its last step with the start of the reply, which holds no known secret, cuts no surrogate pair in two, has no white space at its ends and has at most 200 characters. The call works in a copy of the workspace, exec runs in the sandbox, and a failed model call gives a DspyError. The store keeps only the writes of a cell that completed. A code of null or None is no code. The task of the policy shows the preamble, and the reasoning of a reply, native or written, goes into the Acted. After the heap guard closes the REPL, the turn stops. The policy sees the hint of a compile error and the note of a timeout. After a cell that confuses the compiler, a new REPL runs the next cells, and the policy learns the lost names; another compile error starts no new REPL. A full REPL leads to a new REPL, and the hint of a compile error stays in the observation after the cut. A workspace that cannot be copied gives a DspyError and leaves no copy, and the copy leaves out a named pipe. The journal of a call is one turn, and it holds no known secret. The REPL has only the givens of the task mode. callPolicy gives its progress the size of its projection and the budget. The strategy updates only at the first step of a turn, and that step commits a DerivedRead for each derivation that the strategy reads."
 
 [[group]]
 id = "structure-laws"
@@ -3584,7 +3605,7 @@ ops = ["of", "after", "live", "footer", "show"]
 ref = "10.6"
 uses = ["logged", "activity", "memory-use", "session-state", "reasoning-view", "draft", "context-use", "model-facts", "effort"]
 proof_uses = ["in-quotes", "text-prefix", "text-suffix", "job-name", "work-runtime"]
-text = "The model of the screen of a session: the turn that runs and each cell of the session. after gives the rows of each entry for the history: the text of a step, a summary line of its cell, the reply in full, an approval card and the end of a turn. live gives the live block: the text and the open cell of the step, and a status line with a spinner, the time of the turn and a label only for a wait that needs a reason. footer gives the folder, the mode, the model, the memory, the jobs and the calls that wait. show gives a cell or a call in full. Each entry costs a constant time: the end of a call changes the last call that has its id, so a cell with many calls draws in linear time (2026-11-16). The footer also gives the effort and the context with the window and the percent, and the memory has the unit chars. A footer wider than the terminal shows a shorter folder first, then no memory part, and then only the end of the last part of the folder (CLI_SCREEN.md, 14.3, choice 5)."
+text = "The model of the screen of a session: the turn that runs and each cell of the session. after gives the rows of each entry for the history: the text of a step, a summary line of its cell, the reply in full, an approval card, the line of a reply that did not parse (CLI_SCREEN.md, 3) and the end of a turn. live gives the live block: the text and the open cell of the step, and a status line with a spinner, the time of the turn and a label only for a wait that needs a reason. footer gives the folder, the mode, the model, the memory, the jobs and the calls that wait. show gives a cell or a call in full. Each entry costs a constant time: the end of a call changes the last call that has its id, so a cell with many calls draws in linear time (2026-11-16). The footer also gives the effort and the context with the window and the percent, and the memory has the unit chars. A footer wider than the terminal shows a shorter folder first, then no memory part, and then only the end of the last part of the folder (CLI_SCREEN.md, 14.3, choice 5)."
 
 [[group]]
 id = "effort"
@@ -4061,7 +4082,7 @@ kind = "law"
 name = "CLI:"
 ref = "10.3"
 uses = ["cli-args", "parse-line", "commands-for", "entry-text", "pending-calls", "job-order", "job-starts", "jobs-text", "stop-notice", "status-text", "session-list", "resolve-session", "plain-console", "in-quotes", "job-name"]
-text = "parse and parseLine read the commands, and a bad number or name is not a command. Each command gives its commands, and the lines of the client give none. A pending call keeps its number. The views name each job and quote each command, so no control character reaches the terminal. The list gives the newest session first, and the start of an id finds one journal. loop prints the views and the stop notice, and Ctrl-C sends Abort. The live block of a rich console shows the draft of the handle."
+text = "parse and parseLine read the commands, and a bad number or name is not a command. Each command gives its commands, and the lines of the client give none. A pending call keeps its number. The views name each job and quote each command, so no control character reaches the terminal. The list gives the newest session first, and the start of an id finds one journal. loop prints the views and the stop notice, and Ctrl-C sends Abort. The live block of a rich console shows the draft of the handle. A reply that did not parse gives its parse error and the start of the reply."
 
 [[node]]
 id = "check-cli-start"
@@ -4148,7 +4169,7 @@ kind = "law"
 name = "Screen:"
 ref = "10.6"
 uses = ["screen", "activity"]
-text = "A finished step prints its reasoning line, its text and the summary of its cell, and the reply prints in full. The summary names what the calls did, and each failed cell has its own words. The full detail prints the code, each call with its result, and the output. An approval prints its card, and the end of a turn names each outcome. A command shows each hidden character as an escape. The live block gives the status line, the memory summaries and the open cell. A step with no Acted shows its draft: the reasoning in the view of /reasoning, then the last lines of its text, and a step with its Acted shows no draft. The footer hides a part with no value, /show gives a cell or a call, and the ASCII glyphs give no other character. A cell with 150,000 calls draws in linear time."
+text = "A finished step prints its reasoning line, its text and the summary of its cell, and the reply prints in full. The summary names what the calls did, and each failed cell has its own words. The full detail prints the code, each call with its result, and the output. An approval prints its card, and the end of a turn names each outcome. A command shows each hidden character as an escape. The live block gives the status line, the memory summaries and the open cell. A step with no Acted shows its draft: the reasoning in the view of /reasoning, then the last lines of its text, and a step with its Acted shows no draft. The footer hides a part with no value, /show gives a cell or a call, and the ASCII glyphs give no other character. A cell with 150,000 calls draws in linear time. A reply that did not parse prints one line with the first line of its parse error, and the full detail adds the start of the reply."
 
 [[node]]
 id = "law-cli-editor"
@@ -5283,7 +5304,7 @@ name = "PolicyStream"
 ops = ["wrap", "around"]
 ref = "10.6"
 uses = ["drafts", "runtime-context"]
-text = "The stream of one call to the policy. Each model call gets a preview session of the streaming module, so its tokens go to the drafts and do not count as output that a person saw. The predictor still tries its fallback adapter after a parse error, so the step is the same as with no stream."
+text = "The stream of one call to the policy. Each model call gets a preview session of the streaming module, so its tokens go to the drafts and do not count as output that a person saw. The adapter of the policy has no fallback, so a reply that does not parse gives the same UnparsedReply as with no stream, after one model call (9)."
 
 [[group]]
 id = "policy-options-laws"
@@ -5361,7 +5382,7 @@ kind = "law"
 name = "Prompt:"
 ref = "10.6"
 uses = ["policy-input", "harness"]
-text = "Each field of the policy has a description, and the system message names it. The system message ends with task, apiReference and memory, and the last message has the status and the observation. The steps of the turn come between them. An empty memory comes in no message, and a request that does not match stays as it is."
+text = "Each field of the policy has a description, and the system message names it. The system message ends with task, apiReference and memory, and the last message has the status and the observation. The steps of the turn come between them. An empty memory comes in no message, and a request that does not match stays as it is. The adapter of the policy has no fallback, and the adapter of each other leaf keeps its fallback."
 
 [[group]]
 id = "draft-laws"
@@ -5378,7 +5399,7 @@ kind = "law"
 name = "Draft:"
 ref = "10.6"
 uses = ["draft", "drafts", "harness-effects"]
-text = "The text of a whole reply is the text of the step that the policy parses from it, in each form of PolicyAdapter.values and of the chat format, also with markers at the ends of lines and with near-markers. A marker at the end of a line, after other text, ends the text, also with native reasoning. A near-marker ends the text as an exact marker does, and the end of a last line waits while it can still become a near-marker. A code marker with ``` right after it in the middle of a line ends the text, and the end of a last line waits while it can still become such a marker. A marker with more text after it on its line, or a marker of another name, stays in the text, exact or near. No part of a reply shows a part of a marker, of a fence or of the code, and the text of a part is a part of the text of the whole reply. The reasoning is the native reasoning, else the section of reasoning. Drafts give no draft outside a model call, a new model call drops the draft before it, and a call that ended or that a later call replaced changes nothing. callPolicy with drafts shows the reasoning and the text while the model writes, and none after. It gives the same step as with no drafts, also with the call of the fallback adapter and with a model that does not stream."
+text = "The text of a whole reply is the text of the step that the policy parses from it, in each form of PolicyAdapter.values and of the chat format, also with markers at the ends of lines and with near-markers. A marker at the end of a line, after other text, ends the text, also with native reasoning. A near-marker ends the text as an exact marker does, and the end of a last line waits while it can still become a near-marker. A code marker with ``` right after it in the middle of a line ends the text, and the end of a last line waits while it can still become such a marker. A marker with more text after it on its line, or a marker of another name, stays in the text, exact or near. No part of a reply shows a part of a marker, of a fence or of the code, and the text of a part is a part of the text of the whole reply. The reasoning is the native reasoning, else the section of reasoning. Drafts give no draft outside a model call, a new model call drops the draft before it, and a call that ended or that a later call replaced changes nothing. callPolicy with drafts shows the reasoning and the text while the model writes, and none after. It gives the same step as with no drafts, also with a model that does not stream, and the same reply that did not parse, with one model call."
 
 # ── Phase 9: the goal loop (8.5, the choices of 2026-11-17) ─────────────────────────────────────────────────────────
 

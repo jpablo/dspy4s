@@ -98,9 +98,12 @@ final case class CellEnd(output: String, outcome: CellOutcome, atMillis: Long) d
 final case class CellView(id: Long, code: String, startMillis: Long, calls: Vector[CallView], end: Option[CellEnd])
     derives CanEqual
 
+/** A reply of the model that did not parse (CODE_HARNESS_DESIGN.md, 9): the parse error and the start of the reply. */
+final case class UnparsedView(error: String, start: String) derives CanEqual
+
 /** A step of a turn: its number from 0, the time of its start, the reasoning and the text of the model, whether the
-  * model answered, its cell, the calls that asked for an approval with the `seq` of each one, and whether the history
-  * has it.
+  * model answered, its cell, the calls that asked for an approval with the `seq` of each one, whether the history has
+  * it, and the reply of the model when it did not parse.
   */
 final case class StepView(
     step       : Int,
@@ -110,7 +113,8 @@ final case class StepView(
     acted      : Boolean,
     cell       : Option[CellView],
     asked      : Vector[(Long, GuardRule)],
-    printed    : Boolean
+    printed    : Boolean,
+    unparsed   : Option[UnparsedView]
 ) derives CanEqual
 
 /** The turn that runs: the time of its start, its steps, and whether a stop came. */
@@ -167,7 +171,7 @@ object Screen:
       case Entry.TurnStarted    => (screen.copy(turn = Some(TurnView(at, Vector.empty, stopping = false))), Vector.empty)
       case Entry.StepStarted(n) =>
         val (flushed, rows) = flush(screen, look)
-        val step            = StepView(n, at, "", "", acted = false, None, Vector.empty, printed = false)
+        val step            = StepView(n, at, "", "", acted = false, None, Vector.empty, printed = false, None)
         (flushed.withTurn(t => t.copy(steps = t.steps :+ step)), rows)
       case Entry.Acted(reasoning, text, code) =>
         val cell  = code.map(c => CellView(logged.seq, c, at, Vector.empty, None))
@@ -175,6 +179,9 @@ object Screen:
         val kept  = cell.fold(acted)(c => acted.copy(cells = acted.cells.updated(c.id, c)))
         // A step with no code is the reply, so it goes into the history at once.
         if code.isEmpty then flush(kept, look) else (kept, Vector.empty)
+      // A reply that did not parse is a step with no cell, so it goes into the history at once (CLI_SCREEN.md, 3).
+      case Entry.Unparsed(error, start) =>
+        flush(screen.withStep(_.copy(acted = true, unparsed = Some(UnparsedView(error, start)))), look)
       case Entry.EffectStarted(id, op, args) =>
         (screen.withCell(c => c.copy(calls = c.calls :+ CallView(id, op, args, at, None))), Vector.empty)
       case Entry.EffectDone(id, result) =>
@@ -352,14 +359,28 @@ object Screen:
 
   // ── The rows of a step ──
 
-  /** The rows of a step that ends: the reasoning, then the reply, or the text with its cell and the approval cards. */
+  /** The rows of a step that ends: the reasoning, then the reply, or the text with its cell and the approval cards. A
+    * reply that did not parse has its own line (`unparsedRows`).
+    */
   private def stepRows(step: StepView, look: Look): Vector[Row] =
     val g = look.glyphs
     reasoningRows(step.reasoning, look.reasoning, g) ++
       (step.cell match
         case None       => if step.text.strip.nonEmpty then Row.of("") +: replyRows(step.text, look) else Vector.empty
         case Some(cell) => textRows(step.text, look) ++ cellRows(cell, look.detail, g) ++
-            step.asked.flatMap(askedRows(_, _, g)))
+            step.asked.flatMap(askedRows(_, _, g))) ++
+      step.unparsed.toVector.flatMap(unparsedRows(_, look.detail, g))
+
+  /** The line of a reply that did not parse (CLI_SCREEN.md, 3), in the style of a cell that did not compile: a mark of
+    * failure and the first line of the parse error. With `Full`, the start of the reply comes after it.
+    */
+  private def unparsedRows(reply: UnparsedView, detail: Detail, g: Glyphs): Vector[Row] =
+    val error = cut(firstLine(printable(reply.error)), ArgChars, g)
+    val head  = Row(Vector(
+      Span(s"  ${g.fail} ", Tone.Bad),
+      Span(s"The reply did not follow the field format ${g.dot} $error", Tone.Dim)
+    ))
+    if detail == Detail.Full then head +: cutRows(reply.start, "    ", OutputLines, g) else Vector(head)
 
   private def reasoningRows(reasoning: String, view: ReasoningView, g: Glyphs): Vector[Row] =
     val text = reasoning.strip

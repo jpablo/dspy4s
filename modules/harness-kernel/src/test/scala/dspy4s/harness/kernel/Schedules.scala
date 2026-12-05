@@ -151,6 +151,9 @@ object Schedules:
           inPolicy = false
           inCell = code.isDefined
           currentCell = logged.seq
+        case Entry.Unparsed(_, _) =>
+          if !inPolicy || stopped then problems :+= "a reply that did not parse in the wrong place"
+          inPolicy = false
         case Entry.EffectStarted(id, _, _) =>
           if !inCell || stopped then problems :+= "an intent in the wrong place"
           if id.cell != currentCell then problems :+= "an effect of an old cell entered a later cell"
@@ -303,9 +306,14 @@ object Schedules:
       inFlight match
         case Some(policy) =>
           inFlight = None
-          val code = if random.nextInt(4) == 0 then None else Some("cell")
-          host.send(Command.Commit(Vector(policy.act("why", "text", code))))
-          effectsLeft = random.nextInt(3)
+          if random.nextInt(5) == 0 then
+            // A reply that does not parse, as the worker commits it (9): at the last step it ends the turn.
+            if policy.lastStep then host.send(Command.Commit(Vector(policy.turn.endTurn(TurnOutcome.Failed("e")))))
+            else host.send(Command.Commit(Vector(policy.unparsed("e", "start"))))
+          else
+            val code = if random.nextInt(4) == 0 then None else Some("cell")
+            host.send(Command.Commit(Vector(policy.act("why", "text", code))))
+            effectsLeft = random.nextInt(3)
         case None => next(host.live) match
             case Next.Wait                => ()
             case Next.CallPolicy(turn, _) =>

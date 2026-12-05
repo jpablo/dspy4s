@@ -26,20 +26,21 @@ import zio.blocks.schema.json.Json
   *     never render the task themselves. A spent budget fails the call with a plain error, so the turn ends `Failed`
   *     (8.2). The status says when a step is the last one, and the code of a step that must answer does not run. The
   *     call has the adapter of the context in a `PolicyAdapter`, so a reply with no text field gets a step from the
-  *     rules of `PolicyAdapter.values`, with no second model call. A marker at the end of a line, after other text,
-  *     starts its field, and a near-marker, for example `[[ ## completed ##]]`, counts as the exact marker of its name
-  *     (`PolicyAdapter.apart`). The code of a step is a `Code["scala"]` (docs/signatures/PROMPT_FORMS.md, 7.9): its
-  *     read takes the body of a fence, and a null text is no code. An empty code, for example an empty fence, is no
-  *     cell (`PolicyStep.cell`). So `Acted` holds the code with no fence. The error of a reply that did not parse has
-  *     the start of the reply (`failure`). The trace of the call goes to the `RuntimeContext`, so an optimizer sees it.
-  *     The call of `policy` runs through `runner`, so a work session can cut it (10.3). After the update, `zooms` gets
-  *     the reader `strategy.zoom` of the new derived data, so `zoom` of a cell reads it (7.1). After the projection,
-  *     `progress` gets its size and the budget, so a client shows them (10.6). With `drafts`, the call streams: each
-  *     model call of the policy writes its draft there while it runs, and the draft goes away at the end of the call
-  *     (CLI_SCREEN.md, 13). The stream is a preview, so the step is the same as with no `drafts`. Each call has the
-  *     options of the model of the session in the state of the journal, so a `ModelChanged` of this activation applies
-  *     to the next call (CLI_SCREEN.md, 14.4). At the end of the call, `progress` gets the prompt and completion tokens
-  *     of its last model call, when the reply had a usage.
+  *     rules of `PolicyAdapter.values`. A marker at the end of a line, after other text, starts its field, and a
+  *     near-marker, for example `[[ ## completed ##]]`, counts as the exact marker of its name (`PolicyAdapter.apart`).
+  *     The `PolicyAdapter` has no fallback, so a call makes one model call. A reply that did not parse after these
+  *     rules gives an `UnparsedReply`: the message of the parse error and the start of the reply (`unparsed`, 9). The
+  *     code of a step is a `Code["scala"]` (docs/signatures/PROMPT_FORMS.md, 7.9): its read takes the body of a fence,
+  *     and a null text is no code. An empty code, for example an empty fence, is no cell (`PolicyStep.cell`). So
+  *     `Acted` holds the code with no fence. The trace of the call goes to the `RuntimeContext`, so an optimizer sees
+  *     it. The call of `policy` runs through `runner`, so a work session can cut it (10.3). After the update, `zooms`
+  *     gets the reader `strategy.zoom` of the new derived data, so `zoom` of a cell reads it (7.1). After the
+  *     projection, `progress` gets its size and the budget, so a client shows them (10.6). With `drafts`, the call
+  *     streams: each model call of the policy writes its draft there while it runs, and the draft goes away at the end
+  *     of the call (CLI_SCREEN.md, 13). The stream is a preview, so the step is the same as with no `drafts`. Each call
+  *     has the options of the model of the session in the state of the journal, so a `ModelChanged` of this activation
+  *     applies to the next call (CLI_SCREEN.md, 14.4). At the end of the call, `progress` gets the prompt and
+  *     completion tokens of its last model call, when the reply had a usage.
   *   - `runCell` starts the calls of the cell in `recorder`, takes the snapshot of the store, and runs the code in the
   *     current REPL. The writes of the store go into the result only when the cell completes. The output in the journal
   *     is `CellRun.text`, the text that the MCP server also shows (6): the hints of a compile error, and a note of a
@@ -126,31 +127,39 @@ final class HarnessEffects[T](
         data
       }
 
-  def callPolicy(mustAnswer: Boolean): Either[String, PolicyReply] =
+  def callPolicy(mustAnswer: Boolean): Either[String | UnparsedReply, PolicyReply] =
     val log = journal.log
     derivedFor(log).flatMap { data =>
       val view = strategy.project(log, data, limits.budget)
       progress.projected(view.size, strategy.maxSize(limits.budget))
       val input = PolicyInput(task(log), reference, view.memory, view.status, view.observation, view.history)
-      HarnessEffects.recordedFields(policy.signature, input).left.map(HarnessEffects.failure).flatMap { fields =>
+      HarnessEffects.recordedFields(policy.signature, input).left.map(_.message).flatMap { fields =>
         if fields.nonEmpty then record(fields)
         ask(input, mustAnswer)
       }
     }
 
-  /** The call of `policy` with `input`, after its record. */
-  private def ask(input: PolicyInput[T], mustAnswer: Boolean): Either[String, PolicyReply] =
+  /** The call of `policy` with `input`, after its record. A reply that did not parse is the result of its step, so the
+    * call gives it in the place of an error, and a stop that cuts the call still gives the error of the runner (9).
+    */
+  private def ask(input: PolicyInput[T], mustAnswer: Boolean): Either[String | UnparsedReply, PolicyReply] =
     val number  = drafts.map(d => d -> d.begin())
     val context = number.fold(policyContext)((d, n) => PolicyStream.around(policyContext, d, n))
     // The model of the session now: a `ModelChanged` of this activation changes the next call (CLI_SCREEN.md, 14).
     val options = HarnessEffects.optionsOf(journal.state.config.model.options)
     val tokens  = UsageTracker()
-    val call    = () => UsageScope.track(tokens)(policy(input, options)(using context)).left.map(HarnessEffects.failure)
+    val call    = () =>
+      UsageScope.track(tokens)(policy(input, options)(using context)) match
+        case Left(error: ParseError) => Right(Left(HarnessEffects.unparsed(error)))
+        case Left(error)             => Left(error.message)
+        case Right(step)             => Right(Right(step))
     try
-      budget().spend().flatMap(_ => runner.run(call)).map { step =>
-        val code = step.output.cell
-        // The code of the last step of a chat does not run (4.3).
-        PolicyReply(step.output.reasoning, step.output.text, if mustAnswer then None else code)
+      budget().spend().flatMap(_ => runner.run(call)).flatMap {
+        case Left(unparsed) => Left(unparsed)
+        case Right(step)    =>
+          val code = step.output.cell
+          // The code of the last step of a chat does not run (4.3).
+          Right(PolicyReply(step.output.reasoning, step.output.text, if mustAnswer then None else code))
       }
     finally
       number.foreach((d, n) => d.end(n))
@@ -231,8 +240,8 @@ object HarnessEffects:
   private[harness] def optionsOf(options: Map[String, Json]): DynamicValue.Record =
     DynamicValues.recordFromEntries(options.toVector.sortBy(_._1).map((key, value) => key -> value.toDynamicValue))
 
-  /** The usage of the last model call of `tokens`, or none. A step makes a second model call only for the fallback
-    * adapter, and the prompt of the last call is the context of the step.
+  /** The usage of the last model call of `tokens`, or none. The policy has no fallback adapter since 2026-12-03, so a
+    * step makes one model call (9). When a call makes more, the prompt of the last call is the context of the step.
     */
   private def lastUsage(tokens: UsageTracker): Option[LmUsage] =
     tokens.usageData.values.flatMap(_.lastOption).lastOption
@@ -240,19 +249,16 @@ object HarnessEffects:
   /** The most characters of the start of a reply in the error of a policy call. */
   private val ReplyStart = 200
 
-  /** The error text of a failed policy call. The parse error of an adapter does not show the reply. So for a reply that
-    * did not parse, the text also has the start of the reply, at most `ReplyStart` characters, and a person sees what
-    * the model wrote (9). After a fallback, the reply is the reply to the fallback. The journal masks the known secrets
-    * of the text, as it does for each entry (5.6).
+  /** The reply of a policy call that did not parse (9): the message of the parse error, and the start of the reply. The
+    * parse error of an adapter does not show the reply, so the start has at most `ReplyStart` characters of it, and the
+    * model and a person see what the model wrote. An empty reply has an empty start. The journal masks the known
+    * secrets of the two texts, as it does for each entry (5.6).
     */
-  private def failure(error: DspyError): String =
-    error match
-      case ParseError(_, message, Some(raw)) if raw.strip.nonEmpty =>
-        val start = raw.strip
-        // A surrogate pair stays whole, because the writer of a session file refuses a surrogate with no pair.
-        val shown = if start.length <= ReplyStart then start else s"${textPrefix(start, ReplyStart)} [cut]"
-        s"${message.stripSuffix(".")}. The start of the reply: $shown"
-      case other => other.message
+  private def unparsed(error: ParseError): UnparsedReply =
+    val start = error.raw.fold("")(_.strip)
+    // A surrogate pair stays whole, because the writer of a session file refuses a surrogate with no pair.
+    val shown = if start.length <= ReplyStart then start else s"${textPrefix(start, ReplyStart)} [cut]"
+    UnparsedReply(error.message, shown)
 
   /** The text of a cell, cut to `max` characters (6). The hints of a compile error are at the end of the text, so each
     * hint that the cut removed comes after the cut text.

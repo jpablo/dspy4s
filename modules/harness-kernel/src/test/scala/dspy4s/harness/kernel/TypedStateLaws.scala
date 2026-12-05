@@ -132,13 +132,13 @@ class TypedStateLaws extends ScalaCheckSuite:
       case _                    => false
     val closed = life == Life.Closed
     entry match
-      case Entry.Activated(_, _)                                                    => !inTurn
-      case Entry.Releasing(_)                                                       => idle
-      case Entry.Released(_)                                                        => releasing
-      case Entry.Ended(_, _)                                                        => idle || releasing
-      case Entry.TurnStarted                                                        => idle
-      case Entry.StepStarted(_)                                                     => inPhase(isBeforeStep, intent = true)
-      case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Acted(_, _, _) =>
+      case Entry.Activated(_, _)                                                                           => !inTurn
+      case Entry.Releasing(_)                                                                              => idle
+      case Entry.Released(_)                                                                               => releasing
+      case Entry.Ended(_, _)                                                                               => idle || releasing
+      case Entry.TurnStarted                                                                               => idle
+      case Entry.StepStarted(_)                                                                            => inPhase(isBeforeStep, intent = true)
+      case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Acted(_, _, _) | Entry.Unparsed(_, _) =>
         inPhase(isInPolicy, intent = true)
       case Entry.EffectStarted(_, _, _)                                                => inPhase(isInCell, intent = true)
       case Entry.EffectDone(_, _) | Entry.Observed(_, _, _)                            => inPhase(isInCell, intent = false)
@@ -182,7 +182,8 @@ class TypedStateLaws extends ScalaCheckSuite:
       Entry.GoalLoopEnded(LoopEnd.Off),
       Entry.DerivedRead(DerivationName.Memory, 0L),
       Entry.PromptRecorded(Vector.empty),
-      Entry.ReasoningProved(proof)
+      Entry.ReasoningProved(proof),
+      Entry.Unparsed("probe", "probe")
     )
 
   property("S1 Language: each journal of a run folds") {
@@ -220,6 +221,14 @@ class TypedStateLaws extends ScalaCheckSuite:
         assertEquals(refused.left.map(_.seq), Left(s.nextSeq), s"${probe.productPrefix} in ${s.life}")
   }
 
+  test("S2 Same states: the random runs have replies that did not parse, and a failed last step") {
+    // So S2, S3 and the language laws also see the `Unparsed` of a step (CODE_HARNESS_DESIGN.md, 9).
+    val runs    = (0L until 200L).flatMap(seed => schedules(Gen.Parameters.default, org.scalacheck.rng.Seed(seed)))
+    val entries = runs.flatMap(_.journal).map(_.entry)
+    assert(entries.count { case Entry.Unparsed(_, _) => true; case _ => false } > 10)
+    assert(entries.contains(Entry.TurnEnded(TurnOutcome.Failed("e"))))
+  }
+
   property("S2 Same states: the typed fold gives the fields of the flat fold after each entry of a run") {
     forAll(schedules) { run =>
       var flat  = FlatState.initial
@@ -241,6 +250,7 @@ class TypedStateLaws extends ScalaCheckSuite:
     val intents = Vector(
       Entry.StepStarted(0),
       Entry.Acted("", "", None),
+      Entry.Unparsed("", ""),
       Entry.EffectStarted(EffectId(cell, 0), "op", args),
       Entry.DerivedRead(DerivationName.Memory, 0L),
       Entry.StopRequested("again")
@@ -255,7 +265,7 @@ class TypedStateLaws extends ScalaCheckSuite:
       for s <- everyState(run) if s.stopping; probe <- probes(s) do
         probe match
           case Entry.StepStarted(_) | Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | Entry.DerivedRead(_, _) |
-              Entry.PromptRecorded(_) | Entry.StopRequested(_) =>
+              Entry.PromptRecorded(_) | Entry.StopRequested(_) | Entry.Unparsed(_, _) =>
             assert(evolve(s, Logged(s.nextSeq, meta, probe)).isLeft, probe)
           case _ => ()
     }
@@ -294,7 +304,12 @@ class TypedStateLaws extends ScalaCheckSuite:
       case Next.RunCell(turn)       => Vector(turn.startCall("op", args), turn.startCall("spawn", args))
       case _                        => Vector.empty
     val policy = s.asPolicy.flatMap(t => Running.of(t)).toVector.flatMap { r =>
-      Vector(r.note(Entry.DerivedRead(DerivationName.Memory, 1L)), r.act("why", "text", None), r.act("", "", Some("1")))
+      Vector(
+        r.note(Entry.DerivedRead(DerivationName.Memory, 1L)),
+        r.act("why", "text", None),
+        r.act("", "", Some("1")),
+        r.unparsed("error", "start")
+      )
     }
     val cell = s.asCell.toVector.flatMap { t =>
       t.life.phase.open.keys.toVector.flatMap(id => t.endCall(id, EffectResult.Value(args, "x")).toVector) ++

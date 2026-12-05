@@ -65,7 +65,7 @@ object Support:
   /** True when `entries`, after a `TurnStarted`, are one turn of the language of 4.1:
     * {{{
     * Turn ::= TurnStarted Step* TurnEnded
-    * Step ::= StepStarted [ Acted [ Cell ] ]
+    * Step ::= StepStarted [ Acted [ Cell ] | Unparsed ]
     * Cell ::= ( EffectStarted | EffectDone )* Observed
     * }}}
     * `Input`, `StopRequested`, `JobsStopRequested`, `JobEnded`, `Granted`, `ScopeRecorded` and `ModelChanged` can come
@@ -75,6 +75,7 @@ object Support:
     val letters = entries.flatMap {
       case Entry.StepStarted(_)         => "S"
       case Entry.Acted(_, _, _)         => "A"
+      case Entry.Unparsed(_, _)         => "U"
       case Entry.EffectStarted(_, _, _) => "E"
       case Entry.EffectDone(_, _)       => "D"
       case Entry.Observed(_, _, _)      => "O"
@@ -82,11 +83,15 @@ object Support:
       case Entry.TurnStarted            => "T"
       case _                            => ""
     }.mkString
-    ("T" + letters).matches("T(S(A([ED]*O)?)?)*Z")
+    ("T" + letters).matches("T(S(A([ED]*O)?|U)?)*Z")
 
   def code(source: String): Either[String, PolicyReply] = Right(PolicyReply("", "", Some(source)))
 
   def answer(text: String): Either[String, PolicyReply] = Right(PolicyReply("", text, None))
+
+  /** A reply that did not parse (CODE_HARNESS_DESIGN.md, 9), with the parse error `error` and the start `start`. */
+  def unparsed(error: String, start: String): Either[String | UnparsedReply, PolicyReply] =
+    Left(UnparsedReply(error, start))
 
   val done: CellResult = CellResult("ok\n", CellOutcome.Ok, Map.empty)
 
@@ -94,14 +99,14 @@ object Support:
     * in each cell before its result, so a test can commit an effect or a stop there, or throw as in a crash.
     */
   final class Script(
-      replies: Vector[Either[String, PolicyReply]],
+      replies: Vector[Either[String | UnparsedReply, PolicyReply]],
       cells  : Vector[CellResult]     = Vector.empty,
       during : (Long, String) => Unit = (_, _) => ()
   ) extends TurnEffects:
     val mustAnswer: ArrayBuffer[Boolean] = ArrayBuffer.empty
     val ran: ArrayBuffer[(Long, String)] = ArrayBuffer.empty
 
-    def callPolicy(last: Boolean): Either[String, PolicyReply] =
+    def callPolicy(last: Boolean): Either[String | UnparsedReply, PolicyReply] =
       mustAnswer += last: Unit
       replies.lift(mustAnswer.size - 1).getOrElse(Left("the script has no more replies"))
 

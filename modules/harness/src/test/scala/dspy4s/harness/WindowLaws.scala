@@ -191,6 +191,61 @@ class WindowLaws extends ScalaCheckSuite:
   private def textOf(p: Projection): String =
     (p.status +: p.observation +: p.history.messages.map(_.toString)).mkString("\n")
 
+  // A reply that does not parse is the result of its step, and the next step tells the model what went wrong
+  // (CODE_HARNESS_DESIGN.md, 9; the choice of 2026-12-03).
+
+  /** The note that the next step sees after a reply that did not parse, with the error `FAKE-ERROR.` and `start`. */
+  private def unparsedNote(start: String): String =
+    "Your last reply did not follow the field format, so no cell ran. Write the next reply in the field format.\n" +
+      "The parse error: FAKE-ERROR." + (if start.isEmpty then "" else s"\nThe start of the reply: $start")
+
+  /** A turn of the kind `kind` with one cell, and then a reply that did not parse with the start `start`. The call to
+    * the model of step 1 takes 2.0 s, and a message comes during that call.
+    */
+  private def failedStep(kind: TurnKind, start: String): Vector[(Long, Entry)] =
+    twoCells(kind, "out-0", "out-1").take(7) ++ Vector(
+      7_000L -> Entry.Input(RequestId("m2"), "FAKE-MESSAGE", Map.empty, Source.Harness),
+      8_500L -> Entry.Unparsed("FAKE-ERROR.", start),
+      8_500L -> Entry.StepStarted(2)
+    )
+
+  test("Window: after a reply that did not parse, the observation is its note with the start and no time note") {
+    Vector(TurnKind.Program, TurnKind.Chat).foreach { kind =>
+      val p     = Window.project(timed(failedStep(kind, "FAKE-START")*), (), 40_000)
+      val heard = if kind == TurnKind.Chat then "\nThe harness wrote: FAKE-MESSAGE" else ""
+      assertEquals(p.observation, unparsedNote("FAKE-START") + heard, kind.toString)
+      // An empty start, for example of an empty reply, gives no line of the start.
+      val empty = Window.project(timed(failedStep(kind, "")*), (), 40_000)
+      assertEquals(empty.observation, unparsedNote("") + heard, kind.toString)
+      // The last call to the model is the call of the failed step: 2.0 s.
+      assert(p.status.endsWith("The turn has run for 7.5 s, and the last call to the model took 2.0 s."), p.status)
+    }
+  }
+
+  test("Window: the history shows a step whose reply did not parse with a fixed text and no code") {
+    Vector(TurnKind.Program, TurnKind.Chat).foreach { kind =>
+      val p    = Window.project(timed(failedStep(kind, "FAKE-START")*), (), 40_000)
+      val last = p.history.messages.lastOption.getOrElse(fail("no message"))
+      assertEquals(seenIn(p).lastOption, Some("out-0\nThe cell took 2.5 s."), kind.toString)
+      assertEquals(
+        DynamicValues.recordGet(last, "text"),
+        Some(DynamicValues.string("[This reply did not follow the field format, so no cell ran.]")),
+        kind.toString
+      )
+      assertEquals(DynamicValues.recordGet(last, "code"), None, kind.toString)
+      // A later step sees the note as the output of the failed step, as the output of a cell.
+      val later = failedStep(kind, "FAKE-START") ++ Vector(
+        9_000L  -> Entry.Acted("", "text-2", Some("code-2")),
+        10_000L -> Entry.Observed("out-2", CellOutcome.Ok, Map.empty),
+        10_000L -> Entry.StepStarted(3)
+      )
+      val after = Window.project(timed(later*), (), 40_000)
+      val heard = if kind == TurnKind.Chat then "\nThe harness wrote: FAKE-MESSAGE" else ""
+      assertEquals(seenIn(after).lastOption, Some(unparsedNote("FAKE-START") + heard), kind.toString)
+      assertEquals(after.observation, "out-2\nThe cell took 1.0 s.", kind.toString)
+    }
+  }
+
   test("Window: a cut output keeps its time note, in the observation and in the message of the history") {
     val long = "x" * 10_000
     Vector(TurnKind.Program, TurnKind.Chat).foreach { kind =>

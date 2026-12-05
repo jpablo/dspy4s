@@ -259,6 +259,8 @@ class StoryLaws extends ScalaCheckSuite:
       Entry.EffectStarted(EffectId(1L, 0), "read", Json.Object("path" -> Json.String(Markup))),
       Entry.EffectDone(EffectId(1L, 0), EffectResult.Error(Markup)),
       Entry.Observed(Markup, CellOutcome.Failed(Markup), Map.empty),
+      Entry.StepStarted(2),
+      Entry.Unparsed(Markup, Markup),
       Entry.TurnEnded(TurnOutcome.Failed(Markup)),
       Entry.StopRequested(Markup)
     )
@@ -492,6 +494,44 @@ class StoryLaws extends ScalaCheckSuite:
     }
     val bad = Story.html(SessionId("fake-session-1"), Story.of(rowsOf(failed), calls), Start)
     assert(bad.contains("""<span class="c"><span class="bad">✗</span> val n = """), bad)
+  }
+
+  test(
+    "Story L23: a reply that did not parse is a bad MODEL row with no cell, an error of its turn, and a ✗ step (9)"
+  ) {
+    val error   = "Missing required output field: text"
+    val entries = (turn.take(4) :+ Entry.Unparsed(error, "Here are <two> cells.")) ++ turn.drop(8)
+    val items   = Story.of(rowsOf(entries), calls.take(1))
+    val t       = turnOf(items)
+    // The step of the reply that did not parse has its policy call and the Unparsed, and no cell.
+    t.steps.map(_.parts) match
+      case Vector(Vector(Part.Model(Vector(x1), Some(unparsed))), Vector(Part.Model(Vector(), Some(acted)))) =>
+        assertEquals((x1.id, unparsed.seq, acted.seq), ("x1", 4L, 6L))
+      case other => fail(s"the parts of the steps: $other")
+    val summary = Story.summary(t)
+    assertEquals((summary.steps, summary.cells, summary.errors), (2, 0, 1))
+    val html  = Story.html(SessionId("fake-session-1"), items, Start)
+    val model = """<div class="r k-model bad"><span class="kind">MODEL</span><div class="sum">""" +
+      s"The reply did not follow the field format · $error" +
+      """<details><summary>reply</summary><pre>Here are &lt;two&gt; cells.</pre></details></div>""" +
+      """<span class="n"></span>""" * 4 + "</div>"
+    assert(html.contains(model), html)
+    assert(html.indexOf("""<a class="xref" href="/s/fake-session-1/x/x1"""") < html.indexOf(model), html)
+    assert(
+      html.contains(
+        """<span class="t">The reply did not follow the field format<span class="c"><span class="bad">✗</span> """ +
+          s"$error</span></span>"
+      ),
+      html
+    )
+    assert(html.contains("""<span class="t">The reply</span>"""), html)
+    // An Unparsed outside a turn, as on a page that starts in the middle of a turn, has its words only in the
+    // trajectory.
+    val alone =
+      Story.html(SessionId("fake-session-1"), Story.of(rowsOf(Vector(Entry.Unparsed(error, ""))), Vector()), Start)
+    val note = sectionOf(alone, 0L)
+    assert(note.startsWith("""<section class="item other quiet""""), note)
+    assert(!note.contains("c-only") && note.contains("<b>Reply not parsed</b>"), note)
   }
 
   test("Story L23: a reply shows its Markdown, a submitted value is a good end, and a failure is a bad end") {

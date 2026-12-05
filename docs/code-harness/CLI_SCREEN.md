@@ -88,6 +88,14 @@ with no call says `Ran a cell · 12 lines of output`. A cell that failed starts 
   ✗ The cell stopped at its time limit · 60 s                                        #17
 ```
 
+A step whose reply did not follow the field format has one line too, with `✗` and the first line of the parse error
+(2026-12-03, [CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md), 9). No cell ran, so the line has no id. The full detail
+(Ctrl-O) also shows the start of the reply, dim, under the line. The next step tells the model, and the turn goes on:
+
+```text
+  ✗ The reply did not follow the field format · Missing required output field: code
+```
+
 The expanded form of a cell:
 
 ```text
@@ -353,9 +361,10 @@ How it works:
   near-marker, for example `[[ ## code ##]`. A third rule of 2026-12-03: a marker in the middle of a line, after
   other text, with ```` ``` ```` right after it, starts its section, as in the parse of the step. The end of a last
   line waits while it can still become such a marker, for example `[[ ## code ## ]]` with two backquotes after it.
-- The stream of the policy is a preview: its tokens do not count as output that a person saw. So the predictor still
-  tries the fallback adapter after a parse error, and a step does not depend on a client. A new model call of the same
-  step, for example the call of the fallback adapter, starts a new draft.
+- The stream of the policy is a preview: its tokens do not count as output that a person saw. So a step does not
+  depend on a client. Until 2026-12-03 the predictor tried the fallback adapter after a parse error, and that second
+  model call started a new draft. Since then the policy has no fallback adapter, so a step makes one model call and
+  has one draft. A reply that does not parse is a step of its own (3).
 - A stop can cut a call whose thread goes on. Each call to the policy has a number, and the end of the call closes
   it, so a late token of a cut call shows nowhere.
 - The exchange file keeps the stream (OBSERVABILITY.md, 4). The record of a call keeps each line of the stream, and
@@ -493,8 +502,8 @@ was not taken.
    - The key goes to the same base URL as the calls to the model. The doc of `Cli` must say so.
 4. **The tokens of the last call (host).**
    - A callback in the context of each call to the policy keeps the `usage` of its `LmEndEvent`, as
-     `PolicyStream.around` does for the draft. When a step makes two model calls, for example with the fallback
-     adapter, the last call wins.
+     `PolicyStream.around` does for the draft. A step makes one model call, because the policy has no fallback
+     adapter since 2026-12-03. When a model call of a leaf makes two, the last call wins.
    - The meter of the activation gives `ContextUse(prompt, completion)` next to `MemoryUse`, and a client reads it
      through `SessionHandle`, as it reads the memory. A summary or a query does not change it.
    - After a reopen, the footer has no context part until the next step, as for the memory (12, item 5).

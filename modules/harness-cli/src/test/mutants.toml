@@ -926,3 +926,47 @@ name = "Mutant: (native) a false in the file is a note on the screen, not a warn
 file = "Screen.scala"
 old = "if proof.wrote then (g.arrow, Tone.Dim) else (g.warn, Tone.Warn)"
 new = "if proof.wrote then (g.arrow, Tone.Dim) else (g.warn, Tone.Dim)"
+
+# ── A reply that does not parse (CODE_HARNESS_DESIGN.md, 9; CLI_SCREEN.md, 3) ──
+
+[[mutant]]
+name = "Mutant: (unparsed) the screen prints no line for a reply that did not parse"
+[[mutant.edit]]
+file = "Screen.scala"
+old = "step.unparsed.toVector.flatMap(unparsedRows(_, look.detail, g))"
+new = "step.unparsed.toVector.flatMap(unparsedRows(_, look.detail, g)).take(0)"
+
+[[mutant]]
+name = "Mutant: (unparsed) the line of a reply that did not parse does not cut the parse error"
+[[mutant.edit]]
+file = "Screen.scala"
+old = "val error = cut(firstLine(printable(reply.error)), ArgChars, g)"
+new = "val error = firstLine(printable(reply.error))"
+
+[[mutant]]
+name = "Mutant: (unparsed) the full detail does not show the start of a reply that did not parse"
+[[mutant.edit]]
+file = "Screen.scala"
+old = 'if detail == Detail.Full then head +: cutRows(reply.start, "    ", OutputLines, g) else Vector(head)'
+new = 'if detail == Detail.Full then Vector(head) else Vector(head)'
+
+[[mutant]]
+name = "Mutant: (unparsed) a reply that did not parse waits for the next entry to print"
+[[mutant.edit]]
+file = "Screen.scala"
+old = "flush(screen.withStep(_.copy(acted = true, unparsed = Some(UnparsedView(error, start)))), look)"
+new = "(screen.withStep(_.copy(acted = true, unparsed = Some(UnparsedView(error, start)))), Vector.empty)"
+
+[[mutant]]
+name = "Mutant: (unparsed) the text of a reply that did not parse has no start of the reply"
+[[mutant.edit]]
+file = "EntryText.scala"
+old = "+: Vector(start).filter(_.nonEmpty))"
+new = "+: Vector(start).filter(_.isEmpty))"
+
+[[mutant]]
+name = "Mutant: (unparsed) a reply that did not parse gives no text"
+[[mutant.edit]]
+file = "EntryText.scala"
+old = "case Entry.Unparsed(error, start) =>"
+new = "case Entry.Unparsed(error, start) if error.isEmpty =>"

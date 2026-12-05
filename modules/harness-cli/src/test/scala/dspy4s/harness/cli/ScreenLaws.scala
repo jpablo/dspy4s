@@ -111,6 +111,42 @@ class ScreenLaws extends munit.FunSuite:
     )
   }
 
+  // A reply that does not parse is a step of its own, and the next step tells the model (CODE_HARNESS_DESIGN.md, 9;
+  // CLI_SCREEN.md, 3).
+  private def failedReply: Vector[Logged] =
+    Vector(
+      at(1, 1_000, Entry.TurnStarted),
+      at(2, 1_100, Entry.StepStarted(0)),
+      at(3, 2_000, Entry.Unparsed("Missing required output field: text\nFAKE-DETAIL", "Here are two cells.\n```scala")),
+      at(4, 2_100, Entry.StepStarted(1)),
+      at(5, 3_000, Entry.Acted("", "Done.", None)),
+      at(6, 3_100, Entry.TurnEnded(TurnOutcome.Replied("Done.")))
+    )
+
+  test("Screen: a reply that did not parse prints one line with the first line of the parse error") {
+    val line = "  ✗ The reply did not follow the field format · Missing required output field: text"
+    assertEquals(printed(failedReply.take(3)), Vector(line))
+    // The failed step counts as a step with no cell, and the live block shows no row of it.
+    assertEquals(printed(failedReply).last, "  Done · 2 steps · 0 cells · 2.1 s")
+    val live = Screen.live(screenOf(failedReply.take(3)), state, 2_500, look, None)
+    assertEquals(live.rows.size, 1, live.rows.map(_.plain).toString)
+    // A long first line is cut.
+    val start = Vector(at(1, 0, Entry.TurnStarted), at(2, 0, Entry.StepStarted(0)))
+    val long  = printed(start :+ at(3, 0, Entry.Unparsed("e" * 200, "")))
+    assertEquals(long, Vector(s"  ✗ The reply did not follow the field format · ${"e" * 80}…"))
+  }
+
+  test("Screen: the full detail of a reply that did not parse also shows the start of the reply") {
+    assertEquals(
+      printed(failedReply.take(3), look.copy(detail = Detail.Full)),
+      Vector(
+        "  ✗ The reply did not follow the field format · Missing required output field: text",
+        "    Here are two cells.",
+        "    ```scala"
+      )
+    )
+  }
+
   test("Screen: a cell with no call, and each cell that failed, has its own summary") {
     def ended(outcome: CellOutcome, output: String = ""): String =
       printed(Vector(

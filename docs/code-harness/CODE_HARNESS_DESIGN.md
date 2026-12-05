@@ -120,6 +120,7 @@ enum Entry derives Schema:
   case Ended(outcome: SessionOutcome, reason: String)
   case ModelChanged(model: ModelChoice)                        // a person changed the model (CLI_SCREEN.md, 14)
   case JobEnded(job: EffectId, end: JobEnd)                    // the end of a job, from its host (10.3)
+  case Unparsed(error: String, start: String)                  // a reply that did not parse: the LM outcome (9)
 
 final case class EffectId(cell: Long, n: Int)                  // `cell` is the `seq` of the `Acted` entry
 
@@ -141,7 +142,7 @@ The entries of one turn form a small language. `Input`, `StopRequested`, `JobsSt
 
 ```text
 Turn  ::= TurnStarted Step* TurnEnded
-Step  ::= StepStarted [ Acted [ Cell ] ]
+Step  ::= StepStarted [ Acted [ Cell ] | Unparsed ]
 Cell  ::= ( EffectStarted | EffectDone )* Observed
 ```
 
@@ -164,7 +165,7 @@ Five rules about the journal:
 
 | Effect | Intent | Outcome |
 |---|---|---|
-| The LM call of the policy | `StepStarted` | `Acted` |
+| The LM call of the policy | `StepStarted` | `Acted`, or `Unparsed` for a reply that does not parse (9) |
 | A cell | `Acted` with code | `Observed` |
 | A guest API call, with `llmQuery` and `rlm(...)` | `EffectStarted` | `EffectDone` |
 
@@ -250,6 +251,9 @@ turn with no stop request, so a turn that stops gives no intent. With a stop, `n
 the limit gives `CallPolicy`, the limit of a chat turn gives a last `CallPolicy` that must answer, and a later step or a
 cell at the limit gives `End(Exhausted)`. A cell gives `RunCell`, an answer `End(Replied)`, and a value of `submit`
 `End(Submitted)`.
+A reply that does not parse (`Unparsed`) goes to the next step, so it counts toward the limit. At the last
+step, the step after which `next` gives no `CallPolicy` (`Moves.lastStep`), the worker ends the turn `Failed` in
+its place (9).
 
 ```mermaid
 stateDiagram-v2
@@ -258,6 +262,7 @@ stateDiagram-v2
   BeforeStep --> InPolicy: StepStarted
   InPolicy --> InCell: Acted with code
   InPolicy --> Answered: Acted with no code
+  InPolicy --> BeforeStep: Unparsed
   InCell --> BeforeStep: Observed
   InCell --> Finished: Observed with submit
   Answered --> NoTurn: TurnEnded(Replied)
@@ -2485,24 +2490,27 @@ The proofs of phase 4 added these points, also for the review:
   sessions of 2026-11-10 gave this rule: the model put each cell in a fence, the window showed the fence of the failed
   step again, and one habit cost five steps of ten. Before round 6, `callPolicy` removed one outer fence of any
   language, and `Acted` and the history held the code with no fence. Since round 6 the field is a `Code["scala"]`
-  (docs/signatures/PROMPT_FORMS.md, 7.9). The prompt asks for one ```` ```scala ```` fence. The read takes the body
-  of the first fence of `scala` in any case, else of the first fence with no language, else the text when it has no
-  fence line. A fence of another language is a read error, so the fallback adapter gets the call. A code with no line
-  of code, for example an empty fence or a lone fence line, is no cell (`PolicyStep.cell`): at a step with no code, the
-  model wrote such a fence in 30% of the replies of an experiment (2026-11-30). `Acted` holds the code with no fence. The history shows the code of each earlier step in its fence, as the prompt asks for it, so the
-  model sees the form of its own replies. A fence inside the code, for example in a string, stays. A fence that the
-  harness does not find gets the hint of 6.
+  (docs/signatures/PROMPT_FORMS.md, 7.9). The prompt asks for one ```` ```scala ```` fence. The read takes the body of
+  the first fence of `scala` in any case, else of the first fence with no language, else the text when it has no fence
+  line. A fence of another language is a read error, so the step fails (a reply that does not parse, below). A code with
+  no line of code, for example an empty fence or a lone fence line, is no cell (`PolicyStep.cell`): at a step with no
+  code, the model wrote such a fence in 30% of the replies of an experiment (2026-11-30). `Acted` holds the code with no
+  fence. The history shows the code of each earlier step in its fence, as the prompt asks for it, so the model sees the
+  form of its own replies. A fence inside the code, for example in a string, stays. A fence that the harness does not
+  find gets the hint of 6.
 - A policy call has the adapter of the context in a `PolicyAdapter`. When that adapter cannot parse a reply, the harness
-  reads the reply with these rules, before the JSON fallback, so the step costs one model call. A reply with a field
-  `code`: the text is the field `text`, else the part before the first marker. A reply with no field markers and exactly
-  one ```` ```scala ```` fence: the text is the reply with no such fence, and the code is the code in the fence. A reply
-  with no field markers and no ```` ```scala ```` fence: the whole reply is the text, with no code. A fence of another
-  language, or with no language, is a part of the text, so a reply with an example of a shell command ends the turn and
-  does not run the example (2026-11-11). Each other reply, for example one with two ```` ```scala ```` fences or with a
-  fence that does not end, gets the error of the adapter, and the error of the turn shows the first 200 characters of
-  the reply. The journal masks the secrets of that text. A live session of 2026-11-11 gave these rules: with native
-  reasoning, 25 of 30 replies to the first policy request had no field `text`, and each such reply ended the turn
-  `Failed("JSON parse failed and no fallback was applied")`.
+  reads the reply with these rules, so the step costs one model call. A reply with a field `code`: the text is the field
+  `text`, else the part before the first marker. A reply with no field markers and exactly one ```` ```scala ```` fence:
+  the text is the reply with no such fence, and the code is the code in the fence. A reply with no field markers and no
+  ```` ```scala ```` fence: the whole reply is the text, with no code. A fence of another language, or with no language,
+  is a part of the text, so a reply with an example of a shell command ends the turn and does not run the example
+  (2026-11-11). Each other reply, for example one with two ```` ```scala ```` fences or with a fence that does not end,
+  gets the error of the adapter. Until 2026-12-03, the JSON fallback of the adapter then made a second model call, and
+  the error of the turn showed the first 200 characters of the reply. Since 2026-12-03, such a reply is a failed step,
+  and the next step tells the model (a reply that does not parse, below). The journal masks the secrets of the start of
+  the reply. A live session of 2026-11-11 gave these rules: with native reasoning, 25 of 30 replies to the first policy
+  request had no field `text`, and each such reply ended the turn `Failed("JSON parse failed and no fallback was
+  applied")`.
 - A note of 2026-12-03: before the parse, a marker at the end of a line, after other text, goes to a line of its own
   (`PolicyAdapter.apart`). The rule applies to a marker of an output field or of the end. A marker with more text
   after it on its line stays text, for example in a string of a cell. The draft of the live block has the same rule
@@ -2544,6 +2552,50 @@ The proofs of phase 4 added these points, also for the review:
   so the near-marker became a part of three lines of the memory (7.1). A check of the code found the same gap in the
   `finisher`, `goal` and `subQuery` leaves: a near-marker became a part of a value, or hid a field, so the call failed
   or needed the JSON fallback. A law with a fake model holds the rule for each of these leaves.
+
+**A reply that does not parse (2026-12-03).** In the live session de4b77a3 (gpt-6-luna), a policy reply did not
+parse. The chat adapter then made its JSON fallback call (`Adapter.fallback`, upstream `use_json_adapter_fallback`),
+and the model answered the JSON request with only the first sentence of its reply. `PolicyAdapter.values` read that
+sentence as a step with no code, and a step with no code ends the turn. So the turn ended with a promise ("I'll
+retrieve ...") as its reply. The journal did not record the second call, and the footer said "1 step" for two calls.
+The user chose on 2026-12-03: a policy reply that does not parse goes back to the model as the result of its step, as
+the error of a cell does, and the model tries again in the same turn. These rules hold the choice:
+
+- **No fallback for the policy.** `PolicyAdapter.fallback` is none, so a policy call makes one model call, and each
+  model call of the policy has its own step in the journal. Each other leaf keeps the fallback of its adapter: the
+  summary leaves, the `goal` leaf, the `finisher` leaf and the `subQuery` leaf (`MarkerAdapter`).
+- **A failed step.** A `ParseError` of the policy call, after the rules of `PolicyAdapter` above, is the result of its
+  step. The worker commits `Unparsed(error, start)` after the `StepStarted` of the step, in place of an `Acted`: the
+  message of the parse error, and the start of the reply. No cell runs. The kernel goes to the next step, so the failed
+  step counts toward the step limit (4.1, 4.3). An empty reply is a parse error too, with an empty start.
+- **The start of the reply.** The start has at most 200 characters of the reply, with no white space at its two ends,
+  and ` [cut]` after a cut. A cut keeps each surrogate pair whole (`textPrefix`), because the writer of a session file
+  refuses a surrogate with no pair. The journal masks the known secrets of the error and of the start (5.6). The
+  error text of a failed turn uses the same start.
+- **What the next step sees.** The observation of the next step starts with the note of the failed step
+  (`UnparsedNote`): `Your last reply did not follow the field format, so no cell ran. Write the next reply in the field
+  format. The parse error: ...`, then `The start of the reply: ...` for a start that is not empty. The history shows
+  the failed step as a message: the output before that step, the text
+  `[This reply did not follow the field format, so no cell ran.]`, and no code. So the note is the output of the
+  failed step, as the output of a cell is the output of its step, and a later step sees the note in its history. The
+  messages that the failed step heard stay in its message. The notes of a new activation and of refused calls come
+  again at the next step, because no `Acted` came (6, 5.5). The memory log of the memory tree gets no message for a
+  failed step (7.1), and the window part of the open turn shows it.
+- **The last step.** At the last step of a turn, a reply that does not parse ends the turn `Failed`, as before, with
+  the message of the parse error and the start of the reply. The last step is the step after which `next` gives no
+  call to the policy (`Moves.lastStep`): the step `steps` of a chat, which must answer, and the step `steps - 1` of a
+  program call. So a turn whose replies never parse makes one model call for each step, and then it fails.
+- **A stop.** A stop during the call still ends the turn `Aborted`. The journal refuses the `Unparsed` of a turn that
+  stops, because the entry needs a `Running` turn, and the next round of `drive` ends the turn.
+- **The time of the last call.** The status gives the time of the last call to the model from the last `Acted` or
+  `Unparsed` of the open turn (7).
+- **The screen and the inspector.** The screen shows the failed step with one line, as a cell that failed:
+  `✗ The reply did not follow the field format · ` and the first line of the parse error (CLI_SCREEN.md, 3). The full
+  detail also shows the start of the reply. The inspector shows the entry in its step: a `MODEL` row with the mark of
+  an error in the trajectory, a step line with `✗` in the chat view, and a card with the error and the start
+  (OBSERVABILITY.md, 5.7).
+- The laws `Harness: a reply that fits no rule goes back to the model at the next step, and the turn goes on` and
+  `Harness: a turn whose replies all fit no rule fails at its last step with the start of the reply` hold the rules.
 
 A code review of phase 4 on 2026-11-09 added these rules:
 
@@ -2911,7 +2963,8 @@ These points are proposals for the review:
 - During a call to the policy, the live block shows the draft of the step: the reasoning and the text that the model
   writes now (CLI_SCREEN.md, 13). The host keeps the draft of the call that runs (`Drafts`), and a client polls it
   through `SessionHandle.draft`, as it polls the activity. The draft never goes into the journal. The stream of the
-  policy is a preview, so the predictor still tries its fallback adapter, and a step does not depend on a client.
+  policy is a preview, so a step does not depend on a client. Since 2026-12-03 the policy has no fallback adapter (9),
+  so a step makes one model call and has one draft.
 - Each activation writes the HTTP exchanges of its model calls to `<root>/sessions/<id>.http.jsonl`
   ([OBSERVABILITY.md](OBSERVABILITY.md), 4, 2026-11-12). A request line has the exact body, the session, the `seq`
   before the call and the predictor. A reply line has the status, the headers, and the body or each line of the

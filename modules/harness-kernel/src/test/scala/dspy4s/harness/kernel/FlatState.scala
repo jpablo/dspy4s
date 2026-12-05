@@ -111,6 +111,11 @@ def flatEvolve(s: FlatState, logged: Logged): FlatState =
       code match
         case Some(source) => base.copy(position = Position.InCell(step, logged.seq, source), lastCall = -1)
         case None         => base.copy(position = Position.Answered(text), lastCall = -1)
+    case Entry.Unparsed(_, _) =>
+      // A reply that did not parse is the result of its step, and the turn goes to the next step (9).
+      s.position match
+        case Position.InPolicy(i) => base.copy(position = Position.BeforeStep(i + 1))
+        case _                    => base
     case Entry.EffectStarted(id, op, args) =>
       val jobs = if op == flatSpawnOp then s.jobs + (id -> JobRecord(s.lastTurn, stopRequested = false)) else s.jobs
       base.copy(open = s.open + (id -> OpenCall(op, args)), lastCall = s.lastCall.max(id.n), jobs = jobs)

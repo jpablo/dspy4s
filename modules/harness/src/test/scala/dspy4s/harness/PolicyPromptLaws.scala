@@ -129,6 +129,20 @@ class PolicyPromptLaws extends munit.FunSuite:
     assert(last.startsWith("[[ ## status ## ]]\nFAKE-STATUS"), last.take(200))
   }
 
+  // The live session de4b77a3 of 2026-12-03: the JSON fallback call lost the code of a step. A policy reply that does
+  // not parse is the result of its step, so the policy has no fallback (CODE_HARNESS_DESIGN.md, 9).
+  test("Prompt: the adapter of the policy has no fallback, and the adapter of each other leaf keeps its fallback") {
+    val chat = dspy4s.adapters.ChatAdapter()
+    assert(chat.fallback.nonEmpty, "the chat adapter has no JSON fallback")
+    assertEquals(PolicyAdapter(chat).fallback, None)
+    assertEquals(MarkerAdapter(chat).fallback, chat.fallback.map(MarkerAdapter(_)))
+    // The policy and the other leaves get their adapters from the context of a call.
+    val context                      = RuntimeContext(adapter = Some(chat))
+    def adapterOf(c: RuntimeContext) = dspy4s.programs.runtime.SettingsProgramRuntime.adapterOrChat(c)
+    assertEquals(adapterOf(PolicyAdapter.around(context)).fallback, None)
+    assertEquals(adapterOf(MarkerAdapter.leafContext(context)).fallback, chat.fallback.map(MarkerAdapter(_)))
+  }
+
   test("Prompt: withFixed leaves a prompt as it is for no fixed field and for no system message") {
     import dspy4s.adapters.contracts.FormattedPrompt
     import dspy4s.lm.contracts.Message

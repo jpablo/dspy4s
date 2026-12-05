@@ -199,6 +199,19 @@ class ViewLaws extends munit.FunSuite:
     assertEquals(entryText(Support.logOf(1000L, Entry.TurnEnded(TurnOutcome.Replied("done"))).head), None)
   }
 
+  test("CLI: a reply that did not parse gives the parse error and the start of the reply (9)") {
+    def text(entry: Entry): Option[String] = entryText(Support.logOf(1000L, entry).head)
+    assertEquals(
+      text(Entry.Unparsed("Missing required output field: text", "Here are two cells.")),
+      Some("The reply did not follow the field format, so no cell ran: Missing required output field: text\n" +
+        "Here are two cells.")
+    )
+    assertEquals(
+      text(Entry.Unparsed("The LM returned an empty or null response.", "")),
+      Some("The reply did not follow the field format, so no cell ran: The LM returned an empty or null response.")
+    )
+  }
+
   test("CLI: a grant gives its lifetime in words, and the outcome of a cell is words with no Scala value") {
     val rule                                     = GuardRule("exec", ArgMatch.AnyArgs)
     def granted(lifetime: GrantLifetime): String =

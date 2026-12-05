@@ -28,7 +28,7 @@ def next(s: SessionState): Next =
     case Life.InTurn(live, phase, false) =>
       def ended(outcome: TurnOutcome): Next = Next.End(At(s.common, Life.InTurn(live, phase, false)), outcome)
       phase match
-        case p: Phase.BeforeStep if p.step < limit || (p.step == limit && s.config.kind == TurnKind.Chat) =>
+        case p: Phase.BeforeStep if callsPolicy(s.config, p.step) =>
           Running.of(At(s.common, Life.InTurn(live, p, false))).fold(Next.Wait)(Next.CallPolicy(_, p.step == limit))
         case Phase.BeforeStep(_)                => ended(TurnOutcome.Exhausted)
         case p: Phase.InCell if p.step >= limit => ended(TurnOutcome.Exhausted)
@@ -38,6 +38,12 @@ def next(s: SessionState): Next =
         case Phase.InPolicy(_)                  => Next.Wait
     case l: Life.Idle => checkOrWait(At(s.common, l))
     case _            => Next.Wait
+
+/** True when `next` calls the policy before the step `step` (4.3): a chat has the steps 0 to `steps`, and the last one
+  * must answer. A program call has the steps 0 to `steps - 1`.
+  */
+private[kernel] def callsPolicy(config: SessionConfig, step: Int): Boolean =
+  step < config.steps || (step == config.steps && config.kind == TurnKind.Chat)
 
 /** With no open turn: the check of the goal when it is due (8.5), else `Wait`. */
 private def checkOrWait(s: At[Life.Idle]): Next =

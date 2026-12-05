@@ -106,6 +106,19 @@ object Moves:
         case None         => Phase.Answered(text)
       Move.of(t, Entry.Acted(reasoning, text, code), turnState(stepped(t.common), t.life.live, phase, false))
 
+    /** A reply that did not parse is the result of its step (CODE_HARNESS_DESIGN.md, 9): no cell runs, and the turn
+      * goes to the next step, so the failed step counts toward the step limit.
+      */
+    def unparsed(error: String, start: String): Move[Life.InTurn[Phase.BeforeStep]] =
+      val t                       = r.turn
+      val later: Phase.BeforeStep = Phase.BeforeStep(t.life.phase.step + 1)
+      Move.of(t, Entry.Unparsed(error, start), turnState(stepped(t.common), t.life.live, later, false))
+
+    /** True when `next` gives no call to the policy after this step (9): the step `steps` of a chat, and the step
+      * `steps - 1` of a program call. A reply that does not parse at the last step ends the turn `Failed`.
+      */
+    def lastStep: Boolean = !callsPolicy(r.turn.config, r.turn.life.phase.step + 1)
+
   extension (r: Running[Phase.InCell])
     /** The kernel gives the call its id: the cell, and the `n` after the `n` of each call that the cell started (4.5).
       * A second intent with the id of an open effect would replace the first, and a replay answers each call by its id.

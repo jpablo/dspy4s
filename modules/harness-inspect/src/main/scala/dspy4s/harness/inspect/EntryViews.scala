@@ -48,6 +48,7 @@ object EntryViews:
           Entry.GoalLoopStarted(_) | Entry.GoalChecked(_) | Entry.GoalLoopEnded(_) | Entry.ReasoningProved(_) => 1
       case Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | Entry.EffectDone(_, _) | Entry.Observed(_, _, _) |
           Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => 2
+      case Entry.Unparsed(_, _) => 2
 
   /** The card of an entry. The `match` covers each case of `Entry`, so a new case does not compile until it has a card.
     */
@@ -121,6 +122,13 @@ object EntryViews:
       case Entry.PromptRecorded(fields) => fields.map(recordCard).mkString
       case Entry.ReasoningProved(proof) => paragraph(proof.words) +
           facts("model" -> proof.fullName, "sign" -> proof.sign.words, "file" -> proof.file)
+      case Entry.Unparsed(error, start) => paragraph(s"$UnparsedWords, so no cell ran.") +
+          s"""<p class="error">${escape(error)}</p>""" + (if start.isEmpty then "" else s"<pre>${escape(start)}</pre>")
+
+  /** The words of a reply that did not parse (docs/code-harness/CODE_HARNESS_DESIGN.md, 9). The card, the line, the
+    * MODEL row and the list of the steps use them.
+    */
+  private[inspect] val UnparsedWords = "The reply did not follow the field format"
 
   /** The head of the lines of the Entries view (5.2, L34): the name of each column. */
   val Head: String =
@@ -233,6 +241,7 @@ object EntryViews:
       case Entry.DerivedRead(derivation, build) => text(s"${readWords(derivation)}, build $build")
       case Entry.PromptRecorded(fields)         => text(fields.map(recordWords).mkString("; "))
       case Entry.ReasoningProved(proof)         => text(proof.words)
+      case Entry.Unparsed(error, _)             => text(s"$UnparsedWords · $error")
 
   /** The words of a call on its line, before the text that the line cuts. */
   private def call(id: EffectId): String = escape(s"call ${id.cell}.${id.n} · ")

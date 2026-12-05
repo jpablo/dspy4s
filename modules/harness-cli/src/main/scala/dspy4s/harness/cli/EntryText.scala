@@ -44,6 +44,8 @@ private val CommandChars = 160
   *     `. `Ended` gives the text of `SessionOutcome.report`, as the report to the owner.
   *   - `ReasoningProved`: the line of docs/code-harness/PROVIDERS.md, 15.2, with the model, the proof and the provider
   *     file (`ReasoningProof.words`).
+  *   - `Unparsed`: the parse error of a reply that did not follow the field format, and the start of that reply on the
+  *     next lines (CODE_HARNESS_DESIGN.md, 9).
   *   - An `Input` from a source that is not `User`, for example the message at the end of a job: its text after the
   *     sender in words (`sourceWords`), for example `[the session s9] text`.
   *   - The other entries give none. A `StepStarted` gives none too: the status line of the editor shows the step while
@@ -137,6 +139,9 @@ private def rawText(logged: Logged, reasoning: ReasoningView): Option[String] =
     case Entry.EffectDone(_, EffectResult.NeedsApproval(rule)) =>
       Some(s"A call waits for your approval: ${callText(rule)}. /allow ${logged.seq} allows it, with once, turn or " +
         "session after the number. /allow allows each pending call, and a message refuses them.")
+    case Entry.Unparsed(error, start) =>
+      Some((s"The reply did not follow the field format, so no cell ran: $error" +: Vector(start).filter(_.nonEmpty))
+        .mkString("\n"))
     case Entry.TurnEnded(TurnOutcome.Replied(_))              => None
     case Entry.TurnEnded(outcome)                             => Some(outcome.report)
     case Entry.StopRequested(reason)                          => Some(s"The turn stops: $reason.")

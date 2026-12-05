@@ -100,6 +100,13 @@ class SecretLaws extends ScalaCheckSuite:
     )
   }
 
+  test("Secret: the mask reaches the parse error and the start of a reply that did not parse (9)") {
+    val v     = "fake-secret-value-6"
+    val known = Secrets(Map("FAKE_KEY" -> v))
+    val m     = Secrets.mark("FAKE_KEY")
+    assertEquals(known.mask(Entry.Unparsed(s"error $v", s"start $v.")), Entry.Unparsed(s"error $m", s"start $m."))
+  }
+
   property("Secret: the mask of a recorded field masks its text, and each part covers the masked text of the part") {
     // A mask changes the length of the text, so the parts move (docs/code-harness/PROMPT_PARTS.md, 4.3, P9).
     import dspy4s.core.prompt.Doc

@@ -166,10 +166,11 @@ object TurnTimes:
     * stays a pure function of the journal (7):
     *
     *   - the time of the turn is the time of the last entry minus the time of the last `TurnStarted`;
-    *   - the time of the last call to the model is the time of the last `Acted` of the open turn minus the time of the
-    *     `StepStarted` before it. The memory update of a step comes before its call, so this time holds it too.
+    *   - the time of the last call to the model is the time of the last `Acted` or `Unparsed` of the open turn minus
+    *     the time of the `StepStarted` before it. The memory update of a step comes before its call, so this time holds
+    *     it too. A reply that did not parse is the outcome of its call (9), so it counts as an `Acted` does.
     *
-    * Before the first `Acted` of the open turn, there is no call to the model, so there are no times.
+    * Before the first `Acted` or `Unparsed` of the open turn, there is no call to the model, so there are no times.
     */
   def of(journal: Vector[Logged]): Option[TurnTimes] =
     val start = journal.lastIndexWhere(_.entry == Entry.TurnStarted)
@@ -189,8 +190,8 @@ object TurnTimes:
 
   private def isActed(entry: Entry): Boolean =
     entry match
-      case Entry.Acted(_, _, _) => true
-      case _                    => false
+      case Entry.Acted(_, _, _) | Entry.Unparsed(_, _) => true
+      case _                                           => false
 
   private def isStepStarted(entry: Entry): Boolean =
     entry match
@@ -234,6 +235,26 @@ object NewReplNote:
     entry match
       case Entry.Acted(_, _, _) => true
       case _                    => false
+
+/** The note after a step whose reply did not parse (CODE_HARNESS_DESIGN.md, 9; the choice of 2026-12-03). The next step
+  * sees it as the output of the failed step, as it sees the output of a cell: in its observation, and a later step in
+  * the message of the failed step in its history. The live session de4b77a3 of 2026-12-03 gave the rule: the JSON
+  * fallback call lost the code of a step, and the turn ended with no cell.
+  */
+object UnparsedNote:
+
+  /** The text of the failed step in the history, in place of the text of a reply. */
+  val placeholder: String = "[This reply did not follow the field format, so no cell ran.]"
+
+  /** The note with the parse error `error` and the start of the reply `start`. An empty start, for example of an empty
+    * reply, gives no line of the start.
+    */
+  def text(error: String, start: String): String =
+    val lines = Vector(
+      "Your last reply did not follow the field format, so no cell ran. Write the next reply in the field format.",
+      s"The parse error: $error"
+    ) ++ Option.when(start.nonEmpty)(s"The start of the reply: $start")
+    lines.mkString("\n")
 
 /** The note after a message that refused one or more pending calls (5.5). Each message starts a new turn, and the start
   * of a turn clears the pending calls (`SessionState`). In a live run of 2026-11-16, the model got no sign of this: it

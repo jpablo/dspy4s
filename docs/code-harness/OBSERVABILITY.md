@@ -46,7 +46,8 @@ The proposal leaves out a view of the sandbox, metrics across many sessions, and
 
 - **Exchange:** one HTTP request to the model endpoint, and its reply. A retry is a second exchange.
 - **Model call:** one call of a `LanguageModel`. It makes one exchange, or more than one if a retry occurs. The
-  fallback adapter makes a second model call.
+  fallback adapter of a leaf makes a second model call. The policy has no fallback adapter since 2026-12-03
+  (CODE_HARNESS_DESIGN.md, 9).
 - **Exchange file:** the file of the exchanges of one session, `<root>/sessions/<id>.http.jsonl`.
 - **Inspector:** the local web server of section 5.
 - **View:** one form of an item on a page: Scala, JSON, card, chat, request, reply or diff.
@@ -556,6 +557,18 @@ Entries view use the whole width of the window (2026-11-28), and the chat view k
   `OUTPUT`: the output of the cell, with its first lines and the rest behind a click.
 - `MEMORY`: a memory row. `NOTE`: each other entry, for example `Activated`, `StopRequested` or `Granted`.
 
+**A reply that does not parse (2026-12-03).** An `Unparsed` ends its step in the place of an `Acted`
+([CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md), 9). The views show it as a failed cell:
+
+- The `MODEL` row of the step is a bad row with `The reply did not follow the field format` and the first line of the
+  parse error. A click shows the whole error and the start of the reply. The step has no `CELL` row.
+- The turn counts the reply as one error, and the short list of the steps shows the same words, a ✗ and the first line
+  of the parse error.
+- In the Entries view, the line of an `Unparsed` gives the words and the parse error, and its card gives the words, the
+  parse error and the start of the reply. Its depth is the depth of a part of a step.
+- An `Unparsed` outside a turn is a `NOTE` row with the title `Reply not parsed`, and the chat view leaves it out, as
+  it leaves out the other entries of a turn.
+
 An `HTTP` row has the time, the tokens in and out, the cached part of the prompt, and the tokens per second of the
 reply:
 
@@ -819,7 +832,9 @@ The inspector:
   its parts. An end that is not a reply has its words, and each text of the views is escaped. The page of a session
   opens on the chat view, and it still holds the entries. The trajectory view and the Entries view use the whole
   width of the window, and the chat view keeps its column. The Entries view is flat, its `Indent` switch is off at
-  the start, and a row has a dot of its kind and no thick bar. `/story?from=` gives the items from that `seq`.
+  the start, and a row has a dot of its kind and no thick bar. `/story?from=` gives the items from that `seq`. A
+  reply that did not parse is a bad `MODEL` row with no cell, an error of its turn, and a step with ✗ in the short
+  list. Its card, its line and its words give the parse error, and the chat leaves it out outside a turn.
 - **L25. The chat view and its Markdown.** For any text, `Markdown.html` gives only the tags of `Markdown.Tags`, each one
   closed, no markup from the text, and an `href` only for a safe target. No control character and no mark of the
   direction of the text reaches the page. A code fence keeps each line, escaped, with its language, and a fence with no

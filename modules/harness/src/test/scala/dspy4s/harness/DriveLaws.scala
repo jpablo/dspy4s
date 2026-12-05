@@ -17,10 +17,11 @@ class DriveLaws extends ScalaCheckSuite:
 
   // The random scripts. The generators come before the tests, because a test captures this class.
 
-  private val replies: Gen[Either[String, PolicyReply]] = Gen.frequency(
+  private val replies: Gen[Either[String | UnparsedReply, PolicyReply]] = Gen.frequency(
     6 -> Gen.oneOf("a", "b", "submit(v)").map(code),
     2 -> Gen.oneOf("x", "y").map(answer),
-    1 -> Gen.const(Left("no model"))
+    1 -> Gen.const(Left("no model")),
+    2 -> Gen.const(unparsed("FAKE-PARSE-ERROR", "FAKE-START"))
   )
 
   private val outcomes: Gen[CellOutcome] = Gen.oneOf(
@@ -126,6 +127,81 @@ class DriveLaws extends ScalaCheckSuite:
     open(j)
     drive(j, Script(Vector(Left("no model")))): Unit
     assertEquals(turn(j), Vector(Entry.StepStarted(0), Entry.TurnEnded(TurnOutcome.Failed("no model"))))
+  }
+
+  // A reply that does not parse is the result of its step, and the turn goes on (CODE_HARNESS_DESIGN.md, 9; the choice
+  // of 2026-12-03).
+
+  test("Drive: a reply that did not parse commits Unparsed in place of Acted, and the next step comes") {
+    val j      = journal()
+    val script = Script(Vector(unparsed("FAKE-PARSE-ERROR", "FAKE-START"), answer("x")))
+    open(j)
+    drive(j, script): Unit
+    assertEquals(
+      turn(j),
+      Vector(
+        Entry.StepStarted(0),
+        Entry.Unparsed("FAKE-PARSE-ERROR", "FAKE-START"),
+        Entry.StepStarted(1),
+        Entry.Acted("", "x", None),
+        Entry.TurnEnded(TurnOutcome.Replied("x"))
+      )
+    )
+    assertEquals(script.ran.toVector, Vector.empty)
+    // The worker commits the entry for the policy, as it commits an `Acted`.
+    assertEquals(j.log.collect { case Logged(_, meta, Entry.Unparsed(_, _)) => meta.source }, Vector(Source.Policy))
+  }
+
+  test("Drive: at the last step of a program call, a reply that did not parse ends the turn Failed with the start") {
+    val j = journal()
+    open(j, config(steps = 2))
+    drive(j, Script(Vector(unparsed("Bad format.", "FAKE-START"), unparsed("Bad format.", "FAKE-LAST")))): Unit
+    assertEquals(
+      turn(j),
+      Vector(
+        Entry.StepStarted(0),
+        Entry.Unparsed("Bad format.", "FAKE-START"),
+        Entry.StepStarted(1),
+        Entry.TurnEnded(TurnOutcome.Failed("Bad format. The start of the reply: FAKE-LAST"))
+      )
+    )
+  }
+
+  test("Drive: at the last step of a chat, which must answer, a reply that did not parse ends the turn Failed") {
+    val j      = journal()
+    val script = Script(Vector(unparsed("Bad format.", "A"), unparsed("Bad format.", "B"), unparsed("Bad format.", "")))
+    open(j, config(kind = TurnKind.Chat, steps = 2))
+    drive(j, script): Unit
+    assertEquals(script.mustAnswer.toVector, Vector(false, false, true))
+    assertEquals(
+      turn(j),
+      Vector(
+        Entry.StepStarted(0),
+        Entry.Unparsed("Bad format.", "A"),
+        Entry.StepStarted(1),
+        Entry.Unparsed("Bad format.", "B"),
+        Entry.StepStarted(2),
+        // An empty start adds nothing to the error.
+        Entry.TurnEnded(TurnOutcome.Failed("Bad format."))
+      )
+    )
+  }
+
+  test("Drive: a stop during a call whose reply did not parse ends the turn Aborted, also at the last step") {
+    for steps <- Vector(1, 3) do
+      val j       = journal()
+      val stopped = new TurnEffects:
+        def callPolicy(mustAnswer: Boolean): Either[String | UnparsedReply, PolicyReply] =
+          j.run(Command.Abort("FAKE-STOP"), Source.User): Unit
+          unparsed("FAKE-PARSE-ERROR", "FAKE-START")
+        def runCell(cell: Long, code: String): CellResult = done
+      open(j, config(steps = steps))
+      drive(j, stopped): Unit
+      assertEquals(
+        turn(j),
+        Vector(Entry.StepStarted(0), Entry.StopRequested("FAKE-STOP"), Entry.TurnEnded(TurnOutcome.Aborted)),
+        s"$steps steps"
+      )
   }
 
   test("Drive: a stop during a cell ends the turn with Aborted, and the open effect gets Unknown") {

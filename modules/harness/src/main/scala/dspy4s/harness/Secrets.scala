@@ -87,6 +87,7 @@ final class Secrets private (initial: Map[String, String]) derives CanEqual:
         // A derivation and a build number hold no text.
         case Entry.DerivedRead(_, _)      => entry
         case Entry.PromptRecorded(fields) => Entry.PromptRecorded(fields.map(promptField))
+        case Entry.Unparsed(error, start) => Entry.Unparsed(maskText(error), maskText(start))
         // A proof of native reasoning holds the names of a pair and a path, and no text of a reply.
         case Entry.ReasoningProved(p) => Entry.ReasoningProved(p.copy(
             provider = maskText(p.provider),

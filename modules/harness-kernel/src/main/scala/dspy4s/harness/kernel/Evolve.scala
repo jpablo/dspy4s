@@ -27,6 +27,8 @@ private[kernel] def routed(s: SessionState, logged: Logged): Either[EntryRefused
       Running.of(turnState(c, live, p, st)).map(_.note(e))
     case (Life.InTurn(live, p: Phase.InPolicy, st), Entry.Acted(reasoning, text, code)) =>
       Running.of(turnState(c, live, p, st)).map(_.act(reasoning, text, code))
+    case (Life.InTurn(live, p: Phase.InPolicy, st), Entry.Unparsed(error, start)) =>
+      Running.of(turnState(c, live, p, st)).map(_.unparsed(error, start))
     case (Life.InTurn(live, p: Phase.InCell, st), Entry.EffectStarted(_, op, args)) =>
       Running.of(turnState(c, live, p, st)).map(_.startCall(op, args))
     case (Life.InTurn(live, p: Phase.InCell, st), Entry.EffectDone(id, result)) =>
@@ -107,7 +109,9 @@ private[kernel] def committable(entry: Entry): Boolean =
     case Entry.ScopeRecorded(_, _) | Entry.Releasing(_) | Entry.Released(_) | Entry.StepStarted(_) |
         Entry.Acted(_, _, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.EffectStarted(_, _, _) |
         Entry.EffectDone(_, _) | Entry.Observed(_, _, _) | Entry.TurnEnded(_) | Entry.ReasoningProved(_) => true
-    case _ => false
+    // A reply that did not parse is the outcome of the call to the policy, as an `Acted` is (9).
+    case Entry.Unparsed(_, _) => true
+    case _                    => false
 
 /** The meta of an entry whose source the fold does not read. */
 private[kernel] val harnessMeta: Meta = Meta(0L, Source.Harness, Taint.Trusted, required = true)

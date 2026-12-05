@@ -1771,3 +1771,112 @@ name = "Mutant: (native) the mask does not reach the file of a proof of native r
 file = "Secrets.scala"
 old = "file = maskText(p.file)"
 new = "file = p.file"
+
+# ── A reply that does not parse (9; the choice of 2026-12-03) ──
+
+[[mutant]]
+name = "Mutant: (unparsed) the policy keeps the JSON fallback of its delegate"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "override def fallback: Option[Adapter] = None"
+new = "override def fallback: Option[Adapter] = delegate.fallback.map(wrap)"
+
+[[mutant]]
+name = "Mutant: (unparsed) a reply that did not parse fails the call"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "case Left(error: ParseError) => Right(Left(HarnessEffects.unparsed(error)))"
+new = "case Left(error: ParseError) => if true then Left(error.message) else Right(Left(HarnessEffects.unparsed(error)))"
+
+[[mutant]]
+name = "Mutant: (unparsed) the start of a reply is not cut"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = """    val shown = if start.length <= ReplyStart then start else s"${textPrefix(start, ReplyStart)} [cut]"
+    UnparsedReply(error.message, shown)"""
+new = """    val shown = if start.length <= ReplyStart * 0 then start else start
+    UnparsedReply(error.message, shown)"""
+
+[[mutant]]
+name = "Mutant: (unparsed) the start of a reply keeps its white space"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "val start = error.raw.fold(\"\")(_.strip)"
+new = "val start = error.raw.fold(\"\")(identity)"
+
+[[mutant]]
+name = "Mutant: (unparsed) a reply that did not parse ends the turn at each step"
+[[mutant.edit]]
+file = "Worker.scala"
+old = "Running.of(asked).filterNot(_.lastStep) match"
+new = "Running.of(asked).filterNot(_ => true) match"
+
+[[mutant]]
+name = "Mutant: (unparsed) a reply that did not parse at the last step goes to the next step"
+[[mutant.edit]]
+file = "Worker.scala"
+old = "Running.of(asked).filterNot(_.lastStep) match"
+new = "Running.of(asked).filterNot(_ => false) match"
+
+[[mutant]]
+name = "Mutant: (unparsed) a reply that did not parse at the last step ends the turn Failed during a stop"
+[[mutant.edit]]
+file = "Worker.scala"
+old = "case None => if !journal.state.stopping then"
+new = "case None => if true then"
+
+[[mutant]]
+name = "Mutant: (unparsed) the error of a turn that failed at its last step has no start of the reply"
+[[mutant.edit]]
+file = "Worker.scala"
+old = "def failure: String = if start.isEmpty then error else s\"${error.stripSuffix(\".\")}. The start of the reply: $start\""
+new = "def failure: String = if start.nonEmpty then error else s\"${error.stripSuffix(\".\")}. The start of the reply: $start\""
+
+[[mutant]]
+name = "Mutant: (unparsed) the mask skips the start of a reply that did not parse"
+[[mutant.edit]]
+file = "Secrets.scala"
+old = "case Entry.Unparsed(error, start) => Entry.Unparsed(maskText(error), maskText(start))"
+new = "case Entry.Unparsed(error, start) => Entry.Unparsed(maskText(error), start)"
+
+[[mutant]]
+name = "Mutant: (unparsed) the mask skips the parse error of a reply that did not parse"
+[[mutant.edit]]
+file = "Secrets.scala"
+old = "case Entry.Unparsed(error, start) => Entry.Unparsed(maskText(error), maskText(start))"
+new = "case Entry.Unparsed(error, start) => Entry.Unparsed(error, maskText(start))"
+
+[[mutant]]
+name = "Mutant: (unparsed) the next step does not see the note of a failed reply"
+[[mutant.edit]]
+file = "Window.scala"
+old = "case Some(FailedReply(note))  => cut((note +: after).mkString(\"\\n\"), max)"
+new = "case Some(FailedReply(note))  => cut((note.take(0) +: after).mkString(\"\\n\").stripPrefix(\"\\n\"), max)"
+
+[[mutant]]
+name = "Mutant: (unparsed) in a chat, a step whose reply did not parse has no note"
+[[mutant.edit]]
+file = "Window.scala"
+old = "w.steps.last.copy(acted = true, text = UnparsedNote.placeholder, cell = failed, actedAt = at)"
+new = "w.steps.last.copy(acted = true, text = UnparsedNote.placeholder, cell = failed.filter(_ => false), actedAt = at)"
+
+[[mutant]]
+name = "Mutant: (unparsed) the history shows the failed step with no fixed text"
+[[mutant.edit]]
+file = "Window.scala"
+old = "steps.dropRight(1) :+ Step(acted = true, UnparsedNote.placeholder, None, failed, at)"
+new = "steps.dropRight(1) :+ Step(acted = true, \"\", None, failed, at)"
+
+[[mutant]]
+name = "Mutant: (unparsed) the time of the last call leaves out a reply that did not parse"
+[[mutant.edit]]
+file = "Context.scala"
+old = "case Entry.Acted(_, _, _) | Entry.Unparsed(_, _) => true"
+new = "case Entry.Acted(_, _, _) | Entry.Unparsed(\"\", \"FAKE\") => true"
+
+[[mutant]]
+name = "Mutant: (unparsed) the note of a failed reply has no start of the reply"
+[[mutant.edit]]
+file = "Context.scala"
+old = "++ Option.when(start.nonEmpty)(s\"The start of the reply: $start\")"
+new = "++ Option.when(start.isEmpty)(s\"The start of the reply: $start\")"

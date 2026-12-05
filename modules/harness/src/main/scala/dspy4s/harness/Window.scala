@@ -18,9 +18,13 @@ import scala.annotation.tailrec
   * The projection of a step:
   *   - the status of the state after the journal, with the times of the open turn (`TurnTimes`);
   *   - the observation: the output of the last cell of the open turn, cut to half of the budget;
-  *   - the history: one message for each earlier step with an `Acted`. A message holds the input field `observation`,
-  *     the output before that step, and the output fields `text` and `code` of the step. Each of the three is cut to an
-  *     eighth of the budget, so the last step fits when the status is short (9). The output field `reasoning` is empty.
+  *   - the history: one message for each earlier step with an `Acted` or an `Unparsed`. A message holds the input field
+  *     `observation`, the output before that step, and the output fields `text` and `code` of the step. Each of the
+  *     three is cut to an eighth of the budget, so the last step fits when the status is short (9). The output field
+  *     `reasoning` is empty.
+  *   - a step whose reply did not parse (`Unparsed`, 9): its message has the text `UnparsedNote.placeholder` and no
+  *     code, and its output is the note of `UnparsedNote.text`, with no time note. So the next step sees that note in
+  *     its observation, and a later step sees it in the history, as the output of a cell.
   *   - the choice of the messages: the messages that fit the rest of the budget stay, oldest first. The newest step
   *     comes first. In a chat, each step that heard a message comes next, newest first, so a long turn keeps the
   *     question of the person (`chat`). Then the other steps come, newest first, until one does not fit. So, of the
@@ -87,9 +91,10 @@ object Window extends ContextStrategy:
     * comes right after a whole output, or after the note of the cut when the cut is in the output. An empty output
     * gives only the note. With no cell, only the texts after it are cut.
     */
-  private def seen(cell: Option[Cell], after: Vector[String], max: Int): String =
+  private def seen(cell: Option[Cell | FailedReply], after: Vector[String], max: Int): String =
     cell match
       case None                     => cut(after.mkString("\n"), max)
+      case Some(FailedReply(note))  => cut((note +: after).mkString("\n"), max)
       case Some(Cell(output, took)) =>
         val note = cellNote(took)
         val kept = cut((output +: after).mkString("\n"), max)
@@ -140,11 +145,13 @@ object Window extends ContextStrategy:
         }
     val stepParts = acted.zipWithIndex.map { (step, k) =>
       val whole = message(seen(before(k), step.heard, max), step.text, step.code, max)
-      // The short form has a note in place of the output of the cell, and keeps the messages that the step heard.
-      val short = before(k).filter(cell => step.heard.nonEmpty && cell.output.nonEmpty).map { cell =>
-        val noted = cell.copy(output = leftOutNote(cell.output.length))
-        message(seen(Some(noted), step.heard, max), step.text, step.code, max)
-      }
+      // The short form has a note in place of the output of the cell, and keeps the messages that the step heard. The
+      // note of a reply that did not parse is short, so it has no short form.
+      val short =
+        before(k).collect { case cell: Cell if step.heard.nonEmpty && cell.output.nonEmpty => cell }.map { cell =>
+          val noted = cell.copy(output = leftOutNote(cell.output.length))
+          message(seen(Some(noted), step.heard, max), step.text, step.code, max)
+        }
       Part(turnParts.size + k, step.heard.nonEmpty, whole, short)
     }
     val history = fitted(turnParts, stepParts, budget - status.length - observation.length)
@@ -192,14 +199,15 @@ object Window extends ContextStrategy:
   private final case class ChatTurn(heard: Vector[String], reply: String)
 
   /** A step of the open turn of a chat: the messages before it, its text and code, the output of its cell with its
-    * time, and the time of its `Acted`.
+    * time, and the time of its `Acted`. `acted` is true when the step has the outcome of its call: an `Acted`, or an
+    * `Unparsed` with the note of the failed reply in place of the cell (9).
     */
   private final case class ChatStep(
       heard  : Vector[String],
       acted  : Boolean,
       text   : String,
       code   : Option[String],
-      cell   : Option[Cell],
+      cell   : Option[Cell | FailedReply],
       actedAt: Long
   )
 
@@ -225,6 +233,10 @@ object Window extends ContextStrategy:
         case Entry.Acted(_, text, code) if w.steps.nonEmpty =>
           val step = w.steps.last.copy(acted = true, text = text, code = code, actedAt = at)
           w.copy(steps = w.steps.dropRight(1) :+ step, last = text)
+        case Entry.Unparsed(error, start) if w.steps.nonEmpty =>
+          val failed = Some(FailedReply(UnparsedNote.text(error, start)))
+          val step   = w.steps.last.copy(acted = true, text = UnparsedNote.placeholder, cell = failed, actedAt = at)
+          w.copy(steps = w.steps.dropRight(1) :+ step)
         case Entry.Observed(output, _, _) if w.steps.nonEmpty =>
           val step = w.steps.last
           w.copy(steps = w.steps.dropRight(1) :+ step.copy(cell = Some(Cell(output, at - step.actedAt))))
@@ -255,10 +267,20 @@ object Window extends ContextStrategy:
   /** The output of a cell, and its time in milliseconds: the time of its `Observed` minus the time of its `Acted`. */
   private final case class Cell(output: String, took: Long)
 
+  /** The output of a step whose reply did not parse: the note of `UnparsedNote.text`, with no time note (9). */
+  private final case class FailedReply(note: String)
+
   /** One step of the open turn: its text and code, the output of its cell with its time when the cell ran, and the time
-    * of its `Acted`.
+    * of its `Acted`. `acted` is true when the step has the outcome of its call: an `Acted`, or an `Unparsed` with the
+    * note of the failed reply in place of the cell (9).
     */
-  private final case class Step(acted: Boolean, text: String, code: Option[String], cell: Option[Cell], actedAt: Long)
+  private final case class Step(
+      acted  : Boolean,
+      text   : String,
+      code   : Option[String],
+      cell   : Option[Cell | FailedReply],
+      actedAt: Long
+  )
 
   /** The steps after the last `TurnStarted`. */
   private def openTurn(journal: Vector[Logged]): Vector[Step] =
@@ -266,8 +288,11 @@ object Window extends ContextStrategy:
     turn.foldLeft(Vector.empty[Step]) { (steps, logged) =>
       val at = logged.meta.atMillis
       logged.entry match
-        case Entry.StepStarted(_)                           => steps :+ Step(acted = false, "", None, None, at)
-        case Entry.Acted(_, text, code)                     => steps.dropRight(1) :+ Step(acted = true, text, code, None, at)
+        case Entry.StepStarted(_)         => steps :+ Step(acted = false, "", None, None, at)
+        case Entry.Acted(_, text, code)   => steps.dropRight(1) :+ Step(acted = true, text, code, None, at)
+        case Entry.Unparsed(error, start) =>
+          val failed = Some(FailedReply(UnparsedNote.text(error, start)))
+          steps.dropRight(1) :+ Step(acted = true, UnparsedNote.placeholder, None, failed, at)
         case Entry.Observed(output, _, _) if steps.nonEmpty =>
           steps.dropRight(1) :+ steps.last.copy(cell = Some(Cell(output, at - steps.last.actedAt)))
         case _ => steps

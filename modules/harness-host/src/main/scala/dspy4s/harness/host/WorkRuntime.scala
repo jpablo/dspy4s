@@ -326,7 +326,7 @@ private final class WorkActivation(
 ) extends Activation:
 
   val effects: TurnEffects = new TurnEffects:
-    def callPolicy(mustAnswer: Boolean): Either[String, PolicyReply] =
+    def callPolicy(mustAnswer: Boolean): Either[String | UnparsedReply, PolicyReply] =
       RuntimeEnvironment.withContext(context)(inner.callPolicy(mustAnswer))
     def runCell(cell: Long, code: String): CellResult =
       RuntimeEnvironment.withContext(context)(inner.runCell(cell, code))

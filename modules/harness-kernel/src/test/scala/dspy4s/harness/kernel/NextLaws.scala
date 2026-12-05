@@ -72,6 +72,36 @@ class NextLaws extends ScalaCheckSuite:
     assertEquals(nextPlan(done), Plan.CallPolicy(1, mustAnswer = false))
   }
 
+  test("Next rules: after a reply that did not parse, next calls the policy for the next step") {
+    val failed = after(Entry.StepStarted(0), Entry.Unparsed("Missing required output field: code", "Here"))
+    assertEquals(nextPlan(failed), Plan.CallPolicy(1, mustAnswer = false))
+  }
+
+  test("Next rules: the last step is the step steps of a chat and the step steps - 1 of a program call") {
+    import Moves.lastStep
+    def lastOf(kind: TurnKind, steps: Int): Vector[Boolean] =
+      val c = config(kind = kind, steps = steps)
+      // Each step before the step `i` had a reply that did not parse, so `next` called the policy again.
+      (0 to steps).toVector.filter(i => i < steps || kind == TurnKind.Chat).map { i =>
+        val before = (0 until i).flatMap(n => Vector(Entry.StepStarted(n), Entry.Unparsed("e", "")))
+        val s      = folded(journal((turnEntries(c) ++ before :+ Entry.StepStarted(i))*))
+        s.asPolicy.flatMap(Running.of).fold(fail(s"no call to the policy at the step $i"))(_.lastStep)
+      }
+    assertEquals(lastOf(TurnKind.Chat, 2), Vector(false, false, true))
+    assertEquals(lastOf(TurnKind.Program, 2), Vector(false, true))
+  }
+
+  property("Next rules: lastStep is true when next gives no call to the policy after an Unparsed of the step") {
+    import Moves.{lastStep, unparsed}
+    forAll(schedules) { run =>
+      for s <- everyState(run); r <- s.asPolicy.flatMap(Running.of) do
+        val later = next(r.unparsed("e", "s").after) match
+          case Next.CallPolicy(_, _) => true
+          case _                     => false
+        assertEquals(r.lastStep, !later, s"${r.turn.life.phase} in a ${s.config.kind} of ${s.config.steps} steps")
+    }
+  }
+
   /** The turn of `s` after a `StopRequested`. A turn that stops already gets no second one, as from `decide`. */
   private def stoppedOf(s: SessionState): SessionState =
     if s.stopping then s else commit(s, Vector(Entry.StopRequested("stop")))
@@ -95,6 +125,7 @@ class NextLaws extends ScalaCheckSuite:
         val intents = Vector(
           Entry.StepStarted(step),
           Entry.Acted("", "", Some("1")),
+          Entry.Unparsed("e", "s"),
           Entry.EffectStarted(EffectId(cellNow, 1000), "write", Json.Null)
         )
         for intent <- intents do

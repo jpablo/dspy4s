@@ -255,6 +255,21 @@ class InspectorLaws extends ScalaCheckSuite:
     assertEquals(EntryViews.summary(Entry.ReasoningProved(written)), Html.escape(written.words))
   }
 
+  test("Inspect: an Unparsed gives its parse error in its card, its summary and its words, as a part of a step (9)") {
+    val error  = "Missing required output field: text"
+    val start  = "Here are <two> cells.\n```scala"
+    val logged = Logged(7L, Meta(Start, Source.Harness, Taint.Trusted, true), Entry.Unparsed(error, start))
+    val words  = "<p>The reply did not follow the field format, so no cell ran.</p>" +
+      s"""<p class="error">${Html.escape(error)}</p>"""
+    assertEquals(EntryViews.card(logged), words + s"<pre>${Html.escape(start)}</pre>")
+    // A reply with no start, for example an empty reply, has no block for the start.
+    assertEquals(EntryViews.card(logged.copy(entry = Entry.Unparsed(error, ""))), words)
+    assertEquals(EntryViews.depth(logged.entry), 2)
+    assertEquals(EntryViews.summary(logged.entry), Html.escape(s"The reply did not follow the field format · $error"))
+    val row = SessionFile.Row(7L, true, "", Right(logged))
+    assertEquals(Story.words(row), Some(("Reply not parsed", s"${Html.minute(Start)} · $error")))
+  }
+
   test("Inspect: the card of an Activated gives the mode, the guard, the limits and the sandbox of the activation") {
     val facts = HostFacts(
       Limits(30_000L, Some(900_000L), 10_000, 300, 600, 4_000, 40_000, 60, 0, 4, 2, Some(TurnLimit.AtMost(8))),
@@ -1031,6 +1046,7 @@ object InspectorLaws:
         f     <- text
         wrote <- Gen.oneOf(true, false)
       yield Entry.ReasoningProved(ReasoningProof("fake", m, sign, f, wrote)),
+      for e <- text; s <- text yield Entry.Unparsed(e, s),
       text.map(t => Entry.Releasing(Vector(ReleaseItem.Keep(t, "fake")))),
       text.map(t => Entry.Released(ReleaseStep(ReleaseItem.Keep(t, "fake"), ReleaseResult.Failed(t)))),
       Gen.oneOf(

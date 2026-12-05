@@ -284,6 +284,29 @@ class DecideLaws extends ScalaCheckSuite:
     assertEquals(decide(commitOf(stopped, outcome), stopped), Right(Vector(outcome)))
   }
 
+  // A reply that does not parse is the result of its step (CODE_HARNESS_DESIGN.md, 9; the choice of 2026-12-03).
+  private def unparsed: Entry = Entry.Unparsed("Missing required output field: code", "Here are two cells.")
+
+  test("Decide table: a Commit of Unparsed in the call to the policy commits it, and the turn goes to the next step") {
+    val asked = commit(inTurn, Vector(Entry.StepStarted(0)))
+    assertEquals(decide(commitOf(asked, unparsed), asked), Right(Vector(unparsed)))
+    val after = commit(asked, Vector(unparsed))
+    assertEquals(after.position, Position.BeforeStep(1))
+    assertEquals(after.open, Map.empty)
+  }
+
+  test("Decide table: Unparsed is refused outside the call to the policy, and in a turn that stops") {
+    val stopping = commit(inTurn, Vector(Entry.StepStarted(0), Entry.StopRequested("stop")))
+    for s <- Vector(idle, inTurn, inCell, stopping, ended) do
+      assertEquals(checkedMove(s, unparsed).left.map(_.entry), Left(unparsed), s.life.productPrefix)
+    // A move from before the stop is refused too, so the stop ends the turn `Aborted`.
+    val asked = commit(inTurn, Vector(Entry.StepStarted(0)))
+    assertEquals(
+      decide(Command.Commit(Vector(moveOf(asked, unparsed))), stopping),
+      Left(Rejection.OutOfOrder(unparsed))
+    )
+  }
+
   test("Decide table: EffectStarted needs an EffectId of the current cell") {
     val late = Entry.EffectStarted(EffectId(cell - 1, 0), "write", args)
     assertEquals(checkedMove(inCell, late).left.map(_.entry), Left(late))

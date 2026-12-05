@@ -13,6 +13,16 @@ import scala.util.Try
   */
 final case class PolicyReply(reasoning: String, text: String, code: Option[String]) derives CanEqual
 
+/** A reply of the policy that did not parse (CODE_HARNESS_DESIGN.md, 9): the message of the parse error, and the start
+  * of the reply, cut and with no white space at its two ends. It is the result of its step, and no cell runs.
+  */
+final case class UnparsedReply(error: String, start: String) derives CanEqual:
+
+  /** The error text of a turn that fails at its last step: the message, and the start of the reply when it is not
+    * empty.
+    */
+  def failure: String = if start.isEmpty then error else s"${error.stripSuffix(".")}. The start of the reply: $start"
+
 /** The result of one cell (4.6). `writes` holds the store writes of a cell that completed. A cell that did not complete
   * has no writes (6).
   */
@@ -24,7 +34,7 @@ final case class CellResult(output: String, outcome: CellOutcome, writes: Map[St
   * reads the log of the journal, so `callPolicy` takes only `mustAnswer`.
   */
 trait TurnEffects:
-  def callPolicy(mustAnswer: Boolean): Either[String, PolicyReply]
+  def callPolicy(mustAnswer: Boolean): Either[String | UnparsedReply, PolicyReply]
   def runCell(cell         : Long, code: String): CellResult
 
   /** The answer of the `goal` leaf about `goal` after the last turn, with `blocker`, the blocker of the last check
@@ -54,8 +64,9 @@ trait Journal:
   * what comes, and the journal holds each result.
   *
   *   - `CallPolicy`: `StepStarted`, then the `Acted` of the reply from the policy. The policy runs only when the
-  *     journal accepts the `StepStarted`. A failed call ends the turn with `TurnEnded(Failed)`, apart from a call that
-  *     fails during a stop: then `next` ends the turn `Aborted`.
+  *     journal accepts the `StepStarted`. A reply that did not parse gives `Unparsed` in place of the `Acted`, so the
+  *     next step comes (9). At the last step (`Moves.lastStep`) it ends the turn with `TurnEnded(Failed)`, as a failed
+  *     call does, apart from a call that fails during a stop: then `next` ends the turn `Aborted`.
   *   - `RunCell`: the cell, then `finishCell`: `EffectDone(Unknown)` for each effect that a stop left open, and
   *     `Observed`.
   *   - `End`: the moves of `closeTurn`.
@@ -85,8 +96,15 @@ def drive(journal: Journal, effects: TurnEffects): SessionState =
           case Right(reply) => Running.of(asked).foreach { r =>
               journal.run(Command.Commit(Vector(r.act(reply.reasoning, reply.text, reply.code))), Source.Policy): Unit
             }
+          // A reply that did not parse is the result of its step, and the next step tells the model (9). At the last step,
+          // it ends the turn. The journal refuses the entry in a turn that stops, and the stop ends the turn `Aborted`.
+          case Left(unparsed: UnparsedReply) => Running.of(asked).filterNot(_.lastStep) match
+              case Some(r) =>
+                journal.run(Command.Commit(Vector(r.unparsed(unparsed.error, unparsed.start))), Source.Policy): Unit
+              case None => if !journal.state.stopping then
+                  journal.commit(asked.endTurn(TurnOutcome.Failed(unparsed.failure))): Unit
           // A call that a stop cut fails, and the stop ends the turn `Aborted` in the next round (10.3).
-          case Left(error) =>
+          case Left(error: String) =>
             if !journal.state.stopping then journal.commit(asked.endTurn(TurnOutcome.Failed(error))): Unit
       }
       drive(journal, effects)

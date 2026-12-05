@@ -1905,3 +1905,89 @@ new = "Entry.GoalLoopStarted(_) | Entry.GoalChecked(_) | Entry.GoalLoopEnded(_) 
 file = "EntryViews.scala"
 old = "Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => 2"
 new = "Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.ReasoningProved(_) => 2"
+
+# ── A reply that does not parse (docs/code-harness/CODE_HARNESS_DESIGN.md, 9) ──
+
+[[mutant]]
+name = "Mutant: (unparsed) an Unparsed is not a part of a step in the tree"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "case Entry.Unparsed(_, _) => 2"
+new = "case Entry.Unparsed(_, _) => 1"
+
+[[mutant]]
+name = "Mutant: (unparsed) the card of an Unparsed has no start of the reply"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = '(if start.isEmpty then "" else s"<pre>${escape(start)}</pre>")'
+new = '(if start.nonEmpty then "" else s"<pre>${escape(start)}</pre>")'
+
+[[mutant]]
+name = "Mutant: (unparsed) the card of an Unparsed does not escape the parse error"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = '''s"""<p class="error">${escape(error)}</p>"""'''
+new = '''s"""<p class="error">$error</p>"""'''
+
+[[mutant]]
+name = "Mutant: (unparsed) the line of an Unparsed has no parse error"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = 'case Entry.Unparsed(error, _)             => text(s"$UnparsedWords · $error")'
+new = 'case Entry.Unparsed(error, _)             => text(UnparsedWords + error.take(0))'
+
+[[mutant]]
+name = "Mutant: (unparsed) an Unparsed has no words"
+[[mutant.edit]]
+file = "Story.scala"
+old = '''case Entry.Unparsed(error, _)      => Some(("Reply not parsed", s"$minute · ${first(error)}"))'''
+new = '''case Entry.Unparsed(error, _)      => Option.when(error.isEmpty)(("Reply not parsed", minute))'''
+
+[[mutant]]
+name = "Mutant: (unparsed) the chat shows an Unparsed outside a turn"
+[[mutant.edit]]
+file = "Story.scala"
+old = "Entry.Observed(_, _, _) | Entry.TurnEnded(_) | Entry.Unparsed(_, _)"
+new = "Entry.Observed(_, _, _) | Entry.TurnEnded(_)"
+
+[[mutant]]
+name = "Mutant: (unparsed) a reply that did not parse is a NOTE of its step"
+[[mutant.edit]]
+file = "Story.scala"
+old = "case (Some(t), Some(Entry.Unparsed(_, _))) if t.steps.nonEmpty         => reply(t, row)"
+new = "case (Some(t), Some(Entry.Unparsed(_, _))) if t.steps.nonEmpty         => t.parts += Part.Note(row): Unit"
+
+[[mutant]]
+name = "Mutant: (unparsed) a reply that did not parse is not an error of its turn"
+[[mutant.edit]]
+file = "Story.scala"
+old = "case Part.Model(_, Some(row)) => unparsedOf(row).nonEmpty"
+new = "case Part.Model(_, Some(row)) => unparsedOf(row).nonEmpty && false"
+
+[[mutant]]
+name = "Mutant: (unparsed) the MODEL row of a reply that did not parse is not bad"
+[[mutant.edit]]
+file = "Story.scala"
+old = 'row("MODEL", s"${escape(EntryViews.UnparsedWords)} · $sum", more + reply, numbers(None, None), bad = true)'
+new = 'row("MODEL", s"${escape(EntryViews.UnparsedWords)} · $sum", more + reply, numbers(None, None), bad = false)'
+
+[[mutant]]
+name = "Mutant: (unparsed) the MODEL row of a reply that did not parse does not escape the start"
+[[mutant.edit]]
+file = "Story.scala"
+old = '''if start.isEmpty then "" else s"""<details><summary>reply</summary><pre>${escape(start)}</pre></details>"""'''
+new = '''if start.isEmpty then "" else s"""<details><summary>reply</summary><pre>$start</pre></details>"""'''
+
+[[mutant]]
+name = "Mutant: (unparsed) the list of the steps shows no mark for a reply that did not parse"
+[[mutant.edit]]
+file = "Story.scala"
+old = "val run = failure.fold(ran) { error =>"
+new = "val run = failure.filter(_ => false).fold(ran) { error =>"
+
+[[mutant]]
+name = "Mutant: (unparsed) the list of the steps shows Working for a reply that did not parse"
+[[mutant.edit]]
+file = "Story.scala"
+old = "else if failure.nonEmpty then EntryViews.UnparsedWords"
+new = "else if failure.nonEmpty && false then EntryViews.UnparsedWords"

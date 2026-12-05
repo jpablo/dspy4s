@@ -13,7 +13,6 @@ import org.scalacheck.Gen
 import org.scalacheck.Prop.forAllNoShrink
 
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicInteger
 import scala.jdk.CollectionConverters.*
 
 import Models.*
@@ -271,7 +270,7 @@ class DraftLaws extends ScalaCheckSuite:
   // ── The call to the policy ──
 
   /** The reply of `callPolicy` of new effects with `model` and `drafts`, after one `StepStarted`. */
-  private def policyReply(model: LanguageModel, drafts: Option[Drafts]): Either[String, PolicyReply] =
+  private def policyReply(model: LanguageModel, drafts: Option[Drafts]): Either[String | UnparsedReply, PolicyReply] =
     val journal = Support.journal()
     Support.open(journal)
     journal.commitEntries(Entry.StepStarted(0)): Unit
@@ -313,27 +312,25 @@ class DraftLaws extends ScalaCheckSuite:
     assertEquals(model.streams.get, 1)
   }
 
-  test(
-    "Draft: callPolicy gives the same step with drafts and with none, also with the call of the fallback adapter"
-  ) {
-    // Two `scala` fences fit no rule of `PolicyAdapter.values`, so the JSON fallback makes a second model call.
-    val first                                        = "FAKE-FIRST\n\n```scala\nval y = 1\n```\n\n```scala\nval z = 2\n```"
-    val second                                       = """{"reasoning": "a fake thought", "text": "FAKE-SECOND", "code": null}"""
-    def model(gate: Int => Unit = _ => ()): StreamLm =
-      val n = AtomicInteger(0)
-      StreamLm(_ => Right(if n.getAndIncrement() == 0 then first else second), size = 6, gate = gate)
-    val plain  = model()
-    val alone  = policyReply(plain, None)
-    val drafts = Drafts()
-    val seen   = ConcurrentLinkedQueue[Option[Draft]]()
-    val shown  = model(_ => seen.add(drafts.current): Unit)
+  test("Draft: callPolicy gives the same reply that did not parse with drafts and with none, with one model call") {
+    // Two `scala` fences fit no rule of `PolicyAdapter.values`. Until 2026-12-03 the JSON fallback then made a second
+    // model call with a new draft. Now the policy has no fallback adapter, so the reply is the result of its step, with
+    // one model call (CODE_HARNESS_DESIGN.md, 9).
+    val reply                                        = "FAKE-FIRST\n\n```scala\nval y = 1\n```\n\n```scala\nval z = 2\n```"
+    def model(gate: Int => Unit = _ => ()): StreamLm = StreamLm(_ => Right(reply), size = 6, gate = gate)
+    val plain                                        = model()
+    val alone                                        = policyReply(plain, None)
+    val drafts                                       = Drafts()
+    val seen                                         = ConcurrentLinkedQueue[Option[Draft]]()
+    val shown                                        = model(_ => seen.add(drafts.current): Unit)
     assertEquals(policyReply(shown, Some(drafts)), alone)
-    assertEquals(alone.map(_.text), Right("FAKE-SECOND"))
-    assertEquals((plain.calls.get, plain.streams.get), (2, 0))
-    assertEquals((shown.calls.get, shown.streams.get), (0, 2))
-    // The draft of the second model call has no text of the first one.
-    val last = seen.asScala.toVector.flatten.dropWhile(d => !d.reply.startsWith("{")).drop(1)
-    assert(last.nonEmpty && last.forall(!_.reply.contains("FAKE-FIRST")), seen.toString)
+    alone match
+      case Left(UnparsedReply(_, start)) => assertEquals(start, reply)
+      case other                         => fail(s"no reply that did not parse: $other")
+    assertEquals((plain.calls.get, plain.streams.get), (1, 0))
+    assertEquals((shown.calls.get, shown.streams.get), (0, 1))
+    assertEquals(drafts.current, None)
+    assert(seen.asScala.toVector.flatten.forall(d => reply.startsWith(d.reply)), seen.toString)
   }
 
   test("Draft: callPolicy with drafts and a model that does not stream gives the same step and no draft") {

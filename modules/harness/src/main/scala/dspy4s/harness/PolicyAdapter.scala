@@ -15,9 +15,11 @@ import scala.util.matching.Regex
   * the middle of a line with a fence after it goes to a line of its own, and a near-marker becomes an exact marker, for
   * example `[[ ## completed ##]]` with no space before `]]`. Then `delegate` parses that reply. When the parse of
   * `delegate` gives a `ParseError`, the last rule reads the reply as a step (`PolicyAdapter.values`). When that rule
-  * fits, its values are the result, so the call needs no fallback and no second model call. Else the error of
-  * `delegate` stays. The fallback of `delegate` gets the same rules (`DelegatingAdapter.wrap`). Each other member comes
-  * from `delegate`. The other leaves of the harness get only the repair of the markers (`MarkerAdapter`).
+  * fits, its values are the result. Else the error of `delegate` stays. This adapter has no fallback, so a call makes
+  * one model call: a reply that does not parse is the result of its step, and the next step tells the model (the choice
+  * of 2026-12-03). In the live session de4b77a3, the JSON fallback call of the chat adapter lost the code of a step.
+  * Each other member comes from `delegate`. The other leaves of the harness get only the repair of the markers
+  * (`MarkerAdapter`), and they keep the fallback of `delegate`.
   *
   * The format of `delegate` gets one change: the fixed fields (`PolicyAdapter.Fixed`) go to the end of the system
   * message, so the endpoint can reuse the start of each request of a turn from its cache (`format`).
@@ -29,6 +31,9 @@ import scala.util.matching.Regex
 private[harness] final case class PolicyAdapter(delegate: Adapter) extends DelegatingAdapter:
 
   override protected def wrap(next: Adapter): Adapter = PolicyAdapter(next)
+
+  /** None: a policy reply that does not parse goes back to the model at the next step (CODE_HARNESS_DESIGN.md, 9). */
+  override def fallback: Option[Adapter] = None
 
   /** The prompt of `delegate` for the inputs with no fixed field, with the fixed fields that are not empty at the end
     * of its system message, after `FixedHeader` (docs/code-harness/PROMPT_PARTS.md, 4.4).

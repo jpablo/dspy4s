@@ -15,7 +15,7 @@ import Html.escape
   */
 enum Part:
 
-  /** The policy calls of a step, and the `Acted` of the last one. */
+  /** The policy calls of a step, and the `Acted` or the `Unparsed` of the last one. */
   case Model(calls: Vector[Exchange], acted: Option[Row])
 
   /** The code of an `Acted`. */
@@ -295,11 +295,10 @@ object Story:
           turn = None
         case (Some(t), Some(Entry.StepStarted(_)))                        => t.steps += ((row, ArrayBuffer[Part]())): Unit
         case (Some(t), Some(Entry.Acted(_, _, code))) if t.steps.nonEmpty =>
-          val parts = t.parts
-          parts.lastOption match
-            case Some(Part.Model(calls, None)) => parts(parts.size - 1) = Part.Model(calls, Some(row))
-            case _                             => parts += Part.Model(Vector.empty, Some(row)): Unit
-          if code.exists(_.trim.nonEmpty) then parts += Part.Cell(row): Unit
+          reply(t, row)
+          if code.exists(_.trim.nonEmpty) then t.parts += Part.Cell(row): Unit
+        // A reply that did not parse has no cell (docs/code-harness/CODE_HARNESS_DESIGN.md, 9).
+        case (Some(t), Some(Entry.Unparsed(_, _))) if t.steps.nonEmpty         => reply(t, row)
         case (Some(t), Some(Entry.EffectStarted(_, _, _))) if t.steps.nonEmpty => t.parts += Part.Call(row, None): Unit
         case (Some(t), Some(Entry.EffectDone(id, _))) if t.steps.nonEmpty      =>
           val parts = t.parts
@@ -317,6 +316,13 @@ object Story:
           else parts += Part.Note(row): Unit
         case (Some(t), Some(Entry.Observed(_, _, _))) if t.steps.nonEmpty => t.parts += Part.Output(row): Unit
         case (Some(t), _)                                                 => t.parts += Part.Note(row): Unit
+
+    /** Puts the reply `row` of the policy in the `Model` of its calls, or in a new `Model` when it has none. */
+    private def reply(t: OpenTurn, row: Row): Unit =
+      val parts = t.parts
+      parts.lastOption match
+        case Some(Part.Model(calls, None)) => parts(parts.size - 1) = Part.Model(calls, Some(row))
+        case _                             => parts += Part.Model(Vector.empty, Some(row)): Unit
 
     private def callPart(x: Exchange): Part =
       if x.predictor.contains("policy") then Part.Model(Vector(x), None)
@@ -351,6 +357,10 @@ object Story:
       case _                                          => false
     }
 
+  /** The parse error and the start of a reply that did not parse, or none for another row (9). */
+  private def unparsedOf(row: Row): Option[(String, String)] =
+    row.logged.toOption.map(_.entry).collect { case Entry.Unparsed(error, start) => (error, start) }
+
   private[inspect] def failedExchange(x: Exchange): Boolean = x.error.nonEmpty || x.status.exists(_ != 200L)
 
   /** True for the outcome of a cell that did not end well: each outcome but `Ok` and `Submitted`. */
@@ -365,6 +375,7 @@ object Story:
     val errors = parts.count {
       case Part.Output(row)         => outcomeOf(row).exists(failedOutcome)
       case Part.Call(_, Some(done)) => failedCall(done)
+      case Part.Model(_, Some(row)) => unparsedOf(row).nonEmpty
       case _                        => false
     } + turn.exchanges.count(failedExchange)
     Summary(
@@ -422,6 +433,15 @@ object Story:
   private def row(kind: String, summary: String, more: String, cells: String, bad: Boolean = false): String =
     s"""<div class="r k-${kind.toLowerCase(Locale.ROOT)}${if bad then " bad" else ""}">""" +
       s"""<span class="kind">$kind</span><div class="sum">$summary$more</div>$cells</div>"""
+
+  /** The MODEL row of a reply that did not parse (9): a bad row with the first line of its parse error. A click shows
+    * the whole error and the start of the reply.
+    */
+  private def unparsedRow(error: String, start: String): String =
+    val (sum, more) = short(error)
+    val reply       =
+      if start.isEmpty then "" else s"""<details><summary>reply</summary><pre>${escape(start)}</pre></details>"""
+    row("MODEL", s"${escape(EntryViews.UnparsedWords)} · $sum", more + reply, numbers(None, None), bad = true)
 
   /** A text in short: its first line, cut at `limit` characters, and a click for the whole text. */
   private def short(text: String, limit: Int = 160): (String, String) =
@@ -519,7 +539,7 @@ object Story:
             Entry.ScopeRecorded(_, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _, _) |
             Entry.TurnStarted |
             Entry.StepStarted(_) | Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | Entry.EffectDone(_, _) |
-            Entry.Observed(_, _, _) | Entry.TurnEnded(_)
+            Entry.Observed(_, _, _) | Entry.TurnEnded(_) | Entry.Unparsed(_, _)
           ) => None
       case _ => words(row)
 
@@ -568,6 +588,7 @@ object Story:
           case Entry.DerivedRead(_, _)       => None
           case Entry.PromptRecorded(_)       => None
           case Entry.ReasoningProved(proof)  => Some(("Native reasoning", s"$minute · ${proof.words}"))
+          case Entry.Unparsed(error, _)      => Some(("Reply not parsed", s"$minute · ${first(error)}"))
 
   /** The words of the outcome of a cell. */
   private def outcomeWords(outcome: CellOutcome): String =
@@ -592,6 +613,9 @@ object Story:
   private def parts(session: SessionId, all: Vector[Part]): String =
     all.zipWithIndex.map { (part, i) =>
       part match
+        case Part.Model(calls, Some(row)) if unparsedOf(row).nonEmpty =>
+          // A reply that did not parse is a bad MODEL row after its requests (9).
+          calls.map(httpRow(session, _)).mkString + unparsedOf(row).fold("")(unparsedRow)
         case Part.Model(calls, acted) =>
           val act         = acted.flatMap(_.logged.toOption).map(_.entry).collect { case a: Entry.Acted => a }
           val text        = act.map(_.text).getOrElse("")
@@ -744,15 +768,16 @@ object Story:
     val lines = turn.steps.zipWithIndex.map { (step, k) =>
       val acted = step.parts.collectFirst { case Part.Model(_, Some(a)) => a }.flatMap(_.logged.toOption)
         .map(_.entry).collect { case a: Entry.Acted => a }
-      val cell   = step.parts.collectFirst { case Part.Cell(a) => a }
-      val output = step.parts.collectFirst { case Part.Output(o) => o }
-      val failed = output.flatMap(outcomeOf).exists(failedOutcome) || step.parts.exists {
+      val cell    = step.parts.collectFirst { case Part.Cell(a) => a }
+      val failure = step.parts.collectFirst { case Part.Model(_, Some(row)) => unparsedOf(row) }.flatten.map(_._1)
+      val output  = step.parts.collectFirst { case Part.Output(o) => o }
+      val failed  = output.flatMap(outcomeOf).exists(failedOutcome) || step.parts.exists {
         case Part.Call(_, Some(done)) => failedCall(done)
         case _                        => false
       }
       val code = cell.flatMap(_.logged.toOption).map(_.entry).collect { case Entry.Acted(_, _, Some(c)) => c }
       val out  = output.flatMap(_.logged.toOption).map(_.entry).collect { case Entry.Observed(o, _, _) => o }
-      val run  = cell.fold("") { _ =>
+      val ran  = cell.fold("") { _ =>
         val mark =
           if output.isEmpty then """<span class="run">…</span>"""
           else if failed then """<span class="bad">✗</span>"""
@@ -760,8 +785,13 @@ object Story:
         val result = out.flatMap(firstLine(_, 100)).fold("")(o => s" → ${escape(o)}")
         s"""<span class="c">$mark ${escape(code.flatMap(firstLine(_, 120)).getOrElse(""))}$result</span>"""
       }
+      // A reply that did not parse has a ✗ and the first line of its parse error, in the place of a cell (9).
+      val run = failure.fold(ran) { error =>
+        s"""<span class="c"><span class="bad">✗</span> ${escape(firstLine(error, 120).getOrElse(""))}</span>"""
+      }
       val text =
         if cell.isEmpty && k == turn.steps.size - 1 && replied(turn) then "The reply"
+        else if failure.nonEmpty then EntryViews.UnparsedWords
         else acted.fold("Working")(a => firstLine(a.text, 200).getOrElse(""))
       s"""<div class="bstep"><span class="i">${stepNumber(
           step,
