@@ -22,6 +22,22 @@ final case class Reading(
 /** The chat view of an exchange (5.4): the request as messages, and the reply as the model reads it. */
 object Chat:
 
+  /** The observation in the current user message of a recorded policy request. Earlier messages are history. */
+  def policyObservation(x: Exchange): Option[String] =
+    for
+      body     <- Json.parse(x.body).toOption
+      messages <- field(body, "messages").orElse(field(body, "input"))
+      current  <- messages.elements.lastOption if text(current, "role").contains("user")
+      content  <- field(current, "content")
+      // The policy sends one formatted text. A Responses request can wrap it in an input_text part.
+      message <- content match
+                   case Json.String(s) => Some(s)
+                   case _              => content.elements.toVector.flatMap(text(_, "text")) match
+                       case Vector(s) => Some(s)
+                       case _         => None
+      value <- Framed.observation(message)
+    yield value
+
   /** The text of a request for the diff: for each message, a line with its role, then the lines of its content and of
     * its tool calls. A body with no messages gives its JSON with indents, and a body that is not JSON gives its lines.
     */

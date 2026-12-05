@@ -258,11 +258,17 @@ body.mode-chat .say.reply.bad .text{color:var(--bad)}
 body.mode-chat details.work>summary{display:inline-flex;align-items:center;list-style:none;border:1px solid var(--line);
 border-radius:7px;padding:2px 9px;background:var(--card);margin:10px 0 8px}
 .brief{border-left:2px solid var(--line);margin:0 0 12px 6px;padding:2px 0 2px 14px;font-size:12.5px}
-.bstep{display:grid;grid-template-columns:22px minmax(0,1fr) 56px;gap:8px;padding:3px 0;align-items:baseline}
+.bstep{display:grid;grid-template-columns:22px minmax(0,1fr) 56px;gap:8px;padding:4px 0;align-items:baseline}
+.bstep .step-body{display:flex;flex-direction:column;gap:2px;min-width:0}
 .bstep .i,.bstep .n{color:var(--muted);font-variant-numeric:tabular-nums}.bstep .n{text-align:right;white-space:nowrap}
-.bstep .c{display:block;color:var(--muted);font:12px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;
-overflow:hidden;text-overflow:ellipsis}
+.bstep .c{display:block;color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bstep .c code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
 .bstep .ok{color:var(--good)}.bstep .bad{color:var(--bad)}.bstep .run{color:var(--warn)}
+.bstep .bexchanges{color:var(--muted);font-size:11.5px}
+.bstep summary.c{cursor:pointer}
+.bstep .output-source{margin:4px 0;color:var(--muted);font-size:11.5px}
+.bstep details[data-output]>pre{height:16rem;overflow:auto}
+.bstep pre mark{background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn)}
 .bfoot{font-size:12px;color:var(--muted);margin-top:4px}.bfoot button{font-size:11.5px}
 body.mode-chat details.prompt>summary.r{display:flex;justify-content:center;padding:0;margin:8px 0}
 body.mode-chat details.prompt>summary.r:hover{background:none}
@@ -366,7 +372,7 @@ window.addEventListener('popstate', () => {
 const fold = document.getElementById('fold-all');
 const folds = () => body.classList.contains('mode-entries')
   ? (rows ? [...rows.querySelectorAll('details.row')] : [])
-  : (story ? [...story.querySelectorAll('details:not(.pbox details)')] : []);
+  : (story ? [...story.querySelectorAll('details:not(.pbox details, .brief details)')] : []);
 function relabel() { if (fold) fold.textContent = folds().some(d => !d.open) ? 'Expand all' : 'Collapse all'; }
 if (fold) {
   fold.addEventListener('click', () => {
@@ -642,6 +648,10 @@ const refreshStory = async () => {
   t.innerHTML = await r.text();
   const gone = items.filter(e => Number(e.dataset.key) >= from);
   const open = new Set(gone.filter(e => e.querySelector('details.work[open]')).map(e => e.dataset.key));
+  // Code and Output each have the sequence number of their own journal entry.
+  const entry = d => d.dataset.code ?? d.dataset.output;
+  const panels = new Map([...story.querySelectorAll('.brief details[open]')].map(d =>
+    [entry(d), d.querySelector('pre').scrollTop]));
   const kept = new Map(gone.filter(e => e.dataset.prompt).map(e => [e.dataset.prompt, e]));
   gone.forEach(e => e.remove());
   const all = body.classList.contains('mode-trajectory');
@@ -650,6 +660,12 @@ const refreshStory = async () => {
     if (old) { story.appendChild(old); continue; }
     if (all || open.has(e.dataset.key)) e.querySelectorAll('details.work').forEach(d => { d.open = true; });
     story.appendChild(e);
+    for (const d of e.querySelectorAll('.brief details')) {
+      const top = panels.get(entry(d));
+      if (top === undefined) continue;
+      d.open = true;
+      if (top) d.querySelector('pre').scrollTop = top;
+    }
   }
   totals();
   relabel();

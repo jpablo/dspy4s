@@ -755,8 +755,8 @@ new = "      case Entry.TurnEnded(TurnOutcome.Replied(_))                       
 name = "Mutant: chat: a failed cell has a check mark in the short list"
 [[mutant.edit]]
 file = "Story.scala"
-old = '''          else if failed then """<span class="bad">✗</span>"""'''
-new = '''          else if failed && output.isEmpty then """<span class="bad">✗</span>"""'''
+old = '''if failed then """<span class="bad">✗</span>""" else """<span class="ok">✓</span>"""'''
+new = '''if failed && observed.isEmpty then """<span class="bad">✗</span>""" else """<span class="ok">✓</span>"""'''
 
 [[mutant]]
 name = "Mutant: chat: a reply shows its raw Markdown"
@@ -1216,8 +1216,8 @@ new = "    val number = x.index"
 name = "Mutant: requests: the title and the label of a link differ"
 [[mutant.edit]]
 file = "Story.scala"
-old = '''title="Exchange $number: the HTTP request and its reply">#$number</a>"""'''
-new = '''title="Exchange ${x.index}: the HTTP request and its reply">#$number</a>"""'''
+old = '''title="Exchange $number: the HTTP request and its reply"'''
+new = '''title="Exchange ${x.index}: the HTTP request and its reply"'''
 
 [[mutant]]
 name = "Mutant: requests: a policy request names its predictor"
@@ -1404,8 +1404,8 @@ new = '''<details><summary>all</summary><pre>${escape(text)}</pre></details>'''
 name = "Mutant: text: the list of the steps shows the escaped text"
 [[mutant.edit]]
 file = "Story.scala"
-old = '''<span class="t">${Markdown.inline(text)}$run</span>'''
-new = '''<span class="t">${escape(text)}$run</span>'''
+old = '''<span class="t">${Markdown.inline(text)}$parseError</span>'''
+new = '''<span class="t">${escape(text)}$parseError</span>'''
 
 # ── The width of the views of a session (5.7, law L23) ──
 
@@ -1494,7 +1494,7 @@ new = "body.mode-chat #fold-off{display:none}"
 name = "Mutant: folds: the button opens the folds in the box of a prompt"
 [[mutant.edit]]
 file = "Html.scala"
-old = "story.querySelectorAll('details:not(.pbox details)')"
+old = "story.querySelectorAll('details:not(.pbox details, .brief details)')"
 new = "story.querySelectorAll('details')"
 
 [[mutant]]
@@ -1982,8 +1982,8 @@ new = '''if start.isEmpty then "" else s"""<details><summary>reply</summary><pre
 name = "Mutant: (unparsed) the list of the steps shows no mark for a reply that did not parse"
 [[mutant.edit]]
 file = "Story.scala"
-old = "val run = failure.fold(ran) { error =>"
-new = "val run = failure.filter(_ => false).fold(ran) { error =>"
+old = 'val parseError = failure.fold("") { error =>'
+new = 'val parseError = failure.filter(_ => false).fold("") { error =>'
 
 [[mutant]]
 name = "Mutant: (unparsed) the list of the steps shows Working for a reply that did not parse"

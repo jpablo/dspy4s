@@ -515,9 +515,14 @@ with the selected turn. The changes:
   minute and the time of the turn. A message gives its minute, and the time to the millisecond on a hover.
 - The line of the work has a mark: ✓ for a reply or a submitted value, ✗ for each other end, and `…` for a turn that
   runs. The counts of tokens are short, for example `43.7k → 947`. In the chat view, a click on the line opens a short
-  list of the steps (`Story.brief`): the text of the model, the first line of the cell and of its output with ✓ or ✗,
-  and the time of the step. The list ends with the memory summaries of the turn and a button that opens the turn in
-  the trajectory view.
+  list of the steps (`Story.brief`). Each step shows the policy request before its parsed reply, then the code and
+  its output on separate lines. Expand **Code** to see the full Scala source of that cell. Expand **Output** to
+  read the observation from the next step's recorded policy request in a fixed-height, scrollable panel.
+  The link opens that exchange. A cut note is highlighted at its place in the text. If the request or its
+  observation is unavailable, the panel identifies the journal as the source and shows the recorded cell output.
+  The output has ✓ or ✗. Requests for memory summaries and other model calls appear
+  where they started in the journal. Each numbered link opens its exchange in a new tab. The time is beside the
+  step. The list ends with the memory summaries of the turn and a button that opens the turn in the trajectory view.
 - The prompt of 5.8 is a small pill in the center.
 - The bar has the totals of the page: the count of the turns, the time of their work, and the tokens of the requests.
   The script adds them from `data-ms` of each turn and `data-t` of each item, also after the follow. The raw paths
@@ -598,7 +603,7 @@ text, or with a column of links on the right. The changes:
   link and no numbers.
 - A model call of `llmQuery` or of another predictor is an `HTTP` row, in place of the `LLM` row. The `MEMORY` row
   links each of its calls by `#N`.
-- The `SYSTEM` row has no link. Its `Settings` and `Changes` tabs name a call as `exchange N`.
+- The `SYSTEM` row has no link. Its `Changes` tab names a call as `exchange N`.
 - The steps have their numbers from 1, as the status in the prompt: `StepStarted(0)` is `Step 1`.
 
 **The notes in the trajectory (2026-11-23).** A `NOTE` row showed the Scala text of its entry on one line, for
@@ -725,7 +730,7 @@ exchange. A click on the row opens a box with these tabs:
   the source have the colors of Scala source (5.3). With a `PromptRecorded` of the reference, the calls come from its
   labeled parts, and a note compares the recorded text with the request, as for the task (PROMPT_FORMS.md, 7.8,
   step 3). A journal with no record of the reference keeps the parse of the text.
-- `Settings`: the reason, the time, the call, the URL, each option, the place of the fixed fields, and the size of
+- `Settings`: the reason, the time, the URL, each option, the place of the fixed fields, and the size of
   each part. Then the card of the last `Activated` at or before the call, as the Entries view shows it.
   `SessionFile.lastOfKind` finds that row: the read goes back from the call, and it decodes only the rows whose text
   has the key `Activated`.

@@ -464,10 +464,11 @@ object Story:
     (Markdown.inline(cut), more)
 
   /** The link of a row to the page of an exchange (L29): its number in the exchange file, as its page gives it. */
-  private[inspect] def xref(session: SessionId, x: Exchange): String =
+  private[inspect] def xref(session: SessionId, x: Exchange, newTab: Boolean = false): String =
     val number = x.index + 1
+    val target = if newTab then """ rel="noopener noreferrer" target="_blank"""" else ""
     s"""<a class="xref" href="/s/${escape(session.value)}/x/${escape(x.id)}" """ +
-      s"""title="Exchange $number: the HTTP request and its reply">#$number</a>"""
+      s"""title="Exchange $number: the HTTP request and its reply"$target>#$number</a>"""
 
   /** The path of a URL, or the URL when it has no path. */
   private def pathOf(url: String): String =
@@ -609,6 +610,9 @@ object Story:
           case EffectResult.Unknown             => "unknown: the call did not end"
       case _ => "running"
 
+  private def cellCode(acted: Row): String =
+    acted.logged.toOption.map(_.entry).collect { case Entry.Acted(_, _, Some(code)) => code }.getOrElse("")
+
   /** The HTML of the parts of a step, or of the start of a turn. */
   private def parts(session: SessionId, all: Vector[Part]): String =
     all.zipWithIndex.map { (part, i) =>
@@ -627,7 +631,7 @@ object Story:
           calls.map(httpRow(session, _)).mkString +
             acted.fold("")(_ => row("MODEL", sum, more + reasoning, numbers(None, None)))
         case Part.Cell(acted) =>
-          val code     = acted.logged.toOption.map(_.entry).collect { case Entry.Acted(_, _, Some(c)) => c }.getOrElse("")
+          val code     = cellCode(acted)
           val output   = all.drop(i + 1).collectFirst { case Part.Output(o) => o }
           val outcome  = output.flatMap(outcomeOf)
           val time     = output.flatMap(at).zip(at(acted)).map((end, start) => end - start)
@@ -758,45 +762,15 @@ object Story:
       case _                                                                  => false
     }
 
-  /** The work of a turn in short, for the chat view (5.7): a line for each step with the text of the model, then the
-    * first line of the cell and of its output with a mark for the outcome, and the time of the step. A step with no
-    * cell at the end of a turn that replied is `The reply`. The memory summaries of the turn come in one line, with a
-    * button that opens the turn in the trajectory view.
+  /** The work of a turn in short, for the chat view (5.7). Each step shows its exchanges, the parsed reply, the code
+    * and the output in journal order. The last line gives the memory summaries and opens the turn in the trajectory.
     */
-  private def brief(turn: Turn): String =
+  private def brief(session: SessionId, turn: Turn): String =
     val times = stepTimes(turn)
     val lines = turn.steps.zipWithIndex.map { (step, k) =>
-      val acted = step.parts.collectFirst { case Part.Model(_, Some(a)) => a }.flatMap(_.logged.toOption)
-        .map(_.entry).collect { case a: Entry.Acted => a }
-      val cell    = step.parts.collectFirst { case Part.Cell(a) => a }
-      val failure = step.parts.collectFirst { case Part.Model(_, Some(row)) => unparsedOf(row) }.flatten.map(_._1)
-      val output  = step.parts.collectFirst { case Part.Output(o) => o }
-      val failed  = output.flatMap(outcomeOf).exists(failedOutcome) || step.parts.exists {
-        case Part.Call(_, Some(done)) => failedCall(done)
-        case _                        => false
-      }
-      val code = cell.flatMap(_.logged.toOption).map(_.entry).collect { case Entry.Acted(_, _, Some(c)) => c }
-      val out  = output.flatMap(_.logged.toOption).map(_.entry).collect { case Entry.Observed(o, _, _) => o }
-      val ran  = cell.fold("") { _ =>
-        val mark =
-          if output.isEmpty then """<span class="run">…</span>"""
-          else if failed then """<span class="bad">✗</span>"""
-          else """<span class="ok">✓</span>"""
-        val result = out.flatMap(firstLine(_, 100)).fold("")(o => s" → ${escape(o)}")
-        s"""<span class="c">$mark ${escape(code.flatMap(firstLine(_, 120)).getOrElse(""))}$result</span>"""
-      }
-      // A reply that did not parse has a ✗ and the first line of its parse error, in the place of a cell (9).
-      val run = failure.fold(ran) { error =>
-        s"""<span class="c"><span class="bad">✗</span> ${escape(firstLine(error, 120).getOrElse(""))}</span>"""
-      }
-      val text =
-        if cell.isEmpty && k == turn.steps.size - 1 && replied(turn) then "The reply"
-        else if failure.nonEmpty then EntryViews.UnparsedWords
-        else acted.fold("Working")(a => firstLine(a.text, 200).getOrElse(""))
-      s"""<div class="bstep"><span class="i">${stepNumber(
-          step,
-          k
-        )}</span><span class="t">${Markdown.inline(text)}$run</span>""" +
+      val next = turn.steps.lift(k + 1).flatMap(_.exchanges.find(Prompt.policy))
+      val body = briefStep(session, step, k == turn.steps.size - 1 && replied(turn), next)
+      s"""<div class="bstep"><span class="i">${stepNumber(step, k)}</span><div class="step-body">$body</div>""" +
         s"""<span class="n">${escape(times(k).fold("")(duration))}</span></div>"""
     }
     val memory = turn.parts.collect { case Part.Memory(calls) => calls }.flatten
@@ -806,6 +780,72 @@ object Story:
         val count = if memory.size == 1 then "1 memory summary" else s"${memory.size} memory summaries"
         s"$count · ${duration(memory.flatMap(timeOf).sum)} · "
     lines.mkString + s"""<div class="bfoot">${escape(words)}<button data-goto>Open in the trajectory</button></div>"""
+
+  /** The visible events of one Chat step. An exchange can start during a cell or after its output. */
+  private def briefStep(session: SessionId, step: Step, finalReply: Boolean, next: Option[Exchange]): String =
+    def http(calls: Vector[Exchange], label: String): String =
+      if calls.isEmpty then ""
+      else
+        val links = calls.map(x => xref(session, x, newTab = true)).mkString(" ")
+        s"""<span class="bexchanges">${escape(label)} $links</span>"""
+
+    val reply   = step.parts.collectFirst { case Part.Model(_, Some(row)) => row }
+    val acted   = reply.flatMap(_.logged.toOption).map(_.entry).collect { case a: Entry.Acted => a }
+    val failure = reply.flatMap(unparsedOf).map(_._1)
+    val text    =
+      if finalReply && acted.flatMap(_.code).forall(_.trim.isEmpty) then "The reply"
+      else if failure.nonEmpty then EntryViews.UnparsedWords
+      else acted.fold("Working")(a => firstLine(a.text, 200).getOrElse(""))
+    val parseError = failure.fold("") { error =>
+      s"""<span class="c"><span class="bad">✗</span> ${escape(firstLine(error, 120).getOrElse(""))}</span>"""
+    }
+    val model    = s"""<span class="t">${Markdown.inline(text)}$parseError</span>"""
+    val observed = step.parts.collectFirst { case Part.Output(row) => row }
+    val lines    = step.parts.map {
+      case Part.Model(calls, action) => http(calls, "HTTP") + action.fold("")(_ => model)
+      case Part.Memory(calls)        => http(calls, "HTTP · memory summary")
+      case Part.Llm(x)               => http(Vector(x), x.predictor.fold("HTTP")(p => s"HTTP · $p"))
+      case Part.Cell(row)            =>
+        val code    = cellCode(row)
+        val preview = escape(firstLine(code, 120).getOrElse(""))
+        val pending = if observed.isDefined then "" else """ <span class="run">…</span>"""
+        val full    = Highlight.sourceHtml(code).replace("\r", "&#13;")
+        s"""<details data-code="${row.seq}"><summary class="c">Code$pending <code>$preview</code></summary>""" +
+          s"<pre><code>$full</code></pre></details>"
+      case Part.Output(row) =>
+        val failed = outcomeOf(row).exists(failedOutcome) || step.parts.exists {
+          case Part.Call(_, Some(done)) => failedCall(done)
+          case _                        => false
+        }
+        val mark = if failed then """<span class="bad">✗</span>""" else """<span class="ok">✓</span>"""
+        briefOutput(session, row, mark, next)
+      case _ => ""
+    }.mkString
+    if reply.isEmpty then lines + model else lines
+
+  /** The cut note that Window.cut puts immediately after the kept text. */
+  private val CutNote =
+    """\n(\[\d+ more characters were cut\. Print a smaller part of the value to see them\.\])(?=\n|\z)""".r
+
+  private def briefOutput(session: SessionId, row: Row, mark: String, next: Option[Exchange]): String =
+    val output      = row.logged.toOption.map(_.entry).collect { case Entry.Observed(o, _, _) => o }.getOrElse("")
+    val preview     = firstLine(output, 100).getOrElse("(empty)")
+    val observation = next.flatMap(Chat.policyObservation)
+    val source      = next.fold("Recorded cell output · No next step request recorded") { x =>
+      val link = xref(session, x, newTab = true)
+      if observation.isDefined then s"Observation sent in exchange $link"
+      else s"Recorded cell output · Observation unavailable in exchange $link"
+    }
+    val value = observation.getOrElse(output)
+    val cut   = CutNote.findFirstMatchIn(value)
+    val count = cut.fold("")(m => s" · Cut after ${plural(m.start, "character")}")
+    // The HTML parser normalizes literal carriage returns. Keep them in the text a person can select and copy.
+    def literal(s: String): String = escape(s).replace("\r", "&#13;")
+    val shown                      = cut.fold(literal(value)) { m =>
+      literal(value.take(m.start(1))) + s"<mark>${escape(m.group(1))}</mark>" + literal(value.drop(m.end))
+    }
+    s"""<details data-output="${row.seq}"><summary class="c">Output $mark <code>${escape(preview)}</code></summary>""" +
+      s"""<div class="output-source">$source$count</div><pre tabindex="0"><code>$shown</code></pre></details>"""
 
   /** The turns of `items` by the `seq` of their `TurnStarted`, for the bands of the Entries view (L35). */
   private[inspect] def turns(items: Vector[Item]): Map[Long, Turn] =
@@ -874,7 +914,7 @@ object Story:
       val meta = Vector(at(e).map(Html.minute), s.millis.map(duration)).flatten.mkString(" · ")
       say(if bad then "reply bad" else "reply", "The reply", e, text, meta)
     }
-    val work = s"""<div class="brief c-only">${brief(turn)}</div>""" +
+    val work = s"""<div class="brief c-only">${brief(session, turn)}</div>""" +
       s"""<div class="traj t-only">$turnRow$lead$steps</div>"""
     s"""$message<details class="work"${if open then " open" else ""}><summary>${mark(turn)}""" +
       s"""${escape(facts(turn, now))}</summary>$work</details>$end"""

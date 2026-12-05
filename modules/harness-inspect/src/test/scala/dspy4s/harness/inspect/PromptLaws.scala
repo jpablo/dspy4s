@@ -228,9 +228,9 @@ class PromptLaws extends munit.FunSuite:
     assert(html.contains("""data-pview="instructions">"""), html.take(600))
     assert(html.contains("""data-pview="settings" hidden>"""), html.take(600))
     assert(html.contains(s"API (${prompt.calls.size})"), html.take(600))
-    // The row of the prompt links to no request: the HTTP row of the call links to it (L29).
-    val head = html.take(html.indexOf("</summary>"))
-    assert(!head.contains("href="), head)
+    // The HTTP row of the call gives its exchange link (L29).
+    assert(!html.contains("<dt>request</dt>"), html)
+    assert(!html.contains("""href="/s/fake-session-1/x/x1""""), html)
     assert(!html.contains(Markup), html)
     assert(html.contains(Html.escape(Markup)), html)
     // A field of another name shows its text, escaped.

@@ -9,7 +9,7 @@ import Html.escape
   *
   *   - `Instructions`: the system message up to its first fixed field.
   *   - A tab for each fixed field of the session: `Task`, and `API` with the calls of the API reference.
-  *   - `Settings`: the request, its options, the place and the sizes of the parts, and the last `Activated`.
+  *   - `Settings`: the reason, time, URL, options, place and sizes of the parts, and the last `Activated`.
   *   - `Changes`, only for a prompt that changed: the diff of each part that changed. The box opens on this tab.
   */
 object PromptView:
@@ -34,7 +34,7 @@ object PromptView:
     val fields =
       prompt.fields.map((name, value) => (s"field-$name", label(name, calls), field(name, value, calls, mark.record)))
     val tabs = (("instructions", "Instructions", instructions(prompt.instructions)) +: fields) ++
-      Vector(("settings", "Settings", settings(session, mark))) ++
+      Vector(("settings", "Settings", settings(mark))) ++
       Option.when(changed)(("changes", "Changes", changes(session, mark)))
     val first   = if changed then "changes" else "instructions"
     val buttons = tabs.map { (key, name, _) =>
@@ -132,7 +132,7 @@ object PromptView:
     }.mkString
 
   /** The facts of the request, and the last `Activated` at or before the call, as its card in the entries view. */
-  private def settings(session: SessionId, mark: PromptMark): String =
+  private def settings(mark: PromptMark): String =
     val prompt = mark.prompt
     val reason =
       if mark.before.isEmpty then "the first policy call of the page"
@@ -145,10 +145,7 @@ object PromptView:
         .flatten ++ prompt.options.map((name, value) => name -> Prompt.words(value)) ++
         Vector("fixed fields" -> place, "instructions" -> size(prompt.instructions)) ++
         prompt.fields.map((name, value) => name -> size(value))
-    val call =
-      s"""<a href="/s/${escape(session.value)}/x/${escape(mark.call.id)}">exchange ${mark.call.index + 1}</a>"""
-    val rows = s"""<dt>request</dt><dd>$call, after the entry #${mark.call.after}</dd>""" +
-      plain.map((k, v) => s"<dt>${escape(k)}</dt><dd>${escape(v)}</dd>").mkString
+    val rows       = plain.map((k, v) => s"<dt>${escape(k)}</dt><dd>${escape(v)}</dd>").mkString
     val activation = mark.activation.flatMap(_.logged.toOption).fold(
       """<p class="note">The journal has no Activated before this call.</p>"""
     )(logged =>

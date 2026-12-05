@@ -176,6 +176,22 @@ object Framed:
   /** The start of the reminder of the output fields (upstream `ChatAdapter.user_message_output_requirements`). */
   private val ReminderStart = "Respond with the corresponding output fields"
 
+  // Older requests can have examples of markers in the task, before the status field.
+  private val ObservationField = """(?ms)(?:\A|^\[\[ ## status ## \]\]\n.*?\n\n)\[\[ ## observation ## \]\]\n""".r
+
+  /** The last input field of a policy message is the observation. Read it verbatim: blank lines and marker lines can be
+    * part of cell output. Only the adapter's final, separate reminder paragraph is outside the field.
+    */
+  def observation(text: String): Option[String] =
+    ObservationField.findFirstMatchIn(text).map { marker =>
+      val value    = text.substring(marker.end)
+      val end      = value.lastIndexOf("\n\n")
+      val reminder = end >= 0 && value.indexOf('\n', end + 2) < 0 &&
+        (value.startsWith(ReminderStart, end + 2) ||
+          value.startsWith("Respond with a JSON object in the following order of fields:", end + 2))
+      if reminder then value.take(end) else value
+    }
+
   /** The fields of `text`, or none for a text with no marker. Each line of the text is in one part: the lead, a marker,
     * a line of a value, or a line of the rest. The reminder is the last paragraph of the last field when it starts with
     * `ReminderStart`.

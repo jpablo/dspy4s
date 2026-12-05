@@ -40,19 +40,20 @@ class StoryLaws extends ScalaCheckSuite:
     * `withCached = false`, the usage has no cached tokens.
     */
   private def exchange(
-      id        : String,
-      after     : Long,
-      predictor : String,
-      at        : Long                       = Start,
-      ended     : Long                       = Start + 700L,
-      first     : Option[Long]               = None,
-      status    : Long                       = 200L,
-      usage     : Option[(Long, Long, Long)] = None,
-      error     : Option[String]             = None,
-      index     : Int                        = 0,
-      stream    : Boolean                    = false,
-      open      : Boolean                    = false,
-      withCached: Boolean                    = true
+      id         : String,
+      after      : Long,
+      predictor  : String,
+      at         : Long                       = Start,
+      ended      : Long                       = Start + 700L,
+      first      : Option[Long]               = None,
+      status     : Long                       = 200L,
+      usage      : Option[(Long, Long, Long)] = None,
+      error      : Option[String]             = None,
+      index      : Int                        = 0,
+      stream     : Boolean                    = false,
+      open       : Boolean                    = false,
+      withCached : Boolean                    = true,
+      requestBody: String                     = "{}"
   ): Exchange =
     val request = Json.Object(
       "kind"      -> Json.String("request"),
@@ -61,7 +62,7 @@ class StoryLaws extends ScalaCheckSuite:
       "predictor" -> Json.String(predictor),
       "at"        -> n(at),
       "stream"    -> Json.Boolean(stream),
-      "body"      -> Json.String("{}"),
+      "body"      -> Json.String(requestBody),
       "url"       -> Json.String("http://test.invalid/v1/chat/completions")
     )
     val body = usage.fold("{}") { (p, c, cached) =>
@@ -91,7 +92,8 @@ class StoryLaws extends ScalaCheckSuite:
 
   /** A link of a row to the page of an exchange: the id, the number in the title, and the number in the label. */
   private val Xref =
-    """<a class="xref" href="/s/fake-session-1/x/([^"]+)" title="Exchange (\d+): the HTTP request and its reply">#(\d+)</a>""".r
+    ("""<a class="xref" href="/s/fake-session-1/x/([^"]+)" title="Exchange (\d+): the HTTP request and its reply"""" +
+      """(?: rel="noopener noreferrer" target="_blank")?>#(\d+)</a>""").r
 
   // The helpers of L37: generators of totals and of requests, the totals of the items, and the numbers of a row.
 
@@ -313,8 +315,9 @@ class StoryLaws extends ScalaCheckSuite:
       val marks     = raw.toVector.zip(exchanges).collect { case ((_, _, true), x) =>
         x.id -> PromptMark(x, prompt, None, None)
       }.toMap
-      val html  = Story.html(SessionId("fake-session-1"), Story.of(rowsOf(entries), exchanges, marks), Start)
-      val links = Xref.findAllMatchIn(html).map(m => (m.group(1), m.group(2), m.group(3))).toVector
+      val html       = Story.html(SessionId("fake-session-1"), Story.of(rowsOf(entries), exchanges, marks), Start)
+      val trajectory = """(?s)<div class="brief c-only">.*?(?=<div class="traj t-only">)""".r.replaceAllIn(html, "")
+      val links      = Xref.findAllMatchIn(trajectory).map(m => (m.group(1), m.group(2), m.group(3))).toVector
       assertEquals(links.map(_._1).sorted, exchanges.map(_.id).sorted)
       val numbers = exchanges.map(x => x.id -> (x.index + 1).toString).toMap
       links.foreach((id, title, label) => assertEquals((title, label), (numbers(id), numbers(id))))
@@ -461,7 +464,7 @@ class StoryLaws extends ScalaCheckSuite:
       ),
       html
     )
-    assert(html.contains(s"""<span class="t">$first<span class="c">"""), html)
+    assert(html.contains(s"""<span class="t">$first</span>"""), html)
     // A short text has no click.
     assert(html.contains("""<div class="sum">notes.txt has 42 lines.<details class="reasoning">"""), html)
   }
@@ -479,12 +482,28 @@ class StoryLaws extends ScalaCheckSuite:
     assert(html.contains("""<div class="brief c-only">"""), html)
     assert(
       html.contains(
-        """<span class="t">Reading notes.txt.<span class="c"><span class="ok">✓</span> val n = """ +
-          """api.read(&quot;notes.txt&quot;).linesIterator.size → val n: Int = 42</span></span>"""
+        """<span class="t">Reading notes.txt.</span><details data-code="4"><summary class="c">Code <code>val n = """ +
+          """api.read(&quot;notes.txt&quot;).linesIterator.size</code></summary>"""
       ),
       html
     )
+    assert(
+      html.contains("""<details data-output="7"><summary class="c">Output <span class="ok">✓</span> """ +
+        """<code>val n: Int = 42</code></summary>"""),
+      html
+    )
     assert(html.contains("""<span class="t">The reply</span>"""), html)
+    val httpRows  = """<span class="bexchanges">(.*?)</span>""".r
+    val stepLinks = """(?s)<div class="bstep"><span class="i">(\d+)</span>(.*?)<span class="n">""".r
+      .findAllMatchIn(html).map { step =>
+        val exchanges =
+          httpRows.findAllMatchIn(step.group(2)).flatMap(r => Xref.findAllMatchIn(r.group(1))).map { link =>
+            assert(link.matched.contains("""target="_blank""""), link.matched)
+            link.group(1) -> link.group(3)
+          }.toVector
+        step.group(1) -> exchanges
+      }.toVector
+    assertEquals(stepLinks, Vector("2" -> Vector("x1" -> "1", "x2" -> "2"), "3" -> Vector("x3" -> "3")))
     assert(html.contains("""<div class="bfoot">1 memory summary · 500 ms · <button data-goto>"""), html)
     assert(html.contains("""<div class="traj t-only">"""), html)
     // A cell that failed has a ✗.
@@ -493,7 +512,99 @@ class StoryLaws extends ScalaCheckSuite:
       case other                   => other
     }
     val bad = Story.html(SessionId("fake-session-1"), Story.of(rowsOf(failed), calls), Start)
-    assert(bad.contains("""<span class="c"><span class="bad">✗</span> val n = """), bad)
+    assert(bad.contains("""<summary class="c">Output <span class="bad">✗</span> <code>val n: Int = 42</code>"""), bad)
+  }
+
+  test("Story L23: Chat shows exchanges at their place before the reply, during the cell, or after its output") {
+    val session = SessionId("fake-session-1")
+    val nested  = exchange("during-cell", 5L, "subQuery", index = 3)
+    val html    = Story.html(session, Story.of(rowsOf(turn), calls :+ nested), Start)
+    val brief   =
+      html.slice(html.indexOf("""<div class="brief c-only">"""), html.indexOf("""<div class="traj t-only">"""))
+    val events = Vector(
+      Story.xref(session, calls(0), newTab = true),
+      "Reading notes.txt.",
+      "Code <code>val n =",
+      "HTTP · subQuery " + Story.xref(session, nested, newTab = true),
+      "Output " + """<span class="ok">✓</span> <code>val n: Int = 42</code>""",
+      "HTTP · memory summary " + Story.xref(session, calls(1), newTab = true),
+      "HTTP " + Story.xref(session, calls(2), newTab = true),
+      """<span class="t">The reply</span>"""
+    )
+    val positions = events.map(brief.indexOf(_))
+    assert(positions.forall(_ >= 0), brief)
+    assertEquals(positions, positions.sorted)
+  }
+
+  private def outputPanel(entries: Vector[Entry], exchanges: Vector[Exchange]): String =
+    val html = Story.html(SessionId("fake-session-1"), Story.of(rowsOf(entries), exchanges), Start)
+    """(?s)<details data-output="7">(.*?)</details>""".r.findFirstMatchIn(html)
+      .map(_.group(1)).getOrElse(fail("Missing output disclosure for entry #7"))
+
+  test("Story L23: Chat folds the full recorded cell code under its first line, including while the cell runs") {
+    val first   = "val message = \"" + "x" * 140 + "\""
+    val source  = s"\r\n  $first\r\n\n  println(message + \" <tag> & end\")\n"
+    val entries = turn.updated(4, Entry.Acted("", "Read the file.", Some(source)))
+    val panel   =
+      """(?s)<details data-code="4"><summary class="c">Code(.*?) <code>(.*?)</code></summary><pre><code>(.*?)</code></pre></details>""".r
+    for (journal, pending) <- Vector(entries -> "", entries.take(5) -> """ <span class="run">…</span>""") do
+      val html = Story.html(SessionId("fake-session-1"), Story.of(rowsOf(journal), calls.take(1)), Start)
+      val code = panel.findFirstMatchIn(html).getOrElse(fail("Missing Code row for entry #4"))
+      assertEquals(code.group(1), pending)
+      assertEquals(code.group(2), Html.escape(first.take(120)) + "…")
+      assertEquals(code.group(3).replaceAll("</?span[^>]*>", ""), Html.escape(source).replace("\r", "&#13;"))
+      assertEquals("data-code=".r.findAllIn(html).size, 1)
+  }
+
+  test("Story L23: expanded output shows the exact next policy observation and marks the recorded cut") {
+    val start   = "\n  <tag> & text\r\n[[ ## completed ## ]]\n\n[[ ## observation ## ]]\n"
+    val kept    = start + "a" * (4000 - start.length)
+    val tail    = "unsent tail"
+    val note    = s"[${tail.length} more characters were cut. Print a smaller part of the value to see them.]"
+    val rest    = "\nThe cell took 0.1 s.\nThe person wrote: keep going.\n  \n"
+    val entries = turn.map {
+      case Entry.Observed(_, outcome, writes) => Entry.Observed(kept + tail, outcome, writes)
+      case e                                  => e
+    }
+    val current               = s"[[ ## status ## ]]\nStep 3\n\n[[ ## observation ## ]]\n$kept\n$note$rest"
+    val reminder              = "Respond with the corresponding output fields, starting with the field `[[ ## text ## ]]`."
+    def user(s: String): Json = Json.Object("role" -> Json.String("user"), "content" -> Json.String(s))
+    val body                  = Json.Object("messages" ->
+      Json.Array(user("[[ ## observation ## ]]\nold history"), user(current + "\n\n" + reminder)))
+    val memory = exchange("memory-first", 8L, "compress", index = 2)
+    val policy = exchange("next-policy", 8L, "policy", index = 3, open = true, requestBody = body.print)
+    val panel  = outputPanel(entries, calls.take(2) ++ Vector(memory, policy))
+    val link   = Story.xref(SessionId("fake-session-1"), policy, newTab = true)
+    assert(panel.contains(s"Observation sent in exchange $link · Cut after 4,000 characters"))
+    val expected = Html.escape(kept).replace("\r", "&#13;") + s"\n<mark>$note</mark>" + rest
+    assert(panel.contains(s"""<pre tabindex="0"><code>$expected</code></pre>"""))
+    Seq(tail, memory.id, "old history", reminder).foreach(s => assert(!panel.contains(s), s))
+  }
+
+  test("Story L23: an observation keeps its whitespace and marker lines in a policy request with the task in user") {
+    val task   = "[[ ## task ## ]]\nExample:\n\n[[ ## observation ## ]]\nexample output"
+    val value  = "  first line\n\n[[ ## status ## ]]\nprinted status\n\n[[ ## observation ## ]]\nlast line\n\n"
+    val fields = s"$task\n\n[[ ## status ## ]]\nStep 3.\n\n[[ ## observation ## ]]\n$value"
+    val part   = Json.Object("type" -> Json.String("input_text"), "text" -> Json.String(fields))
+    val user   = Json.Object("role" -> Json.String("user"), "content" -> Json.Array(part))
+    val body   = Json.Object("input" -> Json.Array(user)).print
+    assertEquals(Chat.policyObservation(exchange("next", 8L, "policy", requestBody = body)), Some(value))
+  }
+
+  test("Story L23: expanded output identifies the journal when the next step has no recorded observation") {
+    val current =
+      """{"messages":[{"role":"user","content":"[[ ## observation ## ]]\nold history"},{"role":"user","content":"current input"}]}"""
+    val request = exchange("no-observation", 8L, "policy", requestBody = current)
+    val missing = outputPanel(turn, calls.take(2) :+ request)
+    assert(missing.contains("Recorded cell output · Observation unavailable in exchange"))
+    assert(!missing.contains("old history"))
+    val nextTurn = (turn.take(8) :+ Entry.TurnEnded(TurnOutcome.Replied("done"))) ++ turn.drop(1)
+    val last     = outputPanel(nextTurn, Vector(exchange("other-turn", 11L, "policy")))
+    assert(last.contains("Recorded cell output · No next step request recorded"))
+    assert(!last.contains("other-turn"))
+    Seq(missing, last).foreach(panel =>
+      assert(panel.contains("""<pre tabindex="0"><code>val n: Int = 42</code></pre>"""))
+    )
   }
 
   test(
@@ -645,7 +756,10 @@ class StoryLaws extends ScalaCheckSuite:
         assert(page.contains("""<button id="fold-all">Expand all</button>"""), page.take(3000))
         assert(page.contains("body.mode-chat #fold-all{display:none}"), page.take(8000))
         // It opens or closes the folds of the rows, and not the folds in the box of a prompt.
-        assert(page.contains("story.querySelectorAll('details:not(.pbox details)')"), page.takeRight(10000))
+        assert(
+          page.contains("story.querySelectorAll('details:not(.pbox details, .brief details)')"),
+          page.takeRight(10000)
+        )
         // Each fold has the same chevron: no marker of the browser, and no chevron of text.
         assert(page.contains("summary{list-style:none}summary::-webkit-details-marker{display:none}"), page.take(8000))
         assert(page.contains("""summary:not(.r)::before,summary.r .sum::before{content:"";"""), page.take(8000))
