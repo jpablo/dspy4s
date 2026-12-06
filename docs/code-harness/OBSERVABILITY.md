@@ -305,7 +305,9 @@ token and a prompt of 20 to 80 KB.
   `/memory/{level.index}` and shows the saved summary, its message range, and its child nodes or source message.
   In Chat and Trajectory, the Memory in context panel links the nodes selected for each turn. It shows the summary
   text from the recorded policy request when available. A journal can also record the selected node IDs in
-  `DerivedRead`.
+  `DerivedRead`. The panel has no node for a turn of the tail of the memory tree
+  ([CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md#73-the-tail-choice-22), 7.3): the history of the request holds
+  the messages of that turn in full.
 - **`/p/{name}`: the journal of a probe,** as a tree with no exchanges. Its exchanges are in the file of its caller.
 - **`/s/{id}/x/{xid}`: one exchange** with the four views of 5.4.
 - **A session that runs.** Each second, the page asks for `/s/{id}/after/{seq}?size=N`. The fragment has each entry

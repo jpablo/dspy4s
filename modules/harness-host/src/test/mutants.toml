@@ -39,7 +39,7 @@ new = "() => journal.state.nextSeq"
 name = "Mutant: the activation keeps the context of the runtime"
 [[mutant.edit]]
 file = "WorkRuntime.scala"
-old = "val inSession = WorkRuntime.withExchanges(withModel, env, session, journal)"
+old = "val inSession = WorkRuntime.withExchanges(\n      withModel,\n      env.copy(exchanges = settings.fold(env.exchanges)(_.exchangeLog)),\n      session,\n      journal\n    )"
 new = "val inSession = withModel"
 
 [[mutant]]
@@ -107,15 +107,15 @@ new = "if Environment.isSecret(name) && name.isEmpty then"
 [[mutant]]
 name = "Mutant: a read of a closed journal makes a -wal and a -shm file"
 [[mutant.edit]]
-file = "SessionFile.scala"
-old = """if JFiles.exists(path.resolveSibling(s"${path.getFileName}-wal")) then s"jdbc:sqlite:$path""""
+file = "FileLines.scala"
+old = """if java.nio.file.Files.exists(path.resolveSibling(s"${path.getFileName}-wal")) then s"jdbc:sqlite:$path""""
 new = """if path.toString.nonEmpty then s"jdbc:sqlite:$path""""
 
 [[mutant]]
 name = "Mutant: a read of a journal with an open writer does not see the WAL"
 [[mutant.edit]]
-file = "SessionFile.scala"
-old = """if JFiles.exists(path.resolveSibling(s"${path.getFileName}-wal")) then s"jdbc:sqlite:$path""""
+file = "FileLines.scala"
+old = """if java.nio.file.Files.exists(path.resolveSibling(s"${path.getFileName}-wal")) then s"jdbc:sqlite:$path""""
 new = """if path.toString.isEmpty then s"jdbc:sqlite:$path""""
 
 # ── The clone of a Worktree scope (CODE_HARNESS_DESIGN.md, 5.4, choice 19) ──
@@ -433,8 +433,8 @@ new = "          Option(gated).filter(_ => false).getOrElse(calls),\n"
 name = "Mutant: a work session starts no builder"
 [[mutant.edit]]
 file = "WorkRuntime.scala"
-old = "Option.when(limits.summaryCalls > 0)((leaves, zooms))"
-new = "Option.when(limits.summaryCalls < 0)((leaves, zooms))"
+old = "Option.when(used.summaryCalls > 0)((leaves, zooms))"
+new = "Option.when(used.summaryCalls < 0)((leaves, zooms))"
 
 [[mutant]]
 name = "Mutant: the writer does not wake the builder"
@@ -761,8 +761,8 @@ new = 'case "false" => true'
 name = "Mutant: (native) a proof of a reply writes no file"
 [[mutant.edit]]
 file = "ProviderStore.scala"
-old = "if fill == NativeFill.Filled then save(one(file), one(after)).map(_ => fill) else Right(fill)"
-new = "if fill == NativeFill.SaysFalse then save(one(file), one(after)).map(_ => fill) else Right(fill)"
+old = "if fill == NativeFill.Filled then writeSecret(providerPath(pair.provider), providerCodec, after)"
+new = "if fill == NativeFill.SaysFalse then writeSecret(providerPath(pair.provider), providerCodec, after)"
 
 [[mutant]]
 name = "Mutant: (native) the entry names the provider file with its whole path, not with ~"
@@ -868,3 +868,47 @@ name = "Mutant: (native) the error of a stream gets no hint of a refused effort"
 file = "ModelResolver.scala"
 old = "chunk.error.fold(chunk)(e => chunk.copy(error = Some(refused(e))))"
 new = "chunk.error.fold(chunk)(e => chunk.copy(error = Some(refused(e)))).copy(error = chunk.error)"
+
+# ── The tail of the memory tree in a work session (CODE_HARNESS_DESIGN.md, 7.3, choice 22) ──
+
+[[mutant]]
+name = "Mutant: (tail) a work session has no tail"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "() => used.tail(env.models.flatMap(_.window(chosen())))"
+new = "() => TailLimit.none"
+
+[[mutant]]
+name = "Mutant: (tail) the tail of a work session does not read the window of its model"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "() => used.tail(env.models.flatMap(_.window(chosen())))"
+new = "() => used.tail(None)"
+
+[[mutant]]
+name = "Mutant: (tail) the builder of a work session has no tail, so it makes the lines of each turn"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "MemoryTree.withLeaves(store, viewChars, leafCalls, summaries, width, options, progress, tail = tail)"
+new = "MemoryTree.withLeaves(store, viewChars, leafCalls, summaries, width, options, progress)"
+
+[[mutant]]
+name = "Mutant: (tail) the turn tree of a work session with a builder has no tail"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "val turns = MemoryTree.withLeaves(store, viewChars, readOnly = true, tail = tail)"
+new = "val turns = MemoryTree.withLeaves(store, viewChars, readOnly = true)"
+
+[[mutant]]
+name = "Mutant: (tail) the window of a model leaves out the list of its provider"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "now.entry(pair).flatMap(_.window).orElse(now.listedOf(pair).flatMap(_.window))"
+new = "now.entry(pair).flatMap(_.window)"
+
+[[mutant]]
+name = "Mutant: (tail) the window of the list of a provider wins over the window of the entry"
+[[mutant.edit]]
+file = "ModelResolver.scala"
+old = "now.entry(pair).flatMap(_.window).orElse(now.listedOf(pair).flatMap(_.window))"
+new = "now.listedOf(pair).flatMap(_.window).orElse(now.entry(pair).flatMap(_.window))"

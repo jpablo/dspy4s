@@ -1,6 +1,6 @@
 package dspy4s.harness
 
-import dspy4s.core.contracts.{DspyError, RuntimeContext}
+import dspy4s.core.contracts.{DspyError, History, RuntimeContext}
 import dspy4s.harness.guest.StrategyName
 import dspy4s.harness.kernel.{DerivationName, Logged}
 import dspy4s.programs.strategies.Predict
@@ -164,6 +164,14 @@ object MemoryProgress:
   *     during a turn.
   *   - `zoom` gives the message of a node of level 0, or the lines of the two halves of a built node, each with its
   *     reference.
+  *   - With a tail (7.3, choice 22), the newest turns that ended are not parts of the view. `tail` gives the limit of
+  *     the tail at the time of a call, so a new model of the session applies to the next update. `update` advances the
+  *     view only to the end of the turn before the tail (`MemoryTree.viewEnd`), and it builds only the nodes that this
+  *     view needs. So a turn gets its summary calls when it leaves the tail, and not before. `project` puts the full
+  *     messages of the turns after the view in the history, before the steps of the open turn (`Window.turnMessages`).
+  *     They take at most `tail().chars` characters, on top of the budget and the room of the view. The view never goes
+  *     back: after a larger limit, the tail starts at the end of the view. A limit of no characters gives no tail, and
+  *     then each rule above holds as it is.
   */
 final class MemoryTree(
     compress  : Predict[CompressInput, Summary],
@@ -177,7 +185,8 @@ final class MemoryTree(
     progress  : MemoryProgress            = MemoryProgress.none,
     upTo      : Long                      = Long.MaxValue,
     readOnly  : Boolean                   = false,
-    options   : () => DynamicValue.Record = () => DynamicValue.Record.empty
+    options   : () => DynamicValue.Record = () => DynamicValue.Record.empty,
+    tail      : () => TailLimit           = () => TailLimit.none
 ) extends ContextStrategy:
   type D = MemoryState
 
@@ -201,13 +210,16 @@ final class MemoryTree(
     val kept = if readOnly || budget.check().isRight then Memory.withoutStandIns(d.memory) else d.memory
     // The update reads only the lines up to the newest build number at its start, so a line that the builder stores
     // during the update does not come into it (7.2, choice 3).
-    val bound  = lines.newest.min(upTo)
-    val added  = MemoryLog.messages(journal).drop(d.memory.log.size)
-    val start  = added.foldLeft(kept)(Memory.append)
-    val shape  = Memory.planned(start)
-    val limit  = ViewLimit.chars(viewChars)
-    val view   = View.advance(d.view, shape, limit, MemoryLog.beforeOpenTurn(journal))
-    val needed = View.needed(View.advance(view, shape, limit, start.log.size.toLong))
+    val bound = lines.newest.min(upTo)
+    val added = MemoryLog.messages(journal).drop(d.memory.log.size)
+    val start = added.foldLeft(kept)(Memory.append)
+    val shape = Memory.planned(start)
+    val limit = ViewLimit.chars(viewChars)
+    val full  = tail()
+    val view  = View.advance(d.view, shape, limit, MemoryTree.viewEnd(journal, start.log, full))
+    // With a tail, a turn gets its lines when it leaves the tail (7.3, choice 22). With no tail, the update builds
+    // the lines of the newest view of all the messages (7.2, choice 9).
+    val needed = View.needed(if full.chars > 0 then view else View.advance(view, shape, limit, start.log.size.toLong))
     // Each leaf call reads the markers of its reply with the rules of `PolicyAdapter.apart` (`MarkerAdapter`).
     val leaves = MarkerAdapter.leafContext(summon[RuntimeContext])
     val memory = counted(start, needed, bound)(count => settle(start, needed, budget, count, bound)(using leaves))
@@ -218,15 +230,28 @@ final class MemoryTree(
     val open  = Window.openTurn(journal, budget)
     val shown = MemoryTree.rendered(d.memory, d.view)
     val view  = shown.map(_._2).mkString("\n")
-    // The view is the field memory, and the history holds only the steps of the open turn (CODE_HARNESS_DESIGN.md,
-    // 10.6). A view as a first step of the history had an empty reply and the code None.
+    // The turns of the tail come before the steps of the open turn, in the order of the journal (7.3, choice 22).
+    val ended = tailMessages(journal, d, budget)
+    // The view is the field memory, and the history holds no line of it (CODE_HARNESS_DESIGN.md, 10.6). A view as a
+    // first step of the history had an empty reply and the code None.
     open.copy(
+      history = if ended.isEmpty then open.history else History(ended ++ open.history.messages),
       memory = if view.isEmpty then "" else s"${MemoryTree.Header}\n$view",
       memoryNodes = Some(shown.map(_._1))
     )
 
-  /** The budget of the open turn and the room of the view (7.2, choice 10). */
-  override def maxSize(budget: Int): Int = budget + MemoryTree.room(viewChars)
+  /** The full messages of the turns that ended after the view of `d`: the tail (7.3, choice 22). The view ends at the
+    * reply of a turn, so the number of the replies in its messages is the index of the first turn of the tail. Each
+    * field is cut as a field of the open turn is (`Window.fieldChars`), so a turn keeps its messages when it ends. A
+    * view that covers each turn that ended gives no message, with no read of the journal.
+    */
+  private def tailMessages(journal: Vector[Logged], d: MemoryState, budget: Int): Vector[DynamicValue.Record] =
+    val covered = MemoryTree.replies(d.memory.log.take(d.view.upTo.min(Int.MaxValue.toLong).toInt))
+    if covered >= MemoryTree.replies(d.memory.log) then Vector.empty
+    else Window.turnMessages(journal, covered, Window.fieldChars(budget))
+
+  /** The budget of the open turn, the room of the view (7.2, choice 10), and the limit of the tail (7.3, choice 22). */
+  override def maxSize(budget: Int): Int = budget + MemoryTree.room(viewChars) + tail().chars
 
   /** The store of the lines, with the build number that the last update read (7.2, choice 3). */
   override def reads: Vector[(DerivationName, Long)] = Vector(DerivationName.Memory -> pinned)
@@ -432,7 +457,8 @@ object MemoryTree:
     * the option bag of the provider, for example `{"chat_template_kwargs": {"enable_thinking": false}}` for a model of
     * vLLM that reasons: a summary needs no reasoning, and the reasoning made a merge 50 times slower in the live run.
     * The tree reads only the lines of the store up to the build number `upTo` (7.2, choice 3), so a replay of a
-    * `DerivedRead` reads the same lines.
+    * `DerivedRead` reads the same lines. `tail` gives the limit of the tail at the time of a call (7.3, choice 22), and
+    * the default is no tail.
     */
   def withLeaves(
       lines     : LineStore,
@@ -443,7 +469,8 @@ object MemoryTree:
       options   : () => DynamicValue.Record = () => DynamicValue.Record.empty,
       progress  : MemoryProgress            = MemoryProgress.none,
       upTo      : Long                      = Long.MaxValue,
-      readOnly  : Boolean                   = false
+      readOnly  : Boolean                   = false,
+      tail      : () => TailLimit           = () => TailLimit.none
   ): MemoryTree =
     val compress = Signature.derived[CompressInput, Summary]("compress", compressInstructions)
     val merge    = Signature.derived[MergeInput, Summary]("merge", mergeInstructions)
@@ -460,7 +487,8 @@ object MemoryTree:
       progress,
       upTo,
       readOnly,
-      options
+      options,
+      tail
     )
 
   /** The line that `pending` gives each node of its rounds. Only the set of the built nodes counts there. */
@@ -516,9 +544,32 @@ object MemoryTree:
     */
   def room(viewChars: Int): Int = Header.length + 1 + viewChars
 
-  /** The first line of the view in the history. */
+  /** The first line of the field memory. The view holds the turns before the turns of the history: each turn before the
+    * open turn, or with a tail (7.3, choice 22) each turn before the tail. So the text names the older turns, and it is
+    * true in the two cases.
+    */
   val Header: String =
-    "The memory of this session before this turn, oldest first. Each line is [ref] summary. Read a part with zoom(ref)."
+    "The memory of the older turns of this session, oldest first. Each line is [ref] summary. Read a part with " +
+      "zoom(ref)."
+
+  /** The number of the replies in `log`: one for each turn that ended (`MemoryLog.messages`). */
+  private def replies(log: Vector[MemoryMessage]): Int = log.count(_.kind == MessageKind.Reply)
+
+  /** The number of the messages of `log` that the view covers, for the journal `journal` of `log` and the limit `tail`
+    * (7.3, choice 22): the messages up to and with the reply of the turn before the tail (`Tail.start` of
+    * `Window.turnSizes`), or 0 when each turn that ended is in the tail. With no tail, and for a program call, it is
+    * `MemoryLog.beforeOpenTurn`: each message before the open turn.
+    */
+  private[harness] def viewEnd(journal: Vector[Logged], log: Vector[MemoryMessage], tail: TailLimit): Long =
+    val sizes = if tail.chars > 0 then Window.turnSizes(journal, tail.field) else Vector.empty
+    if sizes.isEmpty then MemoryLog.beforeOpenTurn(journal)
+    else
+      val first = Tail.start(sizes, tail)
+      // The reply of a turn is its last message, so the view ends after the reply of the turn `first - 1`.
+      if first == 0 then 0L
+      else
+        log.iterator.zipWithIndex.collect { case (message, at) if message.kind == MessageKind.Reply => at + 1L }
+          .drop(first - 1).nextOption().getOrElse(0L)
 
   /** The text of a view: one line for each part, `[ref] line`, oldest first (`View.line`). A newline of a line becomes
     * a space, so each part is one line of the text. A part with no built line gives none.

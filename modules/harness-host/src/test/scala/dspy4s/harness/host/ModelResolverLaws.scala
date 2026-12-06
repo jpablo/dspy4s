@@ -2,7 +2,7 @@ package dspy4s.harness.host
 
 import dspy4s.core.contracts.{ConfigurationError, DspyError, RuntimeContext}
 import dspy4s.core.runtime.RuntimeEnvironment
-import dspy4s.harness.{HarnessLimits, Models, Place, Secrets}
+import dspy4s.harness.{HarnessLimits, MemoryTree, Models, Place, Secrets}
 import dspy4s.harness.Models.policy
 import dspy4s.harness.kernel.*
 import dspy4s.harness.host.ExchangeFileLaws.{ChatEndpoint, answers, linesOf, promptOf, text}
@@ -34,17 +34,29 @@ class ModelResolverLaws extends ScalaCheckSuite:
   override def beforeEach(context: BeforeEach): Unit = RuntimeEnvironment.resetForTests()
   override def afterEach(context : AfterEach): Unit  = RuntimeEnvironment.resetForTests()
 
-  /** Runs `body` with a store in a new folder that holds the providers `a` and `b`, and a resolver on `endpoint`. */
+  /** Runs `body` with a store in a new folder that holds the providers `a` and `b` of `catalog`, and a resolver on
+    * `endpoint`.
+    */
   private def withStore[A](
       endpoint: Recorded,
-      env     : Map[String, String] = Env
+      env     : Map[String, String] = Env,
+      catalog : ModelCatalog        = Catalog
   )(body: (ProviderStore, ModelResolver) => A)
       : A =
     withRoot { root =>
       val store = ProviderStore(root.resolve("store"))
-      assertEquals(store.save(ModelCatalog(), Catalog), Right(()))
+      assertEquals(store.save(ModelCatalog(), catalog), Right(()))
       body(store, ModelResolver(store, env, () => endpoint))
     }
+
+  /** `Catalog` with the window `window` in the entry of the model of `a`, and the listed models `listed`. */
+  private def withWindow(window: Option[Long], listed: Map[String, ListedModels] = Map.empty): ModelCatalog =
+    Catalog.copy(
+      providers = Catalog.providers.updatedWith(A.provider)(_.map { file =>
+        file.copy(models = file.models.updatedWith(A.model)(_.map(_.copy(window = window))))
+      }),
+      listed = listed
+    )
 
   private def call(lm: SessionModel): Either[DspyError, String] =
     given RuntimeContext = RuntimeContext()
@@ -196,7 +208,8 @@ class ModelResolverLaws extends ScalaCheckSuite:
     withStore(endpoint) { (store, resolver) =>
       val place = Place()
       try
-        val limits  = HarnessLimits(steps = 3)
+        // The limits have no tail (7.3, choice 22), so each long message gets its summary call after its turn.
+        val limits  = HarnessLimits(steps = 3, contextTokens = 0)
         val secrets = Secrets(resolver.secrets.toMap)
         val env     = WorkEnv(place.home, HostList.empty, Backends.detect(), secrets, store.folder, models = Some(resolver))
         val runtime = Models.withModel(ExchangeFileLaws.modelOf(ChatEndpoint(_ => Left("the context model")))) {
@@ -225,6 +238,56 @@ class ModelResolverLaws extends ScalaCheckSuite:
           assertEquals(urls, sent.map(_.url))
           val file = Files.readString(ExchangeFile.pathOf(store.folder, id(1)))
           Vector(KeyA, KeyB, ValueA, ValueB).foreach(secret => assert(!file.contains(secret), secret))
+        }
+      finally place.close()
+    }
+  }
+
+  // ── The context window of a model (CODE_HARNESS_DESIGN.md, 7.3, choice 22) ──
+
+  test("Resolver: the window of a choice is the window of its entry, else the window of its listed model") {
+    val listed = Map(
+      A.provider -> ListedModels(0L, Vector(ListedModel(A.model, Some(200_000L)))),
+      B.provider -> ListedModels(0L, Vector(ListedModel(B.model, Some(64_000L))))
+    )
+    withStore(Recorded(), catalog = withWindow(Some(32_768L), listed)) { (_, resolver) =>
+      assertEquals(resolver.window(A.choice(Map.empty)), Some(32_768L))
+      assertEquals(resolver.window(B.choice(Map.empty)), Some(64_000L))
+      assertEquals(resolver.window(ModelChoice("fake-unknown-model", Map.empty)), None)
+    }
+    withStore(Recorded(), catalog = withWindow(None, listed)) { (_, resolver) =>
+      assertEquals(resolver.window(A.choice(Map.empty)), Some(200_000L))
+    }
+    withStore(Recorded()) { (_, resolver) =>
+      assertEquals(resolver.window(A.choice(Map.empty)), None)
+    }
+  }
+
+  test("Resolver: a work session gets the tail of the window of its model, also after ChangeModel") {
+    assume(Backends.detect().nonEmpty, "no OS sandbox works on this host")
+    val endpoint = Recorded(answers(policy("FAKE-ONE", None), policy("FAKE-TWO", None)))
+    // The window of the model of `a` has no room for a tail, and the window of the model of `b` is not known.
+    withStore(endpoint, catalog = withWindow(Some(32_768L))) { (store, resolver) =>
+      val place = Place()
+      try
+        val limits  = HarnessLimits(steps = 3)
+        val secrets = Secrets(resolver.secrets.toMap)
+        val env     = WorkEnv(place.home, HostList.empty, Backends.detect(), secrets, store.folder, models = Some(resolver))
+        val runtime = Models.withModel(ExchangeFileLaws.modelOf(ChatEndpoint(_ => Left("the context model")))) {
+          WorkRuntime.forWork(env, limits)
+        }
+        val base = WorkRuntime.config(place.root, "fake-model", limits).copy(model = A.choice(Map.empty))
+        withHost(store.folder, runtime) { host =>
+          val handle = opened(host, id(1), Some(base))
+          val room   = limits.budget + MemoryTree.room(limits.viewChars)
+          assertEquals(limits.tail(Some(32_768L)).chars, 0)
+          assertEquals(handle.send(message("m1")), Right(()))
+          assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+          assertEquals(handle.memoryUse.map(_.budget), Some(room))
+          assertEquals(handle.send(Command.ChangeModel(B.choice(Map.empty))), Right(()))
+          assertEquals(handle.send(message("m2")), Right(()))
+          assert(eventually(60)(outcomes(handle).size == 2), entries(handle).toString)
+          assertEquals(handle.memoryUse.map(_.budget), Some(room + limits.tail(None).chars))
         }
       finally place.close()
     }

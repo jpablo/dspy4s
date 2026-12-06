@@ -81,9 +81,9 @@ final class ProviderStore(val folder: Path):
   def updateSettings(change: ModelCatalog => Either[String, ModelSettings]): Either[String, ModelSettings] =
     withSettingsLock {
       readSettings().flatMap { current =>
-        change(read()._1.copy(settings = current)).map { next =>
-          if next != current then write(settingsFile, settingsCodec, next)
-          next
+        change(read()._1.copy(settings = current)).map { changed =>
+          if changed != current then write(settingsFile, settingsCodec, changed)
+          changed
         }
       }
     }
@@ -96,9 +96,9 @@ final class ProviderStore(val folder: Path):
         for
           current  <- provider(name)
           settings <- readSettings()
-          next     <- change(read()._1.copy(settings = settings))
-          _        <- ModelCatalog.problems(name, next).headOption.toLeft(())
-        yield if !current.contains(next) then writeSecret(providerPath(name), providerCodec, next)
+          changed  <- change(read()._1.copy(settings = settings))
+          _        <- ModelCatalog.problems(name, changed).headOption.toLeft(())
+        yield if !current.contains(changed) then writeSecret(providerPath(name), providerCodec, changed)
       }
 
   def settingsRevision: String = stampOf(settingsFile)

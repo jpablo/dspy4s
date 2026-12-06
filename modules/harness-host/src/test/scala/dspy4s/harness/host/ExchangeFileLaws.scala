@@ -48,7 +48,10 @@ class ExchangeFileLaws extends ScalaCheckSuite:
   override def beforeEach(context: BeforeEach): Unit = RuntimeEnvironment.resetForTests()
   override def afterEach(context : AfterEach): Unit  = RuntimeEnvironment.resetForTests()
 
-  private val limits = HarnessLimits(steps = 3)
+  /** The limits have no tail (CODE_HARNESS_DESIGN.md, 7.3, choice 22), so each long message gets its summary call after
+    * its turn, and the file shows that call.
+    */
+  private val limits = HarnessLimits(steps = 3, contextTokens = 0)
 
   /** Runs a work session with `endpoint` in a new place, and gives the root of the host and the handle to `check`. */
   private def work(endpoint: ChatEndpoint, exchanges: Boolean = true)(check: (Path, SessionHandle) => Unit): Unit =

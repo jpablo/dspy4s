@@ -63,14 +63,18 @@ object Window extends ContextStrategy:
     val observation = seen(steps.flatMap(_.cell).lastOption, Vector.empty, budget / 2)
     // The observation before step k is the output of step k - 1.
     val before   = None +: steps.map(_.cell)
+    val max      = fieldChars(budget)
     val messages = steps.zipWithIndex.map { (step, k) =>
-      message(seen(before(k), Vector.empty, budget / 8), step.text, step.code, budget / 8)
+      message(seen(before(k), Vector.empty, max), step.text, step.code, max)
     }
     Projection(
       status,
       observation,
       History(newest(messages, budget - status.length - observation.length)(Projection.text))
     )
+
+  /** The most characters of one field of a message of the history with `budget`: an eighth of the budget. */
+  def fieldChars(budget: Int): Int = budget / 8
 
   /** The first `max` characters of `text`, and a note with the number of characters that the cut removed. A text of
     * `max` characters or less stays as it is.
@@ -136,7 +140,7 @@ object Window extends ContextStrategy:
     val notes         = (NewReplNote.afterActivation(journal) ++ RefusedCallNote.afterTurnStart(journal)).toVector
     val observation   = seen(acted.flatMap(_.cell).lastOption, notes ++ heardNow, budget / 2)
     val before        = None +: acted.map(_.cell)
-    val max           = budget / 8
+    val max           = fieldChars(budget)
     val turnParts     =
       if !earlier then Vector.empty
       else
@@ -195,8 +199,59 @@ object Window extends ContextStrategy:
   private[harness] def openTurn(journal: Vector[Logged], budget: Int): Projection =
     projection(journal, budget, earlier = false)
 
-  /** A turn of a chat that ended: the messages of the turn, and its reply. */
-  private final case class ChatTurn(heard: Vector[String], reply: String)
+  /** A turn of a chat that ended: the messages of the turn, its reply, its steps and its outcome. The window shows it
+    * as one message with `heard` and `reply`. The tail of the memory tree shows it as the messages of its steps
+    * (`fullTurn`).
+    */
+  private final case class ChatTurn(
+      heard  : Vector[String],
+      reply  : String,
+      steps  : Vector[ChatStep],
+      outcome: TurnOutcome
+  )
+
+  /** The full messages of a turn that ended (CODE_HARNESS_DESIGN.md, 7.3, choice 22), with each field cut to `max`
+    * characters:
+    *
+    *   - one message for each step that acted, the same message that the history of the turn had while the turn was
+    *     open (`chat`). So the messages of a turn that ended start with the history of each step of that turn.
+    *   - a turn that ended with a reply ends with the message of its last step: that step has the reply as its text.
+    *   - each other turn gets a closing message. Its observation holds the output of the last cell and the messages of
+    *     a last step that did not act. Its text is the report of the outcome (`TurnOutcome.report`), so the model reads
+    *     the outcome in words. A reply that is not the text of the last step is the text of a closing message too.
+    */
+  private def fullTurn(turn: ChatTurn, max: Int): Vector[DynamicValue.Record] =
+    val acted  = turn.steps.filter(_.acted)
+    val before = None +: acted.map(_.cell)
+    val steps  = acted.zipWithIndex.map { (step, k) =>
+      message(seen(before(k), step.heard, max), step.text, step.code, max)
+    }
+    val late    = turn.steps.lastOption.filterNot(_.acted).fold(Vector.empty[String])(_.heard)
+    val closing = turn.outcome match
+      case TurnOutcome.Replied(text) =>
+        val replied = late.isEmpty && acted.lastOption.exists(s => s.cell.isEmpty && s.code.isEmpty && s.text == text)
+        Option.unless(replied)(text)
+      case other => Some(other.report)
+    steps ++ closing.map(text => message(seen(acted.lastOption.flatMap(_.cell), late, max), text, None, max))
+
+  /** True for the journal of a chat. Each `Activated` holds the kind of its session, and the kind never changes. */
+  private def isChat(journal: Vector[Logged]): Boolean =
+    journal.reverseIterator.map(_.entry).collectFirst { case Entry.Activated(_, config) => config.kind }
+      .contains(TurnKind.Chat)
+
+  /** The characters of the full messages of each turn of a chat that ended (`fullTurn`), oldest first, with each field
+    * cut to `max` characters. The tail of the memory tree counts them (`Tail.start`). The size of a turn never changes
+    * after its end. A program call has no such turn.
+    */
+  private[harness] def turnSizes(journal: Vector[Logged], max: Int): Vector[Int] =
+    if !isChat(journal) then Vector.empty
+    else chatTurns(journal)._1.map(turn => fullTurn(turn, max).map(Projection.text).sum)
+
+  /** The full messages of the turns of a chat that ended, from the turn `from`, oldest first (`fullTurn`). The memory
+    * tree puts them in the history before the steps of the open turn. A program call has none.
+    */
+  private[harness] def turnMessages(journal: Vector[Logged], from: Int, max: Int): Vector[DynamicValue.Record] =
+    if !isChat(journal) then Vector.empty else chatTurns(journal)._1.drop(from).flatMap(fullTurn(_, max))
 
   /** A step of the open turn of a chat: the messages before it, its text and code, the output of its cell with its
     * time, and the time of its `Acted`. `acted` is true when the step has the outcome of its call: an `Acted`, or an
@@ -245,7 +300,8 @@ object Window extends ContextStrategy:
             case TurnOutcome.Replied(text) => text
             case other                     => Vector(other.report, w.last).filter(_.nonEmpty).mkString(" ")
           // A message after the last step of the turn waits for the next turn, as in the kernel (4.2).
-          Walk(w.turns :+ ChatTurn(w.heard.dropRight(w.pending.size), reply), Vector.empty, w.pending, w.pending, "")
+          val turn = ChatTurn(w.heard.dropRight(w.pending.size), reply, w.steps, outcome)
+          Walk(w.turns :+ turn, Vector.empty, w.pending, w.pending, "")
         case _ => w
     }
     // The messages after the last step belong to the next step, as the first messages of a turn belong to its first step.

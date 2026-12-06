@@ -236,8 +236,8 @@ new = 'Vector(output, note).mkString("\n")'
 name = "Mutant: a message of the history has no time note"
 [[mutant.edit]]
 file = "Window.scala"
-old = "message(seen(before(k), Vector.empty, budget / 8), step.text, step.code, budget / 8)"
-new = "message(cut(before(k).fold(\"\")(_.output), budget / 8), step.text, step.code, budget / 8)"
+old = "message(seen(before(k), Vector.empty, max), step.text, step.code, max)"
+new = "message(cut(before(k).collect { case Cell(output, _) => output }.getOrElse(\"\"), max), step.text, step.code, max)"
 
 [[mutant]]
 name = "Mutant: the time of a cell starts at the start of its step"
@@ -721,15 +721,15 @@ new = "val line    = m.built.get(id).fold(message.filter(MemoryLine.fits).fold(M
 name = "Mutant: the view joins only the nodes that have a line"
 [[mutant.edit]]
 file = "MemoryTree.scala"
-old = "val view   = View.advance(d.view, shape, limit, MemoryLog.beforeOpenTurn(journal))"
-new = "val view   = View.advance(d.view, start, limit, MemoryLog.beforeOpenTurn(journal))"
+old = "View.advance(d.view, shape, limit, MemoryTree.viewEnd(journal, start.log, full))"
+new = "View.advance(d.view, start, limit, MemoryTree.viewEnd(journal, start.log, full))"
 
 [[mutant]]
 name = "Mutant: needed comes from the view of the last reply, not from the newest view"
 [[mutant.edit]]
 file = "MemoryTree.scala"
-old = "val needed = View.needed(View.advance(view, shape, limit, start.log.size.toLong))"
-new = "val needed = View.needed(View.advance(view, shape, limit, view.upTo))"
+old = "if full.chars > 0 then view else View.advance(view, shape, limit, start.log.size.toLong))"
+new = "if full.chars > 0 then view else View.advance(view, shape, limit, view.upTo))"
 
 [[mutant]]
 name = "Mutant: planned gives no line to a node above level 0"
@@ -791,8 +791,8 @@ new = "id.halves.forall(_ => true)"
 name = "Mutant: the view covers the open turn too"
 [[mutant.edit]]
 file = "Memory.scala"
-old = "def beforeOpenTurn(journal: Vector[Logged]): Long = walk(journal).replied.toLong"
-new = "def beforeOpenTurn(journal: Vector[Logged]): Long = walk(journal).messages.size.toLong"
+old = "def replied: Long = lastReply"
+new = "def replied: Long = lastReply.max(size)"
 
 [[mutant]]
 name = "Mutant: render keeps the newlines of a line"
@@ -854,8 +854,8 @@ new = "Window.openTurn(journal, (budget - MemoryTree.room(viewChars)).max(0))"
 name = "Mutant: project leaves out the view"
 [[mutant.edit]]
 file = "MemoryTree.scala"
-old = "if view.isEmpty then open"
-new = "if true then open"
+old = "memory = if view.isEmpty then \"\" else"
+new = "memory = if true then \"\" else"
 
 [[mutant]]
 name = "Mutant: a round of the memory tree makes one leaf call at a time"
@@ -1350,8 +1350,8 @@ new = "case TurnOutcome.Replied(text) => s\"$text\""
 name = "Mutant: the view of the memory goes nowhere"
 [[mutant.edit]]
 file = "MemoryTree.scala"
-old = "if view.isEmpty then open else open.copy(memory = s\"${MemoryTree.Header}\\n$view\")"
-new = "if view.nonEmpty then open else open.copy(memory = s\"${MemoryTree.Header}\\n$view\")"
+old = "memory = if view.isEmpty then \"\" else s\"${MemoryTree.Header}\\n$view\""
+new = "memory = if view.nonEmpty then \"\" else s\"${MemoryTree.Header}\\n$view\""
 
 [[mutant]]
 name = "Mutant: the fixed fields stay in the last message"
@@ -1438,8 +1438,8 @@ new = "Entry.GoalChecked(c)"
 name = "Mutant: the effects update the derived data at each step"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "if turn.isDefined && updatedFor == turn then Right(derived)"
-new = "if turn.isDefined && updatedFor == turn && updatedFor.isEmpty then Right(derived)"
+old = "if turn.isDefined && updatedFor == turn then"
+new = "if turn.isDefined && updatedFor == turn && updatedFor.isEmpty then"
 
 [[mutant]]
 name = "Mutant: the first step of a turn records no read"
@@ -1452,8 +1452,8 @@ new = "if reads.isEmpty then"
 name = "Mutant: a read records the build number 0"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "Entry.DerivedRead(derivation, build): Entry.DerivedRead)"
-new = "Entry.DerivedRead(derivation, build * 0): Entry.DerivedRead)"
+old = "Entry.DerivedRead(derivation, build, refs): Entry.DerivedRead"
+new = "Entry.DerivedRead(derivation, build * 0, refs): Entry.DerivedRead"
 
 [[mutant]]
 name = "Mutant: the store in memory reads the lines of later builds"
@@ -1880,3 +1880,184 @@ name = "Mutant: (unparsed) the note of a failed reply has no start of the reply"
 file = "Context.scala"
 old = "++ Option.when(start.nonEmpty)(s\"The start of the reply: $start\")"
 new = "++ Option.when(start.isEmpty)(s\"The start of the reply: $start\")"
+
+# ── The tail of the memory tree (CODE_HARNESS_DESIGN.md, 7.3, choice 22) ──
+
+[[mutant]]
+name = "Mutant: (tail) the start of the tail stays only while the tail is at most the target"
+[[mutant.edit]]
+file = "Tail.scala"
+old = "if held(from) <= limit.chars then from"
+new = "if held(from) <= limit.target then from"
+
+[[mutant]]
+name = "Mutant: (tail) a start that moves leaves the whole limit, not the target"
+[[mutant.edit]]
+file = "Tail.scala"
+old = "(from to newest).find(held(_) <= limit.target)"
+new = "(from to newest).find(held(_) <= limit.chars)"
+
+[[mutant]]
+name = "Mutant: (tail) the newest turn leaves the tail when it is more than the target"
+[[mutant.edit]]
+file = "Tail.scala"
+old = ".getOrElse(if sizes(newest) <= limit.chars then newest else newest + 1)"
+new = ".getOrElse(newest + 1)"
+
+[[mutant]]
+name = "Mutant: (tail) a turn of more than the limit stays in the tail"
+[[mutant.edit]]
+file = "Tail.scala"
+old = ".getOrElse(if sizes(newest) <= limit.chars then newest else newest + 1)"
+new = ".getOrElse(newest)"
+
+[[mutant]]
+name = "Mutant: (tail) a turn that ended with no reply has no closing message"
+[[mutant.edit]]
+file = "Window.scala"
+old = "case other => Some(other.report)"
+new = "case other => Option.when(other.report.isEmpty)(\"\")"
+
+[[mutant]]
+name = "Mutant: (tail) a reply that is not the text of the last step has no closing message"
+[[mutant.edit]]
+file = "Window.scala"
+old = "Option.unless(replied)(text)"
+new = "Option.unless(replied || late.isEmpty)(text)"
+
+[[mutant]]
+name = "Mutant: (tail) a turn with a reply gets a closing message with the reply again"
+[[mutant.edit]]
+file = "Window.scala"
+old = "Option.unless(replied)(text)"
+new = "Option.unless(replied && late.nonEmpty)(text)"
+
+[[mutant]]
+name = "Mutant: (tail) the closing message has no output of the last cell"
+[[mutant.edit]]
+file = "Window.scala"
+old = "message(seen(acted.lastOption.flatMap(_.cell), late, max), text, None, max)"
+new = "message(seen(None, late, max), text, None, max)"
+
+[[mutant]]
+name = "Mutant: (tail) the closing message leaves out the message of a step that did not act"
+[[mutant.edit]]
+file = "Window.scala"
+old = "message(seen(acted.lastOption.flatMap(_.cell), late, max), text, None, max)"
+new = "message(seen(acted.lastOption.flatMap(_.cell), Vector.empty, max), text, None, max)"
+
+[[mutant]]
+name = "Mutant: (tail) a step of a turn that ended leaves out the messages that it heard"
+[[mutant.edit]]
+file = "Window.scala"
+old = """    val steps  = acted.zipWithIndex.map { (step, k) =>
+      message(seen(before(k), step.heard, max), step.text, step.code, max)"""
+new = """    val steps  = acted.zipWithIndex.map { (step, k) =>
+      message(seen(before(k), step.heard.take(if k == 0 then 1 else 0), max), step.text, step.code, max)"""
+
+[[mutant]]
+name = "Mutant: (tail) a turn of the tail is one message with its reply, as in the window"
+[[mutant.edit]]
+file = "Window.scala"
+old = "chatTurns(journal)._1.drop(from).flatMap(fullTurn(_, max))"
+new = "chatTurns(journal)._1.drop(from).map(turn => message(seen(None, turn.heard, max), turn.reply, None, max))"
+
+[[mutant]]
+name = "Mutant: (tail) the sizes of the turns count a program call"
+[[mutant.edit]]
+file = "Window.scala"
+old = """    if !isChat(journal) then Vector.empty
+    else chatTurns(journal)._1.map(turn => fullTurn(turn, max).map(Projection.text).sum)"""
+new = """    if isChat(journal.take(0)) then Vector.empty
+    else chatTurns(journal)._1.map(turn => fullTurn(turn, max).map(Projection.text).sum)"""
+
+[[mutant]]
+name = "Mutant: (tail) the size of a turn counts only its first message"
+[[mutant.edit]]
+file = "Window.scala"
+old = "else chatTurns(journal)._1.map(turn => fullTurn(turn, max).map(Projection.text).sum)"
+new = "else chatTurns(journal)._1.map(turn => fullTurn(turn, max).take(1).map(Projection.text).sum)"
+
+[[mutant]]
+name = "Mutant: (tail) the view covers each turn that ended, also with a tail"
+[[mutant.edit]]
+file = "MemoryTree.scala"
+old = "val sizes = if tail.chars > 0 then Window.turnSizes(journal, tail.field) else Vector.empty"
+new = "val sizes = if tail.chars < 0 then Window.turnSizes(journal, tail.field) else Vector.empty"
+
+[[mutant]]
+name = "Mutant: (tail) the view ends one turn too late"
+[[mutant.edit]]
+file = "MemoryTree.scala"
+old = ".drop(first - 1).nextOption().getOrElse(0L)"
+new = ".drop(first).nextOption().getOrElse(0L)"
+
+[[mutant]]
+name = "Mutant: (tail) an update builds the lines of the turns of the tail"
+[[mutant.edit]]
+file = "MemoryTree.scala"
+old = "View.needed(if full.chars > 0 then view else"
+new = "View.needed(if full.chars < 0 then view else"
+
+[[mutant]]
+name = "Mutant: (tail) project leaves out the turns of the tail"
+[[mutant.edit]]
+file = "MemoryTree.scala"
+old = "history = if ended.isEmpty then open.history else"
+new = "history = if ended.nonEmpty then open.history else"
+
+[[mutant]]
+name = "Mutant: (tail) the turns of the tail come after the steps of the open turn"
+[[mutant.edit]]
+file = "MemoryTree.scala"
+old = "History(ended ++ open.history.messages)"
+new = "History(open.history.messages ++ ended)"
+
+[[mutant]]
+name = "Mutant: (tail) the tail of a projection starts at the first turn of the session"
+[[mutant.edit]]
+file = "MemoryTree.scala"
+old = "else Window.turnMessages(journal, covered, Window.fieldChars(budget))"
+new = "else Window.turnMessages(journal, 0, Window.fieldChars(budget))"
+
+[[mutant]]
+name = "Mutant: (tail) maxSize leaves out the limit of the tail"
+[[mutant.edit]]
+file = "MemoryTree.scala"
+old = "budget + MemoryTree.room(viewChars) + tail().chars"
+new = "budget + MemoryTree.room(viewChars) + tail().chars * 0"
+
+[[mutant]]
+name = "Mutant: (tail) the limit of the tail leaves out the tokens of a reply"
+[[mutant.edit]]
+file = "HarnessConfig.scala"
+old = "contextTokens.toLong.min(w - HarnessLimits.ReplyTokens)"
+new = "contextTokens.toLong.min(w)"
+
+[[mutant]]
+name = "Mutant: (tail) a window that is not known gives the tail no limit of tokens"
+[[mutant.edit]]
+file = "HarnessConfig.scala"
+old = "window.fold(contextTokens.toLong)"
+new = "window.fold(contextTokens.toLong * 2)"
+
+[[mutant]]
+name = "Mutant: (tail) the limit of the tail leaves out the room of the view"
+[[mutant.edit]]
+file = "HarnessConfig.scala"
+old = "val rest   = budget.toLong + MemoryTree.room(viewChars) + HarnessLimits.FixedChars"
+new = "val rest   = budget.toLong + HarnessLimits.FixedChars"
+
+[[mutant]]
+name = "Mutant: (tail) a window with no room gives a tail with a limit below 0"
+[[mutant.edit]]
+file = "HarnessConfig.scala"
+old = "TailLimit(chars.max(0L).min(Int.MaxValue.toLong).toInt, Window.fieldChars(budget))"
+new = "TailLimit(chars.min(Int.MaxValue.toLong).toInt, Window.fieldChars(budget))"
+
+[[mutant]]
+name = "Mutant: (tail) the count of a turn cuts a field at a quarter of the budget"
+[[mutant.edit]]
+file = "HarnessConfig.scala"
+old = "TailLimit(chars.max(0L).min(Int.MaxValue.toLong).toInt, Window.fieldChars(budget))"
+new = "TailLimit(chars.max(0L).min(Int.MaxValue.toLong).toInt, Window.fieldChars(budget) * 2)"

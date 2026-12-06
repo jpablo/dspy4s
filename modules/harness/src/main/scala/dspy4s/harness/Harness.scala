@@ -319,10 +319,10 @@ object Harness extends HarnessGivens:
   val policyFields: Map[String, String] = Map(
     "task"         -> "What to do, and the facts of the place of the work.",
     "apiReference" -> "The calls that a cell can make: Scala source with comments.",
-    "memory"       -> "The earlier turns of this session, oldest first, with one line for each part. zoom(ref) reads a part.",
+    "memory"       -> "The older turns of this session, oldest first, with one line for each part. zoom(ref) reads a part.",
     "status"       -> "The number of this step, and the keys of the store.",
     "observation"  -> "The newest message: from the person at the first step, else the output of the last cell.",
-    "history"      -> "The earlier steps of this turn.",
+    "history"      -> "The steps before this one, oldest first: the newest earlier turns in full, then this turn.",
     "reasoning"    -> "Your thoughts before the text and the code.",
     "text"         -> "A short text for the person about this step.",
     "code"         -> "The Scala 3 code of one cell. A step with no code ends the turn."

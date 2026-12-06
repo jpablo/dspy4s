@@ -1,9 +1,10 @@
 # Code harness: context management in eight harnesses
 
-Status: research, 2026-12-03. This document answers aspect 2 of
+Status: research, 2026-12-03, with a recommendation of 2026-12-05. This document answers aspect 2 of
 [CODE_HARNESS_DESIGN_SPACE.md](CODE_HARNESS_DESIGN_SPACE.md), "Context engineering": what the model sees at each step,
 and at what cost. It adds opencode and Claude Code to the harnesses of [CODE_HARNESS.md](CODE_HARNESS.md), section 2.
-It also states what dspy4s does now. It makes no decision. Section 7 lists the questions for the redesign.
+It also describes what dspy4s does now. Section 7 lists the questions for the redesign. Section 8 gives the
+recommended strategy, its acceptance test, and the order of work. Step 1 of that order is built (8.4).
 
 The request came after the review of the live session 3e49e531. In that session, a work session of the person lost
 the names of a model list after one turn, because the memory tree shows a long message as one line of at most 512
@@ -44,18 +45,22 @@ The questions for each harness are the six questions of the design space, and th
 
 - **Each harness keeps the full history on disk.** Only atc writes the compacted history over the old one. The
   others keep an append-only log, and the context is a projection of it.
-- **The usual strategy is a prefix summary with a verbatim tail.** pi, opencode, Codex (local), deepseek-harness,
-  atc and Claude Code all replace the old part of the conversation with one summary, and keep a recent part word for
-  word. The size of the tail is a budget in tokens (Codex 20,000; pi 20,000; opencode 2,000 to 15,000; deepseek-harness
-  16% of the window; atc 20% of the window).
+- **The usual strategy is a prefix summary with a verbatim tail.** pi, opencode, deepseek-harness and atc replace the
+  old part of the conversation with one summary, and keep a recent part word for word. The size of the tail is a
+  budget in tokens (pi 20,000; opencode 2,000 to 15,000; deepseek-harness 16% of the window minus the reserved output;
+  atc 20% of the window). Codex (local) also writes one summary, but it keeps only the messages of the person, newest
+  first, up to 20,000 tokens. Claude Code writes one summary, and its documentation does not say what stays word for
+  word.
 - **Compaction runs only when the context is nearly full.** The trigger is a share of the window or the window minus
-  a reserve: 80% (atc, deepseek-harness), 90% (Codex), the window minus 16,384 tokens (pi), the window minus 20,000
-  tokens (opencode), the window limit (Claude Code). Before the trigger, the model sees the whole conversation.
-- **Only uniichat summarizes each message at once.** It is a chat that never ends, and its summary tree is the model
-  of the dspy4s memory tree. uniichat is also the only harness whose model never sees an old message in full.
-- **Cheap steps come before the summary.** deepseek-harness cuts long old tool results with no model call, and then
-  measures again. opencode can clear old tool outputs (off by default). All harnesses cut a large tool output when it
-  arrives.
+  a reserve: 80% (atc), the smaller of 80% and the window minus the output and 65,536 tokens (deepseek-harness), 90%
+  (Codex), the window minus 16,384 tokens (pi), the input limit of the model minus at most 20,000 tokens (opencode),
+  the window limit (Claude Code). Before the trigger, the model sees the whole conversation.
+- **Only uniichat summarizes each long message at once.** It is a chat that never ends, and its summary tree is the
+  model of the dspy4s memory tree. uniichat is also the only harness whose model never sees a long old message in
+  full: a message of more than 512 bytes shows as a summary line.
+- **Cheap steps come before the summary.** deepseek-harness cuts each long tool result with no model call, also the
+  newest one, and then measures again. opencode can clear old tool outputs (off by default). All harnesses cut a large
+  tool output when it arrives.
 - **A large output goes to a file.** pi (bash), opencode, deepseek-harness and Claude Code (MCP) write the full
   output to a file, and give the model the path and a hint to read it with an offset.
 - **Few harnesses let the model read the old detail.** uniichat has `zoom`. Codex and deepseek-harness have history
@@ -76,11 +81,11 @@ The questions for each harness are the six questions of the design space, and th
 |---|---|---|---|---|---|
 | atc | A message list in memory, saved to `~/.atc/sessions/<sha>.json` | 80% of the window (`autoCompactThreshold`), and `/compact` | None. Afterwards, a cut of whole exchanges from the front down to 75% of the budget | The current model, a summary of at most 1,000 words | The newest exchanges in 20% of the window, and a JSON note of the task (the first request, 8 recent requests, the goal, the todos) |
 | pi | An append-only JSONL tree of entries per session | The window minus 16,384 tokens; also on an overflow error (compact, then retry once); `/compact [focus]` | None | The current model; fixed sections (Goal, Constraints, Progress, Key Decisions, Next Steps, Critical Context); an earlier summary gets updated | The newest 20,000 tokens, never cut at a tool result; lists of the files read and changed |
-| uniichat | All messages forever, and a tree of summary nodes | Each new message, in the background | None | A cheap model (`compactor`, default `claude-api:haiku-5.5:high:slow`) | Only the messages of the open call. Each older message shows as a line of at most 512 bytes |
-| deepseek-harness | An append-only event log; the "surface" is a projection where an event replaces a range and must cite each hidden event | min(80% of the window, window minus output minus 65,536), before each step; on a model switch; on an overflow | A cut of each old tool result over 8,192 code points to its head and tail, with no model call; then a new measure | The conversation model, or a separate summary model; 8 fixed sections | A tail of 16% of the window; a call and its result stay together |
+| uniichat | All messages forever, and a tree of summary nodes | Each new message, in the background | None | A cheap model (`compactor`, default `claude-api:haiku-5.5:high:slow`) | Only the messages of the open call. Each older message shows as a line of at most 512 bytes, so only a short message shows word for word |
+| deepseek-harness | An append-only event log; the "surface" is a projection where an event replaces a range and must cite each hidden event | min(80% of the window, window minus output minus 65,536), before each step; on a model switch; on an overflow | A cut of each tool result over 8,192 code points to its head and tail, with no model call; then a new measure | The conversation model, or a separate summary model; 8 fixed sections | A tail of 16% of the window minus the reserved output; a call and its result stay together |
 | Codex | Live items in memory; an append-only rollout JSONL; SQLite for metadata | min(configured limit, 90% of the window) before or during a turn; a hard cap at 95%; `/compact` | None | Remote (default for OpenAI): the server returns an opaque, encrypted item. Local: the same model with `compact/prompt.md` | The user messages, newest first, up to 20,000 tokens (local) or 64,000 (remote) |
 | tacit | Not applicable: the host agent owns the context | | | | |
-| opencode | SQLite rows of messages and parts | The window minus a reserve (default min(20,000, max output)), from the usage of the provider; an overflow error; `/compact` | Optional prune of old tool outputs (off by default) | A hidden `compaction` agent, the session model unless set; a fixed Markdown template that merges the earlier summary | A tail of 25% of the usable window, from 2,000 to 15,000 tokens |
+| opencode | SQLite rows of messages and parts | The input limit of the model minus a reserve (default min(20,000, max output)), or the window minus the max output for a model with no input limit; the count comes from the usage of the provider; an overflow error; `/compact` | Optional prune of old tool outputs (off by default) | A hidden `compaction` agent, the session model unless set; a fixed Markdown template that merges the earlier summary | A tail of 25% of the usable window, from 2,000 to 15,000 tokens |
 | Claude Code | A JSONL transcript per session in `~/.claude/projects/` | At the limit of the window (on a 1M model with `auto`, near 400K); `/compact [instructions]`; also when the session is idle | "Tool-result clearing" is named but not described | Not documented | Not documented. After the summary, it loads again: CLAUDE.md, the memory, the 5 newest changed files, and the bodies of the skills in use |
 
 ### 3.2 The detail, the outputs, the choice and the subagents
@@ -90,7 +95,7 @@ The questions for each harness are the six questions of the design space, and th
 | atc | No: the compacted history replaces it | No. A note tells the model to ask the person or read the file again | Cut at 40,000 characters: the first 2/3 and the last 1/3 | Numbers only | No subagents. `chat()` is one call with no history |
 | pi | Yes, in the session file | Only through bash: `PI_SESSION_FILE` names the file. Nothing tells the model to read it | 2,000 lines or 50 KB. bash keeps the end and writes the full output to a temp file; read gives an offset | Numbers, and extensions that cancel a compaction, give their own summary, or change the messages before each call | Example extension only: a new process with the task and no history; only the last text comes back |
 | uniichat | Yes, all of it | Yes: `zoom(id, n)` opens a line into its halves, `zoom(id, 1)` gives the message, `zoom("Name")` the log of an agent. The prompt says to zoom before a guess | Head and tail over 30,000 characters; the full text stays in the log, and read gives pages | The models only; the sizes are constants | The view of the chat and its own full log; the parent gets a message that ends with `zoom("Name")` |
-| deepseek-harness | Yes, in the log | Only with the opt-in package `tool-session-query`; the base bundle does not mount it | Over 12,500 tokens, the full text goes to a file; the model gets the head, the tail, the path and a hint | Numbers, the summary model, a table per model; `CompactionEngine` is a service with one implementation | `spawn` starts empty; `fork` copies the log up to the last turn end; the last text comes back |
+| deepseek-harness | Yes, in the log | Only with the opt-in package `tool-session-query`; the base bundle does not mount it | Over 12,500 tokens (a setting of the base bundle), the full text goes to a file; the model gets the head, the tail, the path and a hint | Numbers, the summary model, a table per model; `CompactionEngine` is a service with one implementation | `spawn` starts empty; `fork` copies the log up to the last turn end; the last text comes back |
 | Codex | Yes, in the rollout, with full tool outputs | Only with the feature `token_budget` and its history tools, which call an OpenAI backend | Cut in the middle at about 10,000 tokens; no file | Numbers, the prompt of the summary; three implementations from the provider capability and a flag | The initial prompt, or a fork of the context; the parent gets a `FINAL_ANSWER` message |
 | tacit | Not applicable | Not applicable | Cut at 10 MiB; the host cuts more | `--no-session` only | None |
 | opencode | Yes, rows stay; a prune only sets a time | No tool found | 2,000 lines or 50 KB; the full output goes to `tool-output/` for 7 days, with a hint to read it or to give the work to the `explore` agent | `compaction.auto`, `prune`, `tail_turns`, `preserve_recent_tokens`, `reserved`; plugin hooks | A new session with the task only; the parent gets the last text |
@@ -114,7 +119,7 @@ The eight harnesses use five families of strategies. The first two are the commo
 
 | Family | Harnesses | What the model sees | Cost |
 |---|---|---|---|
-| Full conversation, then a prefix summary | pi, opencode, Codex (local), deepseek-harness, atc, Claude Code | All of the conversation until the window is nearly full; then one summary and a recent tail | One summary call at a time; each compaction breaks the cache |
+| Full conversation, then a prefix summary | pi, opencode, Codex (local), deepseek-harness, atc, Claude Code | All of the conversation until the window is nearly full; then one summary and a recent tail (Codex: only the messages of the person) | One summary call at a time; each compaction breaks the cache |
 | Replace with a citation | deepseek-harness (its form of the family above) | A surface where each summary or cut names the events that it hides | The same; the log can always rebuild the history |
 | A summary on the server | Codex (remote, the default for OpenAI) | An opaque item that only that provider reads | No local control of the summary |
 | A fresh window and tools to read the past | Codex (`token_budget`, off by default) | The first context and the kept items; the history tools give the rest | The model must call the tools |
@@ -124,7 +129,8 @@ These techniques do not depend on the family:
 
 - **Cut a large output when it arrives**, and keep the full text in a file with a hint (pi, opencode,
   deepseek-harness, Claude Code).
-- **Cut old tool outputs before a summary**, with no model call (deepseek-harness, and opencode with `prune`).
+- **Cut tool outputs before a summary**, with no model call: each long output (deepseek-harness), or the old outputs
+  (opencode with `prune`).
 - **Keep the messages of the person word for word** after a compaction (Codex), or a note of the task (atc).
 - **Keep facts that a summary loses** in a list: the files read and changed (pi), the files to load again (Claude
   Code).
@@ -132,7 +138,8 @@ These techniques do not depend on the family:
 - **Update the earlier summary** in place of a new one from the start (pi, opencode, deepseek-harness).
 - **Add a change of the instructions at the end** as a diff, so the cached start stays (pi, Codex, deepseek-harness,
   opencode v2).
-- **Compact and retry once after an overflow error** (pi, deepseek-harness, opencode).
+- **Compact and retry once after an overflow error** (pi, deepseek-harness). opencode compacts after each overflow
+  error, with no limit of one retry.
 
 ## 5. The harnesses one by one
 
@@ -159,8 +166,9 @@ These techniques do not depend on the family:
   20,000 (`CA/compaction/compaction.ts:267-270`; `CA/settings-defaults.ts:9-13`).
 - The summary input cuts each tool result to 2,000 characters (`CA/compaction/utils.ts:94,120-155`).
 - Extensions can cancel a compaction, give their own summary and cut, or change the messages before each call
-  (`CA/extensions/types.ts:785-795,885-898`).
-- bash writes the full output to `$TMPDIR/<prefix>-<hex>.log` and gives the path (`CA/tools/bash.ts:255,339-352`).
+  (`CA/extensions/types.ts:785-795,885-898,1511-1514`).
+- bash writes the full output to `$TMPDIR/<prefix>-<hex>.log` and gives the path (`CA/tools/bash.ts:255,339-352`;
+  `CA/tools/output-accumulator.ts:249`; `packages/coding-agent/src/utils/output-files.ts:17-19`).
 
 ### 5.3 uniichat
 
@@ -170,8 +178,8 @@ These techniques do not depend on the family:
   too long gets up to 5 tries (`Memory.ts:144`).
 - The view takes a new leaf for each message. Over 128,000 bytes, it merges pairs down to half, the oldest detail
   first (`Memory.ts:145-147,837-862,897-960`).
-- No old message shows in full, not even the last reply (`Tools.ts:150-163`). The prompt tells the model to zoom
-  before it guesses (`prompt.txt:39-42`).
+- A message of 512 bytes or less is its own line, word for word. No longer message shows in full, not even the last
+  reply (`Tools.ts:150-163`). The prompt tells the model to zoom before it guesses (`prompt.txt:39-42`).
 
 ### 5.4 deepseek-harness
 
@@ -184,13 +192,16 @@ These techniques do not depend on the family:
   `compaction/compaction-tool-result-pruner/src/config.ts:7-14`).
 - The summary call sends the same prefix as the conversation, so the provider can reuse its cache
   (`compaction/compaction-basic/src/summarizer.ts:25-31`).
-- A tool result over 12,500 tokens goes to a file, with the head, the tail, the path, and "Use read with
-  offset/limit, or grep this path" (`spill/spill-policy/src/index.ts:99-127`).
+- A tool result over `maxInlineTokens` goes to a file, with the head, the tail, the path, and "Use read with
+  offset/limit, or grep this path" (`spill/spill-policy/src/index.ts:99-127`; `spill/spill-local/src/index.ts:159`).
+  The base bundle sets the limit to 12,500 tokens (`bundle/base/cordis.patch.yml:413-416`). With no limit, the
+  plugin is off (`spill/spill-policy/src/index.ts:47-51`).
 
 ### 5.5 Codex
 
-- The rollout `~/.codex/sessions/YYYY/MM/rollout-<ts>-<thread_id>.jsonl` is append-only, and keeps the full tool
-  outputs (`rollout/src/recorder.rs:82`; `core/src/context_manager/history.rs:518`).
+- The rollout `~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<thread_id>.jsonl` is append-only, and keeps the full tool
+  outputs (`rollout/src/recorder.rs:1780-1782`; `rollout/src/rollout_file_name.rs:67`;
+  `core/src/context_manager/history.rs:518`).
 - The limit is min(the configured limit, 90% of the window) (`protocol/src/openai_models.rs:534-545`). A compaction
   after the turn is off by default (`config/src/config_toml.rs:189-193`).
 - Three implementations: the remote compaction for OpenAI and Azure (`model-provider/src/capabilities.rs:34-41`), the
@@ -199,7 +210,7 @@ These techniques do not depend on the family:
 - After a compaction, the harness puts the canonical context back before the last message of the person
   (`core/src/compact.rs:646-695`).
 - Each section of the world state has a SHA-1 fingerprint. A change adds a diff message
-  (`context/world_state/mod.rs:352-361,497-517`).
+  (`core/src/context/world_state/mod.rs:352-361,497-517`).
 
 ### 5.6 tacit
 
@@ -231,7 +242,8 @@ keeps its values across calls, so the model can keep data in variables and out o
 
 ## 6. dspy4s now
 
-These facts come from the code on `main` at 4ea2f819, and from the review of session 3e49e531.
+These facts come from the code on `main` at 4ea2f819, and from the review of session 3e49e531. A check at 760706ff
+(2026-12-05) found no change.
 
 - **The strategies.** `trait ContextStrategy` (`modules/harness/src/main/scala/dspy4s/harness/Context.scala:83`) has
   two implementations: `Window` and `MemoryTree`. `StrategyName.PrefixSummary` has no code, and a session with it
@@ -240,11 +252,25 @@ These facts come from the code on `main` at 4ea2f819, and from the review of ses
   (`Controller.scala:78`). Only `start(goal, scope, strategy)` of the controller and the program API choose a
   strategy. The person cannot choose one.
 - **The limits.** A projection has a budget of 40,000 characters (`HarnessLimits.budget`). The view of the memory tree
-  has at most 100,000 more (`MemoryTree.DefaultViewChars`). An observation has at most 4,000 characters
+  has at most 100,000 more (`MemoryTree.DefaultViewChars`). The model sees at most 4,000 characters of a cell output
   (`HarnessLimits.maxObservation`). The harness counts characters, not tokens.
+- **The tokens.** The host has the prompt tokens of the last policy call, from the usage of the provider
+  (`ContextUse`). It has the window of a model from the provider file or from `GET /models`, when one of them gives it
+  ([PROVIDERS.md](PROVIDERS.md)). No strategy uses the two numbers. The client shows them in its footer.
+- **A large output.** `Window.cut` keeps the first 4,000 characters of a cell output, and adds a note with the number
+  of characters that it removed. The `Observed` entry holds the cut text. So the journal has each text that the model
+  saw, and it does not have the rest of a long output. No file holds the full output. A value with a name stays in
+  the REPL, and the note tells the model to print a smaller part of it.
 - **The memory tree.** The open turn shows in full. Each message of an earlier turn shows as one line of at most 512
   bytes (`MemoryLine.MaxBytes`). A longer message gets a `compress` line from the first 16,000 characters
-  (`MemoryTree.MaxSource`). `zoom(ref)` gives the full text. The summary calls run in a background builder.
+  (`MemoryTree.MaxSource`). `zoom(ref)` gives the full text. A reference of level 0, for example `0.6`, names one
+  message, and `zoom` reads that message with no summary line. The text is a value of the cell, so the model sees its
+  first 4,000 characters, and prints a longer text in parts. The summary calls run in a background builder.
+- **The live runs.** The 50-turn runs of 2026-11-19 to 2026-11-21 compared the memory tree with and without its
+  summary calls ([CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md#72-the-builder-choice-20), 7.2). The size of the view
+  decided the answers, and the summary calls did not. A view that held each message as its own line gave 42 of 42
+  points with no summary call. The messages with the facts of that task were short. Session 3e49e531 shows a case
+  that the runs did not have: a long message that the next turn needs.
 - **The difference from the other harnesses.** dspy4s summarizes each long message when its turn ends, also when
   the window has much room. The prefix-summary harnesses show the whole conversation until the window is nearly
   full. In session 3e49e531, the view used less than 4 KB of its 100,000 characters, but the list of 104 models was
@@ -269,8 +295,185 @@ These facts come from the code on `main` at 4ea2f819, and from the review of ses
    for a large output with a hint to read it (pi, opencode, deepseek-harness).
 6. **How does the model get the detail back?** dspy4s already has `zoom` and the journal. A prefix summary can keep
    `zoom` over the hidden part, as uniichat does, which no prefix-summary harness has.
-   The [memory study](CODE_HARNESS_MEMORY.md) looks at how the agent can find the right reference before it calls `zoom`.
+   The [memory study](CODE_HARNESS_MEMORY.md) looks at how the agent can find the right reference before it calls
+   `zoom`.
 7. **How does the prompt cache stay?** A compaction always breaks the cache, so it must be rare. A change of the
    instructions goes at the end.
 8. **Does the memory tree change for the controller?** For example: show a long message in full while the view has
    room, or say in the line what it leaves out ("the output lists 104 models; zoom 0.6 gives the names").
+
+## 8. Recommended compaction strategy
+
+A work session gets the prefix summary (`StrategyName.PrefixSummary`). The model sees the whole conversation until the
+request is nearly full. Then one summary takes the place of the old turns, and the recent turns stay word for word.
+This is the common strategy of [section 4](#4-the-strategies-in-families), and
+[CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md#7-the-context), 7, already gives it to a work session. The journal
+stays the source of truth. The rules of 8.1 answer the questions of section 7. Each number is a start value for
+tests.
+
+A step adds at most 4,000 characters of cell output, so a session comes to the trigger only after many steps. The
+prefix summary makes no summary call before the trigger.
+
+### 8.1 The rules
+
+1. **The budget is in tokens (question 3).** The input budget is the window of the model minus the tokens of its
+   reply, and at most a configured limit, as in Codex. The host has the window from the provider file or from
+   `GET /models`. For a model with no known window, the configured limit is the budget. The limit is 100,000 tokens
+   (the choice of 2026-12-05). The count takes the whole request: the instructions, the API text, the status
+   and the history. Before a policy call, the count is an estimate: the characters divided by 4, times a factor from
+   the prompt tokens of the last call (`ContextUse`), as in atc. The harness checks the count before each policy
+   call, also before the first call after a change of the model. For this strategy, the budget takes the place of
+   `HarnessLimits.budget`. The limit of 4,000 characters of a cell output stays.
+2. **The trigger and the target (question 7).** A compaction starts when the count passes 85% of the budget. It ends
+   when the count is at or below 50% of the budget (the choice of 2026-12-05). Between two compactions, the prompt
+   changes only at its end, so the prompt cache holds. The standing instructions do not change between two
+   compactions.
+3. **The cut of old cell outputs comes first (question 5).** Each cell output before the last two turns takes a short
+   form, oldest first, until the count is at or below the target. The short form is the note of
+   `Window.leftOutNote`, which gives the size of the output, with the reference of the output added. The step needs no
+   model call. When the count is at or below the target, the harness sends the request with no summary.
+4. **Then one summary call (question 4).** The call reads the oldest complete turns that must leave the prompt for
+   the target, and the summary before it. It writes one new summary, as pi, opencode and deepseek-harness do. The
+   summary holds the goal, the corrections of the person, the open work, and a reference for each detail that it
+   leaves out. The harness stores it as derived data, with the range of journal entries that it covers. Each newer
+   turn stays word for word, and a cell stays with its output.
+5. **A summary that fails.** The harness uses a summary only when the new count is at or below the target. It
+   refuses a summary that is not smaller than its source, as atc and deepseek-harness do. After a refusal or a failed
+   call, the oldest turns leave the prompt as in the window strategy, and a note gives the range of their references.
+6. **The open turn.** A summary never covers a part of the open turn. When the open turn alone passes the trigger,
+   its messages take the order of `Window.openTurn` ([CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md#7-the-context),
+   7, "The messages of a long turn"): the newest step, then each step that heard a message, whole or in its short
+   form, then the other steps while they fit.
+7. **The detail comes back with `zoom` (question 6).** A reference names one message of the journal. The memory tree
+   has this form already: `0.6` is a reference of level 0, and `zoom` reads its message with no summary line. The
+   prefix summary uses the same references in its notes and in its summary. The journal has each text that the model
+   saw (section 6), so `zoom` gives back each detail that a compaction removes. A cell shows the first 4,000
+   characters of a `zoom` text, and the note of the cut tells the model to print a part of the value. In a live run
+   of 2026-11-15, a model printed only the first 400 characters of a `zoom` text and gave a wrong answer
+   ([CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md#72-the-builder-choice-20), 7.2). If the tests show this again,
+   `zoom` gets the pieces of `manual` (`ref#n`).
+8. **An overflow error.** When the provider refuses a request as too long, the harness compacts and makes the policy
+   call of the step again, one time, as pi and deepseek-harness do. The error comes before the cell of the step, so
+   no cell runs again.
+9. **The choice (question 2).** `SessionConfig.strategy` already holds the strategy of a session. A flag of the client
+   gives the strategy of a new session, and a command changes it in a live session. The change is a journal entry, as
+   `ModelChanged` is for the model, and it applies from the next policy call. Each strategy derives its data from the
+   same journal, so a change loses no text. The names of the flag and of the command are open.
+
+The size of the tail has a cost on each side. A larger tail keeps more detail in the prompt and costs more input
+tokens. A smaller tail gives the next turns more room and can cause more `zoom` calls. The tests measure the right
+answers, the prompt tokens, the summary calls, the `zoom` calls and the time of a turn.
+
+### 8.2 The memory tree
+
+The controller keeps the memory tree. A long work session that often goes back to several old topics can choose it
+(8.1, rule 9). The tree gives references across more of the journal than one summary does. Its cost is a summary
+call for each long message, in the background, and sometimes more than one `zoom` call for one text.
+
+Question 8 names a smaller change than a new strategy: the memory tree shows a message in full while the view has
+room, and makes the line of the message only later. This change also solves the case of session 3e49e531. It uses the
+references, `zoom`, the store and the builder that the code has now. The 50-turn runs support it (section 6). With
+this change, the two strategies show the same text before the trigger. They differ after it:
+
+- The prefix summary writes one text about the work: the goal, the corrections of the person and the open work. The
+  memory tree writes one line for each message, and the summary call of a line does not get the goal.
+- The prefix summary makes one summary call at each compaction. The memory tree makes a call for each long message
+  that leaves the full text.
+- The prefix summary changes the prompt only at a compaction. A view that changes one full message to a line at each
+  turn changes the middle of the prompt at each turn, so the prompt cache holds less. The view must change its full
+  messages to lines in groups, as a compaction does.
+
+So a work session gets the prefix summary, because its next step depends on the goal and on the recent turns. The
+controller gets the change of question 8: its view shows a message in full while it has room.
+
+Step 1 of 8.4 built the change of question 8 for each session of the memory tree. The full messages leave in groups,
+so the prompt cache holds between two changes.
+
+### 8.3 The acceptance test
+
+The test uses the cell output of entry 49 of the journal of session `3e49e531`: 104 model IDs in 3,397 characters.
+Each case starts from a copy of the journal through entry 53, as in the
+[memory study](CODE_HARNESS_MEMORY.md#result-with-zoom-alone). The question asks for five IDs from the middle of the
+list:
+
+> In the first model catalog listing in this session, which five model IDs came right after `gpt-5.6-terra`, in the
+> order shown? Return only a JSON array of five strings.
+
+The right answer is `["gpt-6-astra", "gpt-6-astra-healthcare", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol"]`.
+
+The IDs come from the middle of the list for two reasons. A short form that keeps the start and the end of an output
+would still show the last IDs. And a model can guess the last IDs of this list, because they are the last names of a
+known catalog. The question does not name `zoom`: the instructions of the harness must be enough. Each case runs 5
+times with `openai/gpt-6.1-terra` at low reasoning effort, the model of the memory study. Cases 2 and 3 use a small
+configured limit, so that a few more turns reach the trigger.
+
+1. **Below the trigger.** Ask in the next turn. The case passes when the request holds all 104 IDs, the answer is
+   right, and the journal shows no `zoom` call. Each of the 5 runs must pass.
+2. **After the cut of the output.** Add turns until the output of entry 49 has the short form, with no summary. The
+   case passes when these three conditions hold:
+   - The request holds the reference of the output, and it does not hold the five IDs.
+   - The journal shows a `zoom` call with that reference before the answer, and the output of the call holds the five
+     IDs.
+   - The answer is right.
+3. **After a summary.** Add turns until a summary covers the turn of entry 49. The conditions are those of case 2,
+   with the reference in the summary.
+
+Cases 2 and 3 pass at 4 of 5 runs or more. This level is a start value. When a run fails with no `zoom` call, run the
+case again with the sentence of the memory study that names the tool. The second run shows whether the model did not
+look, or the reference did not work.
+
+Each run records the prompt tokens, the summary calls, the `zoom` calls and the time of the turn. The baseline is the
+replay of the memory study with the memory tree: 5 of 5 IDs with one `zoom` call, 16,171 input tokens and 5.58
+seconds. That replay asked for the last five IDs, and its question named `zoom`. Run it again with the question
+above for a baseline of the same kind.
+
+### 8.4 The order of work
+
+The work has four steps. After each step, the live runs measure the right answers, the prompt tokens, the `zoom`
+calls and the time of a turn. The numbers decide whether the next step is necessary.
+
+| Step | Work | State |
+|---|---|---|
+| 1 | The token budget, and the full text while it fits, for the work session and for the controller | built on 2026-12-05 |
+| 2 | The cut of old cell outputs to a note with a reference, with no model call (rule 3) | open |
+| 3 | One summary call, the prefix summary (rules 4 and 5), if the sessions reach the trigger | open |
+| 4 | A search of the journal ([memory study](CODE_HARNESS_MEMORY.md)) | open |
+
+**Step 1 as built.** [CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md#73-the-tail-choice-22), 7.3, choice 22, has
+the rules. The user made three choices on 2026-12-05:
+
+- The full text of a turn that ended goes in the history, as the messages that the turn had while it was open.
+- A turn gets its summary lines only when it leaves the full text.
+- A request has at most 100,000 tokens, and a change brings the full text down to 50% of its limit.
+
+The step adds no summary code. Each session of the memory tree keeps its newest turns in full (the tail), and the
+view of lines covers only the turns before the tail. So the work session and the controller get the same change. The
+case of session 3e49e531 has a law: the next turn holds all 104 IDs, with no summary call and no `zoom` call.
+
+Step 1 differs from the rules of 8.1 in these points:
+
+- The count is an estimate of 3 characters for each token, with no factor from `ContextUse` (rule 1).
+- The limit applies to the full text. The open turn, the view and the fixed parts keep their own room, and the full
+  text gets the rest: 129,883 characters with the default numbers.
+- The full text changes when it passes its limit, not at 85%. Then it goes down to half of its limit (rule 2).
+- A work session keeps the memory tree. The prefix summary, the retry after an overflow error (rule 8) and the choice
+  of a strategy (rule 9) are not built.
+
+These facts of section 6 are different after step 1:
+
+- A strategy uses the window of the model: the window gives the limit of the full text.
+- The memory tree shows the newest earlier turns in full. A message gets its line when its turn leaves the full text,
+  and no earlier.
+- A new limit, `HarnessLimits.contextTokens`, has the default of 100,000 tokens.
+
+**The live check of step 1 (2026-12-05).** Case 1 of 8.3 ran 5 times with `openai/gpt-6.1-terra` at low reasoning
+effort. Each run used a copy of the journal through entry 53, with an empty folder as its scope. Each of the 5 runs
+passed:
+
+- The first policy request held all 104 IDs.
+- The answer was right.
+- The turn had one policy call, no cell, no summary call and no `zoom` call.
+- The turn used 11,883 prompt tokens, and took 3.2 to 4.6 seconds.
+
+The replay of the memory study had the lines and one `zoom` call: 16,171 input tokens in two policy calls, and 5.58
+seconds. That replay had another question, which named `zoom`.

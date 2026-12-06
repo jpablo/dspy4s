@@ -1,0 +1,380 @@
+package dspy4s.harness
+
+import dspy4s.core.contracts.{DynamicValues, RuntimeContext}
+import dspy4s.harness.kernel.*
+import munit.ScalaCheckSuite
+import org.scalacheck.Gen
+import org.scalacheck.Prop.forAll
+import zio.blocks.schema.json.Json
+import zio.blocks.schema.{DynamicValue, PrimitiveValue}
+
+import java.util.concurrent.atomic.AtomicReference
+import scala.jdk.CollectionConverters.*
+
+/** The laws of the tail of the memory tree (CODE_HARNESS_DESIGN.md, 7.3, choice 22): the newest turns that ended stay
+  * in the history as their full messages while they fit a limit, and only the turns before them are lines of the
+  * memory.
+  *
+  * The live session 3e49e531 of 2026-12-03 gave the choice. A cell printed a list of 104 model IDs in 3,397 characters.
+  * The next turn showed that output as one line of 512 bytes, so the model could not answer a question about the list.
+  */
+class TailLaws extends ScalaCheckSuite:
+
+  private val request = RequestId("FAKE-REQUEST")
+
+  /** A chat turn: the message `message <n>`, a cell with the output `output`, and the reply `reply <n>`. */
+  private def turn(n: Int, output: String): Vector[Entry] =
+    Vector(
+      Entry.Input(request, s"message <$n>", Map.empty, Source.User),
+      Entry.TurnStarted,
+      Entry.StepStarted(0),
+      Entry.Acted("", s"look <$n>", Some(s"println($n)")),
+      Entry.Observed(output, CellOutcome.Ok, Map.empty),
+      Entry.StepStarted(1),
+      Entry.Acted("", s"reply <$n>", None),
+      Entry.TurnEnded(TurnOutcome.Replied(s"reply <$n>"))
+    )
+
+  /** An output of about `chars` characters with the number of its turn at its start and at its end. */
+  private def output(n: Int, chars: Int): String = s"out-start <$n> " + ("x" * chars) + s" out-end <$n>"
+
+  private def logOf(entries: Vector[Entry]): Vector[Logged] =
+    Support.logOf(1000L, (Entry.Activated(Harness.versions, Support.config(TurnKind.Chat)) +: entries)*)
+
+  /** A chat of `turns` turns that ended. The cell of the turn `n` has the output `out(n)`. */
+  private def chat(turns: Int, out: Int => String): Vector[Logged] =
+    logOf((0 until turns).toVector.flatMap(n => turn(n, out(n))))
+
+  /** `journal` and the first `k` entries of `extra`, with `seq` after the journal. */
+  private def withOpen(journal: Vector[Logged], extra: Vector[Entry], k: Int): Vector[Logged] =
+    journal ++ Support.logOf(5000L, extra.take(k)*).map(l => l.copy(seq = l.seq + journal.size))
+
+  /** A summary model: the line is a fixed function of the request. */
+  private def summaries(): RequestLm =
+    RequestLm(text => Right(s"[[ ## line ## ]]\nS${(text.hashCode & 0x7fffffff) % 100000}\n\n[[ ## completed ## ]]"))
+
+  private def calls(lm: RequestLm, instructions: String): Int =
+    lm.requests.asScala.count(_.messages.flatMap(_.text).exists(_.contains(instructions)))
+
+  private def updated(tree: MemoryTree, journal: Vector[Logged], from: MemoryState)(using RuntimeContext): MemoryState =
+    tree.update(journal, from).fold(e => fail(e.message), identity)
+
+  /** The strings of a message of the history, as the adapter gives them to the model. */
+  private def strings(value: DynamicValue): Vector[String] =
+    value match
+      case DynamicValue.Primitive(PrimitiveValue.String(s)) => Vector(s)
+      case record: DynamicValue.Record                      => DynamicValues.recordEntries(record).flatMap((_, v) => strings(v))
+      case sequence: DynamicValue.Sequence                  => sequence.elements.toVector.flatMap(strings)
+      case _                                                => Vector.empty
+
+  /** The text of the history of a projection. */
+  private def historyOf(p: Projection): String = p.history.messages.flatMap(strings).mkString("\n")
+
+  /** A tree with the tail limit `limit` and no limit of the summaries. */
+  private def treeWith(limit: TailLimit, viewChars: Int = MemoryTree.DefaultViewChars): MemoryTree =
+    MemoryTree.withLeaves(LineStore.inMemory(), viewChars = viewChars, tail = () => limit)
+
+  // ── The start of the tail (`Tail.start`) ──
+
+  private val sizes: Gen[Vector[Int]] = Gen.listOf(Gen.choose(1, 400)).map(_.toVector)
+  private val limits: Gen[TailLimit]  = Gen.choose(0, 2_000).map(TailLimit(_, 100))
+
+  /** The characters of the turns of the tail of `turns`. */
+  private def tailChars(turns: Vector[Int], limit: TailLimit): Int = turns.drop(Tail.start(turns, limit)).sum
+
+  property("Tail: the turns of the tail take at most the limit") {
+    forAll(sizes, limits)((turns, limit) => assert(tailChars(turns, limit) <= limit.chars))
+  }
+
+  property("Tail: the start never goes back when a turn ends") {
+    forAll(sizes, limits) { (turns, limit) =>
+      val starts = (0 to turns.size).map(k => Tail.start(turns.take(k), limit))
+      assertEquals(starts, starts.sorted)
+      assert(starts.zipWithIndex.forall((start, k) => start >= 0 && start <= k), starts.toString)
+    }
+  }
+
+  property("Tail: the start stays while the turns of the tail and the new turn fit the limit") {
+    forAll(sizes, Gen.choose(1, 400), limits) { (turns, last, limit) =>
+      if tailChars(turns, limit) + last <= limit.chars then
+        assertEquals(Tail.start(turns :+ last, limit), Tail.start(turns, limit))
+    }
+  }
+
+  property("Tail: a start that moves leaves at most the target, or only the newest turn") {
+    forAll(sizes, Gen.choose(1, 400), limits) { (turns, last, limit) =>
+      val (before, after) = (Tail.start(turns, limit), Tail.start(turns :+ last, limit))
+      if after > before then
+        val all = turns :+ last
+        assert(all.drop(after).sum <= limit.target || after == turns.size, s"$after of $all")
+        // The move takes the fewest turns out: one more turn in the tail is more than the target.
+        assert(all.drop(after - 1).sum > limit.target, s"$after of $all")
+    }
+  }
+
+  property("Tail: the newest turn stays in the tail when it fits the limit alone") {
+    forAll(sizes, Gen.choose(1, 400), limits) { (turns, last, limit) =>
+      val start = Tail.start(turns :+ last, limit)
+      if last <= limit.chars then assert(start <= turns.size, s"$start") else assertEquals(start, turns.size + 1)
+    }
+  }
+
+  test("Tail: a limit of no characters has no turn in the tail, and the target is half of the limit") {
+    assertEquals(Tail.start(Vector(1, 2, 3), TailLimit.none), 3)
+    assertEquals(Tail.start(Vector.empty, TailLimit(100, 10)), 0)
+    assertEquals(TailLimit(101, 10).target, 50)
+    // 40 + 40 fit 100. The third turn makes 120, so the oldest turns go out until at most 50 stay.
+    assertEquals(Tail.start(Vector(40, 40), TailLimit(100, 10)), 0)
+    assertEquals(Tail.start(Vector(40, 40, 40), TailLimit(100, 10)), 2)
+    // The start stays until the limit is full again.
+    assertEquals(Tail.start(Vector(40, 40, 40, 40), TailLimit(100, 10)), 2)
+    assertEquals(Tail.start(Vector(40, 40, 40, 40, 40), TailLimit(100, 10)), 4)
+  }
+
+  // ── The full messages of a turn that ended (`Window.turnMessages`) ──
+
+  test("Tail: the full messages of a turn start with the history of each step of that turn while it was open") {
+    val third = Vector(
+      Entry.Input(request, "message <2>", Map.empty, Source.User),
+      Entry.TurnStarted,
+      Entry.StepStarted(0),
+      Entry.Acted("", "look <2>", Some("println(2)")),
+      Entry.Observed(output(2, 600), CellOutcome.Ok, Map.empty),
+      Entry.Input(request, "more <2>", Map.empty, Source.User),
+      Entry.StepStarted(1),
+      Entry.Acted("", "look again <2>", Some("println(22)")),
+      Entry.Observed(output(22, 600), CellOutcome.Ok, Map.empty),
+      Entry.StepStarted(2),
+      Entry.Acted("", "reply <2>", None),
+      Entry.TurnEnded(TurnOutcome.Replied("reply <2>"))
+    )
+    val base = chat(2, output(_, 600))
+    val full = Window.turnMessages(withOpen(base, third, third.size), 2, 5_000)
+    // Three steps acted, and the last one is the reply, so the turn has three messages and no closing message.
+    assertEquals(full.size, 3)
+    assertEquals(strings(full.last).filter(_ == "reply <2>").size, 1)
+    (2 until third.size).foreach { k =>
+      val open = Window.openTurn(withOpen(base, third, k), 40_000).history.messages
+      assertEquals(full.take(open.size), open, s"after $k entries of the turn")
+    }
+    val text = full.flatMap(strings).mkString("\n")
+    Vector("message <2>", "out-end <2>", "more <2>", "out-end <22>", "println(22)").foreach(part =>
+      assert(text.contains(part), s"$part is not in the messages:\n$text")
+    )
+  }
+
+  test("Tail: the sizes of the turns are the characters of their full messages") {
+    val journal = chat(5, n => output(n, 100 * n))
+    val turns   = Window.turnSizes(journal, 5_000)
+    assertEquals(turns.size, 5)
+    (0 to 5).foreach { from =>
+      assertEquals(Window.turnMessages(journal, from, 5_000).map(Projection.text).sum, turns.drop(from).sum, s"$from")
+    }
+    assert(turns.zip(turns.tail).forall(_ < _), turns.toString)
+    // A field of a message has at most `max` characters and the note of the cut.
+    assert(Window.turnSizes(chat(1, output(_, 9_000)), 500).head < 2_000)
+  }
+
+  test("Tail: a turn that ended with no reply has a closing message with its report and its last output") {
+    def ended(outcome: TurnOutcome, last: Vector[Entry]): Vector[DynamicValue.Record] =
+      val entries = Vector(
+        Entry.Input(request, "message <0>", Map.empty, Source.User),
+        Entry.TurnStarted,
+        Entry.StepStarted(0),
+        Entry.Acted("", "look <0>", Some("println(0)")),
+        Entry.Observed("FAKE-LAST-OUTPUT", CellOutcome.Ok, Map.empty)
+      ) ++ last :+ Entry.TurnEnded(outcome)
+      Window.turnMessages(logOf(entries), 0, 5_000)
+    val submitted = TurnOutcome.Submitted(Json.String("FAKE-VALUE"))
+    Vector(
+      submitted           -> Vector.empty,
+      TurnOutcome.Aborted -> Vector(Entry.StepStarted(1)),
+      TurnOutcome.Aborted -> Vector(
+        Entry.Input(request, "late <0>", Map.empty, Source.User),
+        Entry.StepStarted(1)
+      ),
+      TurnOutcome.Failed("FAKE-ERROR") -> Vector(Entry.StepStarted(1))
+    ).foreach { (outcome, last) =>
+      val messages = ended(outcome, last)
+      assertEquals(messages.size, 2, s"$outcome")
+      val closing = strings(messages.last)
+      assert(closing.exists(_.contains("FAKE-LAST-OUTPUT")), closing.toString)
+      assert(closing.contains(outcome.report), closing.toString)
+      // The step that heard a message and did not act gives its message to the closing message.
+      if last.size == 2 then assert(closing.exists(_.contains("late <0>")), closing.toString)
+    }
+  }
+
+  test("Tail: a reply that is not the text of the last step has a closing message") {
+    val entries = turn(0, "FAKE-OUTPUT").dropRight(1) :+ Entry.TurnEnded(TurnOutcome.Replied("FAKE-OTHER-REPLY"))
+    val text    = Window.turnMessages(logOf(entries), 0, 5_000).map(strings)
+    assertEquals(text.size, 3)
+    assert(text.last.contains("FAKE-OTHER-REPLY"), text.toString)
+  }
+
+  test("Tail: a program call has no turn that ended in a chat, so it has no sizes and no messages") {
+    val program = Support.logOf(
+      1000L,
+      (Entry.Activated(Harness.versions, Support.config(TurnKind.Program)) +: turn(0, "out").drop(1))*
+    )
+    assertEquals(Window.turnSizes(program, 5_000), Vector.empty)
+    assertEquals(Window.turnMessages(program, 0, 5_000), Vector.empty)
+  }
+
+  // ── The memory tree with a tail ──
+
+  test("Tail: a long output of the turn before is whole in the next turn, with no summary call (session 3e49e531)") {
+    // The list of session 3e49e531 had 104 lines in 3,397 characters. The memory showed its first 512 bytes.
+    val list = (1 to 104).map(i => f"fake-provider/fake-model-$i%03d-id").mkString("\n")
+    assert(list.length > 3_300, s"${list.length}")
+    val journal = withOpen(chat(1, _ => list), turn(1, "short"), 3)
+    val lm      = summaries()
+    Models.withModel(lm) {
+      val tree = treeWith(TailLimit(100_000, 5_000))
+      val d    = updated(tree, journal, tree.empty)
+      val p    = tree.project(journal, d, 40_000)
+      assert(historyOf(p).contains(list), historyOf(p))
+      assertEquals(p.memory, "")
+      assertEquals(lm.requests.size, 0)
+      // With no tail, the turn is a part of the memory, and the list is cut.
+      val before = MemoryTree.withLeaves(LineStore.inMemory())
+      val cut    = before.project(journal, updated(before, journal, before.empty), 40_000)
+      assert(!(historyOf(cut) + cut.memory).contains("fake-model-104"), cut.memory)
+    }
+  }
+
+  test("Tail: while the start stays, a turn adds messages at the end of the history, and the memory stays the same") {
+    // The policy prompt has the memory in its system message and then the history, so the provider keeps its cache.
+    Models.withModel(summaries()) {
+      val limit = TailLimit(8_000, 5_000)
+      val tree  = treeWith(limit)
+      val kept  = (1 to 12).count { n =>
+        val base  = chat(n, output(_, 900))
+        val state = updated(tree, withOpen(base, turn(n, output(n, 900)), 3), tree.empty)
+        // The last call of the turn `n`, and the first call of the turn after it.
+        val last  = tree.project(withOpen(base, turn(n, output(n, 900)), 6), state, 40_000)
+        val ended = chat(n + 1, output(_, 900))
+        val next  = withOpen(ended, turn(n + 1, "short"), 3)
+        val first = tree.project(next, updated(tree, next, state), 40_000)
+        val stays = Tail.start(Window.turnSizes(base, limit.field), limit) ==
+          Tail.start(Window.turnSizes(ended, limit.field), limit)
+        if stays then
+          assertEquals(first.history.messages.take(last.history.messages.size), last.history.messages, s"turn $n")
+          assert(first.history.messages.size > last.history.messages.size, s"turn $n")
+          assertEquals(first.memory, last.memory, s"turn $n")
+        stays && first.memory.nonEmpty
+      }
+      assert(kept > 3, s"the start stayed with a memory at only $kept turns")
+    }
+  }
+
+  test("Tail: each turn that ended is in the memory or in the history, the oldest in the memory") {
+    Models.withModel(summaries()) {
+      val limit = TailLimit(8_000, 5_000)
+      val tree  = treeWith(limit)
+      (1 to 30).foldLeft(tree.empty) { (state, n) =>
+        val journal = withOpen(chat(n, output(_, 900)), turn(n, "short"), 3)
+        val d       = updated(tree, journal, state)
+        val p       = tree.project(journal, d, 40_000)
+        val first   = Tail.start(Window.turnSizes(journal, limit.field), limit)
+        (0 until n).foreach { k =>
+          val (inMemory, inHistory) = (p.memory.contains(s"message <$k>"), historyOf(p).contains(s"out-end <$k>"))
+          assertEquals(inHistory, k >= first, s"turn $k of $n in the history")
+          assertEquals(inMemory, k < first, s"turn $k of $n in the memory")
+        }
+        // The message of the open turn is in the observation of its first step, after the history.
+        assert(p.observation.contains(s"message <$n>"), p.observation)
+        assert(p.size <= tree.maxSize(40_000), s"${p.size} at turn $n")
+        d
+      }: Unit
+      assertEquals(tree.maxSize(40_000), 40_000 + MemoryTree.room(MemoryTree.DefaultViewChars) + limit.chars)
+    }
+  }
+
+  test("Tail: a turn of the tail gets no summary call, and a turn that leaves the tail gets its calls") {
+    val lm = summaries()
+    Models.withModel(lm) {
+      val limit = TailLimit(8_000, 5_000)
+      val tree  = treeWith(limit)
+      (1 to 30).foldLeft(tree.empty) { (state, n) =>
+        val journal = withOpen(chat(n, output(_, 900)), turn(n, "short"), 3)
+        val d       = updated(tree, journal, state)
+        // Each turn has one message of more than 512 bytes: its cell.
+        assertEquals(
+          calls(lm, MemoryTree.compressInstructions),
+          Tail.start(Window.turnSizes(journal, limit.field), limit),
+          s"turn $n"
+        )
+        d
+      }: Unit
+      assert(calls(lm, MemoryTree.compressInstructions) > 10, "the tail of the law never moved")
+    }
+  }
+
+  test("Tail: two updates give the same memory and view as one update on the full journal") {
+    Models.withModel(summaries()) {
+      val tree    = treeWith(TailLimit(4_000, 5_000), viewChars = 3_000)
+      val journal = withOpen(chat(9, output(_, 700)), turn(9, output(9, 700)), 5)
+      val once    = updated(tree, journal, tree.empty)
+      assert(once.view.parts.nonEmpty && once.view.upTo < MemoryLog.beforeOpenTurn(journal), once.view.toString)
+      (0 to journal.size).foreach { k =>
+        val twice = updated(tree, journal, updated(tree, journal.take(k), tree.empty))
+        assertEquals(twice, once, s"split after $k entries")
+      }
+    }
+  }
+
+  test("Tail: zoom reads a message of a turn of the tail, and each part of the view") {
+    Models.withModel(summaries()) {
+      val tree    = treeWith(TailLimit(4_000, 5_000))
+      val journal = withOpen(chat(9, output(_, 700)), turn(9, "short"), 3)
+      val d       = updated(tree, journal, tree.empty)
+      assert(d.view.parts.nonEmpty, "the view of the law is empty")
+      d.view.parts.foreach(part => assert(tree.zoom(d, part.ref).isRight, part.ref))
+      // The cell of the last turn that ended is a message of the log, after the view.
+      val cell = d.memory.log.lastIndexWhere(_.kind == MessageKind.Cell)
+      assert(cell >= d.view.upTo, s"$cell")
+      assert(tree.zoom(d, s"0.$cell").exists(_.contains("out-end <8>")), tree.zoom(d, s"0.$cell").toString)
+    }
+  }
+
+  test("Tail: after the limit grows, the view stays, and the history starts at the turn after the view") {
+    Models.withModel(summaries()) {
+      val limit = AtomicReference(TailLimit(4_000, 5_000))
+      val tree  = MemoryTree.withLeaves(LineStore.inMemory(), tail = () => limit.get)
+      val small = withOpen(chat(9, output(_, 700)), turn(9, "short"), 3)
+      val d     = updated(tree, small, tree.empty)
+      assert(d.view.upTo > 0, "the view of the law is empty")
+      limit.set(TailLimit(100_000, 5_000))
+      val journal = withOpen(chat(10, output(_, 700)), turn(10, "short"), 3)
+      val grown   = updated(tree, journal, d)
+      assertEquals(grown.view, d.view)
+      val p     = tree.project(journal, grown, 40_000)
+      val first = grown.memory.log.take(grown.view.upTo.toInt).count(_.kind == MessageKind.Reply)
+      (0 until 10).foreach(k => assertEquals(historyOf(p).contains(s"out-end <$k>"), k >= first, s"turn $k"))
+    }
+  }
+
+  // ── The limit of the tail from the limits of the harness (`HarnessLimits.tail`) ──
+
+  test("Tail: the limits give the characters that stay after the open turn, the view and the fixed parts") {
+    val limits = HarnessLimits()
+    assertEquals(limits.contextTokens, 100_000)
+    val rest = limits.budget + MemoryTree.room(limits.viewChars) + HarnessLimits.FixedChars
+    assertEquals(limits.tail(None), TailLimit(100_000 * HarnessLimits.CharsPerToken - rest, limits.budget / 8))
+    assert(limits.tail(None).chars > 100_000, limits.tail(None).toString)
+    // A window with room for the limit and a reply changes nothing.
+    assertEquals(limits.tail(Some(1_000_000L)), limits.tail(None))
+    assertEquals(limits.tail(Some(100_000L + HarnessLimits.ReplyTokens)), limits.tail(None))
+    // A smaller window gives its tokens, apart from the tokens of a reply.
+    val window = 90_000L
+    assertEquals(
+      limits.tail(Some(window)).chars,
+      (window - HarnessLimits.ReplyTokens).toInt * HarnessLimits.CharsPerToken - rest
+    )
+    // A window with no room for a tail, and a limit of no tokens, give no tail.
+    assertEquals(limits.tail(Some(32_768L)).chars, 0)
+    assertEquals(limits.tail(Some(1L)).chars, 0)
+    assertEquals(limits.copy(contextTokens = 0).tail(None).chars, 0)
+    assertEquals(limits.copy(contextTokens = 0).tail(Some(1_000_000L)).chars, 0)
+  }

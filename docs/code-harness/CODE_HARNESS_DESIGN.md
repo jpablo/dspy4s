@@ -70,6 +70,7 @@ Phase 0 "guards".
 | Derivation | A fold of the journal that makes derived data and can call the model, for example the memory tree (7.2) | `Projection`, the input of one step |
 | Builder | The thread of a session that runs its derivations in the background (7.2) | The worker, which runs the turn |
 | Build number | The number of one write of a derivation to its store. The numbers only go up (7.2). | The `seq` of a journal entry |
+| Tail | The newest turns that ended and that the history shows as their full messages (7.3) | The end of a text or of a file |
 | Turn | From `TurnStarted` to `TurnEnded` | One model reply |
 | Step | One policy call and what it starts | The result of `AgentLoop` |
 | Cell | One unit of code that the REPL runs | |
@@ -1325,7 +1326,7 @@ final case class PolicyStep(text: String, code: Option[String])
 |---|---|---|---|
 | Window | None | The last entries that fit | A rollout, a child |
 | Prefix summary | Summary entries | The last summary, then the entries after it | A work session |
-| Memory tree | The nodes of a binary tree of summaries | A cut through the tree, with `zoom` in the guest API | The controller, a long work session |
+| Memory tree | The nodes of a binary tree of summaries | A cut through the tree, then the full messages of the newest turns (7.3), with `zoom` in the guest API | The controller, a long work session |
 
 - **Cheap steps first.** A strategy cuts long observations with no LM call, and it adds a note that says how to read
   the remainder. A summary that does not shrink is rejected.
@@ -1420,7 +1421,8 @@ These points are proposals for the review:
   holds when `roots(n)` has at most `high / 2` nodes. Choice 10 of 7.2 changed this on 2026-11-20: the memory tree
   counts the characters of the lines, at most `viewChars`, and the laws of the algebra count parts with a size of 1.
 - The view of a step covers the messages up to the reply of the last turn, so it stays the same during a turn, and the
-  prompt cache keeps it. The messages and the steps of the open turn come as in the window strategy.
+  prompt cache keeps it. The messages and the steps of the open turn come as in the window strategy. Choice 22 (7.3)
+  changed this on 2026-12-05: with a tail, the view ends at the turn before the tail.
 - A reference is `level.index`, for example `3.5`. The render of a view gives each line with its reference, so the
   model can zoom.
 - The built lines are derived data with a journal of their own (7): the table `memory` of the session file, through
@@ -1990,6 +1992,112 @@ large-view test. Before, the builder came first, and the merges that a view need
 - The controller has the memory tree too, so it gets the builder too.
 - The graph of phase 10 is the second derivation. Its extraction runs at the end of each turn on the same builder, and
   phase 10 gives its read functions for a cell.
+
+### 7.3 The tail (choice 22)
+
+The memory tree of 7.1 and 7.2 shows each turn that ended as lines of at most 512 bytes. So the turn after a long
+output sees only the start of that output. These choices were made with the user on 2026-12-05, after the research of
+[CODE_HARNESS_CONTEXT.md](CODE_HARNESS_CONTEXT.md), whose section 8 has the plan. This section is step 1 of that plan.
+
+**The live session 3e49e531 (2026-12-03).** A cell printed the model catalog: 104 model IDs in 3,397 characters,
+under three headings. The person then asked a question about the list. The next turn showed the output as one line of
+512 bytes, so the model did not see most of the IDs. The summary calls do not help in this case: a line cannot hold
+104 IDs. The large-view test of 7.2 gave the same result: the size of the view decided the answers, and the summary
+calls did not.
+
+**The eight harnesses.** [CODE_HARNESS_CONTEXT.md](CODE_HARNESS_CONTEXT.md) compares the context rules of eight
+harnesses. Each of them keeps the newest messages word for word, and it makes a summary only when the context is
+nearly full. This harness made a line of each message at once.
+
+**The three choices.**
+
+| Question | Choice |
+|---|---|
+| Where does the full text of a turn that ended go? | In the history, as the messages that the turn had while it was open. |
+| When does a turn get its summary lines? | When it leaves the full text, and not before. |
+| How large is a request? | At most 100,000 tokens, and a change brings the full text down to 50% of its limit. |
+
+**The rules.**
+
+1. **The tail.** The tail is the newest turns that ended. The history of a step holds the full messages of the tail,
+   oldest first, and then the steps of the open turn. The field memory holds only the turns before the tail.
+2. **The messages of a turn.** A turn of the tail has one message for each step that acted: the same message that the
+   history had while the turn was open (`Window.turnMessages`). So a turn that ends adds messages at the end of the
+   history, and it changes no earlier message. The provider keeps its prompt cache up to the new messages.
+3. **The closing message.** A turn that ended with a reply ends with the message of its last step, which has the
+   reply as its text. Each other turn gets a closing message. Its observation holds the output of the last cell, and
+   the messages of a last step that did not act. Its text is the report of the outcome (`TurnOutcome.report`).
+4. **The limit.** The full messages of the tail take at most `TailLimit.chars` characters. `HarnessLimits.tail` gives
+   the limit from the new limit `contextTokens` (100,000 by default) and the context window of the model:
+
+   | Part | Default |
+   |---|---|
+   | The tokens of a request: `contextTokens`, or the window minus 16,384 tokens for a reply, if that is less | 100,000 |
+   | The characters of these tokens, at 3 characters for each token | 300,000 |
+   | Minus the open turn (`budget`) | 40,000 |
+   | Minus the room of the view (`MemoryTree.room(viewChars)`) | 100,117 |
+   | Minus the fixed parts: the instructions, the task with its project files, the API reference | 30,000 |
+   | The limit of the tail | 129,883 |
+
+   The harness counts characters, as before. The recorded summary requests of 2026-12 had 3.1 to 3.8 characters for
+   each prompt token, so 3 keeps a request below its limit of tokens. A model with a window of 73,089 tokens or less
+   gets no tail. The window comes from the provider files (`ModelResolver.window`): the `window` of the model entry,
+   else the window of the listed model. A session with limits of its own (the session settings of the configuration
+   pages) gets its tail from those limits: a larger budget or a larger view gives a smaller tail.
+5. **The start of the tail.** `Tail.start` gives the first turn of the tail from the sizes of the turns:
+   - While the tail and the new turn take at most the limit, the start stays.
+   - Else the oldest turns leave the tail until it takes at most the target, which is half of the limit. The fewest
+     turns leave.
+   - The newest turn stays when it fits the limit alone, also when it is more than the target.
+
+   So the start moves seldom. With the default limit and turns of 5,000 characters, the start moves one time in
+   about 14 turns. Between two moves, the field memory does not change.
+6. **The view.** With a tail, the view ends at the reply of the turn before the tail (`MemoryTree.viewEnd`). The view
+   never goes back: after a larger limit, the tail starts at the end of the view.
+7. **The lines.** With a tail, an update builds only the lines that the view needs. So a turn gets its `compress` and
+   `merge` calls when it leaves the tail. The builder of 7.2 has the same limit as the turn tree, so it makes the
+   lines of the same view, in the background.
+8. **`zoom`.** `zoom("0.i")` reads the message `i` of the memory log, also for a message of a turn of the tail.
+9. **No tail.** A limit of no characters gives no tail. Then each rule of 7.1 and 7.2 holds as before: each turn that
+   ended is a part of the view, and the builder makes the lines of each new message. `contextTokens = 0` gives this.
+10. **The journal.** The choice changes no entry and no rule of the kernel. The tail is a function of the journal, the
+    limits and the window of the model at the time of an update.
+
+**The texts for the model.** Two field descriptions and the header of the field memory changed, so they are true with
+a tail and with no tail:
+
+- `memory`: "The older turns of this session, oldest first, with one line for each part. zoom(ref) reads a part."
+- `history`: "The steps before this one, oldest first: the newest earlier turns in full, then this turn."
+- The header: "The memory of the older turns of this session, oldest first. Each line is [ref] summary. Read a part
+  with zoom(ref)."
+
+**The laws.** `TailLaws` has 19 laws: the fold of `Tail.start`, the full messages of a turn, and the memory tree with
+a tail. One of them is the case of session 3e49e531: the long output is whole in the next turn, with no summary call.
+`WorkLaws` and `ModelResolverLaws` have 4 laws of a work session with a tail. 25 new mutants in the harness and 6 in
+the host break one rule each, and the laws kill all of them. 5 older mutants of the harness have the new text of the
+code, and the laws kill them as before. 12 laws of the builder and of the lines in the host now
+run with no tail, because they need a line for each new message.
+
+**The live check (2026-12-05).** Acceptance case 1 of [CODE_HARNESS_CONTEXT.md](CODE_HARNESS_CONTEXT.md), 8.3, ran 5
+times with `openai/gpt-6.1-terra` at low reasoning effort. Each run used a copy of the journal of session 3e49e531
+through entry 53, with an empty folder as its scope, and asked for five IDs from the middle of the list. Each of the
+5 runs passed: the first policy request held all 104 IDs, the answer was right, and the turn had one policy call, no
+cell, no summary call and no `zoom` call. A turn used 11,883 prompt tokens, and took 3.2 to 4.6 seconds. One more
+run after the merge with the session settings (`8640fdaa`) gave the same result.
+
+**Open points.**
+
+- The room of the view stays 100,000 characters, also while the view is small. A tail that takes the free room of
+  the view can hold more turns.
+- The count is in characters. A count in tokens, with a factor from the usage of the last reply (`ContextUse`), is
+  more exact.
+- A turn of more than the limit is not in the tail, so the next turn sees it only as lines.
+- The cut of a long reply in the history has the note of a cut value, which tells the model to print a smaller part.
+  That note does not fit a reply.
+- The client has no flag for `contextTokens` yet, and the session settings of the configuration pages do not have
+  it. A person can set a smaller `window` in the model entry of a provider file.
+- Steps 2 to 4 of the plan are not built: a cut of the old cell outputs with no model call, one summary call
+  (`PrefixSummary`), and a search of the journal.
 
 ## 8. Sessions
 
@@ -3496,6 +3604,7 @@ These choices are new in this document, and all of them are confirmed:
 | 19 | Confirmed on 2026-11-13. A session can run the local git commands. In the scope, only the control paths stay read-only: a class of paths in `Layout` that does not depend on the mode, with entries for git, editors and agents. A nested `.git` is a control path. A backend that cannot close a name keeps all of `.git` read-only. A `Worktree` scope is a local clone, and after each turn the host puts its branch into the repository with a compare-and-swap (`git push --force-with-lease`). The sandbox protects containment and confidentiality, not the honesty of git history (5.4). The code has this choice since 2026-11-14. | The live session 61ee1bb2 (2026-11-12) |
 | 20 | Confirmed on 2026-11-15. One builder for each session runs its derivations in the background, on a virtual thread. A turn never waits for it: the strategy reads the store one time, at the first step of the turn, with a stand-in for each line that is not built, and the turn records the build number that it read (`DerivedRead`). The policy call comes first. A leaf line of more than 512 bytes gets one `shorten` call, and the builder makes only the merges that a view needs (7.2). This choice replaces the rule "A turn must wait for the nodes that it needs" of [CODE_HARNESS.md](CODE_HARNESS.md), 6.5. Changed on 2026-11-20: the view has a limit of 100,000 characters in place of 24 parts, with its own room on top of the budget of 40,000, and this change comes before the builder, because the large-view test showed that the size of the view decides the answers (7.2, choice 10). | The large-view test of 7.2 |
 | 21 | Confirmed on 2026-12-01. A command can make and reach a UNIX socket only in the temporary folder of its session, on a backend that can limit a socket to a folder (Seatbelt). The temporary folder is under `/tmp`, with a real path of at most 40 characters, so a socket path in it fits the limit of macOS. The loopback address stays closed in each mode, so a forked test of sbt fails in a session. On Linux, a command can make no UNIX socket (5.4). | Session 824430d9 |
+| 22 | Confirmed on 2026-12-05. The memory tree has a tail: the newest turns that ended stay in the history as their full messages, at most `HarnessLimits.tail` characters. A request has at most `contextTokens` tokens (100,000). When the tail is full, the oldest turns leave it until it takes half of its limit, and only then they get their summary lines (7.3). | |
 
 Open questions:
 

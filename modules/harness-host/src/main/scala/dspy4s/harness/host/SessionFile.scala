@@ -256,7 +256,7 @@ object SessionFile:
   def folderOf(root: Path): Path = root.resolve("sessions")
 
   /** Opens the journal at `path` to read it (`mode=ro`): a file that does not exist gives an error, and nothing on the
-    * disk changes (8.7). The URL of the read is `readUrl`.
+    * disk changes (8.7). The URL of the read is `FileLines.readUrl`.
     */
   def readOnly(path: Path, session: SessionId): Either[String, SessionFile] =
     if !JFiles.isRegularFile(path) then Left(s"the journal $path does not exist")
@@ -265,17 +265,8 @@ object SessionFile:
         val settings = SQLiteConfig()
         settings.setReadOnly(true)
         settings.setBusyTimeout(FileLines.BusyMillis)
-        SessionFile(DriverManager.getConnection(readUrl(path), settings.toProperties), path, session)
+        SessionFile(DriverManager.getConnection(FileLines.readUrl(path), settings.toProperties), path, session)
       }.toEither.left.map(e => s"the journal $path did not open: ${e.getMessage}")
-
-  /** The URL of a read of the SQLite file at `path` with WAL. A read-only connection to a file with no `-wal` file
-    * makes a `-wal` and a `-shm` file, and they stay after its close. A file with no `-wal` file has no open writer, so
-    * its read uses `immutable=1`, and nothing comes on the disk. A file with a `-wal` file has an open writer (or a
-    * writer that stopped), so its read uses that file, and it sees each commit of the writer.
-    */
-  private[host] def readUrl(path: Path): String =
-    if JFiles.exists(path.resolveSibling(s"${path.getFileName}-wal")) then s"jdbc:sqlite:$path"
-    else s"jdbc:sqlite:file:${path.toAbsolutePath.toUri.getRawPath}?immutable=1"
 
   /** The path of the file of `session` under the root of a host: `<root>/sessions/<id>.db`. */
   def pathOf(root: Path, session: SessionId): Path = folderOf(root).resolve(s"${session.value}.db")

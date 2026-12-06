@@ -2,9 +2,9 @@
 
 At each step, the policy call gets a projection of the journal. The projection holds the status, the output of the
 last cell, the earlier steps of the turn, and the earlier turns. The context strategy of the session makes it. The budget of a
-projection is 40,000 characters (`HarnessLimits.budget`). The memory tree puts its view on top of the budget, in at
-most 100,000 more characters (`HarnessLimits.viewChars`). The budget counts characters, because the harness has no
-tokenizer.
+projection is 40,000 characters (`HarnessLimits.budget`). The memory tree puts two parts on top of the budget: the
+tail, which is the newest turns in full, and its view of summary lines, in at most 100,000 more characters
+(`HarnessLimits.viewChars`). The budget counts characters, because the harness has no tokenizer.
 
 This page tells how the memory tree keeps the earlier turns of a long session. It also tells how a cell reads a full
 text with `zoom`, and what the summary calls cost.
@@ -14,7 +14,7 @@ text with `zoom`, and what the summary calls cost.
 | Strategy | Sessions | The earlier turns in the projection |
 |---|---|---|
 | Window | a program call (by default), a child of `rlm`, and a session whose configuration has the strategy `Window` | one message for each earlier turn, with its messages and its reply. The newest messages that fit the budget stay, but the steps of the open turn that heard a message come first, so a long turn keeps its question. |
-| Memory tree | each new session of the terminal client, and the controller | a view of summary lines, oldest first. `zoom(ref)` gives the full text of a part. |
+| Memory tree | each new session of the terminal client, and the controller | the newest turns in full (the tail). Before them, a view of summary lines, oldest first. `zoom(ref)` gives the full text of a part. |
 
 Both strategies cut a long output, text or code with no model call. They add a note with the number of characters
 that the cut removed. The open turn is the same in both: the steps of the turn that fit the budget.
@@ -23,6 +23,39 @@ The strategy is a field of the configuration of the session, so a session keeps 
 the controller starts with `start(goal, scope, strategy)` gets the strategy of that call (see
 [Sessions and the controller](sessions.md)). `StrategyName.PrefixSummary` has no code yet, so a session with it does
 not start.
+
+## The tail
+
+The tail is the newest turns that ended. The policy call gets them in full, in the history, before the steps of the
+open turn. So the turn after a long output sees all of that output, with no `zoom` call and no summary call.
+
+- A turn of the tail has the same messages that it had while it was open: one message for each step, with the
+  messages that the step heard, the output of the cell before it, and its text and code. A turn that ended with no
+  reply has one more message, with the report of its outcome.
+- Each field of a message has at most 5,000 characters, an eighth of the budget. A longer text is cut, with a note.
+- A turn that ends adds its messages at the end of the history. No earlier message changes, so the provider keeps its
+  prompt cache.
+
+The tail has a limit in characters. The harness makes it from a limit in tokens:
+
+| Part | Default |
+|---|---|
+| The tokens of a request (`HarnessLimits.contextTokens`) | 100,000 |
+| The characters of these tokens, at 3 characters for each token | 300,000 |
+| Minus the open turn (`HarnessLimits.budget`) | 40,000 |
+| Minus the room of the view | 100,117 |
+| Minus the fixed parts: the instructions, the task and the API reference | 30,000 |
+| The limit of the tail | 129,883 |
+
+- When the tail and a new turn take more than the limit, the oldest turns leave the tail. They leave until the tail
+  takes at most half of its limit. Then these turns are parts of the view, as summary lines.
+- So the tail changes its start seldom, and the view stays the same between two changes.
+- The newest turn stays in the tail when it fits the limit alone.
+- A model with a small context window gets a smaller limit: its window minus 16,384 tokens for a reply, if that is
+  less than 100,000 tokens. The window is the `window` of the model entry, else the window of the listed model (see
+  [Providers and models](providers.md#the-files)). With a window of 73,089 tokens or less, the session has no tail.
+- A session with no tail shows each turn that ended only as lines of the view.
+- To give a session a smaller tail, set a smaller `window` in the model entry.
 
 ## What the memory tree keeps
 
@@ -50,9 +83,10 @@ The memory tree builds a binary tree of lines over the log:
   also too long, the harness cuts it at the end of a character.
 
 On this page, a call of `compress`, `merge` or `shorten` is a summary call. The memory tree builds only the parts that
-the view needs: each part of the view of all the messages, and each part under it. Each message is under a part, so a
-message of more than 512 bytes always gets its `compress` line. A view that holds each message as a part of level 0
-needs no `merge` call.
+the view needs: each part of the view, and each part under it. The view covers the turns before the tail, so a
+message of more than 512 bytes gets its `compress` line when its turn leaves the tail. In a session with no tail, the
+view covers all the messages, and each such message gets its line at once. A view that holds each message as a part of
+level 0 needs no `merge` call.
 
 The lines go to the table `memory` of the session file `<root>/sessions/<id>.db`. The key of a line holds a SHA-256 of
 the texts under the part, so a line never goes to other messages. When a session opens again, the memory tree reads
@@ -60,11 +94,12 @@ its lines, and it makes no new summary call for them.
 
 ## The view
 
-The view is a list of parts that cover the messages up to the reply of the last turn, oldest first. The policy call
-gets it in the input field `memory`. After one short turn, the view has three parts of level 0:
+The view is a list of parts that cover the messages of the turns before the tail, oldest first. In a session with no
+tail, it covers the messages up to the reply of the last turn. The policy call gets it in the input field `memory`.
+For example, the view of one short turn has three parts of level 0:
 
 ````text
-The memory of this session before this turn, oldest first. Each line is [ref] summary. Read a part with zoom(ref).
+The memory of the older turns of this session, oldest first. Each line is [ref] summary. Read a part with zoom(ref).
 [0.0] The person wrote: How many lines does README.md have?
 [0.1] The model ran a cell: I count the lines. ```scala println(read("README.md").linesIterator.size) ``` 42
 [0.2] The model replied: README.md has 42 lines.
@@ -77,8 +112,8 @@ The memory of this session before this turn, oldest first. Each line is [ref] su
 - A new message can give the view more than 100,000 characters. Then the view puts the part of the next level in place
   of its two halves, the oldest pair first. It continues until its lines take 50,000 characters or fewer.
 - The view gets its own room on top of the budget: the header, its newline and the 100,000 characters, which is
-  100,115 characters in all. The harness never cuts the view. The open turn gets the whole budget of 40,000.
-- The view stays the same during a turn. The first turn of a session has no view.
+  100,117 characters in all. The harness never cuts the view. The open turn gets the whole budget of 40,000.
+- The view stays the same during a turn. A session has no view while each of its turns is in the tail.
 - Each line break in a summary line becomes a space, so each part is one line of the text.
 
 ## Read a part with zoom
@@ -91,7 +126,8 @@ def zoom(ref: String)(using t: Turn): String
 
 `zoom` needs no capability. Each mode binds `Turn`, so a cell can call `zoom` in each mode.
 
-- A reference of level 0, for example `0.3`, gives the whole text of that message, with its speaker.
+- A reference of level 0, for example `0.3`, gives the whole text of that message, with its speaker. It also reads
+  a message of a turn of the tail, which has no line in the view.
 - A reference of a higher level, for example `2.1`, gives the lines of its two halves. Each line has its reference:
   `[1.2] ...` and `[1.3] ...` on two lines.
 - A part that the memory does not have gives an error that names the parts of the view and the range `0.0` to `0.n`
@@ -123,6 +159,8 @@ In the terminal client, each `zoom` call of a cell has a line such as `zoom 0.0`
 
 - A builder makes the summary calls in the background, on a thread of the session. It starts with the first turn of
   an open, and it builds after each new entry of the journal. A turn never waits for it.
+- The builder makes the lines of a turn when that turn leaves the tail. A session whose turns are all in the tail
+  makes no summary call.
 - At the first step of each turn, the memory tree adds the new messages of the journal to its log, and it reads the
   lines that the builder stored. A part with no stored line yet gets the start of its text as a stand-in line. The
   later steps of the turn use the same memory, so a line that the builder stores during a turn comes to the view in
@@ -157,6 +195,7 @@ dspy4s-harness --no-memory-calls
 
 - The memory tree makes no summary call. A message of more than 512 bytes shows its first 512 bytes in
   the view. A part above level 0 shows the start of the lines of its two halves.
+- The flag does not change the tail: the newest turns stay in full.
 - `zoom` still gives the whole text of a message. So the model must use `zoom` to read a fact after byte 512.
 - The store does not keep these lines. A later run without the flag builds the summaries.
 - The flag applies to each session of the host: a new session, a session that opens again with `--session`, and the
@@ -192,12 +231,12 @@ The first start imports `DSPY_SUMMARY_OPTIONS` of a `.env` file into `summaryOpt
 ## The memory part of the footer
 
 ```text
-  ~/code/shop · work mode · my-model · reasoning low · context 18k of 1M (2%) · memory 13k of 140k chars
+  ~/code/shop · work mode · my-model · reasoning low · context 18k of 1M (2%) · memory 13k of 270k chars
 ```
 
-- `memory 13k of 140k chars` gives the size of the last projection that a policy call got, and its largest size, in
-  characters: the budget of 40,000 and the room of the view. The projection holds the status, the last output, the
-  steps of the open turn, and the view.
+- `memory 13k of 270k chars` gives the size of the last projection that a policy call got, and its largest size, in
+  characters: the budget of 40,000, the room of the view and the limit of the tail. The projection holds the status,
+  the last output, the steps of the open turn, the tail, and the view. A session with no tail shows `of 140k chars`.
 - The instructions, the task and the API reference are not in the count. So this part does not tell how full the
   context of the model is. The `context` part tells that.
 - The client shows whole thousands, for example `13k`.
@@ -213,17 +252,27 @@ The first start imports `DSPY_SUMMARY_OPTIONS` of a `.env` file into `summaryOpt
     ```
 
     The memory message has 698 bytes, and the port starts at byte 673. Then type
-    `What is the staging port of the cart API?`. You must see a reply with `9917`. After the first reply, the footer
-    can show `the memory: 0 of 1 summaries` while the builder makes the line of the long message.
+    `What is the staging port of the cart API?`. You must see a reply with `9917`, with no cell. The first turn is in
+    the tail, so the second turn has the whole note. The footer shows no summaries, and its memory part ends with
+    `of 270k chars`.
 
-2. Type `/quit`. Start a new session with `dspy4s-harness --no-memory-calls`, and send the same two messages. Now the
+2. Type `/quit`. Run `dspy4s-harness --inspect`, and open the session (see [The inspector](inspector.md)). It has only
+   exchange rows of `policy`. The request of the second turn has the note and the first reply as messages before the
+   question.
+
+3. Give your model a small window, so its sessions have no tail: put `"window": 70000` in its model entry (see
+   [Providers and models](providers.md#the-files)). Start a new session, and send the same two messages. You must see
+   a reply with `9917`. After the first reply, the footer can show `the memory: 0 of 1 summaries` while the builder
+   makes the line of the long message. The memory part of the footer ends with `of 140k chars`.
+
+4. Type `/quit`. Start a new session with `dspy4s-harness --no-memory-calls`, and send the same two messages. Now the
    line `[0.0]` of the view stops before the port. You must see a cell with the call line `zoom 0.0`, and then a
    reply with `9917`.
 
-3. Compare the two sessions. Look at the time on the end line of each turn, and at the `memory` part of the footer.
+5. Run `dspy4s-harness --inspect`, and open the last two sessions. The session of step 3 has an exchange row of
+   `compress`, and of `shorten` for a reply that was too long. It has no row of `merge`, because its view needs no
+   merge. The session of step 4 has only exchange rows of `policy`.
 
-4. Run `dspy4s-harness --inspect`, and open the two sessions (see [The inspector](inspector.md)). The first session
-   has an exchange row of `compress`, and of `shorten` for a reply that was too long. It has no row of `merge`,
-   because its view needs no merge. The second session has only exchange rows of `policy`.
+6. Remove the `window` field from the model entry, or put the real window there.
 
 Next: [The inspector](inspector.md).

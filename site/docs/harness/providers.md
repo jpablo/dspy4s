@@ -89,7 +89,7 @@ The fields of a model entry:
 | `nativeReasoning` | `true`: the model reasons on its own, and gives its reasoning apart from its text. `false`: it does not. No field: the client does not know yet, and works as for `false`. See [Native reasoning](#native-reasoning). | no field |
 | `options` | The option bag of a new session with this model, for example `{"reasoning_effort": "low"}`. With native reasoning and no `reasoning_effort`, a new session gets `low`. | none |
 | `summaryOptions` | The option bag of each summary request of the memory. With native reasoning, the default is `{"reasoning_effort": "none"}`. `{}` sends no option. | none |
-| `window` | The context window in tokens, for the footer, `/status` and `/config`. It wins over the window of the cache. | the window of the cache |
+| `window` | The context window in tokens, for the footer, `/status` and `/config`, and for the limit of the tail (see [The memory](memory.md#the-tail)). It wins over the window of the cache. | the window of the cache |
 
 The rules of the headers:
 

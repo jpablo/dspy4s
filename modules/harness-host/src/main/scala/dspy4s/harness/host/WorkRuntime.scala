@@ -37,12 +37,21 @@ final case class WorkEnv(
     exchanges             : Boolean               = true,
     client                : ClientCommands        = ClientCommands.none,
     models                : Option[ModelResolver] = None,
-    workInstructions      : String                = WorkRuntime.instructions,
+    workInstructions      : String                = WorkEnv.WorkInstructions,
     controllerInstructions: String                = Controller.instructions,
     allowExchangeLog      : Boolean               = true
 )
 
 object WorkEnv:
+
+  /** The first instructions of the policy of a work session. An optimizer can change them. They are here, and not in
+    * `WorkRuntime`, because they are the default of a field of the environment, and the runtime uses the environment.
+    */
+  val WorkInstructions: String =
+    "Work with the person in the folder of the session, with Scala 3 code in a REPL. At each step, give a short text " +
+      "and the code of one cell, or only a text. The cell runs, and the next step sees its output. Use the functions " +
+      "of the API reference. Keep a value for a later cell or turn in a val or in the store. A step with no code " +
+      "ends the turn, and its text is the reply to the person. If a call needs an approval, end the turn and ask."
 
   /** The name of the variable of the summary options: a JSON object, the option bag of the provider. */
   val SummaryOptions = "DSPY_SUMMARY_OPTIONS"
@@ -251,7 +260,11 @@ final class WorkRuntime(
           summaryOptions,
           meter,
           used.viewChars,
-          Option.when(used.summaryCalls > 0)((leaves, zooms))
+          Option.when(used.summaryCalls > 0)((leaves, zooms)),
+          // The tail of the memory tree for the model of the session now (7.3, choice 22): a `ModelChanged` of this
+          // activation applies to the next update, and a model with a small context window gets a small tail. The
+          // limits of the session give the budget and the room of the view.
+          () => used.tail(env.models.flatMap(_.window(chosen())))
         ).fold(error => throw IllegalStateException(error), identity)
         val gated = new PolicyRunner:
           def run[A](call: () => Either[String, A]): Either[String, A] = gate.during(calls.run(call))
@@ -504,12 +517,8 @@ object WorkRuntime:
     */
   val workMode: Mode = Mode.local.copy(sessions = Access.None, children = Access.None)
 
-  /** The first instructions of the policy of a work session. An optimizer can change them. */
-  val instructions: String =
-    "Work with the person in the folder of the session, with Scala 3 code in a REPL. At each step, give a short text " +
-      "and the code of one cell, or only a text. The cell runs, and the next step sees its output. Use the functions " +
-      "of the API reference. Keep a value for a later cell or turn in a val or in the store. A step with no code " +
-      "ends the turn, and its text is the reply to the person. If a call needs an approval, end the turn and ask."
+  /** The first instructions of the policy of a work session (`WorkEnv.WorkInstructions`). */
+  val instructions: String = WorkEnv.WorkInstructions
 
   /** The policy leaf of `session`: `policy`, and for the controller (`Controller.id`) `policy` with the instructions of
     * the controller. So the system message of each session has the instructions of its own work, one time.
@@ -713,6 +722,10 @@ object WorkRuntime:
     * With `background`, the runner of the builder and the source of `zoom`, the memory tree of the turn only reads, and
     * the second value is its builder (7.2, choice 5): a tree with the leaves, `background._1` as its runner, and the
     * same store. The turn tree then makes no LM call, and a turn never waits for a summary (choice 1).
+    *
+    * `tail` gives the limit of the tail of the memory tree at the time of a call (7.3, choice 22). The turn tree and
+    * the tree of the builder get the same limit, so the builder makes the lines of the view of the turn. The default is
+    * no tail.
     */
   def strategyOf(
       config    : SessionConfig,
@@ -723,17 +736,22 @@ object WorkRuntime:
       options   : () => DynamicValue.Record,
       progress  : MemoryProgress                     = MemoryProgress.none,
       viewChars : Int                                = MemoryTree.DefaultViewChars,
-      background: Option[(PolicyRunner, ZoomSource)] = None
+      background: Option[(PolicyRunner, ZoomSource)] = None,
+      tail      : () => TailLimit                    = () => TailLimit.none
   ): Either[String, (ContextStrategy, Option[BuiltDerivation])] =
     config.strategy match
       case StrategyName.Window     => Right((Window, None))
       case StrategyName.MemoryTree => lines().map { store =>
           background match
             case Some((leafCalls, zooms)) =>
-              val tree = MemoryTree.withLeaves(store, viewChars, leafCalls, summaries, width, options, progress)
-              (MemoryTree.withLeaves(store, viewChars, readOnly = true), Some(MemoryBuilder(tree, store, zooms)))
+              val tree =
+                MemoryTree.withLeaves(store, viewChars, leafCalls, summaries, width, options, progress, tail = tail)
+              val turns = MemoryTree.withLeaves(store, viewChars, readOnly = true, tail = tail)
+              (turns, Some(MemoryBuilder(tree, store, zooms)))
             case None =>
-              (MemoryTree.withLeaves(store, viewChars, leafRunner, summaries, width, options, progress), None)
+              val tree =
+                MemoryTree.withLeaves(store, viewChars, leafRunner, summaries, width, options, progress, tail = tail)
+              (tree, None)
         }
       case StrategyName.PrefixSummary =>
         Left("the strategy PrefixSummary has no code yet, so a session with it cannot start")

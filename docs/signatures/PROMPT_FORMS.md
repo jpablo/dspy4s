@@ -875,7 +875,7 @@ val render: Render[MemoryText] = Render { m =>
 - P5 of PROMPT_PARTS.md becomes: "An activation records each field at its first policy call, and again only when that
   field changes. A record holds only the fields that changed." C2 and C7 of PROMPT_PARTS.md change with R7.4 and R7.5.
 - The size: a status record has about 100 to 300 characters. A memory record has at most `MemoryTree.room(viewChars)`
-  characters, 100,115 with the default limit. The exchange file already holds the memory text in each request.
+  characters, 100,117 with the default limit. The exchange file already holds the memory text in each request.
 - The mask of the journal (5.6) masks each recorded field, as now (P9). A line of the memory is a summary of a message,
   so it can hold a secret value.
 

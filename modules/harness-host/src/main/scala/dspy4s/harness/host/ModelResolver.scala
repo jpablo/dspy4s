@@ -70,6 +70,16 @@ final class ModelResolver(
             model
     }
 
+  /** The context window of the model of `choice` in tokens, when the files give it: the `window` of its entry, else the
+    * window of its line in the list of the provider. A client shows the same number (CLI_SCREEN.md, 14.4). None for a
+    * choice that does not resolve, and for a model with no known window.
+    */
+  def window(choice: ModelChoice): Option[Long] =
+    val now = fresh().catalog
+    now.pairOf(choice).toOption.flatMap { pair =>
+      now.entry(pair).flatMap(_.window).orElse(now.listedOf(pair).flatMap(_.window))
+    }
+
   /** Writes `true` in the entry of `pair` with no `nativeReasoning` field, after a reply that proved native reasoning
     * (`ProviderStore.fillNative`, rule 12). The write changes the stamp of the file, so the next call reads it.
     */

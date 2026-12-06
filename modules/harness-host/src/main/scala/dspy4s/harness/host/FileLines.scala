@@ -92,6 +92,16 @@ object FileLines:
   /** How long a connection of the session file waits for the other one. */
   val BusyMillis = 5_000
 
+  /** The URL of a read of the SQLite file at `path` with WAL. A read-only connection to a file with no `-wal` file
+    * makes a `-wal` and a `-shm` file, and they stay after its close. A file with no `-wal` file has no open writer, so
+    * its read uses `immutable=1`, and nothing comes on the disk. A file with a `-wal` file has an open writer (or a
+    * writer that stopped), so its read uses that file, and it sees each commit of the writer.
+    */
+  private[host] def readUrl(path: Path): String =
+    // The full class name, so a change of this line leaves no import with no use.
+    if java.nio.file.Files.exists(path.resolveSibling(s"${path.getFileName}-wal")) then s"jdbc:sqlite:$path"
+    else s"jdbc:sqlite:file:${path.toAbsolutePath.toUri.getRawPath}?immutable=1"
+
   private val Table =
     "create table if not exists memory (session text not null, level integer not null, idx integer not null, " +
       "digest text not null, line text not null, build integer not null default 0, " +
@@ -129,7 +139,7 @@ object FileLines:
       val settings = SQLiteConfig()
       settings.setReadOnly(true)
       settings.setBusyTimeout(BusyMillis)
-      val connection = DriverManager.getConnection(SessionFile.readUrl(path), settings.toProperties)
+      val connection = DriverManager.getConnection(readUrl(path), settings.toProperties)
       try FileLines(connection, session, Try(hasBuild(connection)).getOrElse(false))
       catch
         case e: Exception =>

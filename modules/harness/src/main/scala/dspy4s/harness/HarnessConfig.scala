@@ -39,11 +39,12 @@ object HarnessEnv:
   val taskMode: Mode = Mode(Access.Full, Access.Full, Access.None, Access.Full, Access.None, Access.Full, Access.Full)
 
 /** The limits of a call, which an optimizer must not change (9). `budget` counts the characters of a projection, apart
-  * from the view of the memory tree. After `cellLimit` cells, the REPL is full, and the harness starts a new REPL (6).
+  * from the view and the tail of the memory tree. After `cellLimit` cells, the REPL is full, and the harness starts a
+  * new REPL (6).
   *
   * @param budget
-  *   the characters of a projection, apart from the field memory of the memory tree: the window, or the open turn of
-  *   the memory tree (7.2, choice 10)
+  *   the characters of a projection, apart from the field memory and the tail of the memory tree: the window, or the
+  *   open turn of the memory tree (7.2, choice 10)
   * @param viewChars
   *   the most characters of the view of the memory tree (7.2, choice 10). A larger view joins its oldest parts. The
   *   field memory takes at most `MemoryTree.room(viewChars)` characters, on top of `budget`.
@@ -66,6 +67,10 @@ object HarnessEnv:
   * @param unattendedTurns
   *   the turns in a row that no message of the person starts (8.7). At the limit, a message of another session, the
   *   harness or a job waits for the person. `TurnLimit.NoLimit` never holds a message.
+  * @param contextTokens
+  *   the most tokens of a policy request of a session with the memory tree (7.3, choice 22). The tail of the memory
+  *   tree takes the tokens that the other parts of the request leave (`tail`). A model with a smaller context window
+  *   gets a smaller limit. A limit of 0 gives no tail.
   */
 final case class HarnessLimits(
     steps          : Int                    = 10,
@@ -81,8 +86,23 @@ final case class HarnessLimits(
     summaryCalls   : Int                    = 64,
     callsPerCell   : Int                    = 10_000,
     cellWallTime   : Option[FiniteDuration] = Some(15.minutes),
-    unattendedTurns: TurnLimit              = TurnLimit.AtMost(SessionState.UnattendedTurns)
+    unattendedTurns: TurnLimit              = TurnLimit.AtMost(SessionState.UnattendedTurns),
+    contextTokens  : Int                    = 100_000
 ) derives CanEqual:
+
+  /** The limit of the tail of the memory tree for a model with a context window of `window` tokens, or with a window
+    * that is not known (7.3, choice 22). A request has at most `contextTokens` tokens, and at most the window apart
+    * from the tokens of a reply (`HarnessLimits.ReplyTokens`). The harness counts characters, so a token counts as
+    * `HarnessLimits.CharsPerToken` characters. The tail takes the characters that stay after the open turn (`budget`),
+    * the room of the view (`MemoryTree.room`), and the fixed parts of a request (`HarnessLimits.FixedChars`). With
+    * nothing left, the limit has no characters, and the memory tree has no tail. A field of a message counts as in the
+    * open turn (`Window.fieldChars`).
+    */
+  def tail(window: Option[Long]): TailLimit =
+    val tokens = window.fold(contextTokens.toLong)(w => contextTokens.toLong.min(w - HarnessLimits.ReplyTokens))
+    val rest   = budget.toLong + MemoryTree.room(viewChars) + HarnessLimits.FixedChars
+    val chars  = tokens * HarnessLimits.CharsPerToken - rest
+    TailLimit(chars.max(0L).min(Int.MaxValue.toLong).toInt, Window.fieldChars(budget))
 
   /** These limits, the backend `backend`, the hosts `hosts` and the secrets of the home folder `home` as the facts of
     * an activation (`HostFacts`). The host gives them in each `Activate`, so the journal shows them. `env` holds the
@@ -112,6 +132,22 @@ final case class HarnessLimits(
         env = (Environment.allowed ++ env).filterNot(Environment.isSecret).toVector.sorted
       )
     )
+
+object HarnessLimits:
+
+  /** The characters that count as one token (7.3, choice 22). The recorded summary requests of 2026-12 had 3.1 to 3.8
+    * characters for each prompt token, so 3 keeps a request below its limit of tokens.
+    */
+  val CharsPerToken = 3
+
+  /** The tokens of a context window that stay free for a reply, with its reasoning (7.3, choice 22). */
+  val ReplyTokens = 16_384
+
+  /** The most characters of the fixed parts of a policy request that the tail leaves free (7.3, choice 22): the
+    * instructions, the task with at most two project files of 8,000 characters each (`ProjectFiles`), and the API
+    * reference of about 9,000 characters.
+    */
+  val FixedChars = 30_000
 
 /** The input of the finisher leaf (9): the task, and the steps of the call as text. */
 final case class FinishInput(task: String, transcript: String) derives Schema

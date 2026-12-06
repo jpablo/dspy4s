@@ -9,6 +9,14 @@ import Html.escape
 private[inspect] object TurnMemory:
   private val Line = """(?s)\[([0-9]+\.[0-9]+)\](?: (.*))?""".r
 
+  /** The headers of the field memory: the header of the memory tree now, and its text before the tail
+    * (CODE_HARNESS_DESIGN.md, 7.3), so a recorded request of an older session also gives its nodes.
+    */
+  private val Headers = Set(
+    MemoryTree.Header,
+    "The memory of this session before this turn, oldest first. Each line is [ref] summary. Read a part with zoom(ref)."
+  )
+
   private final case class Node(id: NodeId, summary: Option[String])
 
   def html(session: SessionId, turn: Turn): String =
@@ -28,7 +36,10 @@ private[inspect] object TurnMemory:
     context match
       case Some((nodes, source)) =>
         val list =
-          if nodes.isEmpty then "<p>The policy context has no memory nodes.</p>"
+          // With a tail, the history of the request holds the newest earlier turns in full, and no node covers them.
+          if nodes.isEmpty then
+            "<p>The policy context has no memory nodes. The history of the request holds each earlier turn of " +
+              "the tail in full.</p>"
           else nodes.map(node => item(session, node)).mkString("""<ol class="context-nodes">""", "", "</ol>")
         s"""<details class="turn-memory" id="memory-turn-${turn.start.seq}">""" +
           s"""<summary>Memory in context · ${Story.plural(nodes.size.toLong, "node")}</summary>""" +
@@ -46,7 +57,7 @@ private[inspect] object TurnMemory:
     if text.isEmpty then Some(Vector.empty)
     else
       val lines = text.linesIterator
-      if !lines.nextOption().contains(MemoryTree.Header) then None
+      if !lines.nextOption().exists(Headers) then None
       else
         val parts = lines.map {
           case Line(ref, summary) => NodeId.parse(ref).map(id => Node(id, Option(summary)))

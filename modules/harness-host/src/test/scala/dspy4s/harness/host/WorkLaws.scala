@@ -32,6 +32,11 @@ class WorkLaws extends munit.FunSuite:
 
   private val limits = HarnessLimits(steps = 3)
 
+  /** The limits of a session with no tail (7.3, choice 22): each turn that ended is a part of the memory at once, so
+    * the builder makes its lines after the turn. The laws of the lines and of the builder use these limits.
+    */
+  private val noTail = limits.copy(contextTokens = 0)
+
   /** The options of a model with the reasoning effort `high` (CLI_SCREEN.md, 14.4). */
   private val high: Map[String, Json] = Map("reasoning_effort" -> Json.String("high"))
 
@@ -804,8 +809,8 @@ class WorkLaws extends munit.FunSuite:
     val place = Place()
     try withRoot { root =>
         val env    = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
-        val config = WorkRuntime.config(place.root, "fake-model", limits)
-        withHost(root, Models.withModel(first)(WorkRuntime.forWork(env, limits))) { host =>
+        val config = WorkRuntime.config(place.root, "fake-model", noTail)
+        withHost(root, Models.withModel(first)(WorkRuntime.forWork(env, noTail))) { host =>
           val handle = opened(host, id(1), Some(config))
           assertEquals(handle.send(message("m1")), Right(()))
           assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
@@ -819,7 +824,7 @@ class WorkLaws extends munit.FunSuite:
             "the builder of the first host made no compress call"
           )
         }
-        withHost(root, Models.withModel(again)(WorkRuntime.forWork(env, limits))) { host =>
+        withHost(root, Models.withModel(again)(WorkRuntime.forWork(env, noTail))) { host =>
           val handle = opened(host, id(1), None)
           assertEquals(handle.send(message("m3")), Right(()))
           assert(eventually(60)(outcomes(handle).size == 3), entries(handle).toString)
@@ -839,8 +844,8 @@ class WorkLaws extends munit.FunSuite:
     val place = Place()
     try withRoot { root =>
         val env = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
-        withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, limits))) { host =>
-          val handle = opened(host, id(1), Some(WorkRuntime.config(place.root, "fake-model", limits)))
+        withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, noTail))) { host =>
+          val handle = opened(host, id(1), Some(WorkRuntime.config(place.root, "fake-model", noTail)))
           checkReads(root, model, handle)
         }
       }
@@ -905,7 +910,7 @@ class WorkLaws extends munit.FunSuite:
   test("Work: a policy call does not wait for a summary call, so a turn ends while its summary waits") {
     val free  = CountDownLatch(1)
     val model = heldModel(free, ConcurrentLinkedQueue(), Vector(policy("FAKE-ONE", None), policy("FAKE-TWO", None)))()
-    try work(model) { (_, handle) =>
+    try work(model, settings = noTail) { (_, handle) =>
         assertEquals(handle.send(message("m1", "FAKE-LONG " + "y" * 700)), Right(()))
         assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
         assert(eventually(30)(summaryRequests(model).nonEmpty), "the builder made no summary call")
@@ -933,7 +938,7 @@ class WorkLaws extends munit.FunSuite:
           held.await(60, TimeUnit.SECONDS): Unit
         steps.lift(n).toRight("the script has no more policy replies")
     }
-    try work(model) { (_, handle) =>
+    try work(model, settings = noTail) { (_, handle) =>
         assertEquals(handle.send(message("m1")), Right(()))
         assert(asked.await(60, TimeUnit.SECONDS), "the policy call did not start")
         assertEquals(handle.send(message("m2", "FAKE-LATE " + "y" * 700)), Right(()))
@@ -953,7 +958,7 @@ class WorkLaws extends munit.FunSuite:
       policy("FAKE-ONE", None),
       policy("FAKE-TWO", None)
     )
-    work(model, settings = limits.copy(summaryCalls = 1)) { (_, handle) =>
+    work(model, settings = noTail.copy(summaryCalls = 1)) { (_, handle) =>
       assertEquals(handle.send(message("m1", "FAKE-LONG " + "y" * 700)), Right(()))
       assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
       assert(eventually(30)(summaryRequests(model).size == 1), summaryRequests(model).toString)
@@ -983,8 +988,8 @@ class WorkLaws extends munit.FunSuite:
     try
       withRoot { root =>
         val env    = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
-        val config = WorkRuntime.config(place.root, "fake-model", limits)
-        withHost(root, Models.withModel(first)(WorkRuntime.forWork(env, limits))) { host =>
+        val config = WorkRuntime.config(place.root, "fake-model", noTail)
+        withHost(root, Models.withModel(first)(WorkRuntime.forWork(env, noTail))) { host =>
           val handle = opened(host, id(1), Some(config))
           assertEquals(handle.send(message("m1", "FAKE-FIRST " + "y" * 700)), Right(()))
           assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
@@ -995,7 +1000,7 @@ class WorkLaws extends munit.FunSuite:
         }
         // The close cut the second summary call, and the store kept the first line only.
         assertEquals(newest(root), Right(1L))
-        withHost(root, Models.withModel(again)(WorkRuntime.forWork(env, limits))) { host =>
+        withHost(root, Models.withModel(again)(WorkRuntime.forWork(env, noTail))) { host =>
           val handle = opened(host, id(1), None)
           assertEquals(handle.send(message("m3")), Right(()))
           assert(eventually(60)(outcomes(handle).size == 3), entries(handle).toString)
@@ -1020,7 +1025,7 @@ class WorkLaws extends munit.FunSuite:
       policy("FAKE-THREE", None)
     )
     val model = heldModel(free, lines, steps)(n => if n == 1 then free.countDown())
-    try work(model) { (_, handle) =>
+    try work(model, settings = noTail) { (_, handle) =>
         assertEquals(handle.send(message("m1", "FAKE-LONG " + "y" * 700)), Right(()))
         assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
         assertEquals(handle.send(message("m2")), Right(()))
@@ -1040,10 +1045,11 @@ class WorkLaws extends munit.FunSuite:
   }
 
   test("Work: with summaryCalls 0, a session makes no compress or merge call, and the memory shows each message cut") {
-    // The CLI flag --no-memory-calls gives these limits, so a person can compare a session with no memory calls.
+    // The CLI flag --no-memory-calls gives a session no memory calls, so a person can compare the two. The law has
+    // no tail, so the turn before is a part of the memory at once.
     val long  = "FAKE-HEAD " + "y" * 700 + " FAKE-TAIL"
     val model = sessionModel(policy("FAKE-ONE", None), policy("FAKE-TWO", None))
-    work(model, settings = limits.copy(summaryCalls = 0)) { (_, handle) =>
+    work(model, settings = noTail.copy(summaryCalls = 0)) { (_, handle) =>
       assertEquals(handle.send(message("m1", long)), Right(()))
       assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
       assertEquals(handle.send(message("m2")), Right(()))
@@ -1053,6 +1059,66 @@ class WorkLaws extends munit.FunSuite:
       val second = promptOf(model, 1)
       assert(second.contains("FAKE-HEAD"), second)
       assert(!second.contains("FAKE-TAIL"), second)
+    }
+  }
+
+  // ── The tail of the memory tree (7.3, choice 22) ──
+
+  test("Work: the next turn shows a long output of the turn before whole, with no summary call (session 3e49e531)") {
+    // A cell of the live session 3e49e531 (2026-12-03) printed 104 model IDs in 3,397 characters. The next turn saw
+    // one line of 512 bytes of that output, so the model could not answer a question about the list.
+    val listed = """println((1 to 104).map(i => f"fake-provider/fake-model-$i%03d-id").mkString("\n"))"""
+    val model  = sessionModel(policy("list", Some(listed)), policy("FAKE-ONE", None), policy("FAKE-TWO", None))
+    work(model) { (_, handle) =>
+      assertEquals(handle.send(message("m1")), Right(()))
+      assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+      assertEquals(handle.send(message("m2")), Right(()))
+      assert(eventually(60)(outcomes(handle).size == 2), entries(handle).toString)
+      val second = promptOf(model, 2)
+      (1 to 104).foreach(i => assert(second.contains(f"fake-provider/fake-model-$i%03d-id"), s"$i is not in $second"))
+      // The messages of the first turn come in the order of the journal, before the message of the second turn.
+      assert(second.indexOf("fake-model-104-id") < second.indexOf("FAKE-ONE"), second)
+      assert(second.indexOf("FAKE-ONE") < second.lastIndexOf("a fake message"), second)
+      assertEquals(summaryRequests(model), Vector.empty)
+      // The budget of the session has the limit of the tail too.
+      val most = limits.budget + MemoryTree.room(limits.viewChars) + limits.tail(None).chars
+      assertEquals(handle.memoryUse.map(_.budget), Some(most))
+    }
+  }
+
+  test("Work: a turn that leaves the tail becomes lines of the memory, and the builder makes its summary") {
+    // The tail has about 2,200 characters. A turn with a long output has about 1,350 characters, so one such turn
+    // fits and two do not, and the first turn leaves the tail when the second one ends.
+    val rest  = limits.budget + MemoryTree.room(limits.viewChars) + HarnessLimits.FixedChars
+    val small = limits.copy(contextTokens = (rest + 2_200) / HarnessLimits.CharsPerToken)
+    assert(small.tail(None).chars > 2_100 && small.tail(None).chars <= 2_200, small.tail(None).toString)
+    // The end mark of an output is in two parts in the code, so only the output holds it.
+    def printed(name: String): String = s"""println("FAKE-OUT-$name " + "y" * 1200 + " FAKE-END-" + "$name")"""
+    val model                         = sessionModel(
+      policy("one", Some(printed("ONE"))),
+      policy("FAKE-ONE", None),
+      policy("two", Some(printed("TWO"))),
+      policy("FAKE-TWO", None),
+      policy("FAKE-THREE", None)
+    )
+    work(model, settings = small) { (_, handle) =>
+      (1 to 3).foreach { n =>
+        assertEquals(handle.send(message(s"m$n", s"a fake message $n")), Right(()))
+        assert(eventually(60)(outcomes(handle).size == n), entries(handle).toString)
+      }
+      // The second turn shows the first one whole.
+      val second = promptOf(model, 2)
+      assert(second.contains("FAKE-END-ONE"), second)
+      assert(!second.contains(MemoryTree.Header), second)
+      // The third turn shows the second turn whole. The first turn is in the field memory, as lines.
+      val third = promptOf(model, 4)
+      assert(third.contains("FAKE-END-TWO"), third)
+      assert(!third.contains("FAKE-END-ONE"), third)
+      assert(third.contains(MemoryTree.Header), third)
+      assert(third.contains("a fake message 1"), third)
+      // The builder makes the line of the cell of the first turn in the background, and of no cell of the tail.
+      assert(eventually(60)(summaryRequests(model).exists(_.contains("FAKE-OUT-ONE"))), "no summary of the first turn")
+      assert(!summaryRequests(model).exists(_.contains("FAKE-OUT-TWO")), summaryRequests(model).toString)
     }
   }
 
@@ -1077,8 +1143,8 @@ class WorkLaws extends munit.FunSuite:
     val place = Place()
     try withRoot { root =>
         val env = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
-        withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, limits))) { host =>
-          val handle = opened(host, id(1), Some(WorkRuntime.config(place.root, "fake-model", limits, high)))
+        withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, noTail))) { host =>
+          val handle = opened(host, id(1), Some(WorkRuntime.config(place.root, "fake-model", noTail, high)))
           assertEquals(handle.contextUse, None)
           assertEquals(handle.send(message("m1", long)), Right(()))
           assert(eventually(60)(outcomes(handle) == Vector(TurnOutcome.Replied("FAKE-DONE"))), entries(handle).toString)
@@ -1159,7 +1225,7 @@ class WorkLaws extends munit.FunSuite:
       text => if isSummary(text) then Right(summaryReply(text)) else Right(policy("FAKE-DONE", None)),
       text => if isSummary(text) then 1_500L else 0L
     )
-    work(model) { (_, handle) =>
+    work(model, settings = noTail) { (_, handle) =>
       assertEquals(handle.memoryUse, None)
       assertEquals(handle.send(message("m1", long)), Right(()))
       // The first policy call compresses the long message: one summary.

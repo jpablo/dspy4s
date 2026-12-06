@@ -399,6 +399,27 @@ class StoryLaws extends ScalaCheckSuite:
     Vector("0.0", "0.6", "0.9", "7.7").foreach(ref => assert(!html.contains(s"/memory/$ref"), html))
   }
 
+  test("Story: the memory in a turn reads a policy request with the header from before the tail") {
+    // A session from before the tail of the memory tree (CODE_HARNESS_DESIGN.md, 7.3) has the old header in its
+    // recorded requests, and its journal has no nodes in `DerivedRead`.
+    val old = "The memory of this session before this turn, oldest first. Each line is [ref] summary. " +
+      "Read a part with zoom(ref)."
+    val body = Json.Object("messages" -> Json.Array(
+      Json.Object(
+        "role"    -> Json.String("system"),
+        "content" -> Json.String(
+          s"[[ ## completed ## ]]\n[[ ## apiReference ## ]]\napi\n[[ ## memory ## ]]\n$old\n" +
+            "[1.0] The first two messages\n[0.2] Later message"
+        )
+      )
+    )).print
+    val session = SessionId("fake-session-1")
+    val rows    = rowsOf(turn.patch(4, Vector(Entry.DerivedRead(DerivationName.Memory, 4L, None)), 0))
+    val html    = Story.html(session, Story.of(rows, Vector(exchange("policy", 3L, "policy", requestBody = body))), Start)
+    assert(html.contains("Memory in context · 2 nodes"), html)
+    assert(html.contains(s"""href="/s/fake-session-1/memory/1.0""""), html)
+  }
+
   test("Story: a turn distinguishes a saved empty memory view, journal nodes and a missing record") {
     val session                                     = SessionId("fake-session-1")
     def shown(refs: Option[Vector[String]]): String =

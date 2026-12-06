@@ -264,7 +264,7 @@ object Catalog:
 
   /** Opens the catalog at `path` to read it (`mode=ro`), for the inspector (docs/code-harness/OBSERVABILITY.md, 5.1). A
     * file that does not exist gives an error, the open makes no table, and nothing comes on the disk
-    * (`SessionFile.readUrl`). The connection waits for a writer.
+    * (`FileLines.readUrl`). The connection waits for a writer.
     */
   def readOnly(path: Path): Either[String, Catalog] =
     if !JFiles.isRegularFile(path) then Left(s"the catalog $path does not exist")
@@ -273,7 +273,7 @@ object Catalog:
         val settings = SQLiteConfig()
         settings.setReadOnly(true)
         settings.setBusyTimeout(5000)
-        Catalog(DriverManager.getConnection(SessionFile.readUrl(path), settings.toProperties), path)
+        Catalog(DriverManager.getConnection(FileLines.readUrl(path), settings.toProperties), path)
       }.toEither.left.map(e => s"the catalog $path did not open: ${e.getMessage}")
 
   /** The rows after a start of the host (10.2). It lists the files in `sessions`, folds each journal whose last `seq`
