@@ -1,7 +1,7 @@
 package dspy4s.harness.inspect
 
 import dspy4s.harness.host.SessionFile
-import dspy4s.harness.kernel.SessionId
+import dspy4s.harness.kernel.{SessionId, grouped}
 
 import Html.escape
 
@@ -30,6 +30,7 @@ object Pages:
       val first = if row.firstMessage.isEmpty then "(no message)" else row.firstMessage
       "<tr>" +
         s"<td>${Html.date(row.lastAt)}</td><td>${escape(row.status.toString)}</td>" +
+        s"""<td class="turn-count">${row.turns.fold("—")(grouped)}</td>""" +
         s"""<td class="first"><a href="/s/${escape(id)}">${escape(first)}</a>""" +
         (if probes.isEmpty then "" else s"""<div class="probes">probes: $probes</div>""") + "</td>" +
         s"<td>${escape(row.folder)}</td><td><code>${escape(id.take(8))}</code></td>" +
@@ -39,12 +40,15 @@ object Pages:
     val table =
       if rows.isEmpty then "<p>The root has no session.</p>"
       else
-        "<table><thead><tr><th>Last</th><th>Status</th><th>First message</th><th>Folder</th><th>Session</th>" +
-          s"<th>Parent</th></tr></thead><tbody>${rows.mkString}</tbody></table>"
+        """<div class="session-table"><table><thead><tr><th>Last</th><th>Status</th>""" +
+          """<th class="turn-count" title="Turns started, including a turn in progress">Turns</th>""" +
+          s"<th>First message</th><th>Folder</th><th>Session</th><th>Parent</th></tr></thead>" +
+          s"<tbody>${rows.mkString}</tbody></table></div>"
     Html.page(
       "Sessions",
       nonce,
-      s"""<header class="bar"><h1>Sessions</h1><div class="facts">${escape(store.root.toString)}</div></header>""" +
+      s"""<header class="bar">${Html.navigation("/")}<h1>Sessions</h1>""" +
+        s"""<div class="facts">${escape(store.root.toString)}</div></header>""" +
         s"<main>$table</main>"
     )
 
@@ -91,7 +95,7 @@ object Pages:
         Html.rawLinks(base, Vector("journal.jsonl", "http.jsonl")) + "</div></details>"
       // The button opens or closes each fold of the trajectory (L33) and each line of the Entries view (L34).
       val fold    = """<button id="fold-all">Expand all</button>"""
-      val bar     = header(title, facts, modes(session, view) + fold + controls(withPredictors = true) + note + raw)
+      val bar     = header(title, facts, views(session, Some(view)) + fold + controls(withPredictors = true) + note + raw)
       val prompts = promptsOf(store, session, exchanges, Long.MinValue)
       val items   = Story.of(rows, exchanges, prompts)
       val now     = System.currentTimeMillis()
@@ -197,18 +201,26 @@ object Pages:
 
   private def lastOf(rows: Vector[SessionFile.Row]): Long = rows.lastOption.fold(-1L)(_.seq)
 
-  private def header(title: String, facts: String, controls: String): String =
-    s"""<header class="bar"><div class="facts"><a href="/">Sessions</a></div><h1>${escape(title)}</h1>""" +
+  private[inspect] def header(title: String, facts: String, controls: String): String =
+    s"""<header class="bar">${Html.navigation()}<h1>${escape(title)}</h1>""" +
       s"""<div class="facts">$facts</div><div class="controls">$controls</div></header>"""
 
-  /** The buttons of the three views of a session page (5.7): the chat, the trajectory and the entries. Each button has
-    * the path of its view, and the button of `view` is on (L32).
-    */
-  private def modes(session: SessionId, view: SessionView): String =
-    SessionView.values.map { v =>
-      val on = if v == view then " class=\"on\"" else ""
-      s"""<button data-mode="${v.key}" data-path="${escape(v.path(session))}"$on>${v.key.capitalize}</button>"""
-    }.mkString("""<span class="group">View: """, "", "</span>")
+  /** The session views use links when their content has not been loaded. */
+  private[inspect] def views(session: SessionId, view: Option[SessionView], tab: String = "memory"): String =
+    val items = SessionView.values.map { v =>
+      val path  = escape(v.path(session))
+      val label = v.key.capitalize
+      if view.isEmpty then s"""<a class="view-link" href="$path">$label</a>"""
+      else
+        val on = if view.contains(v) then " class=\"on\"" else ""
+        s"""<button data-mode="${v.key}" data-path="$path"$on>$label</button>"""
+    }
+    def linked(key: String, path: String, label: String): String =
+      val current = if view.isEmpty && tab == key then " aria-current=\"page\"" else ""
+      s"""<a class="view-link" href="$path"$current>$label</a>"""
+    val memory = linked("memory", MemoryPage.path(session), "Memory tree")
+    val config = linked("config", SessionConfigPage.path(session), "Configuration")
+    items.mkString("""<nav class="group" aria-label="Session views">""", "", s"$memory$config</nav>")
 
   /** The controls of the turns of the Entries view (L35): the buttons and the keys `[` and `]` that go to the band of
     * the previous or the next turn, the list of the turns, and the switch that folds each turn to its band.

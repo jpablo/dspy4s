@@ -15,7 +15,7 @@ import scala.util.{Try, Using}
 final class Store(val root: Path):
 
   /** The sessions, the newest first: the rows of the catalog, and the fold of each journal that the catalog does not
-    * have. With no catalog, each row comes from the fold of its journal (10.2).
+    * have. An older catalog row gets its turn count from its journal (10.2).
     */
   def sessions: Vector[CatalogRow] =
     val listed = Catalog.readOnly(Catalog.pathOf(root)).toOption.fold(Vector.empty[CatalogRow]) { catalog =>
@@ -24,9 +24,13 @@ final class Store(val root: Path):
     }
     val known  = listed.map(_.session).toSet
     val folded = journals.filterNot(known).flatMap(id =>
-      rows(id, 0L).toOption.map(r => catalogRow(id)(r.flatMap(_.logged.toOption)))
+      journalRow(id)
     )
-    (listed ++ folded).sortBy(row => -row.lastAt)
+    val counted = listed.map { row =>
+      if row.turns.isDefined then row
+      else row.copy(turns = opened(SessionFile.pathOf(root, row.session), row.session)(_.turnCount).toOption)
+    }
+    (counted ++ folded).sorted(using CatalogRow.newestFirst)
 
   /** The row of `session`: its row in the catalog, else the fold of its journal. */
   def row(session: SessionId): Option[CatalogRow] =
@@ -34,7 +38,14 @@ final class Store(val root: Path):
       try Try(catalog.row(session)).toOption.flatten
       finally catalog.close()
     }
-    listed.orElse(rows(session, 0L).toOption.map(r => catalogRow(session)(r.flatMap(_.logged.toOption))))
+    listed.orElse(journalRow(session))
+
+  private def journalRow(session: SessionId): Option[CatalogRow] =
+    val fold = catalogRow(session)
+    var acc  = fold.initial
+    opened(SessionFile.pathOf(root, session), session) { file =>
+      file.eachRow(0L)(row => row.logged.foreach(entry => acc = fold.step(acc, entry))).map(_ => fold.done(acc))
+    }.toOption
 
   /** The ids of the journals of the root, from their file names. */
   def journals: Vector[SessionId] =

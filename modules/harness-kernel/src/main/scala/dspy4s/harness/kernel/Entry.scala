@@ -277,11 +277,11 @@ enum Entry derives Schema, CanEqual:
   case GoalLoopEnded(end: LoopEnd)
 
   /** The derived data that the first step of a turn read (CODE_HARNESS_DESIGN.md, 7.2, choice 3): the derivation and
-    * the newest build number of its store. A later read up to the same number gives the same lines, so a replay can
-    * make the same prompt again. It comes after the `StepStarted` and before the `Acted` of the step, and the fold
-    * ignores it. This case is the last one, so the earlier cases keep their places.
+    * the newest build number of its store. A memory read also records the node references in the projected policy
+    * context. None means the journal has no record of the references. A later read up to the same build gives the same
+    * saved lines. This entry comes after `StepStarted` and before `Acted`, and changes no session state.
     */
-  case DerivedRead(derivation: DerivationName, build: Long)
+  case DerivedRead(derivation: DerivationName, build: Long, memoryRefs: Option[Vector[String]] = None)
 
   /** The recorded input fields of the policy call of a step (docs/code-harness/PROMPT_PARTS.md, 4.3): the text of each
     * field and its labeled parts. The harness records the fields at the first policy call of an activation, and again

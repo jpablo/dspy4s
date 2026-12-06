@@ -71,9 +71,22 @@ class CatalogLaws extends munit.FunSuite:
     val scope       = Some(config().scope)
     assertEquals(
       row(1),
-      CatalogRow(id(1), Owner.User, None, SessionStatus.Idle, 0L, folder, 1000L, "", config().goal, scope)
+      CatalogRow(
+        id(1),
+        Owner.User,
+        None,
+        SessionStatus.Idle,
+        0L,
+        folder,
+        1000L,
+        "",
+        config().goal,
+        scope,
+        turns = Some(0L)
+      )
     )
     assertEquals(row(3).status, SessionStatus.InTurn)
+    assertEquals(row(3).turns, Some(1L))
     assertEquals(row(4).status, SessionStatus.Stopping)
     assertEquals(row(5).status, SessionStatus.Idle)
     assertEquals(
@@ -88,7 +101,8 @@ class CatalogLaws extends munit.FunSuite:
         1000L,
         "x",
         config().goal,
-        scope
+        scope,
+        turns = Some(1L)
       )
     )
   }
@@ -188,6 +202,28 @@ class CatalogLaws extends munit.FunSuite:
       val again = catalog(root)
       try assertEquals(Catalog.rebuild(again, SessionFile.folderOf(root)), Right(before))
       finally again.close()
+    }
+  }
+
+  test("Catalog: rebuild fills in the turn count of an otherwise current row from an older catalog") {
+    withRoot { root =>
+      val log = Support.logOf(
+        1000L,
+        activated,
+        Entry.Input(RequestId("r1"), "TurnStarted", Map.empty, Source.User),
+        Entry.TurnStarted,
+        Entry.TurnEnded(TurnOutcome.Aborted),
+        Entry.Input(RequestId("r2"), "another turn", Map.empty, Source.User),
+        Entry.TurnStarted
+      )
+      write(root, id(1), log)
+      val c = catalog(root)
+      try
+        val current = catalogRow(id(1))(log)
+        assertEquals(c.put(current.copy(turns = None)), Right(()))
+        assertEquals(Catalog.rebuild(c, SessionFile.folderOf(root)).map(_.rows), Right(Vector(current)))
+        assertEquals(c.row(id(1)).flatMap(_.turns), Some(2L))
+      finally c.close()
     }
   }
 

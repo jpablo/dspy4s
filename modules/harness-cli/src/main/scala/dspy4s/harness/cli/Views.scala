@@ -233,16 +233,18 @@ def configText(id: SessionId, current: SessionState, client: ClientFacts, facts:
   val sandbox = config.host.fold(lines(Vector(network)))(host =>
     lines(network +: sandboxLines(host.sandbox, home))
   )
-  val root  = client.root.toString
+  val root         = client.root.toString
+  val exchange     = config.host.flatMap(_.settings).map(_.exchangeLog)
+  val exchangeFile =
+    if exchange.getOrElse(client.exchanges) then short(ExchangeFile.pathOf(client.root, id).toString)
+    else if exchange.isDefined then "off" else "off (DSPY_EXCHANGES=off)"
   val files = lines(
     if root.isEmpty then Vector("root" -> "not known")
     else
       Vector(
         "root"          -> short(root),
         "journal"       -> short(SessionFile.folderOf(client.root).resolve(s"${id.value}.db").toString),
-        "exchange file" ->
-          (if client.exchanges then short(ExchangeFile.pathOf(client.root, id).toString)
-           else "off (DSPY_EXCHANGES=off)")
+        "exchange file" -> exchangeFile
       )
   )
   Vector(

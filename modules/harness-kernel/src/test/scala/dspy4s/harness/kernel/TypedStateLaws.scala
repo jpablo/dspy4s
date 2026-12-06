@@ -132,13 +132,13 @@ class TypedStateLaws extends ScalaCheckSuite:
       case _                    => false
     val closed = life == Life.Closed
     entry match
-      case Entry.Activated(_, _)                                                                           => !inTurn
-      case Entry.Releasing(_)                                                                              => idle
-      case Entry.Released(_)                                                                               => releasing
-      case Entry.Ended(_, _)                                                                               => idle || releasing
-      case Entry.TurnStarted                                                                               => idle
-      case Entry.StepStarted(_)                                                                            => inPhase(isBeforeStep, intent = true)
-      case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Acted(_, _, _) | Entry.Unparsed(_, _) =>
+      case Entry.Activated(_, _)                                                                        => !inTurn
+      case Entry.Releasing(_)                                                                           => idle
+      case Entry.Released(_)                                                                            => releasing
+      case Entry.Ended(_, _)                                                                            => idle || releasing
+      case Entry.TurnStarted                                                                            => idle
+      case Entry.StepStarted(_)                                                                         => inPhase(isBeforeStep, intent = true)
+      case _: Entry.DerivedRead | Entry.PromptRecorded(_) | Entry.Acted(_, _, _) | Entry.Unparsed(_, _) =>
         inPhase(isInPolicy, intent = true)
       case Entry.EffectStarted(_, _, _)                                                => inPhase(isInCell, intent = true)
       case Entry.EffectDone(_, _) | Entry.Observed(_, _, _)                            => inPhase(isInCell, intent = false)
@@ -264,7 +264,7 @@ class TypedStateLaws extends ScalaCheckSuite:
     forAll(schedules) { run =>
       for s <- everyState(run) if s.stopping; probe <- probes(s) do
         probe match
-          case Entry.StepStarted(_) | Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | Entry.DerivedRead(_, _) |
+          case Entry.StepStarted(_) | Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | _: Entry.DerivedRead |
               Entry.PromptRecorded(_) | Entry.StopRequested(_) | Entry.Unparsed(_, _) =>
             assert(evolve(s, Logged(s.nextSeq, meta, probe)).isLeft, probe)
           case _ => ()

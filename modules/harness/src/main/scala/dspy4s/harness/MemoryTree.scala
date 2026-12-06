@@ -215,11 +215,15 @@ final class MemoryTree(
     Right(MemoryState(memory, view))
 
   def project(journal: Vector[Logged], d: MemoryState, budget: Int): Projection =
-    val open = Window.openTurn(journal, budget)
-    val view = MemoryTree.render(d.memory, d.view)
+    val open  = Window.openTurn(journal, budget)
+    val shown = MemoryTree.rendered(d.memory, d.view)
+    val view  = shown.map(_._2).mkString("\n")
     // The view is the field memory, and the history holds only the steps of the open turn (CODE_HARNESS_DESIGN.md,
     // 10.6). A view as a first step of the history had an empty reply and the code None.
-    if view.isEmpty then open else open.copy(memory = s"${MemoryTree.Header}\n$view")
+    open.copy(
+      memory = if view.isEmpty then "" else s"${MemoryTree.Header}\n$view",
+      memoryNodes = Some(shown.map(_._1))
+    )
 
   /** The budget of the open turn and the room of the view (7.2, choice 10). */
   override def maxSize(budget: Int): Int = budget + MemoryTree.room(viewChars)
@@ -519,4 +523,7 @@ object MemoryTree:
   /** The text of a view: one line for each part, `[ref] line`, oldest first (`View.line`). A newline of a line becomes
     * a space, so each part is one line of the text. A part with no built line gives none.
     */
-  def render(m: Memory, v: View): String = v.parts.flatMap(View.line(m, _)).mkString("\n")
+  def render(m: Memory, v: View): String = rendered(m, v).map(_._2).mkString("\n")
+
+  private def rendered(m: Memory, v: View): Vector[(NodeId, String)] =
+    v.parts.flatMap(id => View.line(m, id).map(id -> _))

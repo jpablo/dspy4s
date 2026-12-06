@@ -2,8 +2,14 @@ package dspy4s.harness.inspect
 
 import dspy4s.core.contracts.RuntimeContext
 import dspy4s.core.runtime.RuntimeEnvironment
-import dspy4s.harness.{Secrets, Support}
-import dspy4s.harness.host.{Catalog, ExchangeFile, HarnessProbe, ProbeLink, SessionFile, catalogRow}
+import dspy4s.harness.{Memory, MemoryLine, MemoryLog, NodeId, Secrets, Support}
+import dspy4s.harness.guest.{Access, StrategyName}
+import dspy4s.harness.host.{
+  Catalog, ExchangeFile, FileLines, HarnessProbe, ListedModel, ListedModels, ModelCatalog, ModelEntry, ModelPair,
+  ModelSettings,
+  ProbeLink, ProviderFile, ProviderStore, RuntimeLimit, SessionDefaults, SessionFile, SessionOverrideStore,
+  WorkMode, catalogRow
+}
 import dspy4s.harness.host.HostSupport.withRoot
 import dspy4s.harness.kernel.*
 import dspy4s.lm.contracts.{ExchangeEnd, ExchangeRequest}
@@ -16,7 +22,7 @@ import zio.blocks.schema.json.Json
 import java.io.{BufferedReader, IOException, InputStreamReader, PrintStream}
 import java.net.http.HttpResponse.BodyHandlers
 import java.net.http.{HttpClient, HttpRequest}
-import java.net.{Socket, URI}
+import java.net.{Socket, URI, URLEncoder}
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets.UTF_8
@@ -50,6 +56,19 @@ class InspectorLaws extends ScalaCheckSuite:
     val response = send(inspector, path)
     (response.statusCode(), response.body())
 
+  private def formFields(html: String): Map[String, String] =
+    """name="(csrf|revision)" value="([^"]*)"""".r.findAllMatchIn(html).map(m => m.group(1) -> m.group(2)).toMap
+
+  private def post(inspector: Inspector, tab: ConfigTab, form: Map[String, String]) =
+    postForm(inspector, tab.formPath, form)
+
+  private def postForm(inspector: Inspector, path: String, form: Map[String, String]) =
+    val body    = form.map((key, value) => s"$key=${URLEncoder.encode(value, UTF_8)}").mkString("&")
+    val request = HttpRequest.newBuilder(URI.create(inspector.url + path.stripPrefix("/")))
+      .header("Content-Type", "application/x-www-form-urlencoded")
+      .POST(HttpRequest.BodyPublishers.ofString(body)).build()
+    client.send(request, BodyHandlers.ofString())
+
   /** Runs `body` with an inspector of `root` on a free port. */
   private def serving[A](root: Path)(body: Inspector => A): A =
     val inspector = Inspector.start(root, 0).fold(e => fail(e), identity)
@@ -65,7 +84,15 @@ class InspectorLaws extends ScalaCheckSuite:
       serving(root) { inspector =>
         val paths = Vector(
           "/",
+          "/config",
+          "/config/providers",
+          "/config/models",
+          "/config/prompt",
+          "/config/tools",
+          "/config/runtime",
           s"/s/${session.value}",
+          s"/s/${session.value}/config",
+          s"/s/${session.value}/memory",
           s"/s/${session.value}/after/3?size=0",
           s"/raw/${session.value}/journal.jsonl",
           s"/raw/${session.value}/http.jsonl",
@@ -393,6 +420,11 @@ class InspectorLaws extends ScalaCheckSuite:
     )
     assertEquals(sum(Entry.ScopeRecorded("6e4d30c4f9cc0b93fd", false)), "git head 6e4d30c4f9cc · with changes")
     assertEquals(sum(Entry.DerivedRead(DerivationName.Memory, 6L)), "the lines of the memory, build 6")
+    val oldRead = """{"DerivedRead":{"derivation":"Memory","build":6}}"""
+    assertEquals(EntryCodec.decode(oldRead).toOption, Some(Entry.DerivedRead(DerivationName.Memory, 6L)))
+    val read = Entry.DerivedRead(DerivationName.Memory, 6L, Some(Vector("1.0", "0.2")))
+    assertEquals(EntryCodec.decode(EntryCodec.encodeToString(read)).toOption, Some(read))
+    assertEquals(sum(read), "the lines of the memory, build 6 · 2 memory nodes")
     assertEquals(
       sum(Entry.PromptRecorded(Vector(PromptField("task", "a <b>", Vector(PromptPart(0, 5, Vector("all"))))))),
       "task · 1 part · 5 characters"
@@ -634,9 +666,31 @@ class InspectorLaws extends ScalaCheckSuite:
   test("Inspect: the list of the sessions comes from the catalog, and from the journals with no catalog") {
     withRoot { root =>
       val (session, _) = fixture(root)
+      val idle         = SessionId("fake-idle")
+      val active       = SessionId("fake-active")
+      journal(root, idle, turn.take(1)): Unit
+      val activeLog = journal(
+        root,
+        active,
+        turn ++ Vector(
+          Entry.Input(RequestId("m2"), "continue", Map.empty, Source.User),
+          Entry.TurnStarted
+        )
+      )
+      val catalog = Catalog.open(Catalog.pathOf(root)).fold(fail(_), identity)
+      try assertEquals(catalog.put(catalogRow(active)(activeLog).copy(turns = None)), Right(()))
+      finally catalog.close()
+      val expected: Map[SessionId, Option[Long]] = Map(idle -> Some(0L), session -> Some(1L), active -> Some(2L))
       serving(root) { inspector =>
         val (_, list) = get(inspector, "/")
         assert(list.contains(s"""href="/s/${session.value}""""), list)
+        assert(list.contains(s"""href="/config""""), list)
+        assert(list.contains(">Turns</th>"), list)
+        assertEquals(
+          """<td class="turn-count">(\d+)</td>""".r.findAllMatchIn(list).map(_.group(1)).toSet,
+          Set("0", "1", "2")
+        )
+        assertEquals(Store(root).sessions.map(row => row.session -> row.turns).toMap, expected)
         assert(list.contains(FirstMessage), list)
         assert(list.contains(s"""href="/p/${HarnessProbe.nameOf(probe(session))}""""), list)
       }
@@ -645,7 +699,315 @@ class InspectorLaws extends ScalaCheckSuite:
         val (_, list) = get(inspector, "/")
         assert(list.contains(s"""href="/s/${session.value}""""), list)
         assert(list.contains(FirstMessage), list)
+        assertEquals(Store(root).sessions.map(row => row.session -> row.turns).toMap, expected)
       }
+    }
+  }
+
+  test("Inspect: the memory tree opens saved summaries and source messages without changing the session") {
+    withRoot { root =>
+      val session = SessionId("fake-memory")
+      val input   = "<script>source & text</script>"
+      val entries = turn.updated(
+        0,
+        Entry.Activated(
+          Versions("3.10.0", "1"),
+          Support.config(TurnKind.Chat, 3).copy(strategy = StrategyName.MemoryTree)
+        )
+      ) ++ Vector(
+        Entry.Input(RequestId("m2"), input, Map.empty, Source.User),
+        Entry.TurnStarted,
+        Entry.Activated(Versions("3.10.0", "1"), Support.config(TurnKind.Chat, 3).copy(strategy = StrategyName.Window))
+      )
+      val log     = journal(root, session, entries)
+      val memory  = Memory.empty.copy(log = MemoryLog.messages(log))
+      val parent  = Memory.key(memory, NodeId(2, 0L)).getOrElse(fail("the fixture has no root"))
+      val stale   = Memory.key(memory, NodeId(1, 1L)).getOrElse(fail("the fixture has no child")).copy(digest = "stale")
+      val lines   = FileLines.open(SessionFile.pathOf(root, session), session).fold(fail(_), identity)
+      val summary = "Stored summary <with markup>"
+      try assertEquals(lines.putAll(Vector(parent -> MemoryLine.of(summary), stale -> MemoryLine.of("Stale line"))), 1L)
+      finally lines.close()
+
+      val (window, _) = fixture(root)
+      val before      = snapshot(root)
+      serving(root) { inspector =>
+        val sessionPath = s"/s/${session.value}"
+        val path        = s"$sessionPath/memory"
+        assert(get(inspector, sessionPath)._2.contains(s"""href="$path""""))
+        val (rootStatus, tree) = get(inspector, path)
+        assertEquals(rootStatus, 200, tree)
+        assert(tree.contains("now uses the Window context strategy"), tree)
+        assert(tree.contains("4 messages") && tree.contains("Saved build 1"), tree)
+        assert(tree.contains(Html.escape(summary)) && tree.contains(s"""href="$path/2.0""""), tree)
+
+        val (branchStatus, branch) = get(inspector, s"$path/2.0")
+        assertEquals(branchStatus, 200, branch)
+        assert(branch.contains("Messages 1–4") && branch.contains("Journal entries #1–#11"), branch)
+        assert(branch.contains(s"""href="$path/1.0"""") && branch.contains(s"""href="$path/1.1""""), branch)
+        assert(branch.contains("No saved summary") && !branch.contains("Stale line"), branch)
+
+        val (leafStatus, leaf) = get(inspector, s"$path/0.3")
+        assertEquals(leafStatus, 200, leaf)
+        assert(leaf.contains(Html.escape(input)) && leaf.contains("Journal entry #11"), leaf)
+        assert(leaf.contains(s"""href="$path/1.1">Parent"""), leaf)
+        assertEquals(get(inspector, s"$path/2.1")._1, 404)
+        assertEquals(get(inspector, s"$path/invalid")._1, 404)
+        assert(get(inspector, s"/s/${window.value}/memory")._2.contains("uses the Window context strategy"))
+      }
+      val after = snapshot(root)
+      assertEquals(after.keySet, before.keySet)
+      before.foreach((file, bytes) => assert(after(file).sameElements(bytes), s"$file changed"))
+    }
+  }
+
+  test("Inspect: the session configuration shows journal settings and saves only session overrides") {
+    withRoot { root =>
+      val id     = SessionId("session-config")
+      val choice = ModelChoice("newer-model", Map("reasoning_effort" -> Json.String("low")), "fixture")
+      val entry  = Entry.Activated(Versions("3.10.0", "1"), Support.config(TurnKind.Chat, 3))
+      journal(root, id, Vector(entry, Entry.ModelChanged(choice), Entry.GoalChanged("Latest goal."))): Unit
+      val before    = Files.readAllBytes(SessionFile.pathOf(root, id))
+      val home      = root.resolve("home")
+      val providers = ProviderStore.of(home)
+      val catalog   = ModelCatalog(Map("fixture" -> ProviderFile(
+        "https://fixture.test/v1",
+        models = Map("override" -> ModelEntry(enabled = true))
+      )))
+      assertEquals(providers.save(ModelCatalog(), catalog), Right(()))
+      val inspector = Inspector.start(root, 0, home).fold(fail(_), identity)
+      try
+        val path           = SessionConfigPage.path(id)
+        val (status, page) = get(inspector, path)
+        assertEquals(status, 200)
+        assert(page.contains("fixture/newer-model") && page.contains("Latest goal."), page)
+        assert(get(inspector, s"/s/${id.value}")._2.contains(s"""href="$path">Configuration"""))
+        val defaults = RuntimeLimit.values.map(limit => limit.key -> "").toMap
+        val form     = formFields(page) ++ defaults ++ Map(
+          "model"        -> "fixture/override",
+          "strategy"     -> "MemoryTree",
+          "exchanges"    -> "off",
+          "instructions" -> "Session prompt <tag>",
+          "options"      -> """{"temperature":0.2}""",
+          "wall"         -> "",
+          "unattended"   -> "0",
+          "steps"        -> "5",
+          "shell"        -> "None"
+        )
+        assertEquals(postForm(inspector, path, form - "csrf").statusCode(), 403)
+        assertEquals(postForm(inspector, path, form.updated("steps", "-1")).statusCode(), 400)
+        val saved = postForm(inspector, path, form)
+        assertEquals(saved.statusCode(), 303)
+        assertEquals(postForm(inspector, path, form).statusCode(), 400)
+        val pending = get(inspector, saved.headers().firstValue("Location").orElse(""))._2
+        assert(pending.contains("will take effect when this session opens again"), pending)
+        assert(pending.contains("fixture/newer-model") && pending.contains("Session prompt &lt;tag&gt;"), pending)
+        val pref = SessionOverrideStore(root).read(id).fold(fail(_), identity).value
+        assertEquals(pref.model, Some(ModelPair("fixture", "override")))
+        assertEquals(pref.limits, Map("steps" -> 5))
+        assertEquals(pref.access.shell, Access.None)
+        assertEquals(pref.unattendedTurns, Some(0))
+        assertEquals(providers.read()._1, catalog)
+        assert(Files.readAllBytes(SessionFile.pathOf(root, id)).sameElements(before))
+        assertEquals(get(inspector, "/s/missing/config")._1, 404)
+      finally inspector.close()
+    }
+  }
+
+  test("Inspect: configuration reads the CLI files and saves defaults through a protected form") {
+    withRoot { root =>
+      val home      = root.resolve("home")
+      val providers = ProviderStore.of(home)
+      val initial   = ModelPair("test", "starter")
+      val selected  = ModelPair("test", "team/model+special")
+      val file      = ProviderFile(
+        "https://private-user:private-pass@example.test/v1?token=private-query",
+        key = Some("private-key"),
+        headers = Map("X-Token" -> "private-header"),
+        models = Map(
+          initial.model  -> ModelEntry(enabled = true),
+          selected.model -> ModelEntry(enabled = true, nativeReasoning = Some(true), window = Some(24_000)),
+          "disabled"     -> ModelEntry()
+        )
+      )
+      val listed  = Map("test" -> ListedModels(Start, Vector(ListedModel(selected.model, Some(6_000), Vector("high")))))
+      val other   = ProviderFile("https://other.test/v1", models = Map(selected.fullName -> ModelEntry(enabled = true)))
+      val catalog = ModelCatalog(Map("test" -> file, "other" -> other), listed, ModelSettings(Some(initial)))
+      assertEquals(providers.save(ModelCatalog(), catalog), Right(()))
+      val inspector = Inspector.start(root, 0, home).fold(fail(_), identity)
+      try
+        val defaults = send(inspector, "/config")
+        assert(defaults.headers().firstValue("Content-Security-Policy").orElse("").contains("form-action 'self'"))
+        assert(defaults.body().contains(s"""value="${initial.fullName}" selected"""))
+        val providersPage = get(inspector, "/config/providers")._2
+        assert(providersPage.contains("https://example.test"), providersPage)
+        assert(!providersPage.contains("private-"), "The Providers page exposed a credential.")
+        val models = get(inspector, "/config/models")._2
+        assert(models.contains(selected.fullName) && models.contains("24,000"), models)
+        assert(models.contains(">low<") && models.contains(">high<") && models.contains(">Disabled<"), models)
+        val prompt = get(inspector, "/config/prompt")._2
+        assert(prompt.contains("Work with the person in the folder of the session") && prompt.contains("apiReference"))
+        assert(prompt.contains("Help the person manage work sessions") && prompt.contains("Full system message"))
+        assert(get(inspector, "/config/tools")._2.contains("<code>api.exec</code>"))
+        assertEquals(get(inspector, "/config/unknown")._1, 404)
+
+        val fields = formFields(defaults.body())
+        val valid  = fields ++
+          Map("model" -> selected.fullName, "mode" -> "read-only", "wall" -> "0", "unattended" -> "3")
+        def save(form: Map[String, String]) = post(inspector, ConfigTab.Defaults, form)
+
+        assertEquals(save(valid - "csrf").statusCode(), 403)
+        assertEquals(save(valid.updated("model", "test/disabled")).statusCode(), 400)
+        assertEquals(save(valid.updated("wall", "-1")).statusCode(), 400)
+        assertEquals(providers.read()._1.settings, catalog.settings)
+        val saved = save(valid)
+        assertEquals(saved.statusCode(), 303)
+        assertEquals(saved.headers().firstValue("Location").orElse(""), "/config?saved=1")
+        val expected = ModelSettings(Some(selected), SessionDefaults(WorkMode.ReadOnly, false, Some(0), Some(3)))
+        assertEquals(providers.read()._1.settings, expected)
+        assertEquals(save(valid.updated("model", initial.fullName)).statusCode(), 400)
+        assertEquals(providers.read()._1.settings, expected)
+        assert(get(inspector, "/config?saved=1")._2.contains("Saved harness defaults."))
+        val runtime = get(inspector, "/config/runtime")._2
+        assert(runtime.contains("<td>Files</td><td>Read</td>") && runtime.contains("Read-only files"), runtime)
+        val tools = get(inspector, "/config/tools")._2
+        assert(!tools.contains("<code>api.exec</code>"))
+        assert(tools.contains("<code>api.read</code>"))
+      finally inspector.close()
+    }
+  }
+
+  test("Inspect: provider and model forms keep credentials private and reject stale edits") {
+    withRoot { root =>
+      val home      = root.resolve("home")
+      val store     = ProviderStore.of(home)
+      val inspector = Inspector.start(root, 0, home).fold(fail(_), identity)
+      try
+        val providers = ConfigTab.Providers
+        val models    = ConfigTab.Models
+        val add       = formFields(get(inspector, "/config/providers?add=1")._2)
+        val provider  = Map("action" -> "provider", "provider" -> "test", "enabled" -> "on")
+        val endpoint  = "https://test.example/v1?token=private-token"
+        val created   = post(
+          inspector,
+          providers,
+          add ++ provider ++ Map(
+            "create" -> "1",
+            "url"    -> endpoint,
+            "auth"   -> "key",
+            "key"    -> "private-credential"
+          )
+        )
+        assertEquals(created.statusCode(), 303)
+        val path = created.headers().firstValue("Location").orElse("")
+        val page = get(inspector, path)._2
+        assert(page.contains("https://test.example") && !page.contains("private-"), page)
+        assertEquals(store.read()._1.providers("test").url, endpoint)
+        assertEquals(store.read()._1.providers("test").key, Some("private-credential"))
+        val edit   = formFields(page)
+        val stale  = store.read()._1
+        val header = Map(
+          "action"      -> "header",
+          "provider"    -> "test",
+          "header"      -> "X-Token",
+          "source"      -> "value",
+          "headerValue" -> "private-header"
+        )
+        assertEquals(post(inspector, providers, edit ++ header).statusCode(), 303)
+        assertEquals(post(inspector, providers, edit ++ provider + ("auth" -> "clear")).statusCode(), 400)
+        assert(store.save(stale, stale.withUrl("test", "https://new.example/v1").fold(fail(_), identity)).isLeft)
+        assertEquals(store.read()._1.providers("test").headers.get("X-Token"), Some("private-header"))
+        val updated = get(inspector, path)._2
+        assert(updated.contains("X-Token") && !updated.contains("private-"), updated)
+        val change = formFields(updated) ++ provider ++ Map(
+          "auth"   -> "env",
+          "keyEnv" -> "TEST_PROVIDER_KEY",
+          "url"    -> "https://new.example/v1"
+        )
+        assertEquals(post(inspector, providers, change).statusCode(), 303)
+        val configured = store.read()._1.providers("test")
+        assertEquals(configured.url, "https://new.example/v1")
+        assertEquals(configured.key, None)
+        assertEquals(configured.keyEnv, Some("TEST_PROVIDER_KEY"))
+
+        val modelForm = formFields(get(inspector, "/config/models?add=1")._2)
+        val model     = "team/model+special"
+        val input     = Map(
+          "provider" -> "test",
+          "model"    -> model,
+          "enabled"  -> "on",
+          "window"   -> "32000",
+          "native"   -> "yes",
+          "options"  -> """{"reasoning_effort":"high"}""",
+          "summary"  -> "{}"
+        )
+        assertEquals(
+          post(inspector, models, modelForm ++ input ++ Map("create" -> "1", "options" -> "[]")).statusCode(),
+          400
+        )
+        val saved = post(inspector, models, modelForm ++ input + ("create" -> "1"))
+        assertEquals(saved.statusCode(), 303)
+        val pair  = ModelPair("test", model)
+        val entry = store.read()._1.entry(pair).getOrElse(fail("The model was not saved."))
+        assertEquals(entry.window, Some(32_000L))
+        assertEquals(entry.nativeReasoning, Some(true))
+        assertEquals(entry.options(ModelCatalog.EffortKey).print, Json.String("high").print)
+        assertEquals(entry.summaryOptions.map(_.size), Some(0))
+        val modelPath = saved.headers().firstValue("Location").orElse("")
+        val editor    = get(inspector, modelPath)._2
+        assert(editor.contains("Save model") && editor.contains(model))
+        assert(store.updateSettings(_.withDefault(pair.fullName).map(_.settings)).isRight)
+        assertEquals(post(inspector, models, formFields(editor) ++ (input - "enabled")).statusCode(), 400)
+        assertEquals(store.read()._1.startModel, Some(pair))
+      finally inspector.close()
+    }
+  }
+
+  test("Inspect: prompt, capability and runtime forms save independent launch settings") {
+    withRoot { root =>
+      val home      = root.resolve("home")
+      val store     = ProviderStore.of(home)
+      val inspector = Inspector.start(root, 0, home).fold(fail(_), identity)
+      try
+        def form(tab: ConfigTab) = formFields(get(inspector, tab.path)._2)
+        val prompt               = "Test the work prompt with </textarea> in its text."
+        val instructions         = Map("work" -> prompt, "controller" -> "Test the controller prompt.")
+        assertEquals(post(inspector, ConfigTab.Prompt, form(ConfigTab.Prompt) ++ instructions).statusCode(), 303)
+        val preview = get(inspector, ConfigTab.Prompt.path)._2
+        assert(preview.contains(Html.escape(prompt)) && !preview.contains(prompt), preview)
+        val capabilities = Map("files" -> "Read", "shell" -> "None", "llm" -> "None", "store" -> "Full")
+        assertEquals(post(inspector, ConfigTab.Tools, form(ConfigTab.Tools) ++ capabilities).statusCode(), 303)
+        val tools = get(inspector, ConfigTab.Tools.path)._2
+        assert(!tools.contains("<code>api.exec</code>"))
+        val limits  = RuntimeLimit.values.map(limit => limit.key -> "").toMap
+        val runtime = form(ConfigTab.Runtime) ++ limits ++ Map(
+          "strategy"  -> "Window",
+          "steps"     -> "4",
+          "viewChars" -> "24000",
+          "exchanges" -> "off"
+        )
+        assertEquals(post(inspector, ConfigTab.Runtime, runtime.updated("steps", "0")).statusCode(), 400)
+        assertEquals(post(inspector, ConfigTab.Runtime, runtime).statusCode(), 303)
+        val settings = store.read()._1.settings.session
+        assertEquals(settings.workPrompt, prompt)
+        assertEquals(settings.controllerPrompt, instructions("controller"))
+        assertEquals(settings.workCapabilities.files, Access.Read)
+        assertEquals(settings.workCapabilities.shell, Access.None)
+        assertEquals(settings.workStrategy, StrategyName.Window)
+        assertEquals(settings.limits.steps, 4)
+        assertEquals(settings.limits.viewChars, 24_000)
+        assert(!settings.exchangesEnabled(Map.empty))
+        val startup = form(ConfigTab.Runtime) + ("action" -> "startup")
+        assertEquals(post(inspector, ConfigTab.Runtime, startup + ("startup" -> "on")).statusCode(), 303)
+        assert(Inspector.autoStart(root))
+        assertEquals(post(inspector, ConfigTab.Runtime, startup).statusCode(), 303)
+        assert(!Inspector.autoStart(root))
+        assertEquals(store.read()._1.settings.session, settings)
+        assertEquals(
+          post(inspector, ConfigTab.Prompt, form(ConfigTab.Prompt) ++ instructions.updated("work", "")).statusCode(),
+          303
+        )
+        assertEquals(store.read()._1.settings.session, settings.copy(workInstructions = None))
+      finally inspector.close()
     }
   }
 

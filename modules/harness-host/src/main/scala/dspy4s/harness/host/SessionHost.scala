@@ -188,6 +188,11 @@ trait SessionRuntime:
     val _ = config
     None
 
+  /** Resolves the settings for this open before the runtime and the journal use them. */
+  def configure(session: SessionId, config: SessionConfig): Either[String, SessionConfig] =
+    val _ = session
+    Right(config.copy(host = facts(config)))
+
   /** The tokens of the last call to the policy of the open session `session`, or none. The default is none. */
   def contextUse(session: SessionId): Option[ContextUse] =
     val _ = session
@@ -909,14 +914,11 @@ private final class OpenSession private (
     * `loop` turns when `loop` is above 0 (8.5).
     */
   private def begin(config: SessionConfig, task: Command.Send, source: Source, loop: Int): Either[HostError, Unit] =
-    writer.run(Command.Begin(Harness.versions, withFacts(config), task.request, task.text, loop), source).map(_ => ())
+    writer.run(Command.Begin(Harness.versions, config, task.request, task.text, loop), source).map(_ => ())
 
   /** Commits the `Activate` of this open. */
   private def activate(config: SessionConfig): Either[HostError, Unit] =
-    writer.run(Command.Activate(Harness.versions, withFacts(config)), Source.Harness).map(_ => ())
-
-  /** `config` with the facts of the runtime of this open, in place of the facts of an earlier activation. */
-  private def withFacts(config: SessionConfig): SessionConfig = config.copy(host = place.runtime.facts(config))
+    writer.run(Command.Activate(Harness.versions, config), Source.Harness).map(_ => ())
 
   /** Calls `SessionRuntime.opened` once for this open, with the configuration `config` of the open, and keeps the
     * result until the end of the session. `start` calls it before the `Activate`, when no commit and no other thread
@@ -1057,13 +1059,14 @@ private final class OpenSession private (
       finally if !started then guard.synchronized { pendingTicket = None }
     }
 
-  /** Puts the row of the session into the catalog when its status, its ledger or its loop changes, and at the first
+  /** Puts the row of the session into the catalog when its status, turns, ledger or loop changes, and at the first
     * commit of this open (8.7). It gives the entries that the row did not have.
     */
   private def putRow(): Vector[Logged] =
     val fresh = writer.log.reverseIterator.takeWhile(_.seq > row._1.lastSeq).toVector.reverse
     val next  = fresh.foldLeft(row)(catalogRow(id).step)
-    if !putOnce || next._1.status != row._1.status || next._1.ledger != row._1.ledger || next._1.loop != row._1.loop
+    if !putOnce || next._1.status != row._1.status || next._1.turns != row._1.turns ||
+      next._1.ledger != row._1.ledger || next._1.loop != row._1.loop
     then
       putOnce = true
       // A failed write of the catalog never ends a session: the next rebuild corrects the row.
@@ -1172,7 +1175,8 @@ private object OpenSession:
                 file    <- SessionFile.open(path, id).left.map(HostError.OpenFailed(_))
                 start   <- file.readFrom(0).left.map(e => failed(file, e))
                 folded  <- foldOf(start).left.map(e => failed(file, s"the journal does not fold: ${e.words}"))
-                setting <- chosen(config, start, folded).left.map(e => failed(file, e))
+                base    <- chosen(config, start, folded).left.map(e => failed(file, e))
+                setting <- place.runtime.configure(id, base.baseline).left.map(e => failed(file, e))
                 // The lock of the session holds, so no other host moves the folder at the same time.
                 _       = unarchive(place.root, id, setting.scope, start)
                 session = made(id, place, file, start, folded, channel, lock)

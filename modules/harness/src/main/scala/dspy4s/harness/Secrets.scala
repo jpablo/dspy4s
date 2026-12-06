@@ -58,10 +58,21 @@ final class Secrets private (initial: Map[String, String]) derives CanEqual:
     else
       entry match
         case Entry.Activated(versions, config) =>
-          val model = config.model.copy(options = fields(config.model.options))
+          val model     = config.model.copy(options = fields(config.model.options))
+          val inherited =
+            config.inherited.map(base => base.copy(model = base.model.copy(options = fields(base.model.options))))
+          val host = config.host.map(facts =>
+            facts.copy(settings = facts.settings.map(s => s.copy(instructions = s.instructions.map(maskText))))
+          )
           Entry.Activated(
             versions,
-            config.copy(preamble = maskText(config.preamble), goal = config.goal.map(maskText), model = model)
+            config.copy(
+              preamble = maskText(config.preamble),
+              goal = config.goal.map(maskText),
+              model = model,
+              host = host,
+              inherited = inherited
+            )
           )
         case Entry.Input(request, text, inputs, from) => Entry.Input(request, maskText(text), fields(inputs), from)
         case Entry.Acted(reasoning, text, code)       => Entry.Acted(maskText(reasoning), maskText(text), code.map(maskText))
@@ -84,8 +95,8 @@ final class Secrets private (initial: Map[String, String]) derives CanEqual:
         case Entry.GoalChecked(c)                     =>
           Entry.GoalChecked(c.copy(reason = maskText(c.reason), blocker = maskText(c.blocker)))
         case Entry.GoalLoopEnded(why) => Entry.GoalLoopEnded(loopEnd(why))
-        // A derivation and a build number hold no text.
-        case Entry.DerivedRead(_, _)      => entry
+        // The memory references are node numbers.
+        case Entry.DerivedRead(_, _, _)   => entry
         case Entry.PromptRecorded(fields) => Entry.PromptRecorded(fields.map(promptField))
         case Entry.Unparsed(error, start) => Entry.Unparsed(maskText(error), maskText(start))
         // A proof of native reasoning holds the names of a pair and a path, and no text of a reply.

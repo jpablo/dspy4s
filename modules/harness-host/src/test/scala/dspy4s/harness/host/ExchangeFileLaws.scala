@@ -178,15 +178,15 @@ class ExchangeFileLaws extends ScalaCheckSuite:
       val log                             = handle.read(-1)
       def isRecord(entry: Entry): Boolean =
         entry match
-          case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => true
-          case _                                                 => false
+          case _: Entry.DerivedRead | Entry.PromptRecorded(_) => true
+          case _                                              => false
       val steps = log.zipWithIndex.collect { case (Logged(seq, _, Entry.StepStarted(_)), i) =>
         log.drop(i + 1).takeWhile(l => isRecord(l.entry)).lastOption.fold(seq)(_.seq)
       }
       assert(
         log.exists(_.entry match
-          case Entry.DerivedRead(_, _) => true
-          case _                       => false),
+          case _: Entry.DerivedRead => true
+          case _                    => false),
         "the session has no DerivedRead"
       )
       assert(
@@ -198,6 +198,17 @@ class ExchangeFileLaws extends ScalaCheckSuite:
       val asked   = requests.filter(text(_, "predictor").contains("policy"))
       val summary = requests.filter(r => isSummary(promptOf(text(r, "body").getOrElse(""))))
       assertEquals(asked.flatMap(number(_, "after")), steps)
+      val refs = log.collect {
+        case Logged(_, _, Entry.DerivedRead(DerivationName.Memory, _, Some(nodes))) => nodes
+      }
+      assertEquals(refs, Vector(Vector.empty[String], Vector("0.0", "0.1")))
+      val nodeLine = """\[([0-9]+\.[0-9]+)\] .*""".r
+      val sent     = asked.map(r =>
+        promptOf(text(r, "body").getOrElse("")).linesIterator.collect {
+          case nodeLine(ref) => ref
+        }.toVector
+      )
+      assertEquals(refs, sent)
       assert(asked.forall(bool(_, "stream").contains(true)), asked.map(_.print).toString)
       assert(summary.nonEmpty, requests.map(_.print).toString)
       assert(

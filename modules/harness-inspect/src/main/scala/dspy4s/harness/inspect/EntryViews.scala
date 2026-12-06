@@ -47,7 +47,7 @@ object EntryViews:
           Entry.ScopeRecorded(_, _) | Entry.ModelChanged(_) | Entry.JobEnded(_, _) | Entry.GoalChanged(_) |
           Entry.GoalLoopStarted(_) | Entry.GoalChecked(_) | Entry.GoalLoopEnded(_) | Entry.ReasoningProved(_) => 1
       case Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | Entry.EffectDone(_, _) | Entry.Observed(_, _, _) |
-          Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => 2
+          Entry.DerivedRead(_, _, _) | Entry.PromptRecorded(_) => 2
       case Entry.Unparsed(_, _) => 2
 
   /** The card of an entry. The `match` covers each case of `Entry`, so a new case does not compile until it has a card.
@@ -116,9 +116,13 @@ object EntryViews:
         val blocker = if check.blocker.isEmpty then "" else s" The blocker: ${check.blocker}"
         paragraph(s"The goal check: ${if check.met then "met" else "not met"}. ${check.reason}$blocker") +
           note(if check.same then "the same blocker as the last check" else "")
-      case Entry.GoalLoopEnded(why)             => paragraph(why.report)
-      case Entry.DerivedRead(derivation, build) =>
-        paragraph(s"The step reads ${readWords(derivation)} up to the build number $build.")
+      case Entry.GoalLoopEnded(why)                   => paragraph(why.report)
+      case Entry.DerivedRead(derivation, build, refs) =>
+        paragraph(s"The step reads ${readWords(derivation)} up to the build number $build.") +
+          refs.fold("") { nodes =>
+            if nodes.isEmpty then paragraph("The policy context has no memory nodes.")
+            else facts("Memory nodes" -> nodes.mkString(", "))
+          }
       case Entry.PromptRecorded(fields) => fields.map(recordCard).mkString
       case Entry.ReasoningProved(proof) => paragraph(proof.words) +
           facts("model" -> proof.fullName, "sign" -> proof.sign.words, "file" -> proof.file)
@@ -228,20 +232,22 @@ object EntryViews:
       case Entry.Granted(_, rule, lifetime)       => text(s"${ScalaText.line(rule)} ${lifetime.words}")
       case Entry.ScopeRecorded(sha, clean)        =>
         text(s"git head ${sha.take(12)} · ${if clean then "no change" else "with changes"}")
-      case Entry.ModelChanged(model)            => text(modelWords(model))
-      case Entry.Releasing(plan)                => text(Story.plural(plan.size.toLong, "step"))
-      case Entry.Released(step)                 => text(ScalaText.line(step))
-      case Entry.TurnEnded(outcome)             => text(outcome.report)
-      case Entry.Ended(outcome, reason)         => text(outcome.report(reason))
-      case Entry.JobEnded(job, end)             => text(s"${jobName(job)} ${jobStatusWords(jobStatusOf(end))}")
-      case Entry.GoalChanged(goal)              => text(goal)
-      case Entry.GoalLoopStarted(limit)         => text(s"at most $limit turns with no person")
-      case Entry.GoalChecked(check)             => text(s"${if check.met then "met" else "not met"} · ${check.reason}")
-      case Entry.GoalLoopEnded(why)             => text(why.report)
-      case Entry.DerivedRead(derivation, build) => text(s"${readWords(derivation)}, build $build")
-      case Entry.PromptRecorded(fields)         => text(fields.map(recordWords).mkString("; "))
-      case Entry.ReasoningProved(proof)         => text(proof.words)
-      case Entry.Unparsed(error, _)             => text(s"$UnparsedWords · $error")
+      case Entry.ModelChanged(model)                  => text(modelWords(model))
+      case Entry.Releasing(plan)                      => text(Story.plural(plan.size.toLong, "step"))
+      case Entry.Released(step)                       => text(ScalaText.line(step))
+      case Entry.TurnEnded(outcome)                   => text(outcome.report)
+      case Entry.Ended(outcome, reason)               => text(outcome.report(reason))
+      case Entry.JobEnded(job, end)                   => text(s"${jobName(job)} ${jobStatusWords(jobStatusOf(end))}")
+      case Entry.GoalChanged(goal)                    => text(goal)
+      case Entry.GoalLoopStarted(limit)               => text(s"at most $limit turns with no person")
+      case Entry.GoalChecked(check)                   => text(s"${if check.met then "met" else "not met"} · ${check.reason}")
+      case Entry.GoalLoopEnded(why)                   => text(why.report)
+      case Entry.DerivedRead(derivation, build, refs) =>
+        val nodes = refs.fold("")(ids => s" · ${Story.plural(ids.size.toLong, "memory node")}")
+        text(s"${readWords(derivation)}, build $build$nodes")
+      case Entry.PromptRecorded(fields) => text(fields.map(recordWords).mkString("; "))
+      case Entry.ReasoningProved(proof) => text(proof.words)
+      case Entry.Unparsed(error, _)     => text(s"$UnparsedWords · $error")
 
   /** The words of a call on its line, before the text that the line cuts. */
   private def call(id: EffectId): String = escape(s"call ${id.cell}.${id.n} · ")

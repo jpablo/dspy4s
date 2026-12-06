@@ -188,9 +188,12 @@ final class ModelDesk(
       case ModelsLine.Add(provider, id) =>
         edited(before.add(provider, id))(_ => s"The model $provider/$id is added and enabled.")
       case ModelsLine.Refresh(provider) => refreshNames(before, provider).map(names => () => fetched(before, names))
-      case ModelsLine.Default(name)     => edited(before.withDefault(name))(c =>
-          s"The default model of a new session is now ${c.settings.defaultModel.fold(name)(_.fullName)}."
-        )
+      case ModelsLine.Default(name)     => before.withDefault(name).map { _ => () =>
+          store.updateSettings(_.withDefault(name).map(_.settings)).map { settings =>
+            recent.set((Long.MinValue, ModelCatalog()))
+            s"The default model of a new session is now ${settings.defaultModel.fold(name)(_.fullName)}."
+          }
+        }
 
   /** `GET /models` of the provider `provider`, or of each enabled provider (rule 1). Each provider that answers gets a
     * new cache, also when another provider fails.

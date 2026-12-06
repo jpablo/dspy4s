@@ -50,8 +50,13 @@ final case class PolicyStep(reasoning: Reasoning, text: String, code: Option[Cod
   * A proposal for the review: the design gives `project` the result `PolicyInput`. The task and the API reference do
   * not come from the journal, so the harness adds them.
   */
-final case class Projection(status: String, observation: String, history: History, memory: String = "")
-    derives CanEqual:
+final case class Projection(
+    status     : String,
+    observation: String,
+    history    : History,
+    memory     : String                 = "",
+    memoryNodes: Option[Vector[NodeId]] = None
+) derives CanEqual:
 
   /** The characters that a budget counts: the status, the observation, each string in the history, and the memory. */
   def size: Int = status.length + observation.length + history.messages.map(Projection.text).sum + memory.length

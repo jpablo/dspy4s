@@ -50,20 +50,49 @@ final case class ModelChoice(model: String, options: Map[String, Json], provider
   * holds it, so it holds no secret (5.6).
   */
 final case class SessionConfig(
-    kind    : TurnKind,
-    steps   : Int,
-    mode    : Mode,
-    ceiling : Mode, // the most that a session started from here can get
-    strategy: StrategyName,
-    scope   : Scope,
-    owner   : Owner,
-    guard   : Guard, // the rules of 5.5
-    preamble: String, // the types, `submit` and the input fields of this session (5.1)
-    model   : ModelChoice,
-    goal    : Option[String],
-    env     : Set[String], // more names of variables for a command (5.6)
-    host    : Option[HostFacts] = None // the limits and the sandbox of this activation
+    kind     : TurnKind,
+    steps    : Int,
+    mode     : Mode,
+    ceiling  : Mode, // the most that a session started from here can get
+    strategy : StrategyName,
+    scope    : Scope,
+    owner    : Owner,
+    guard    : Guard, // the rules of 5.5
+    preamble : String, // the types, `submit` and the input fields of this session (5.1)
+    model    : ModelChoice,
+    goal     : Option[String],
+    env      : Set[String], // more names of variables for a command (5.6)
+    host     : Option[HostFacts]   = None, // the limits and the sandbox of this activation
+    inherited: Option[SessionBase] = None
 ) derives Schema, CanEqual:
+
+  /** Restores the session settings that an activation overrode. Runtime defaults come from the host of the reopen. */
+  def baseline: SessionConfig =
+    inherited.fold(this)(base =>
+      copy(
+        steps = base.steps,
+        mode = base.mode,
+        strategy = base.strategy,
+        model = base.model,
+        inherited = None
+      )
+    )
+
+  /** Applies a model change and keeps any unchanged option overrides out of the session defaults. */
+  def withModel(chosen: ModelChoice): SessionConfig =
+    def sameModel(left: ModelChoice, right: ModelChoice): Boolean =
+      left.model == right.model && left.provider == right.provider
+    val base = inherited.map { previous =>
+      val next =
+        if !sameModel(chosen, model) then chosen
+        else if !sameModel(chosen, previous.model) then previous.model
+        else
+          val changed = chosen.options.filterNot((name, value) => model.options.get(name).contains(value))
+          val removed = model.options.keySet -- chosen.options.keySet
+          previous.model.copy(options = (previous.model.options -- removed) ++ changed)
+      previous.copy(model = next)
+    }
+    copy(model = chosen, inherited = base)
 
   /** The limit of the turns in a row that no message of the person starts (8.7): the limit of the facts of the host. An
     * activation with no facts, or with the facts of an older host, has `TurnLimit.DefaultTurns` (8), because that host
@@ -79,7 +108,20 @@ final case class SessionConfig(
   * The fields have no default values. The JSON codec leaves out a field with its default value, and a later default
   * would then change the record of an old activation.
   */
-final case class HostFacts(limits: Limits, sandbox: SandboxFacts) derives Schema, CanEqual
+final case class HostFacts(limits: Limits, sandbox: SandboxFacts, settings: Option[ActivationSettings] = None)
+    derives Schema, CanEqual
+
+/** The session settings that can be restored when a person clears an override. */
+final case class SessionBase(steps: Int, mode: Mode, strategy: StrategyName, model: ModelChoice)
+    derives Schema, CanEqual
+
+/** Settings of this activation apart from the limits and the sandbox. Older journal entries have no such record. */
+final case class ActivationSettings(
+    memoryViewChars: Int,
+    instructions   : Option[String],
+    exchangeLog    : Boolean,
+    revision       : String
+) derives Schema, CanEqual
 
 /** The limits of the harness for an activation (`HarnessLimits`).
   *

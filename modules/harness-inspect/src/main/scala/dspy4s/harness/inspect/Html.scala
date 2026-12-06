@@ -63,6 +63,12 @@ object Html:
       s"""<button data-form="${escape(key)}"${if i == 0 then " class=\"on\"" else ""}>${escape(label)}</button>"""
     }.mkString("""<span class="forms">""", "", "</span>")
 
+  def navigation(current: String = ""): String =
+    Vector("/" -> "Sessions", "/config" -> "Harness configuration").map { (path, label) =>
+      val mark = if current == path then " aria-current=\"page\"" else ""
+      s"""<a href="$path"$mark>$label</a>"""
+    }.mkString("""<nav class="site-nav" aria-label="Inspector">""", "", "</nav>")
+
   /** A page with `title`, `body` and the class `bodyClass` of its body, the style and the script. The script has
     * `nonce`, so the policy of the page lets it run, and a script that a text could make does not run.
     */
@@ -100,6 +106,9 @@ overflow-wrap:anywhere}
 button{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);
 border-radius:5px;padding:1px 8px;cursor:pointer}
 button.on{border-color:var(--accent);color:var(--accent)}
+.view-link{font-size:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);
+border-radius:5px;padding:1px 8px}
+.view-link[aria-current]{border-color:var(--accent);color:var(--accent)}
 summary{list-style:none}summary::-webkit-details-marker{display:none}
 summary:not(.r)::before,summary.r .sum::before{content:"";display:inline-block;width:5px;height:5px;
 border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin:0 8px 0 2px;vertical-align:2px;
@@ -203,6 +212,56 @@ th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertic
 th{color:var(--muted);font-weight:500}
 td.first{overflow-wrap:anywhere}
 .probes{font-size:12px;color:var(--muted)}
+.site-nav,.config-tabs{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center}
+.site-nav{margin-bottom:10px;font-size:12.5px}
+.site-nav a[aria-current],.config-tabs a[aria-current]{font-weight:600;color:var(--fg)}
+.session-table,.config-table{overflow-x:auto}
+.session-table th:first-child,.session-table td:first-child{white-space:nowrap}
+.turn-count{text-align:right;font-variant-numeric:tabular-nums}
+.config-bar{padding-bottom:0}
+.config-tabs{margin-top:8px}
+.config-tabs a{padding:8px 0 7px;border-bottom:2px solid transparent}
+.config-tabs a[aria-current]{border-color:var(--accent)}
+.config-main{padding-top:16px}
+.config-main pre{margin:0}
+.config-main h2{font-size:14px;margin:0 0 10px;font-weight:600}
+.config-intro{color:var(--muted);margin:0 0 14px}
+.config-form,.config-stack{display:grid;gap:12px;align-content:start}
+.config-form{max-width:720px}
+.config-grid,.config-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.config-panel{min-width:0;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+.config-fields label,.config-search,.config-text{display:grid;gap:5px;align-content:start;min-width:0}
+.config-fields input,.config-fields select,.config-text textarea,.config-search input{font:inherit;min-width:0;width:100%;padding:7px 8px;
+border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--fg);color-scheme:light dark}
+.config-text textarea{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical}
+.config-actions{display:flex;gap:16px;align-items:end;flex-wrap:wrap;margin-bottom:12px}
+.config-search{width:320px;max-width:100%}
+.config-toggle{display:flex;align-items:center;gap:6px}
+.config-fields + .config-toggle,.config-panel .config-table + .config-fields{margin-top:12px}
+.session-override-text,.config-reference > .config-fields{margin-top:10px}
+.config-save{justify-self:start;background:var(--x);color:var(--accent);border-color:var(--accent);
+padding:6px 12px;font-size:13px;font-weight:600}
+.config-error,.config-warning,.config-success{margin:0 0 12px;font-weight:500}
+.config-error{color:var(--bad)}.config-warning{color:var(--warn)}.config-success{color:var(--good)}
+.config-table th{white-space:nowrap}.config-table code{overflow-wrap:anywhere}
+.config-panel .config-table tr:last-child td{border-bottom:0}
+.config-tool-list details{padding:6px 0;border-bottom:1px solid var(--line)}
+.config-tool-list pre{margin-top:6px}.config-reference{margin-top:10px}
+.config-facts{margin:0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px}
+.config-facts dt{color:var(--muted)}.config-facts dd{margin:0;text-align:right;overflow-wrap:anywhere}
+.session-config .config-facts{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+@media (max-width:620px){.config-grid,.config-fields{grid-template-columns:1fr}.config-tabs{gap:0 12px}}
+.memory-main{padding-top:14px;max-width:900px}
+.memory-main h2{font-size:16px;margin:0 0 4px}.memory-main h3{font-size:14px;margin:16px 0 6px}
+.memory-main h2 code{font-size:inherit}.memory-main .facts{margin:0 0 8px}
+.memory-path{display:flex;gap:14px;align-items:center;margin-bottom:10px}
+.memory-nodes{display:grid;gap:8px;padding:0;margin:10px 0;list-style:none}
+.memory-node{display:block;background:var(--card);border:1px solid var(--line);border-radius:7px;padding:9px 12px}
+.memory-node:hover{border-color:var(--accent);text-decoration:none}.memory-node:hover strong{text-decoration:underline}
+.memory-node-label{display:flex;gap:5px 10px;flex-wrap:wrap;align-items:baseline}
+.memory-node-label strong{color:var(--fg);font-weight:600}.memory-node-label .facts{margin:0}
+.memory-excerpt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;
+overflow-wrap:anywhere;color:var(--fg);font-size:13px;margin-top:4px}
 @media (max-width:640px){.line,body.indent .line{grid-template-columns:14px 44px 128px minmax(0,1fr) auto}
 .line .time,.line .gap,.line .src{display:none}
 main{padding:8px 16px 40px}}
@@ -220,6 +279,15 @@ body:not(.mode-trajectory) #story .totals{display:none}
 .say.reply.bad{border-color:var(--bad)}
 .say.working .text{color:var(--warn)}
 details.work>summary{cursor:pointer;color:var(--muted);font-size:12.5px;margin:4px 0}
+.turn-memory{margin:4px 0 8px;color:var(--muted);font-size:12.5px}
+.turn-memory>summary{cursor:pointer}
+.turn-memory>p{margin:4px 0}
+.turn-memory>div,.turn-memory>.context-nodes{margin-left:15px}
+.context-nodes{list-style:none;margin-top:4px;padding:0 8px;max-height:260px;overflow:auto;
+border:1px solid var(--line);border-radius:6px;background:var(--card)}
+.context-nodes li{padding:5px 0;overflow-wrap:anywhere}
+.context-nodes li+li{border-top:1px solid var(--line)}
+.context-summary{color:var(--fg)}
 .traj{margin:4px 0 8px;border-left:2px solid var(--line);padding-left:10px}
 .step{margin:6px 0}.step-head{font-size:12px;color:var(--muted);margin:8px 0 2px}
 .r{display:grid;grid-template-columns:64px minmax(0,1fr) 64px 112px 52px 72px;gap:8px;align-items:baseline;
@@ -348,6 +416,22 @@ details.fixed{border-top:1px solid var(--line);padding:3px 0}details.fixed>summa
     */
   private val Script: String = """(() => {
 const body = document.body, rows = document.getElementById('rows');
+const modelFilter = document.querySelector('[data-model-filter]');
+if (modelFilter) {
+  const models = document.querySelectorAll('.config-models tbody tr');
+  const empty = document.querySelector('[data-no-models]');
+  const filter = () => {
+    const term = modelFilter.value.trim().toLowerCase();
+    let found = false;
+    models.forEach(row => {
+      row.hidden = !row.textContent.toLowerCase().includes(term);
+      if (!row.hidden) found = true;
+    });
+    empty.hidden = found;
+  };
+  modelFilter.addEventListener('input', filter);
+  filter();
+}
 document.querySelectorAll('button[data-view]').forEach(b => b.addEventListener('click', () => {
   body.classList.remove('view-card', 'view-scala', 'view-json');
   body.classList.add('view-' + b.dataset.view);
@@ -655,10 +739,11 @@ const refreshStory = async () => {
   t.innerHTML = await r.text();
   const gone = items.filter(e => Number(e.dataset.key) >= from);
   const open = new Set(gone.filter(e => e.querySelector('details.work[open]')).map(e => e.dataset.key));
-  // Code and Output each have the sequence number of their own journal entry.
-  const entry = d => d.dataset.code ?? d.dataset.output;
-  const panels = new Map([...story.querySelectorAll('.brief details[open]')].map(d =>
-    [entry(d), d.querySelector('pre').scrollTop]));
+  // Code and Output use their entry number. The memory panel uses the number of its turn's start entry.
+  const panel = d => d.id || (d.dataset.code ?? d.dataset.output);
+  const panelSelector = '.brief details, details.turn-memory';
+  const panels = new Map(gone.flatMap(e => [...e.querySelectorAll(panelSelector)].filter(d => d.open).map(d =>
+    [panel(d), d.querySelector('pre, .context-nodes')?.scrollTop ?? 0])));
   const kept = new Map(gone.filter(e => e.dataset.prompt).map(e => [e.dataset.prompt, e]));
   gone.forEach(e => e.remove());
   const all = body.classList.contains('mode-trajectory');
@@ -667,11 +752,12 @@ const refreshStory = async () => {
     if (old) { story.appendChild(old); continue; }
     if (all || open.has(e.dataset.key)) e.querySelectorAll('details.work').forEach(d => { d.open = true; });
     story.appendChild(e);
-    for (const d of e.querySelectorAll('.brief details')) {
-      const top = panels.get(entry(d));
+    for (const d of e.querySelectorAll(panelSelector)) {
+      const top = panels.get(panel(d));
       if (top === undefined) continue;
       d.open = true;
-      if (top) d.querySelector('pre').scrollTop = top;
+      const content = d.querySelector('pre, .context-nodes');
+      if (content && top) content.scrollTop = top;
     }
   }
   totals();

@@ -1,6 +1,7 @@
 package dspy4s.harness.inspect
 
-import dspy4s.harness.host.{ExchangeFile, Manual, SessionFile}
+import dspy4s.harness.NodeId
+import dspy4s.harness.host.{ExchangeFile, Manual, SessionFile, SessionOverrideStore}
 import dspy4s.harness.kernel.SessionId
 import zio.blocks.schema.json.Json
 
@@ -10,15 +11,15 @@ import java.io.{IOException, OutputStream}
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.net.{InetAddress, InetSocketAddress, URI}
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.{Files, Path}
-import java.security.SecureRandom
+import java.nio.file.{Files, Path, StandardOpenOption}
+import java.security.{MessageDigest, SecureRandom}
 import java.util.Base64
 import java.util.concurrent.{ExecutorService, Executors}
 import scala.util.Try
 import scala.util.control.NonFatal
 
-/** The local web server of the inspector (docs/code-harness/OBSERVABILITY.md, 5.1). It only reads the files of its root
-  * (`Store`), and it answers only on 127.0.0.1.
+/** The local web server of the inspector (docs/code-harness/OBSERVABILITY.md, 5.1). Session files are read-only. The
+  * configuration forms save CLI settings in `home`. The server answers only on 127.0.0.1.
   */
 final class Inspector private (server: HttpServer, executor: ExecutorService, val port: Int):
 
@@ -36,12 +37,25 @@ object Inspector:
     */
   val DefaultPort: Int = Manual.InspectorPort
 
+  def autoStart(root: Path): Boolean = Files.isRegularFile(root.resolve("inspect.enabled"))
+
+  def setAutoStart(root: Path, enabled: Boolean): Unit =
+    val file = root.resolve("inspect.enabled")
+    if enabled then
+      Files.createDirectories(root): Unit
+      Files.newOutputStream(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE).close()
+    else Files.deleteIfExists(file): Unit
+
   /** Starts the inspector of the root `root` on `127.0.0.1:port`. The port 0 takes a free port. */
-  def start(root: Path, port: Int = DefaultPort): Either[String, Inspector] =
+  def start(
+      root: Path,
+      port: Int  = DefaultPort,
+      home: Path = Path.of(sys.props.getOrElse("user.home", "."))
+  ): Either[String, Inspector] =
     Try {
       val server   = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0)
       val bound    = server.getAddress.getPort
-      val routes   = Routes(Store(root), bound)
+      val routes   = Routes(Store(root), ConfigPages(root, home), bound)
       val executor = Executors.newVirtualThreadPerTaskExecutor()
       server.createContext("/", (exchange: HttpExchange) => routes.handle(exchange))
       server.setExecutor(executor)
@@ -117,7 +131,9 @@ private[inspect] final case class Reply(
     contentType: String,
     body       : Body,
     page       : Boolean        = false,
-    download   : Option[String] = None
+    download   : Option[String] = None,
+    location   : Option[String] = None,
+    allowForm  : Boolean        = false
 )
 
 /** The body of a reply. */
@@ -135,27 +151,41 @@ private[inspect] enum Body:
 /** The routes of the inspector (5.1, 5.2 and 5.5).
   *
   *   - Only a request whose `Host` header is `127.0.0.1:<port>` or `localhost:<port>` gets data, so a web page that
-  *     uses DNS rebinding gets 403. Only `GET` gets data, else 405. No reply has a CORS header.
+  *     uses DNS rebinding gets 403. A configuration save needs a token from this server. No reply has a CORS header.
   *   - A page has a policy that lets only the script with its nonce run, so a script that a text could make does not
   *     run.
   *   - A session id must be valid and must have a journal, and a probe name must name a probe journal, else 404. So a
   *     path cannot leave the root.
   */
-private[inspect] final class Routes(store: Store, port: Int):
-  private val random = SecureRandom()
+private[inspect] final class Routes(store: Store, config: ConfigPages, port: Int):
+  private val random           = SecureRandom()
+  private val formToken        = token(32)
+  private val sessionOverrides = SessionOverrideStore(store.root)
+
+  private def token(size: Int): String =
+    val seed = new Array[Byte](size)
+    random.nextBytes(seed)
+    Base64.getUrlEncoder.withoutPadding.encodeToString(seed)
+
+  private def configForm(uri: URI): Option[ConfigTab] = ConfigTab.values.find(_.formPath == uri.getRawPath)
+
+  private def sessionForm(uri: URI): Option[String] =
+    uri.getRawPath.split("/", -1) match
+      case Array("", "s", id, "config") if SessionId.valid(id) => Some(id)
+      case _                                                   => None
 
   def handle(exchange: HttpExchange): Unit =
     try
-      val seed = new Array[Byte](16)
-      random.nextBytes(seed)
-      val nonce = Base64.getUrlEncoder.withoutPadding.encodeToString(seed)
+      val nonce = token(16)
       val reply =
         try
           answer(
             exchange.getRequestMethod,
             Option(exchange.getRequestHeaders.getFirst("Host")),
             exchange.getRequestURI,
-            nonce
+            nonce,
+            Option(exchange.getRequestHeaders.getFirst("Content-Type")),
+            exchange.getRequestBody.readNBytes(ConfigForm.MaxBytes + 1)
           )
         catch case NonFatal(e) => Reply(500, "text/plain", Body.Text(s"The inspector failed: $e"))
       val headers = exchange.getResponseHeaders
@@ -163,14 +193,18 @@ private[inspect] final class Routes(store: Store, port: Int):
       headers.set("Cache-Control", "no-store")
       headers.set("X-Content-Type-Options", "nosniff")
       headers.set("Referrer-Policy", "no-referrer")
-      if reply.status == 405 then headers.set("Allow", "GET")
+      if reply.status == 405 then
+        val uri = exchange.getRequestURI
+        headers.set("Allow", if configForm(uri).isDefined || sessionForm(uri).isDefined then "GET, POST" else "GET")
       reply.download.foreach(name => headers.set("Content-Disposition", s"""attachment; filename="$name""""))
+      reply.location.foreach(location => headers.set("Location", location))
       if reply.page then
+        val form = if reply.allowForm then "'self'" else "'none'"
         headers.set("X-Frame-Options", "DENY")
         headers.set(
           "Content-Security-Policy",
           s"default-src 'none'; script-src 'nonce-$nonce'; style-src 'unsafe-inline'; connect-src 'self'; " +
-            "img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            s"img-src 'self'; base-uri 'none'; form-action $form; frame-ancestors 'none'"
         )
       reply.body match
         case Body.Text(text) =>
@@ -190,20 +224,58 @@ private[inspect] final class Routes(store: Store, port: Int):
     finally if exchange.getResponseCode == -1 then exchange.close()
 
   /** The reply to a request with `method`, the `Host` header `host`, and `uri`. */
-  def answer(method: String, host: Option[String], uri: URI, nonce: String): Reply =
+  def answer(
+      method     : String,
+      host       : Option[String],
+      uri        : URI,
+      nonce      : String,
+      contentType: Option[String],
+      body       : => Array[Byte]
+  ): Reply =
     if !host.exists(h => h == s"127.0.0.1:$port" || h == s"localhost:$port") then
       Reply(403, "text/plain", Body.Text(""))
-    else if method != "GET" then Reply(405, "text/plain", Body.Text("Only GET."))
+    else if method == "POST" then
+      def submit(onError: String => Reply)(save: Map[String, String] => Reply): Reply =
+        if contentType.exists(_.takeWhile(_ != ';').trim.equalsIgnoreCase("application/x-www-form-urlencoded")) then
+          saveForm(body, onError)(save)
+        else Reply(415, "text/plain", Body.Text("Submit the configuration form."))
+      configForm(uri) match
+        case Some(tab) => submit(error => configPage(tab, nonce, error = Some(error))) { fields =>
+            ConfigForm.save(tab, config.store, store.root, fields).fold(
+              error => configPage(tab, nonce, ConfigForm.selection(tab, fields, saved = false), Some(error)),
+              _ => redirect(tab.location(ConfigForm.selection(tab, fields, saved = true).updated("saved", "1")))
+            )
+          }
+        case None => sessionForm(uri).fold(methodNotAllowed) { id =>
+            withSession(id) { session =>
+              def rejected(error: String): Reply = sessionConfiguration(session, nonce, error = Some(error))
+              submit(rejected) { fields =>
+                ConfigForm.saveSession(session, sessionOverrides, config.store.read()._1, fields).fold(
+                  rejected,
+                  _ => redirect(s"${SessionConfigPage.path(session)}?saved=1")
+                )
+              }
+            }
+          }
+    else if method != "GET" then methodNotAllowed
     else
       val parts = uri.getRawPath.split('/').toList.filter(_.nonEmpty)
       parts match
-        case Nil                              => page(Right(Pages.sessions(store, nonce)))
-        case "root" :: Nil                    => Reply(200, "text/plain", Body.Text(Inspector.rootText(store.root)))
+        case Nil                    => page(Right(Pages.sessions(store, nonce)))
+        case "root" :: Nil          => Reply(200, "text/plain", Body.Text(Inspector.rootText(store.root)))
+        case "config" :: Nil        => configPage(ConfigTab.Defaults, nonce, configQuery(uri))
+        case "config" :: tab :: Nil =>
+          ConfigTab.values.find(_.key == tab).fold(missing)(configPage(_, nonce, configQuery(uri)))
         case "s" :: id :: Nil                 => withSession(id)(s => page(Pages.session(store, s, nonce, SessionView.Chat)))
         case "s" :: id :: "trajectory" :: Nil =>
           withSession(id)(s => page(Pages.session(store, s, nonce, SessionView.Trajectory)))
         case "s" :: id :: "entries" :: Nil =>
           withSession(id)(s => page(Pages.session(store, s, nonce, SessionView.Entries)))
+        case "s" :: id :: "config" :: Nil =>
+          withSession(id)(s => sessionConfiguration(s, nonce, saved = query(uri).get("saved").contains("1")))
+        case "s" :: id :: "memory" :: Nil        => withSession(id)(s => memory(s, None, nonce))
+        case "s" :: id :: "memory" :: ref :: Nil =>
+          NodeId.parse(ref).fold(missing)(node => withSession(id)(s => memory(s, Some(node), nonce)))
         case "s" :: id :: "x" :: xid :: Nil => withSession(id) { s =>
             val asked = query(uri)
             ExchangePage.html(store, s, xid, asked.get("against"), asked.get("tab"), nonce)
@@ -241,12 +313,75 @@ private[inspect] final class Routes(store: Store, port: Int):
           }
         case _ => missing
 
-  private val missing: Reply = Reply(404, "text/plain", Body.Text("Not found."))
+  private val missing: Reply          = Reply(404, "text/plain", Body.Text("Not found."))
+  private val methodNotAllowed: Reply = Reply(405, "text/plain", Body.Text("Only GET."))
+
+  private def configPage(
+      tab  : ConfigTab,
+      nonce: String,
+      query: Map[String, String] = Map.empty,
+      error: Option[String]      = None
+  ): Reply =
+    val html = config.page(tab, nonce, formToken, query, error)
+    Reply(
+      if error.isDefined then 400 else 200,
+      "text/html",
+      Body.Text(html),
+      page = true,
+      allowForm = true
+    )
+
+  private def sessionConfiguration(
+      session: SessionId,
+      nonce  : String,
+      saved  : Boolean        = false,
+      error  : Option[String] = None
+  ): Reply =
+    SessionConfigPage.page(
+      store,
+      session,
+      sessionOverrides.read(session),
+      config.store.read()._1,
+      nonce,
+      formToken,
+      saved,
+      error
+    ).fold(
+      failed,
+      html =>
+        Reply(
+          if error.isDefined then 400 else 200,
+          "text/html",
+          Body.Text(html),
+          page = true,
+          allowForm = true
+        )
+    )
+
+  private def redirect(path: String): Reply =
+    Reply(303, "text/plain", Body.Text(""), location = Some(path))
+
+  private def saveForm(body: Array[Byte], rejected: String => Reply)(save: Map[String, String] => Reply): Reply =
+    if body.length > ConfigForm.MaxBytes then Reply(413, "text/plain", Body.Text("The form is too large."))
+    else
+      ConfigForm.decode(body) match
+        case Left(error)   => rejected(error)
+        case Right(fields) =>
+          if fields.get("csrf").exists(value => MessageDigest.isEqual(value.getBytes(UTF_8), formToken.getBytes(UTF_8)))
+          then
+            save(fields)
+          else Reply(403, "text/plain", Body.Text("Reload the configuration page and submit the form again."))
+
+  private def configQuery(uri: URI): Map[String, String] =
+    Option(uri.getRawQuery).flatMap(q => ConfigForm.decode(q.getBytes(UTF_8)).toOption).getOrElse(Map.empty)
 
   private def failed(error: String): Reply = Reply(500, "text/plain", Body.Text(error))
 
   private def page(html: Either[String, String]): Reply =
     html.fold(failed, h => Reply(200, "text/html", Body.Text(h), page = true))
+
+  private def memory(session: SessionId, focus: Option[NodeId], nonce: String): Reply =
+    MemoryPage.html(store, session, focus, nonce).fold(failed, _.fold(missing)(html => page(Right(html))))
 
   private def withSession(id: String)(run: SessionId => Reply): Reply =
     if SessionId.valid(id) && store.has(SessionId(id)) then run(SessionId(id)) else missing

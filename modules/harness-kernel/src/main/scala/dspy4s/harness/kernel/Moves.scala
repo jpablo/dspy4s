@@ -253,7 +253,7 @@ object Moves:
 
   extension [L <: OpenLife](s: At[L])
     private[kernel] def changeModel(model: ModelChoice): Move[L] =
-      val common = stepped(s.common).copy(config = s.common.config.copy(model = model))
+      val common = stepped(s.common).copy(config = s.common.config.withModel(model))
       Move.of(s, Entry.ModelChanged(model), At(common, s.life))
 
     private[kernel] def changeGoal(goal: String): Move[L] =

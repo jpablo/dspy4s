@@ -92,7 +92,8 @@ class PromptLaws extends munit.FunSuite:
   // ── The parts ──
 
   test("Prompt L24: a request of the policy has its instructions, its task and its API, and no memory") {
-    val prompt = promptOf(bodyOf(input))
+    val body   = bodyOf(input)
+    val prompt = promptOf(body)
     assertEquals(prompt.fields, Vector("task" -> input.task, "apiReference" -> api))
     assert(prompt.inSystem, prompt.toString)
     assert(prompt.instructions.startsWith("Your input fields are:"), prompt.instructions)
@@ -103,6 +104,18 @@ class PromptLaws extends munit.FunSuite:
     )
     assertEquals(prompt.option("model"), Some(Json.String("fake-model")))
     assertEquals(prompt.url, "http://test.invalid/v1/chat/completions")
+    assertEquals(Prompt.memoryField(exchange("x", 3L, body)), Some(input.memory))
+    val responses = Json.parse(body).toOption.flatMap(Exchanges.field(_, "messages")).map { messages =>
+      val items = messages.elements.toVector.map { message =>
+        val role    = Exchanges.text(message, "role").getOrElse(fail("no role"))
+        val content = Chat.contentOf(message).map(t =>
+          Json.Object("type" -> Json.String("input_text"), "text" -> Json.String(t))
+        )
+        Json.Object("role" -> Json.String(role), "content" -> Json.Array(content*))
+      }
+      Json.Object("input" -> Json.Array(items*)).print
+    }.getOrElse(fail("no messages"))
+    assertEquals(Prompt.memoryField(exchange("x", 3L, responses)), Some(input.memory))
   }
 
   test("Prompt L24: only the instructions, the task, the API, the URL and the options make a change") {
@@ -134,6 +147,7 @@ class PromptLaws extends munit.FunSuite:
     assertEquals(prompt.fields, Vector("task" -> "FAKE-TASK", "apiReference" -> "FAKE-API"))
     assertEquals(prompt.instructions, system)
     assert(!prompt.inSystem, prompt.toString)
+    assertEquals(Prompt.memoryField(exchange("x", 3L, body)), Some("FAKE-MEMORY"))
     assertEquals(Prompt.of(exchange("x", 3L, "FAKE-NOT-JSON")), None)
     assertEquals(Prompt.of(exchange("x", 3L, """{"model":"fake-model"}""")), None)
   }

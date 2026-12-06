@@ -110,8 +110,11 @@ object ListedModels:
   private def count(entry: Json, name: String): Option[Long] =
     field(entry, name).collect { case Json.Number(n) if n > 0 && n.isValidLong => n.toLongExact }
 
-/** The settings file (PROVIDERS.md, 4.3): the default model of a new session, as a pair. */
-final case class ModelSettings(defaultModel: Option[ModelPair] = None) derives Schema, CanEqual
+/** The settings file (PROVIDERS.md, 4.3): the default model and the preferences of the CLI. */
+final case class ModelSettings(
+    defaultModel: Option[ModelPair] = None,
+    session     : SessionDefaults   = SessionDefaults()
+) derives Schema, CanEqual
 
 /** The URL, the key and the headers of one provider, with the values of its variables (PROVIDERS.md, 4.1). Its text
   * shows no key and no value of a header.

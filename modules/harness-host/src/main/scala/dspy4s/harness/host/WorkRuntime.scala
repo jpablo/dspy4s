@@ -15,6 +15,7 @@ import zio.blocks.schema.json.Json
 
 import java.nio.file.{Files as JFiles, Path}
 import java.util.concurrent.{CancellationException, ConcurrentHashMap, ExecutionException, Executors, Future}
+import scala.concurrent.duration.*
 import scala.util.Try
 
 /** What a work session needs from the machine (CODE_HARNESS_DESIGN.md, 8.1): the home folder for the secret paths
@@ -27,15 +28,18 @@ import scala.util.Try
   * model. With no `models`, each call goes to the model of the runtime, with `summaryOptions`.
   */
 final case class WorkEnv(
-    home          : Path,
-    hosts         : HostList,
-    backend       : Option[Backend],
-    secrets       : Secrets,
-    journals      : Path,
-    summaryOptions: DynamicValue.Record   = DynamicValue.Record.empty,
-    exchanges     : Boolean               = true,
-    client        : ClientCommands        = ClientCommands.none,
-    models        : Option[ModelResolver] = None
+    home                  : Path,
+    hosts                 : HostList,
+    backend               : Option[Backend],
+    secrets               : Secrets,
+    journals              : Path,
+    summaryOptions        : DynamicValue.Record   = DynamicValue.Record.empty,
+    exchanges             : Boolean               = true,
+    client                : ClientCommands        = ClientCommands.none,
+    models                : Option[ModelResolver] = None,
+    workInstructions      : String                = WorkRuntime.instructions,
+    controllerInstructions: String                = Controller.instructions,
+    allowExchangeLog      : Boolean               = true
 )
 
 object WorkEnv:
@@ -111,7 +115,8 @@ final class WorkRuntime(
 )(using RuntimeContext)
     extends SessionRuntime:
 
-  private val context = summon[RuntimeContext]
+  private val context   = summon[RuntimeContext]
+  private val overrides = SessionOverrideStore(env.journals)
 
   /** The meter of the memory of the activation of each open session (`activate`). */
   private val meters = ConcurrentHashMap[SessionId, MemoryMeter]()
@@ -133,17 +138,71 @@ final class WorkRuntime(
   override def facts(config: SessionConfig): Option[HostFacts] =
     Some(limits.facts(env.backend, env.hosts, env.home, config.env))
 
+  override def configure(session: SessionId, config: SessionConfig): Either[String, SessionConfig] =
+    overrides.read(session).map { saved =>
+      val selected        = saved.value
+      val used            = selected.limitsFrom(limits.copy(steps = config.steps))
+      val adjusted        = selected.adjusted(config, env.models.fold(ModelCatalog())(_.catalog), used.steps)
+      val policyOfSession = WorkRuntime.policyOf(session, policy, env.controllerInstructions)
+      val settings        = ActivationSettings(
+        used.viewChars,
+        selected.instructions.orElse(policyOfSession.signature.instructions),
+        env.allowExchangeLog && selected.exchangeLog.getOrElse(env.exchanges),
+        saved.revision
+      )
+      adjusted.copy(host =
+        Some(used.facts(env.backend, env.hosts, env.home, config.env).copy(settings = Some(settings)))
+      )
+    }
+
+  private def activeLimits(config: SessionConfig): HarnessLimits =
+    config.host.flatMap(facts => facts.settings.map(settings => facts.limits -> settings)).fold(limits) {
+      (used, settings) =>
+        val codeTime =
+          if used.cellMillis == limits.cellTimeout.toMillis then limits.cellTimeout else used.cellMillis.millis
+        val wallTime =
+          if used.cellWallMillis == limits.cellWallTime.map(_.toMillis) then limits.cellWallTime
+          else used.cellWallMillis.map(_.millis)
+        limits.copy(
+          steps = config.steps,
+          budget = used.memoryChars,
+          viewChars = settings.memoryViewChars,
+          cellTimeout = codeTime,
+          execTimeout = used.commandSeconds,
+          maxObservation = used.observationChars,
+          cellLimit = used.cellsPerRepl,
+          modelCalls = used.modelCalls,
+          depth = used.depth,
+          batch = used.batch,
+          summaryCalls = used.summaryCalls,
+          callsPerCell = used.callsPerCell,
+          cellWallTime = wallTime,
+          unattendedTurns = config.unattendedLimit
+        )
+    }
+
   /** The draft of the call to the policy of the activation of `session` that runs now (`Drafts.current`), or none. */
   override def draft(session: SessionId): Option[Draft] = Option(drafts.get(session)).flatMap(_.current)
 
   def activate(session: SessionId, config: SessionConfig, journal: Journal, jobs: JobTable): Activation =
+    val used            = activeLimits(config)
+    val settings        = config.host.flatMap(_.settings)
+    val policyOfSession = WorkRuntime.policyOf(session, policy, env.controllerInstructions)
+    val sessionPolicy   = settings.fold(policyOfSession)(s =>
+      policyOfSession.copy(signature = policyOfSession.signature.withInstructions(s.instructions))
+    )
     // The context of the activation: the context of the runtime with the exchange file of the session
     // (docs/code-harness/OBSERVABILITY.md, 4.2), and with the model of the choice of the session (PROVIDERS.md, 10).
     // The host threads capture it here, so `llmQuery` has it too. The journal of the session records each proof of
     // native reasoning (PROVIDERS.md, 15.2).
     val chosen    = () => journal.state.config.model
     val withModel = env.models.fold(context)(r => context.copy(lm = Some(SessionModel(chosen, r, Some(journal)))))
-    val inSession = WorkRuntime.withExchanges(withModel, env, session, journal)
+    val inSession = WorkRuntime.withExchanges(
+      withModel,
+      env.copy(exchanges = settings.fold(env.exchanges)(_.exchangeLog)),
+      session,
+      journal
+    )
     // The summary options of the model of the session at the time of each summary.
     val summaryOptions = () =>
       env.models.flatMap(_.of(chosen()).toOption).fold(env.summaryOptions)(_.summaryOptions)
@@ -158,12 +217,12 @@ final class WorkRuntime(
         val made = Layout.forSession(env.home, env.journals, Layout.hooksFolder(scope).toVector)
         layout = Some(made)
         // On a backend that cannot close a name, the start of the shell walks the scope once (5.4).
-        val commands = SandboxedShell(config, made, env.hosts, env.backend, limits.execTimeout)
+        val commands = SandboxedShell(config, made, env.hosts, env.backend, used.execTimeout)
         shell = Some(commands)
         // The profile of the shell, so the words of the task and the file calls give the rules of the sandbox of this
         // host. On a backend that cannot close a name, it also hides the files of the walk.
         val profile  = commands.profile
-        val turns    = TurnBudget(journal, limits.modelCalls)
+        val turns    = TurnBudget(journal, used.modelCalls)
         val recorder = Recorder(journal, () => turns.closed, env.secrets.maskJson)
         val store    = SnapshotStore()
         val host     = HostThreads.ofThisThread()
@@ -171,7 +230,7 @@ final class WorkRuntime(
         val zooms    = ZoomSource()
         val meter    = MemoryMeter()
         val written  = Drafts()
-        val summary  = TurnBudget(journal, limits.summaryCalls)
+        val summary  = TurnBudget(journal, used.summaryCalls)
         val file     = () =>
           FileLines.open(SessionFile.pathOf(env.journals, session), session).map { opened =>
             lines = Some(opened)
@@ -188,15 +247,15 @@ final class WorkRuntime(
           file,
           calls,
           () => summary.current,
-          limits.batch,
+          used.batch,
           summaryOptions,
           meter,
-          limits.viewChars,
-          Option.when(limits.summaryCalls > 0)((leaves, zooms))
+          used.viewChars,
+          Option.when(used.summaryCalls > 0)((leaves, zooms))
         ).fold(error => throw IllegalStateException(error), identity)
         val gated = new PolicyRunner:
           def run[A](call: () => Either[String, A]): Either[String, A] = gate.during(calls.run(call))
-        val probe = HarnessProbe(env.journals, env.home, env.secrets, limits, Harness.programPolicy(policy), subQuery)
+        val probe = HarnessProbe(env.journals, env.home, env.secrets, used, Harness.programPolicy(policy), subQuery)
         // The files of the cells. The task gets AGENTS.md and the README of the folder through them, once for this
         // activation (`ProjectFiles`). The controller works in the home folder, so its task gets no files.
         val reader  = Option.when(config.mode.files != Access.None)(LocalFiles(scope, profile, made.secretNames))
@@ -214,7 +273,7 @@ final class WorkRuntime(
           ),
           files = reader,
           shell = Option.when(config.mode.shell == Access.Full)(JobShell(commands, jobs, journal)),
-          llm = Option.when(config.mode.llm == Access.Full)(LeafLlm(subQuery, () => turns.current, host, limits.batch)),
+          llm = Option.when(config.mode.llm == Access.Full)(LeafLlm(subQuery, () => turns.current, host, used.batch)),
           store = Option.when(config.mode.store != Access.None)(store),
           sessions = Option.when(config.mode.sessions != Access.None)(
             HostSessions(
@@ -236,10 +295,10 @@ final class WorkRuntime(
             config.mode,
             handlers,
             config.preamble,
-            limits.cellTimeout,
-            limits.cellWallTime,
-            limits.cellLimit,
-            limits.callsPerCell,
+            used.cellTimeout,
+            used.cellWallTime,
+            used.cellLimit,
+            used.callsPerCell,
             stops = () => journal.state.stopping
           )
         // The task changes with the debt of 8.6, so each call to the policy reads the debt from the journal so far.
@@ -259,13 +318,13 @@ final class WorkRuntime(
               looping = journal.state.loop.isDefined
             ),
           ApiText.of(config.mode),
-          WorkRuntime.policyOf(session, policy),
+          sessionPolicy,
           strategy,
           journal,
           newRepl,
           recorder,
           store,
-          limits,
+          used,
           () => turns.current,
           Some(host),
           gated,
@@ -455,9 +514,13 @@ object WorkRuntime:
   /** The policy leaf of `session`: `policy`, and for the controller (`Controller.id`) `policy` with the instructions of
     * the controller. So the system message of each session has the instructions of its own work, one time.
     */
-  def policyOf(session: SessionId, policy: Predict[PolicyInput[WorkTask], PolicyStep])
+  def policyOf(
+      session            : SessionId,
+      policy             : Predict[PolicyInput[WorkTask], PolicyStep],
+      controlInstructions: String = Controller.instructions
+  )
       : Predict[PolicyInput[WorkTask], PolicyStep] =
-    if session == Controller.id then policy.copy(signature = policy.signature.withInstructions(Controller.instructions))
+    if session == Controller.id then policy.copy(signature = policy.signature.withInstructions(controlInstructions))
     else policy
 
   /** The task of each chat turn of the work session `session` of the person in the folder `scope`: the folder, the id
@@ -612,25 +675,29 @@ object WorkRuntime:
       ))
 
   /** The configuration of a work session in the folder `scope` (8.1): a chat turn with `limits.steps` steps, the owner
-    * `User`, `workMode` as the mode and the ceiling, the memory tree, `defaultGuard(workMode)`, the preamble of a
-    * session with no input fields, and the model `model` with the option bag `options` of its provider, for example the
-    * reasoning effort (CLI_SCREEN.md, 14.4).
+    * `User`, the capabilities of `preset` as the mode and the ceiling, the memory tree, the person's guard, the
+    * preamble of a session with no input fields, and the model `model` with the option bag `options` of its provider,
+    * for example the reasoning effort (CLI_SCREEN.md, 14.4).
     */
   def config(
-      scope  : Path,
-      model  : String,
-      limits : HarnessLimits,
-      options: Map[String, Json] = Map.empty
+      scope   : Path,
+      model   : String,
+      limits  : HarnessLimits,
+      options : Map[String, Json] = Map.empty,
+      preset  : WorkMode          = WorkMode.Work,
+      access  : Mode              = Mode.full,
+      strategy: StrategyName      = StrategyName.MemoryTree
   ): SessionConfig =
+    val mode = preset.capabilities.meet(access)
     SessionConfig(
       kind = TurnKind.Chat,
       steps = limits.steps,
-      mode = workMode,
-      ceiling = workMode,
-      strategy = StrategyName.MemoryTree,
+      mode = mode,
+      ceiling = mode,
+      strategy = strategy,
       scope = Scope.Directory(scope.toString),
       owner = Owner.User,
-      guard = personGuard(workMode),
+      guard = personGuard(mode),
       preamble = preamble(summon[Data[String]].shape).getOrElse(""),
       model = ModelChoice(model, options),
       goal = None,
@@ -689,7 +756,7 @@ object WorkRuntime:
     * sessions of the host.
     */
   def forHost(env: WorkEnv, limits: HarnessLimits = HarnessLimits())(peers: Peers)(using RuntimeContext): WorkRuntime =
-    val policy   = Harness.policySignature[WorkTask](instructions)
+    val policy   = Harness.policySignature[WorkTask](env.workInstructions)
     val subQuery = Signature.derived[SubQuery, SubAnswer]("subQuery", Harness.subQueryInstructions)
     WorkRuntime(env, limits, Predict(policy, name = Some("policy")), Predict(subQuery, name = Some("subQuery")), peers)
 
@@ -706,6 +773,7 @@ object WorkRuntime:
   */
 def modeName(mode: Mode): String =
   if mode == WorkRuntime.workMode then "work mode"
+  else if mode == WorkMode.ReadOnly.capabilities then "read-only files mode"
   else if mode == Mode.full then "full mode"
   else if mode == Mode.local then "local mode"
   else if mode == Mode.readOnly then "read-only mode"

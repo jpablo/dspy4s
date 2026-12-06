@@ -910,7 +910,7 @@ class HarnessLaws extends FunSuite:
     val zooms = ZoomSource()
     val none  = Mode(Access.None, Access.None, Access.None, Access.None, Access.None, Access.None, Access.None)
     val leaf  = Signature.derived[PolicyInput[String], PolicyStep]("policy", Harness.policyInstructions)
-    def reads = journal.log.collect { case Logged(_, _, read @ Entry.DerivedRead(_, _)) => read }
+    def reads = journal.log.collect { case Logged(_, _, read: Entry.DerivedRead) => read }
     withModel(ScriptLm(policy("look", Some("println(1)")), policy("FAKE-ONE", None), policy("FAKE-TWO", None))) {
       val effects = HarnessEffects(
         _ => "FAKE-TASK",
@@ -948,7 +948,7 @@ class HarnessLaws extends FunSuite:
         assertEquals((updates.get, reads.map(_.build)), (2, Vector(3L, 5L)))
         // Each read comes right after the StepStarted of the first step of its turn.
         val after = journal.log.zip(journal.log.drop(1)).collect {
-          case (Logged(_, _, Entry.StepStarted(step)), Logged(_, _, Entry.DerivedRead(_, _))) => step
+          case (Logged(_, _, Entry.StepStarted(step)), Logged(_, _, _: Entry.DerivedRead)) => step
         }
         assertEquals(after, Vector(0, 0))
         // The window reads no derivation, so its turns have no DerivedRead.

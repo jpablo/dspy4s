@@ -58,7 +58,7 @@ object ExchangePage:
     val tabs  = Tabs.map { (key, name) =>
       s"""<button data-tab="$key"${if key == tab then " class=\"on\"" else ""}>$name</button>"""
     }.mkString("""<span class="group">""", "", "</span>")
-    s"""<header class="bar"><div class="facts"><a href="/">Sessions</a> / <a href="$back">${escape(
+    s"""<header class="bar">${Html.navigation()}<div class="facts"><a href="$back">${escape(
         title
       )}</a></div>""" +
       s"""<h1>Exchange ${x.index + 1} of ${all.size} · ${escape(x.predictor.getOrElse("none"))}</h1>""" +

@@ -138,24 +138,39 @@ object Prompt:
     * `completed` can start a fixed field. When the system message has no fixed field after `completed`, the fixed
     * fields come from the last user message, and the instructions are the whole system message.
     */
-  def of(x: Exchange): Option[Prompt] =
+  def of(x: Exchange): Option[Prompt] = read(x).map(_._1)
+
+  /** The memory field of the policy request, or an empty string if the formatted request has no memory. The harness
+    * puts memory directly after the API reference. A marker in the observation does not start this field.
+    */
+  private[inspect] def memoryField(x: Exchange): Option[String] =
+    read(x).flatMap { (_, fields) =>
+      val api = fields.indexWhere(_._1 == "apiReference")
+      Option.when(api >= 0)(
+        fields.lift(api + 1).collect { case ("memory", value) => value }.getOrElse("")
+      )
+    }
+
+  private def read(x: Exchange): Option[(Prompt, Vector[(String, String)])] =
     Json.parse(x.body).toOption.flatMap { body =>
-      val messages = Exchanges.field(body, "messages").toVector.flatMap(_.elements.toVector)
+      val key      = if Exchanges.field(body, "messages").isDefined then "messages" else "input"
+      val messages = Exchanges.field(body, key).toVector.flatMap(_.elements.toVector)
       Option.when(messages.nonEmpty) {
         def content(role: String, all: Vector[Json]): String =
           all.find(m => Exchanges.text(m, "role").contains(role)).fold("")(Chat.contentOf(_).mkString("\n"))
         val system  = content("system", messages)
-        val options = body.fields.toVector.filterNot((name, _) => name == "messages")
+        val options = body.fields.toVector.filterNot((name, _) => name == key)
         val lines   = system.linesIterator.toVector
         val done    = lines.indexOf(Completed)
         val start   =
           if done < 0 then -1
           else lines.indexWhere(line => markerOf(line).exists(PolicyAdapter.Fixed.contains), done + 1)
-        if start >= 0 then
-          Prompt(trim(lines.take(start)), ofSession(sectionsOf(lines.drop(start))), options, x.url, inSystem = true)
-        else
-          val user = content("user", messages.reverse).linesIterator.toVector
-          Prompt(trim(lines), ofSession(sectionsOf(user)), options, x.url, inSystem = false)
+        val inSystem = start >= 0
+        val fields   =
+          if inSystem then sectionsOf(lines.drop(start))
+          else sectionsOf(content("user", messages.reverse).linesIterator.toVector)
+        val instructions = trim(if inSystem then lines.take(start) else lines)
+        (Prompt(instructions, ofSession(fields), options, x.url, inSystem), fields)
       }
     }
 

@@ -537,7 +537,7 @@ object Story:
   private[inspect] def event(row: Row): Option[(String, String)] =
     row.logged.toOption.map(_.entry) match
       case Some(
-            Entry.ScopeRecorded(_, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _, _) |
+            Entry.ScopeRecorded(_, _) | Entry.DerivedRead(_, _, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _, _) |
             Entry.TurnStarted |
             Entry.StepStarted(_) | Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | Entry.EffectDone(_, _) |
             Entry.Observed(_, _, _) | Entry.TurnEnded(_) | Entry.Unparsed(_, _)
@@ -586,7 +586,7 @@ object Story:
           case Entry.EffectDone(_, _)        => Some(("API result", s"$minute · ${first(resultWords(Some(row)))}"))
           case Entry.Observed(_, outcome, _) => Some(("Cell output", s"$minute · ${first(outcome.words)}"))
           case Entry.TurnEnded(outcome)      => Some(("Turn ended", s"$minute · ${first(outcome.report)}"))
-          case Entry.DerivedRead(_, _)       => None
+          case Entry.DerivedRead(_, _, _)    => None
           case Entry.PromptRecorded(_)       => None
           case Entry.ReasoningProved(proof)  => Some(("Native reasoning", s"$minute · ${proof.words}"))
           case Entry.Unparsed(error, _)      => Some(("Reply not parsed", s"$minute · ${first(error)}"))
@@ -916,5 +916,6 @@ object Story:
     }
     val work = s"""<div class="brief c-only">${brief(session, turn)}</div>""" +
       s"""<div class="traj t-only">$turnRow$lead$steps</div>"""
+    val memory = TurnMemory.html(session, turn)
     s"""$message<details class="work"${if open then " open" else ""}><summary>${mark(turn)}""" +
-      s"""${escape(facts(turn, now))}</summary>$work</details>$end"""
+      s"""${escape(facts(turn, now))}</summary>$work</details>$memory$end"""

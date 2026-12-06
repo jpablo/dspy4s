@@ -107,7 +107,7 @@ def checkedMoves(s: SessionState, entries: Vector[Entry]): Either[EntryRefused, 
 private[kernel] def committable(entry: Entry): Boolean =
   entry match
     case Entry.ScopeRecorded(_, _) | Entry.Releasing(_) | Entry.Released(_) | Entry.StepStarted(_) |
-        Entry.Acted(_, _, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.EffectStarted(_, _, _) |
+        Entry.Acted(_, _, _) | Entry.DerivedRead(_, _, _) | Entry.PromptRecorded(_) | Entry.EffectStarted(_, _, _) |
         Entry.EffectDone(_, _) | Entry.Observed(_, _, _) | Entry.TurnEnded(_) | Entry.ReasoningProved(_) => true
     // A reply that did not parse is the outcome of the call to the policy, as an `Acted` is (9).
     case Entry.Unparsed(_, _) => true

@@ -333,37 +333,51 @@ object MemoryLog:
     * lines to other messages. A new text of a message gives new keys, so the memory of an existing session builds the
     * lines of the nodes that cover that message again, one time, with new calls of the model.
     */
-  def messages(journal: Vector[Logged]): Vector[MemoryMessage] = walk(journal).messages
+  def messages(journal: Vector[Logged]): Vector[MemoryMessage] =
+    val messages = Vector.newBuilder[MemoryMessage]
+    val reader   = Reader((_, message) => messages += message: Unit)
+    journal.foreach(reader.add)
+    messages.result()
 
   /** The number of messages up to and with the `Reply` of the last `TurnEnded`, or 0 with no `TurnEnded`. The view of a
     * step covers these messages, so it stays the same from the first `Input` of a turn to its end. An `Input` that
     * comes before the last `TurnEnded` is in the view, and the window part can show it too.
     */
-  def beforeOpenTurn(journal: Vector[Logged]): Long = walk(journal).replied.toLong
+  def beforeOpenTurn(journal: Vector[Logged]): Long =
+    val reader = Reader((_, _) => ())
+    journal.foreach(reader.add)
+    reader.replied
 
-  /** The fold of a journal: the messages, the cell that waits for its output, and the number of messages up to the last
-    * reply.
-    */
-  private final case class Walk(messages: Vector[MemoryMessage], cell: Option[(String, String)], replied: Int)
+  /** Builds the same messages from a journal in order. The sequence number locates the source of each message. */
+  private[harness] final class Reader(emit: (Long, MemoryMessage) => Unit):
+    private var cell      = Option.empty[(String, String)]
+    private var size      = 0L
+    private var lastReply = 0L
 
-  private def walk(journal: Vector[Logged]): Walk =
-    journal.foldLeft(Walk(Vector.empty, None, 0)) { (w, logged) =>
-      val at = logged.meta.atMillis
+    def replied: Long = lastReply
+
+    private def message(logged: Logged, kind: MessageKind, text: String): Unit =
+      emit(logged.seq, MemoryMessage(kind, text, logged.meta.atMillis))
+      size += 1L
+
+    def add(logged: Logged): Unit =
       logged.entry match
         case Entry.Input(_, text, _, from) =>
           val heard = s"${Window.speaker(from)} wrote: $text"
-          w.copy(messages = w.messages :+ MemoryMessage(MessageKind.Heard(from), heard, at))
-        case Entry.Acted(_, text, Some(code)) => w.copy(cell = Some((text, code)))
-        case Entry.Observed(output, _, _)     => w.cell.fold(w) { (text, code) =>
+          message(logged, MessageKind.Heard(from), heard)
+        case Entry.Acted(_, text, Some(code)) => cell = Some((text, code))
+        case Entry.Observed(output, _, _)     =>
+          cell.foreach { (text, code) =>
             val body = "The model ran a cell: " +
               Vector(text, s"```scala\n$code\n```", output).filter(_.nonEmpty).mkString("\n")
-            w.copy(messages = w.messages :+ MemoryMessage(MessageKind.Cell, body, at), cell = None)
+            message(logged, MessageKind.Cell, body)
           }
+          cell = None
         case Entry.TurnEnded(outcome) =>
           val reply = outcome match
             case TurnOutcome.Replied(text) => s"The model replied: $text"
             case other                     => other.report
-          val messages = w.messages :+ MemoryMessage(MessageKind.Reply, reply, at)
-          Walk(messages, None, messages.size)
-        case _ => w
-    }
+          message(logged, MessageKind.Reply, reply)
+          lastReply = size
+          cell = None
+        case _ => ()

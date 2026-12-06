@@ -129,7 +129,7 @@ object FileLines:
       val settings = SQLiteConfig()
       settings.setReadOnly(true)
       settings.setBusyTimeout(BusyMillis)
-      val connection = DriverManager.getConnection(s"jdbc:sqlite:$path", settings.toProperties)
+      val connection = DriverManager.getConnection(SessionFile.readUrl(path), settings.toProperties)
       try FileLines(connection, session, Try(hasBuild(connection)).getOrElse(false))
       catch
         case e: Exception =>

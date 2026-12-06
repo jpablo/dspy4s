@@ -1,8 +1,11 @@
 package dspy4s.harness.cli
 
 import dspy4s.harness.{Draft, HarnessLimits, Support}
-import dspy4s.harness.guest.JobStatus
-import dspy4s.harness.host.{Behind, Feed, HostError, SessionHandle}
+import dspy4s.harness.guest.{Access, JobStatus, Mode, StrategyName}
+import dspy4s.harness.host.{
+  Behind, Catalog, Feed, HostError, ListedModel, ListedModels, ModelCatalog, ModelEntry, ModelPair, ModelSettings,
+  ProviderFile, ProviderStore, SessionDefaults, SessionFile, SessionHandle, WorkMode
+}
 import dspy4s.harness.kernel.*
 import dspy4s.harness.kernel.TestStates.*
 import zio.blocks.chunk.Chunk
@@ -458,6 +461,55 @@ class CliLaws extends munit.FunSuite:
     assertEquals(cli.exitValue(), 2, output)
     assert(output.contains("No enabled model is named fake-missing."), output)
     Support.remove(home)
+  }
+
+  test("CLI start: a new work session uses the saved defaults and explicit flags take priority") {
+    val home     = Files.createTempDirectory("dspy4s-cli-home-")
+    val root     = home.resolve("host")
+    val pair     = ModelPair("test", "model")
+    val defaults = SessionDefaults(
+      WorkMode.ReadOnly,
+      false,
+      Some(8),
+      Some(3),
+      workAccess = Mode.full.copy(files = Access.None),
+      workStrategy = StrategyName.Window,
+      limitOverrides = Map("steps" -> 4, "cellSeconds" -> 12, "modelCalls" -> 7)
+    )
+    try
+      val provider = ProviderFile("http://127.0.0.1:9/v1", models = Map(pair.model -> ModelEntry(enabled = true)))
+      val listed   = ListedModels(0L, Vector(ListedModel(pair.model)))
+      val catalog  =
+        ModelCatalog(Map(pair.provider -> provider), Map(pair.provider -> listed), ModelSettings(Some(pair), defaults))
+      assertEquals(ProviderStore.of(home).save(ModelCatalog(), catalog), Right(()))
+      val cli = cliProcess(home, "--root", root.toString, "--script", "--cell-wall-minutes", "6", home.toString)
+      try
+        cli.getOutputStream.write("/quit\n".getBytes(UTF_8))
+        cli.getOutputStream.close()
+        assert(cli.waitFor(120, TimeUnit.SECONDS), "the client did not end")
+        assertEquals(cli.exitValue(), 0, String(cli.getInputStream.readAllBytes(), UTF_8))
+      finally if cli.isAlive then cli.destroyForcibly(): Unit
+      val catalogFile = Catalog.readOnly(Catalog.pathOf(root)).fold(fail(_), identity)
+      val session     =
+        try catalogFile.rows.head.session
+        finally catalogFile.close()
+      val journal = SessionFile.readOnly(SessionFile.pathOf(root, session), session).fold(fail(_), identity)
+      val config  =
+        try journal.readFrom(0L).fold(fail(_), identity).collectFirst {
+            case Logged(_, _, Entry.Activated(_, config)) => config
+          }.getOrElse(fail("A new work session has no activation."))
+        finally journal.close()
+      assertEquals(config.model.fullName, pair.fullName)
+      assertEquals(config.mode, WorkMode.ReadOnly.capabilities.copy(files = Access.None))
+      assertEquals(config.ceiling, config.mode)
+      assertEquals(config.strategy, StrategyName.Window)
+      assertEquals(config.steps, 4)
+      assertEquals(config.host.map(_.limits.cellMillis), Some(12.seconds.toMillis))
+      assertEquals(config.host.map(_.limits.modelCalls), Some(7))
+      assertEquals(config.host.flatMap(_.limits.cellWallMillis), Some(6.minutes.toMillis))
+      assertEquals(config.host.map(_.limits.summaryCalls), Some(0))
+      assertEquals(config.unattendedLimit, TurnLimit.AtMost(3))
+    finally Support.remove(home)
   }
 
   /** The CLI in a child JVM with the class path of the tests, the home folder `home`, and no variable of the CLI from

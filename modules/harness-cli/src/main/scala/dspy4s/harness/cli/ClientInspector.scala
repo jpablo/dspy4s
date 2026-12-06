@@ -4,17 +4,16 @@ import dspy4s.harness.inspect.{Inspector, Served}
 import dspy4s.harness.kernel.SessionId
 
 import java.io.IOException
-import java.nio.file.{Files, Path, StandardOpenOption}
+import java.nio.file.Path
 
 /** The root keeps the startup preference. The client owns the lifetime of the server it starts. */
 private[cli] final class ClientInspector(root: Path, port: Int) extends AutoCloseable:
-  private val enabledFile = root.resolve("inspect.enabled")
-  private var served      = Option.empty[Served]
-  private var closed      = false
+  private var served = Option.empty[Served]
+  private var closed = false
 
   def atStartup(session: SessionId, noInspect: Boolean): Option[String] =
     if noInspect then Some(setEnabled(session, false))
-    else Option.when(root.toString.nonEmpty && Files.isRegularFile(enabledFile))(start(session))
+    else Option.when(root.toString.nonEmpty && Inspector.autoStart(root))(start(session))
 
   // The terminal and an approved command from a cell can change the setting at the same time.
   def setEnabled(session: SessionId, on: Boolean): String =
@@ -24,11 +23,11 @@ private[cli] final class ClientInspector(root: Path, port: Int) extends AutoClos
       else
         try
           if on then
-            Files.newOutputStream(enabledFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE).close()
+            Inspector.setAutoStart(root, on)
             s"${start(session)} Automatic inspector startup is on for this root."
           else
             stop()
-            Files.deleteIfExists(enabledFile): Unit
+            Inspector.setAutoStart(root, on)
             "Automatic inspector startup is off for this root."
         catch case e: IOException => s"Could not save the inspector setting for $root. ${e.getMessage}"
     }

@@ -4,7 +4,7 @@ import dspy4s.core.contracts.{DspyError, DynamicValues, LmUsage, ParseError, Run
 import dspy4s.core.runtime.{UsageScope, UsageTracker}
 import dspy4s.core.prompt.Doc
 import dspy4s.harness.kernel.{
-  CellOutcome, Command, Entry, GoalCheck, Logged, Position, PromptField, PromptPart, Running, Source
+  CellOutcome, Command, DerivationName, Entry, GoalCheck, Logged, Position, PromptField, PromptPart, Running, Source
 }
 import dspy4s.harness.kernel.Moves.*
 import dspy4s.harness.repl.{CellRun, ScalaRepl, lostNames, topLevelNames}
@@ -15,7 +15,7 @@ import zio.blocks.schema.json.Json
 
 /** The effects of a turn of a harness (CODE_HARNESS_DESIGN.md, 4.6 and 9).
   *
-  *   - `callPolicy` updates the derived data of `strategy` at the first call of each turn (`derivedFor`, 7.2, choices 2
+  *   - `callPolicy` updates the derived data of `strategy` at the first call of each turn (`project`, 7.2, choices 2
   *     and 3), projects the log of `journal` into the budget of `limits`, spends one call of the budget that `budget`
   *     gives (the budget of the program call, or of the turn of a work session), and calls `policy` with the task and
   *     the API reference. The task is `task` of the same log, a typed value, so the task of a work session can change
@@ -107,30 +107,32 @@ final class HarnessEffects[T](
     */
   private var updatedFor: Option[Long] = None
 
-  /** The derived data of the turn of `log`. The first call of a turn runs `update`, sets the reader of `zoom`, and
-    * commits one `DerivedRead` for each derivation that the strategy reads, with its newest build number after the
-    * update (7.2, choice 3). Each later call of the turn gives the same derived data, with no update.
+  /** The projection for this step. The first step updates the derived data and records the build and the nodes selected
+    * for the memory field. The later steps project from the same derived data.
     */
-  private def derivedFor(log: Vector[Logged]): Either[String, strategy.D] =
+  private def project(log: Vector[Logged]): Either[String, Projection] =
     val turn = HarnessEffects.turnStart(log)
-    if turn.isDefined && updatedFor == turn then Right(derived)
+    if turn.isDefined && updatedFor == turn then Right(strategy.project(log, derived, limits.budget))
     else
       strategy.update(log, derived).left.map(_.message).map { data =>
         derived = data
         updatedFor = turn
         zooms.setReader(ref => strategy.zoom(data, ref))
-        val reads = strategy.reads.map((derivation, build) => Entry.DerivedRead(derivation, build): Entry.DerivedRead)
+        val view  = strategy.project(log, data, limits.budget)
+        val reads = strategy.reads.map { (derivation, build) =>
+          val refs = if derivation == DerivationName.Memory then view.memoryNodes.map(_.map(_.ref)) else None
+          Entry.DerivedRead(derivation, build, refs): Entry.DerivedRead
+        }
         if reads.nonEmpty then
           journal.state.asPolicy.flatMap(t => Running.of(t)).foreach(policy =>
             journal.commit(notes(policy, reads)*): Unit
           )
-        data
+        view
       }
 
   def callPolicy(mustAnswer: Boolean): Either[String | UnparsedReply, PolicyReply] =
     val log = journal.log
-    derivedFor(log).flatMap { data =>
-      val view = strategy.project(log, data, limits.budget)
+    project(log).flatMap { view =>
       progress.projected(view.size, strategy.maxSize(limits.budget))
       val input = PolicyInput(task(log), reference, view.memory, view.status, view.observation, view.history)
       HarnessEffects.recordedFields(policy.signature, input).left.map(_.message).flatMap { fields =>

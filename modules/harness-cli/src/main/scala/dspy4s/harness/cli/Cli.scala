@@ -19,6 +19,7 @@ import dspy4s.harness.host.{
   ModelPair,
   ModelResolver,
   ProviderStore,
+  SessionDefaults,
   SessionHandle,
   WorkEnv,
   WorkRuntime
@@ -120,7 +121,7 @@ object Cli:
         2
       case Right(choice) =>
         if choice.model.isEmpty && cli.session.isEmpty then System.err.println(NoDefault)
-        session(cli, home, env, secrets, models, resolver, choice)
+        session(cli, home, env, secrets, models, resolver, choice, catalog.settings.session)
 
   /** The text of a start with no visible default model and no `--model` (rule 10). */
   private[cli] val NoDefault: String =
@@ -167,8 +168,11 @@ object Cli:
       secrets : Secrets,
       models  : ModelDesk,
       resolver: ModelResolver,
-      start   : ModelChoice
+      start   : ModelChoice,
+      defaults: SessionDefaults
   ): Int =
+    val limits    = cli.limitsUsing(defaults)
+    val exchanges = defaults.exchangesEnabled(env)
     // The window and the levels of the model of the session come from the cache. With no cache entry, a daemon thread
     // reads the list of its provider, and the start does not wait for it (PROVIDERS.md, 6.4).
     models.refreshInBackground(start)
@@ -194,7 +198,7 @@ object Cli:
           secrets,
           cli.root,
           DynamicValue.Record.empty,
-          ExchangeFile.enabled(env),
+          exchanges,
           // Each call goes to the commands that `forCells` holds at the time of the call. A lambda would give only
           // `run` to them, and the host would get the default `check`.
           client = new ClientCommands:
@@ -202,15 +206,18 @@ object Cli:
             override def check(session: SessionId, line: String): Either[String, Unit] =
               forCells.get.check(session, line)
           ,
-          models = Some(resolver)
+          models = Some(resolver),
+          workInstructions = defaults.workPrompt,
+          controllerInstructions = defaults.controllerPrompt,
+          allowExchangeLog = ExchangeFile.enabled(env)
         )
-        LocalHost.startWith(cli.root, peers => WorkRuntime.forHost(work, cli.limits)(peers), secrets) match
+        LocalHost.startWith(cli.root, peers => WorkRuntime.forHost(work, limits)(peers), secrets) match
           case Left(error) =>
             System.err.println(printable(s"The host did not start: ${error.words}"))
             1
           case Right(host) =>
             try
-              val controller = Controller.config(home, start.model, cli.limits, start.options).copy(model = start)
+              val controller = Controller.config(home, start.model, limits, start.options).copy(model = start)
               val desk       = HostDesk(host, controller)
               val opened     =
                 if cli.controller then desk.controller.left.map(e => s"The controller did not open: ${e.words}")
@@ -218,7 +225,15 @@ object Cli:
                   val target = cli.session match
                     case None => Right((
                         SessionId(UUID.randomUUID().toString),
-                        Some(WorkRuntime.config(cli.scope, start.model, cli.limits, start.options).copy(model = start))
+                        Some(WorkRuntime.config(
+                          cli.scope,
+                          start.model,
+                          limits,
+                          start.options,
+                          defaults.mode,
+                          defaults.workAccess,
+                          defaults.workStrategy
+                        ).copy(model = start))
                       ))
                     // The journal files, not the catalog, give the sessions, so a session with no row still opens. A
                     // session whose owner is a session opens only with its owner (`openRefusal`).
@@ -243,8 +258,7 @@ object Cli:
                   // `--model` with a session that opens again: the same change as `/model NAME`.
                   if cli.session.nonEmpty || cli.controller then
                     cli.model.foreach(name => console.print(printable(switchTo(models, handle, name))))
-                  val client =
-                    ClientFacts(cli.root, endpointOf(resolver), ExchangeFile.enabled(env), cli.port, cli.noInspect)
+                  val client                                 = ClientFacts(cli.root, endpointOf(resolver), exchanges, cli.port, cli.noInspect)
                   def register(registered: Registered): Unit =
                     shown.set(() => registered.shown().state.config.model)
                     val open = (id: SessionId) => host.open(id, None).left.map(_.words)

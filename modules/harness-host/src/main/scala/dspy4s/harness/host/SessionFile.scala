@@ -96,10 +96,33 @@ final class SessionFile private (private val connection: Connection, val path: P
     * message comes in the error.
     */
   def eachRow(from: Long)(use: SessionFile.Row => Unit): Either[String, Unit] =
+    eachSelected(SessionFile.Select, _.setLong(2, from))(use)
+
+  /** Gives the rows of these entry kinds, after `after` and through `upTo`, in journal order. */
+  def eachOfKinds(kinds: Vector[String], after: Long = -1, upTo: Long = Long.MaxValue)(
+      use: SessionFile.Row => Unit
+  ): Either[String, Unit] =
+    if kinds.isEmpty then Right(())
+    else
+      val matches = Vector.fill(kinds.size)("instr(entry, ?) > 0").mkString(" or ")
+      val sql     =
+        s"select seq, required, entry from journal where session = ? and seq > ? and seq <= ? and ($matches) order by seq"
+      eachSelected(
+        sql,
+        select =>
+          select.setLong(2, after)
+          select.setLong(3, upTo)
+          kinds.zipWithIndex.foreach { (kind, index) =>
+            select.setString(index + 4, SessionFile.entryKey(kind))
+          }
+      )(use)
+
+  private def eachSelected(sql: String, bind: java.sql.PreparedStatement => Unit)(use: SessionFile.Row => Unit)
+      : Either[String, Unit] =
     Try {
-      Using.resource(connection.prepareStatement(SessionFile.Select)) { select =>
+      Using.resource(connection.prepareStatement(sql)) { select =>
         select.setString(1, session.value)
-        select.setLong(2, from)
+        bind(select)
         Using.resource(select.executeQuery()) { rows =>
           while rows.next() do
             val text = rows.getString(3)
@@ -123,9 +146,7 @@ final class SessionFile private (private val connection: Connection, val path: P
       Using.resource(connection.prepareStatement(SessionFile.LastOfKind)) { select =>
         select.setString(1, session.value)
         select.setLong(2, upTo)
-        // The codec writes `"entry":{"<case>":` with no spaces. A quote in a text value has a backslash before it, so
-        // a text cannot make this key.
-        select.setString(3, s""""entry":{"$kind":""")
+        select.setString(3, SessionFile.entryKey(kind))
         Using.resource(select.executeQuery()) { rows =>
           Iterator.continually(rows.next()).takeWhile(identity).map { _ =>
             val text = rows.getString(3)
@@ -136,6 +157,20 @@ final class SessionFile private (private val connection: Connection, val path: P
               SessionFile.codec.decode(text).left.map(_.toString)
             )
           }.find(_.logged.exists(_.entry.productPrefix == kind))
+        }
+      }
+    }.toEither.left.map(e => s"the read of the journal $path failed: ${e.getMessage}")
+
+  /** The number of turns in this journal. SQLite reads just the entry kind, so a reader of an old catalog does not have
+    * to load the contents of the journal.
+    */
+  def turnCount: Either[String, Long] =
+    Try {
+      Using.resource(connection.prepareStatement(SessionFile.CountTurns)) { select =>
+        select.setString(1, session.value)
+        Using.resource(select.executeQuery()) { rows =>
+          rows.next(): Unit
+          rows.getLong(1)
         }
       }
     }.toEither.left.map(e => s"the read of the journal $path failed: ${e.getMessage}")
@@ -173,6 +208,9 @@ final class SessionFile private (private val connection: Connection, val path: P
 
 object SessionFile:
 
+  // The codec writes this key with no spaces. A quote in a text value has a backslash before it.
+  private def entryKey(kind: String): String = s""""entry":{"$kind":"""
+
   private val codec: JsonCodec[Logged] = summon[Schema[Logged]].jsonCodec
 
   private val Insert = "insert into journal (session, seq, required, entry) values (?, ?, ?, ?)"
@@ -181,6 +219,10 @@ object SessionFile:
 
   private val LastOfKind =
     "select seq, required, entry from journal where session = ? and seq <= ? and instr(entry, ?) > 0 order by seq desc"
+
+  private val CountTurns = """select count(*) from journal where session = ? and case
+      |when instr(entry, '"TurnStarted"') > 0 and json_valid(entry)
+      |then json_type(entry, '$.entry.TurnStarted') = 'object' else 0 end""".stripMargin
 
   private val Table =
     "create table if not exists journal (session text not null, seq integer not null, required integer not null, " +

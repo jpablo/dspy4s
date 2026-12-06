@@ -1,6 +1,7 @@
 package dspy4s.harness.inspect
 
 import dspy4s.core.runtime.RuntimeEnvironment
+import dspy4s.harness.MemoryTree
 import dspy4s.harness.host.HostSupport.withRoot
 import dspy4s.harness.host.SessionFile
 import dspy4s.harness.kernel.*
@@ -367,6 +368,49 @@ class StoryLaws extends ScalaCheckSuite:
     )
   }
 
+  test("Story: the memory in a turn links the exact nodes from the policy request") {
+    val body = Json.Object("messages" -> Json.Array(
+      Json.Object(
+        "role"    -> Json.String("system"),
+        "content" -> Json.String(
+          s"[[ ## completed ## ]]\n[[ ## apiReference ## ]]\napi\n[[ ## memory ## ]]\n${MemoryTree.Header}\n" +
+            "[1.0] <summary> & content [7.7]\n[0.2] Later message"
+        )
+      ),
+      Json.Object(
+        "role"    -> Json.String("user"),
+        "content" -> Json.String(
+          "[[ ## observation ## ]]\n[0.9] This line is not in memory"
+        )
+      )
+    )).print
+    val exchanges = Vector(
+      exchange("builder", 3L, "compress", requestBody = body.replace("[1.0]", "[0.6]")),
+      exchange("policy", 3L, "policy", requestBody = body)
+    )
+    val session = SessionId("fake-session-1")
+    val rows    = rowsOf(turn.patch(4, Vector(Entry.DerivedRead(DerivationName.Memory, 4L, Some(Vector("0.0")))), 0))
+    val html    = Story.html(session, Story.of(rows, exchanges), Start)
+    assert(html.contains("Memory in context · 2 nodes"), html)
+    assert(html.contains("Policy request") && html.contains("/s/fake-session-1/x/policy"), html)
+    assert(html.contains(s"""href="/s/fake-session-1/memory/1.0"""") && html.contains("Messages 1–2"), html)
+    assert(html.contains(s"""href="/s/fake-session-1/memory/0.2""""), html)
+    assert(html.contains("&lt;summary&gt; &amp; content [7.7]"), html)
+    Vector("0.0", "0.6", "0.9", "7.7").foreach(ref => assert(!html.contains(s"/memory/$ref"), html))
+  }
+
+  test("Story: a turn distinguishes a saved empty memory view, journal nodes and a missing record") {
+    val session                                     = SessionId("fake-session-1")
+    def shown(refs: Option[Vector[String]]): String =
+      val rows = rowsOf(turn.patch(4, Vector(Entry.DerivedRead(DerivationName.Memory, 4L, refs)), 0))
+      Story.html(session, Story.of(rows, Vector.empty), Start)
+    val recorded = shown(Some(Vector("0.0", "0.1")))
+    assert(recorded.contains("Memory in context · 2 nodes") && recorded.contains("Journal entry #4"), recorded)
+    assert(recorded.contains(s"""href="/s/fake-session-1/memory/0.1""""), recorded)
+    assert(shown(Some(Vector.empty)).contains("The policy context has no memory nodes."))
+    assert(shown(None).contains("Memory in context · No record available"))
+  }
+
   test("Story L29: the steps have their numbers from 1, as the status of the prompt") {
     val html = Story.html(SessionId("fake-session-1"), Story.of(rowsOf(turn), calls), Start)
     // The fixture has StepStarted(1) and StepStarted(2), so the steps are 2 and 3.
@@ -385,9 +429,9 @@ class StoryLaws extends ScalaCheckSuite:
       val html = Story.html(SessionId("fake-session-1"), Story.of(rows, Vector.empty), Start)
       e match
         // An Input alone is a message, and a TurnStarted alone is a turn, so they have no NOTE row.
-        case Entry.Input(_, _, _, _) | Entry.TurnStarted       => ()
-        case Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => assert(!html.contains("k-note"), html)
-        case _                                                 =>
+        case Entry.Input(_, _, _, _) | Entry.TurnStarted    => ()
+        case _: Entry.DerivedRead | Entry.PromptRecorded(_) => assert(!html.contains("k-note"), html)
+        case _                                              =>
           val (title, facts) = Story.words(rows.head).getOrElse(fail(s"no words for $e"))
           val card           = rows.head.logged.fold(error => fail(error), EntryViews.card)
           assert(

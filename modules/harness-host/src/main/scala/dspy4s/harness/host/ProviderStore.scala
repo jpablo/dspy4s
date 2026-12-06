@@ -3,9 +3,10 @@ package dspy4s.harness.host
 import zio.blocks.schema.Schema
 import zio.blocks.schema.json.{JsonCodec, WriterConfig}
 
+import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.attribute.{BasicFileAttributes, PosixFilePermissions}
-import java.nio.file.{Files as JFiles, Path, StandardCopyOption}
+import java.nio.file.{Files as JFiles, Path, StandardCopyOption, StandardOpenOption}
 import java.util.concurrent.TimeUnit
 import scala.jdk.CollectionConverters.*
 import scala.util.{Try, Using}
@@ -41,19 +42,17 @@ final class ProviderStore(val folder: Path):
       case _                                                         => path.toString
 
   /** Writes `"nativeReasoning": true` in the entry of `pair` after a reply of its model proved native reasoning, when
-    * the entry in the provider file of now has no such field (PROVIDERS.md, rule 12). The write goes through `save`, so
-    * it keeps the other entries and fields, and the mode `0600`. An entry with a value, and a provider or a model with
-    * no file or no entry, change nothing (rule 13). One lock of the process holds the read and the write, so two calls
-    * at the same time give one `Filled`.
+    * the entry in the provider file of now has no such field (PROVIDERS.md, rule 12). The settings lock covers the read
+    * and write, so a change to the configuration or a second announcement cannot overwrite another edit.
     */
   def fillNative(pair: ModelPair): Either[String, NativeFill] =
-    ProviderStore.synchronized {
+    withSettingsLock {
       provider(pair.provider).flatMap {
         case None       => Right(NativeFill.Unchanged)
         case Some(file) =>
           val (fill, after) = ModelCatalog.proved(file, pair.model)
-          val one           = (f: ProviderFile) => ModelCatalog(Map(pair.provider -> f))
-          if fill == NativeFill.Filled then save(one(file), one(after)).map(_ => fill) else Right(fill)
+          if fill == NativeFill.Filled then writeSecret(providerPath(pair.provider), providerCodec, after)
+          Right(fill)
       }
     }
 
@@ -68,7 +67,7 @@ final class ProviderStore(val folder: Path):
     val listed = jsonFiles(cacheDir).map { (name, path) =>
       decoded(path, listedCodec).map(name -> _)
     }
-    val settings = if JFiles.exists(settingsFile) then decoded(settingsFile, settingsCodec) else Right(ModelSettings())
+    val settings = readSettings()
     val catalog  = ModelCatalog(
       providers.collect { case Right(p) => p }.toMap,
       listed.collect { case Right(l) => l }.toMap,
@@ -77,6 +76,35 @@ final class ProviderStore(val folder: Path):
     val problems = providers.collect { case Left(p) => p } ++ listed.collect { case Left(p) => p } ++
       settings.left.toOption
     (catalog, problems)
+
+  /** Updates the defaults from the current files. The settings lock covers the read and the atomic replacement. */
+  def updateSettings(change: ModelCatalog => Either[String, ModelSettings]): Either[String, ModelSettings] =
+    withSettingsLock {
+      readSettings().flatMap { current =>
+        change(read()._1.copy(settings = current)).map { next =>
+          if next != current then write(settingsFile, settingsCodec, next)
+          next
+        }
+      }
+    }
+
+  /** Updates a single provider from the current files, under the same lock as settings and CLI edits. */
+  def updateProvider(name: String)(change: ModelCatalog => Either[String, ProviderFile]): Either[String, Unit] =
+    if !ModelCatalog.validName(name) then Left("Enter a valid provider name.")
+    else
+      withSettingsLock {
+        for
+          current  <- provider(name)
+          settings <- readSettings()
+          next     <- change(read()._1.copy(settings = settings))
+          _        <- ModelCatalog.problems(name, next).headOption.toLeft(())
+        yield if !current.contains(next) then writeSecret(providerPath(name), providerCodec, next)
+      }
+
+  def settingsRevision: String = stampOf(settingsFile)
+
+  def providerRevision(name: String): String =
+    if ModelCatalog.validName(name) then stampOf(providerPath(name)) else "gone"
 
   /** The provider file of `name`, or none when it has no file. */
   def provider(name: String): Either[String, Option[ProviderFile]] =
@@ -106,20 +134,71 @@ final class ProviderStore(val folder: Path):
   def save(before: ModelCatalog, after: ModelCatalog): Either[String, Unit] =
     val bad = after.providers.toVector.sortBy(_._1).flatMap((name, file) => ModelCatalog.problems(name, file))
     bad.headOption.toLeft(()).flatMap { _ =>
-      Try {
-        after.providers.foreach { (name, file) =>
-          if !before.providers.get(name).contains(file) then writeSecret(providerPath(name), providerCodec, file)
+      val settingsChanged = before.settings != after.settings
+      val providerChanges = (before.providers.keySet ++ after.providers.keySet)
+        .filter(name => before.providers.get(name) != after.providers.get(name))
+      if settingsChanged || providerChanges.nonEmpty then
+        withSettingsLock {
+          val current         = readSettings().getOrElse(before.settings)
+          val hidesNewDefault = current.defaultModel.filterNot(before.settings.defaultModel.contains).exists { pair =>
+            providerChanges.contains(pair.provider) && !after.isVisible(pair)
+          }
+          if settingsChanged && current != before.settings then Left("The defaults changed. Try the command again.")
+          else if hidesNewDefault then Left(ModelCatalog.DefaultHint)
+          else if providerChanges.exists(name =>
+              provider(name).fold(_ => before.providers.contains(name), _ != before.providers.get(name))
+            )
+          then Left("A provider changed. Review the current values and try the command again.")
+          else saveFiles(before, after)
         }
-        (before.providers.keySet -- after.providers.keySet).foreach(name => JFiles.deleteIfExists(providerPath(name)))
-        after.listed.foreach { (name, models) =>
-          if !before.listed.get(name).contains(models) then write(cachePath(name), listedCodec, models)
-        }
-        (before.listed.keySet -- after.listed.keySet).foreach(name => JFiles.deleteIfExists(cachePath(name)))
-        if before.settings != after.settings then write(settingsFile, settingsCodec, after.settings)
-        // The import of the `.env` files makes the folder also when it makes no provider (9).
-        makeFolder(providersDir, secret = true)
-      }.toEither.left.map(e => s"The client cannot write the files in $folder: ${e.getMessage}")
+      else saveFiles(before, after)
     }
+
+  private def saveFiles(before: ModelCatalog, after: ModelCatalog): Either[String, Unit] =
+    Try {
+      after.providers.foreach { (name, file) =>
+        if !before.providers.get(name).contains(file) then writeSecret(providerPath(name), providerCodec, file)
+      }
+      (before.providers.keySet -- after.providers.keySet).foreach(name => JFiles.deleteIfExists(providerPath(name)))
+      after.listed.foreach { (name, models) =>
+        if !before.listed.get(name).contains(models) then write(cachePath(name), listedCodec, models)
+      }
+      (before.listed.keySet -- after.listed.keySet).foreach(name => JFiles.deleteIfExists(cachePath(name)))
+      if before.settings != after.settings then write(settingsFile, settingsCodec, after.settings)
+      // The import of the `.env` files makes the folder also when it makes no provider (9).
+      makeFolder(providersDir, secret = true)
+    }.toEither.left.map(e => s"The client cannot write the files in $folder: ${e.getMessage}")
+
+  private def withSettingsLock[A](change: => Either[String, A]): Either[String, A] =
+    ProviderStore.synchronized {
+      Try {
+        makeFolder(folder, secret = false)
+        val lock = folder.resolve("settings.lock")
+        Using.resource(FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) { channel =>
+          Using.resource(channel.lock())(_ => change)
+        }
+      }.toEither.left.map(e => s"The client cannot update settings in $folder: ${e.getMessage}").flatten
+    }
+
+  private def readSettings(): Either[String, ModelSettings] =
+    if !JFiles.exists(settingsFile) then Right(ModelSettings())
+    else
+      decoded(settingsFile, settingsCodec).flatMap { settings =>
+        val defaults = settings.session
+        val invalid  =
+          RuntimeLimit.values.find(limit => defaults.limitOverrides.get(limit.key).exists(!limit.accepts(_)))
+        if defaults.cellWallMinutes.exists(n => n < 0 || n > SessionDefaults.MaxWallMinutes) then
+          Left("The cell wall time in settings.json is out of range.")
+        else if defaults.unattendedTurns.exists(_ < 0) then
+          Left("The unattended turn limit in settings.json is negative.")
+        else if !SessionDefaults.workStrategies.contains(defaults.workStrategy) then
+          Left("The work context strategy in settings.json is not available.")
+        else
+          invalid.map(limit =>
+            s"The ${limit.label.toLowerCase(java.util.Locale.ROOT)} in settings.json is out of range."
+          )
+            .toLeft(settings)
+      }
 
   private def readProvider(name: String, path: Path): Either[String, ProviderFile] =
     decoded(path, providerCodec).flatMap { file =>

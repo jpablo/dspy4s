@@ -57,8 +57,8 @@ enum SessionStatus derives Schema, CanEqual:
   *   - `lastAt` is the time of the last entry.
   *   - `firstMessage` is the text of the first `Input` on one line, at most `FirstMessageLength` characters.
   *
-  * The journal fixes each field, so the row stays a fold. The fields have no default values. So a row of an earlier
-  * catalog, which has no such fields, does not decode, and `rebuild` folds its journal again.
+  * The journal fixes each field, so the row stays a fold. `turns` counts each `TurnStarted`, including an open turn. It
+  * is absent in an older catalog row, which can get the count from the journal without folding it again.
   *
   * `loop` is the goal loop of the session in words (`loopWords`, 8.5). Its default is `off`: a journal of an earlier
   * host has no loop, so a row of an earlier catalog is right with it.
@@ -75,7 +75,8 @@ final case class CatalogRow(
     goal        : Option[String] = None,
     scope       : Option[Scope]  = None,
     ledger      : Ledger         = Ledger.empty,
-    loop        : String         = "off"
+    loop        : String         = "off",
+    turns       : Option[Long]   = None
 ) derives Schema,
       CanEqual
 
@@ -125,7 +126,7 @@ def catalogRow(
   val counting = ledger
   Fold(
     (
-      CatalogRow(session, Owner.Cell, None, SessionStatus.Idle, -1L, "", 0L, ""),
+      CatalogRow(session, Owner.Cell, None, SessionStatus.Idle, -1L, "", 0L, "", turns = Some(0L)),
       LedgerState.empty,
       Right(SessionState.initial)
     ),
@@ -151,7 +152,8 @@ def catalogRow(
         lastSeq = logged.seq,
         folder = folder,
         lastAt = logged.meta.atMillis,
-        firstMessage = first
+        firstMessage = first,
+        turns = if logged.entry == Entry.TurnStarted then row.turns.map(_ + 1L) else row.turns
       )
       val named = logged.entry match
         case Entry.Activated(_, config) => updated.copy(goal = config.goal, scope = Some(config.scope))
@@ -275,22 +277,22 @@ object Catalog:
       }.toEither.left.map(e => s"the catalog $path did not open: ${e.getMessage}")
 
   /** The rows after a start of the host (10.2). It lists the files in `sessions`, folds each journal whose last `seq`
-    * differs from its row, and puts the new row. A row with no file goes away. A file that is not a journal goes into
-    * `failed`. Only an error of the catalog itself gives `Left`.
+    * differs from its row, and fills the turn count of an older row. A row with no file goes away. A file that is not a
+    * journal goes into `failed`. Only an error of the catalog itself gives `Left`.
     */
   def rebuild(catalog: Catalog, sessions: Path): Either[String, Rebuilt] =
+    // The catalog is a copy of the journals, so a failed put loses nothing. The next rebuild tries again.
+    def put(row: CatalogRow): CatalogRow = catalog.put(row).fold(_ => row, _ => row)
     for
       files  <- journalFiles(sessions)
       results = files.map { file =>
                   val session = SessionId(file.getFileName.toString.stripSuffix(".db"))
                   file -> SessionFile.open(file, session).flatMap { journal =>
                     try catalog.row(session) match
-                        case Some(row) if row.lastSeq == journal.lastSeq => Right(row)
-                        // The catalog is a copy of the journals, so a failed put loses nothing: the row is good, and
-                        // the next rebuild puts it again.
-                        case _ => journal.readFrom(0).map(catalogRow(session)(_)).map(row =>
-                            catalog.put(row).fold(_ => row, _ => row)
-                          )
+                        case Some(row) if row.lastSeq == journal.lastSeq =>
+                          if row.turns.isDefined then Right(row)
+                          else Right(journal.turnCount.fold(_ => row, n => put(row.copy(turns = Some(n)))))
+                        case _ => journal.readFrom(0).map(catalogRow(session)(_)).map(put)
                     finally journal.close()
                   }
                 }

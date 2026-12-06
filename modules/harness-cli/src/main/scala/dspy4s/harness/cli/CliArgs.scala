@@ -1,13 +1,12 @@
 package dspy4s.harness.cli
 
 import dspy4s.harness.HarnessLimits
-import dspy4s.harness.host.Manual
+import dspy4s.harness.host.{Manual, SessionDefaults}
 import dspy4s.harness.inspect.Inspector
-import dspy4s.harness.kernel.{SessionId, TurnLimit}
+import dspy4s.harness.kernel.SessionId
 
 import java.nio.file.Path
 import scala.annotation.tailrec
-import scala.concurrent.duration.*
 
 /** The arguments of the CLI (CODE_HARNESS_DESIGN.md, 15, phase 7).
   *
@@ -77,15 +76,15 @@ final case class CliArgs(
     * not keep that line, so a later run with the memory calls builds the summaries. `cellWallMinutes` sets the wall
     * limit of a cell, and 0 gives none. `unattendedTurns` sets the limit of the turns with no person, and 0 gives none.
     */
-  def limits: HarnessLimits =
-    val default = HarnessLimits()
-    default.copy(
-      summaryCalls = if memoryCalls then default.summaryCalls else 0,
-      cellWallTime = cellWallMinutes.fold(default.cellWallTime)(minutes => Option.when(minutes > 0)(minutes.minutes)),
-      unattendedTurns = unattendedTurns.fold(default.unattendedTurns)(turns =>
-        if turns > 0 then TurnLimit.AtMost(turns) else TurnLimit.NoLimit
-      )
-    )
+  def limits: HarnessLimits = limitsUsing(SessionDefaults())
+
+  /** Explicit command-line options take priority over the saved defaults. */
+  def limitsUsing(defaults: SessionDefaults): HarnessLimits =
+    defaults.copy(
+      memorySummaries = memoryCalls && defaults.memorySummaries,
+      cellWallMinutes = cellWallMinutes.orElse(defaults.cellWallMinutes),
+      unattendedTurns = unattendedTurns.orElse(defaults.unattendedTurns)
+    ).limits
 
   /** The arguments that give a new client the root and the settings of the host of this client (`Back`, the request of
     * 2026-12-03): `--root` when the root is not the default root of `home`, and `--no-memory-calls`,
@@ -125,8 +124,7 @@ object CliArgs:
     * The folder and the root are normal paths, with no `.` or `..` part. A live scenario of 2026-11-10 gave the folder
     * `.`, and the scope of the session was `.../ws/.`.
     *
-    * A proposal for the review: the design gives no command line. A work session of phase 7 has the mode
-    * `WorkRuntime.workMode`, so the CLI has no flag for the mode.
+    * A work session starts in the mode saved in `SessionDefaults`.
     */
   def parse(args: Vector[String], home: Path, cwd: Path): Either[String, CliArgs] =
     def at(path: String): Path = cwd.resolve(path).normalize()
@@ -155,10 +153,11 @@ object CliArgs:
         case "--root" :: dir :: more if !dir.startsWith("--")                       => walk(more, got.copy(root = at(dir)), folder, port)
         case "--session" :: id :: _ if !id.startsWith("--") && !SessionId.valid(id) =>
           Left(s"The session id $id is not valid.\n$usage")
-        case "--session" :: id :: more if !id.startsWith("--")                  => walk(more, got.copy(session = Some(id)), folder, port)
-        case "--script" :: more                                                 => walk(more, got.copy(script = true), folder, port)
-        case "--no-memory-calls" :: more                                        => walk(more, got.copy(memoryCalls = false), folder, port)
-        case "--cell-wall-minutes" :: n :: more if n.toIntOption.exists(_ >= 0) =>
+        case "--session" :: id :: more if !id.startsWith("--") => walk(more, got.copy(session = Some(id)), folder, port)
+        case "--script" :: more                                => walk(more, got.copy(script = true), folder, port)
+        case "--no-memory-calls" :: more                       => walk(more, got.copy(memoryCalls = false), folder, port)
+        case "--cell-wall-minutes" :: n :: more
+            if n.toIntOption.exists(value => value >= 0 && value <= SessionDefaults.MaxWallMinutes) =>
           walk(more, got.copy(cellWallMinutes = n.toIntOption), folder, port)
         case "--unattended-turns" :: n :: more if n.toIntOption.exists(_ >= 0) =>
           walk(more, got.copy(unattendedTurns = n.toIntOption), folder, port)

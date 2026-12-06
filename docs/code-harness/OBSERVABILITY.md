@@ -16,7 +16,8 @@ choices.
   the secrets (4.4).
 - Each exchange shows in the tree after the entry before it, so a person sees which step sent it.
 - An exchange of the policy shows its differences from the exchange of the step before it.
-- The tool only reads. It changes no file of the host, and a session can run while a person looks at it.
+- Session views open the records for reading. A person can inspect a session while it runs.
+- The Harness configuration view shows the CLI defaults and lets a person save changes for the next CLI launch.
 
 The proposal leaves out a view of the sandbox, metrics across many sessions, and a shared server for a team. Section
 7 keeps an OpenTelemetry export for later.
@@ -215,7 +216,8 @@ token and a prompt of 20 to 80 KB.
 - It listens on 127.0.0.1 only. It answers only a request whose `Host` header is `127.0.0.1:PORT` or
   `localhost:PORT`, so a web page that uses DNS rebinding gets 403 and no data. It sends no CORS headers, so a page of
   another origin cannot read a reply.
-- It answers only `GET`, and each other method gets 405.
+- The server accepts `GET` and accepts `POST` at the configuration form paths. Saves need a token from the server.
+  A save to a provider, CLI settings, or session override file also checks the file revision. Other methods get 405.
 - A page has a policy of its scripts (`Content-Security-Policy`): only the script with the nonce of that reply runs.
   So a script that a text could make does not run, also if an escape fails. A reply also has `no-store`, `nosniff`,
   `no-referrer`, and a page `X-Frame-Options: DENY`.
@@ -233,8 +235,13 @@ token and a prompt of 20 to 80 KB.
 ### 5.2 The pages
 
 - **`/`: the sessions,** the newest first: the rows of the catalog, and the fold of each journal that the catalog does
-  not have (10.2). A row has the time of the last entry, the status, the first message, the folder, the id and a link
-  to the parent. The probes of a session show under it, with a link to `/p/{name}`.
+  not have (10.2). A row has the time of the last entry, the status, the number of turns started, the first message,
+  the folder, the id and a link to the parent. The probes of a session show under it, with a link to `/p/{name}`.
+- **`/config` and its tabs** edit the same provider files and CLI settings that the CLI reads from the home folder.
+  Providers and models have forms for connection settings, model capabilities, and options. The system prompt tab
+  edits base instructions for work sessions and the controller. Tools sets work session access within the work mode.
+  Modes and limits sets the context strategy, runtime limits, HTTP exchange logging, and inspector startup.
+  New CLI launches read the saved preferences. CLI options take priority. Inspector startup applies to its session root.
 - **`/s/{id}`: one session as a tree.** An `Input` comes first, then its turn, then the steps of the turn. Each step
   holds its `Acted`, its effects and its `Observed`, and the turn ends with its `TurnEnded`.
   - Each exchange shows after the last entry whose `seq` is not more than its `after`. Its line has the time of the
@@ -290,6 +297,15 @@ token and a prompt of 20 to 80 KB.
     to `journal.jsonl`, which has all the rows. The counts of the bar are of the whole session.
 - **`/s/{id}/trajectory` and `/s/{id}/entries`: the same page** on the trajectory view and on the Entries view
   (5.7). `/s/{id}` opens on the chat view.
+- **`/s/{id}/config`: session configuration.** The tab shows the last activation's settings and later model and goal
+  changes. It saves model, option, context, prompt, tool access, and runtime overrides in `sessions/{id}.config.json`.
+  These changes apply when the session opens again. Clear one field to use its session setting or launch default.
+  The journal records the settings used and the revision of the overrides at each activation.
+- **`/s/{id}/memory`: the memory tree for the session.** The page lists its root nodes. A node URL ends with
+  `/memory/{level.index}` and shows the saved summary, its message range, and its child nodes or source message.
+  In Chat and Trajectory, the Memory in context panel links the nodes selected for each turn. It shows the summary
+  text from the recorded policy request when available. A journal can also record the selected node IDs in
+  `DerivedRead`.
 - **`/p/{name}`: the journal of a probe,** as a tree with no exchanges. Its exchanges are in the file of its caller.
 - **`/s/{id}/x/{xid}`: one exchange** with the four views of 5.4.
 - **A session that runs.** Each second, the page asks for `/s/{id}/after/{seq}?size=N`. The fragment has each entry
@@ -443,7 +459,8 @@ the file `inspect.enabled` in the root. Each subsequent CLI session for that roo
 own session link, for example `http://127.0.0.1:7411/s/<id>`.
 
 `/inspect off` stops the server if this client started it and turns off automatic startup. Starting a session
-with `--no-inspect` also saves the off setting. The standalone `--inspect` command serves the root independently.
+with `--no-inspect` also saves the off setting. The Modes and limits tab sets the same startup preference.
+The standalone `--inspect` command serves the root independently.
 
 Both automatic startup and the slash command use `Inspector.serve`. The preferred port comes from `--port` and
 defaults to 7411.
@@ -774,13 +791,13 @@ The exchange file, in the host:
 
 The inspector:
 
-- **L10. Only reads.** After any sequence of requests, the files of the root have the same bytes, and no file comes.
+- **L10. Reads.** After any sequence of read requests, the files of the root have the same bytes and no new file appears.
   The inspector also reads a root that it cannot write, and the rows of its catalog. Two laws of the host show the
   reads of `readOnly`: a closed journal and a closed catalog get no new file, and a journal with an open writer gives
   each commit.
-- **L11. The host check.** A request with another `Host` header gets the status 403 and no data, and a method that is
-  not `GET` gets 405. A page has the policy of its scripts with the nonce of its script, and no reply has a CORS
-  header.
+- **L11. The host check.** A request with another `Host` header gets the status 403 and no data. The routes accept
+  the methods in 5.1 and return 405 for other methods. A page has the policy of its scripts with the nonce of its
+  script, and no reply has a CORS header.
 - **L12. The JSON view.** Its text is the `entry` field of the text of the row, and it decodes to the same `Entry` as
   the row. A row that does not decode shows its whole text.
 - **L13. The Scala view.** A generator covers each case of `Entry`. For each value, the text has the name of the case

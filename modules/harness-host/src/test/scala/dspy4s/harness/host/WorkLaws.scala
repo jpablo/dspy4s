@@ -869,7 +869,7 @@ class WorkLaws extends munit.FunSuite:
         case Entry.Acted(_, _, _) => true
         case _                    => false
       }
-      val reads = turn.zipWithIndex.collect { case (Entry.DerivedRead(derivation, build), at) =>
+      val reads = turn.zipWithIndex.collect { case (Entry.DerivedRead(derivation, build, _), at) =>
         (derivation, build, at)
       }
       assertEquals(reads.size, 1, turn.toString)
@@ -1308,6 +1308,105 @@ class WorkLaws extends munit.FunSuite:
       assertEquals(times(request.messages.flatMap(_.text).mkString("\n"), WorkRuntime.instructions), 1)
       assert(request.messages.head.text.exists(_.contains(WorkRuntime.instructions)), "not in the system message")
     }
+  }
+
+  test("Work: launch instructions reach the system messages of work and controller sessions") {
+    val defaults = SessionDefaults(
+      workInstructions = Some("Use the configured work instructions."),
+      controllerInstructions = Some("Use the configured controller instructions.")
+    )
+    val model = sessionModel(policy("Work reply.", None), policy("Controller reply.", None))
+    val place = Place()
+    try withRoot { root =>
+        val env = WorkEnv(
+          place.home,
+          HostList.empty,
+          Backends.detect(),
+          Secrets.none,
+          root,
+          workInstructions = defaults.workPrompt,
+          controllerInstructions = defaults.controllerPrompt
+        )
+        val settings = limits.copy(summaryCalls = 0)
+        val runtime  = Models.withModel(model)(WorkRuntime.forWork(env, settings))
+        withHost(root, runtime) { host =>
+          val worker = opened(host, id(1), Some(WorkRuntime.config(place.root, "fake-model", settings)))
+          assertEquals(worker.send(message("work")), Right(()))
+          assert(eventually(30)(outcomes(worker).size == 1), worker.state.toString)
+          val controller = opened(host, Controller.id, Some(Controller.config(place.home, "fake-model", settings)))
+          assertEquals(controller.send(message("control")), Right(()))
+          assert(eventually(30)(outcomes(controller).size == 1), controller.state.toString)
+          val system = model.requests.asScala.toVector.flatMap(_.messages.head.text)
+          assertEquals(
+            system.map(text => (text.contains(defaults.workPrompt), text.contains(defaults.controllerPrompt))),
+            Vector((true, false), (false, true))
+          )
+        }
+      }
+    finally place.close()
+  }
+
+  test("Work: saved session overrides apply on reopen and clearing them restores the session defaults") {
+    val model = sessionModel(policy("Override reply.", None))
+    val place = Place()
+    try withRoot { root =>
+        val env           = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        val base          = WorkRuntime.config(place.root, "fake-model", limits)
+        val overrideStore = SessionOverrideStore(root)
+        val chosen        = SessionOverrides(
+          modelOptions = Map(ModelCatalog.EffortKey -> Json.String("high")),
+          access = Mode.full.copy(files = Access.Read, shell = Access.None),
+          strategy = Some(StrategyName.Window),
+          instructions = Some("Use the session-specific instructions."),
+          exchangeLog = Some(false),
+          unattendedTurns = Some(0),
+          limits = Map("steps" -> 5, "summaryCalls" -> 0, "modelCalls" -> 7)
+        )
+        def run(check: LocalHost => Unit): Unit =
+          withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, limits)))(check)
+        run { host =>
+          val handle = opened(host, id(1), Some(base))
+          assertEquals(overrideStore.save(id(1), "", chosen), Right(()))
+          assertEquals(handle.state.config.steps, base.steps)
+          assertEquals(handle.state.config.strategy, StrategyName.MemoryTree)
+        }
+        val revision = overrideStore.read(id(1)).fold(fail(_), identity).revision
+        run { host =>
+          val one    = opened(host, id(1), None)
+          val config = one.state.config
+          assertEquals(config.baseline.mode, base.mode)
+          assertEquals(config.mode.files, Access.Read)
+          assertEquals(config.mode.shell, Access.None)
+          assertEquals(config.strategy, StrategyName.Window)
+          assertEquals(config.unattendedLimit, TurnLimit.NoLimit)
+          assertEquals(config.steps, 5)
+          assertEquals(config.host.map(_.limits.modelCalls), Some(7))
+          assertEquals(config.host.flatMap(_.settings).map(_.revision), Some(revision))
+          assertEquals(config.host.flatMap(_.settings).map(_.exchangeLog), Some(false))
+          val other = opened(host, id(2), Some(base))
+          assertEquals(other.state.config.steps, base.steps)
+          assertEquals(other.state.config.mode, base.mode)
+          assertEquals(one.send(message("test")), Right(()))
+          assert(eventually(30)(outcomes(one).size == 1), one.state.toString)
+          val request = model.requests.asScala.toVector.head
+          assertEquals(optionText(request, ModelCatalog.EffortKey), Some("high"))
+          assert(request.messages.head.text.exists(_.contains(chosen.instructions.get)))
+          val temperature = Map("temperature" -> Json.Number(BigDecimal("0.3")))
+          val live        = config.model.copy(options = config.model.options ++ temperature)
+          assert(one.run(Command.ChangeModel(live)).isRight)
+          assertEquals(overrideStore.save(id(1), revision, SessionOverrides()), Right(()))
+        }
+        run { host =>
+          val restored = opened(host, id(1), None).state.config
+          assertEquals(restored.mode, base.mode)
+          assertEquals(restored.model, base.model.copy(options = Map("temperature" -> Json.Number(BigDecimal("0.3")))))
+          assertEquals(restored.steps, base.steps)
+          assertEquals(restored.strategy, base.strategy)
+          assertEquals(restored.host.flatMap(_.settings).flatMap(_.instructions), Some(WorkRuntime.instructions))
+          assertEquals(restored.host.map(_.limits.modelCalls), Some(limits.modelCalls))
+        }
+      }
+    finally place.close()
   }
 
   // ── The files of the project (10.6) ──
