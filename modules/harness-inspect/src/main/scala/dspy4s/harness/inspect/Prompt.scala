@@ -115,7 +115,7 @@ object Prompt:
   val SessionFields: Vector[String] = PolicyAdapter.Fixed.filterNot(_ == "memory")
 
   /** A marker line of the chat format, for example `[[ ## task ## ]]`. */
-  private val Marker = """\[\[ ## (\w+) ## \]\]""".r
+  private[inspect] val Marker = """\[\[ ## (\w+) ## \]\]""".r
 
   /** The marker at the end of the format part of the system message. The objective comes after it. */
   private val Completed = "[[ ## completed ## ]]"

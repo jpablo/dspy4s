@@ -94,10 +94,11 @@ object Instructions:
     */
   def fieldHtml(name: String, value: String): String =
     name match
-      case "task"                  => s"""<div class="md ptask">${Markdown.html(value)}</div>"""
-      case "text"                  => s"""<div class="md">${Markdown.html(value)}</div>"""
-      case "apiReference" | "code" => s"""<pre class="ptext">${Highlight.sourceHtml(value)}</pre>"""
-      case _                       => s"""<pre class="ptext">${escape(value)}</pre>"""
+      case "task"         => s"""<div class="md ptask">${Markdown.html(value)}</div>"""
+      case "text"         => s"""<div class="md">${Markdown.html(value)}</div>"""
+      case "code"         => s"""<pre class="ptext">${Highlight.sourceHtml(CodeFence.body(value))}</pre>"""
+      case "apiReference" => s"""<pre class="ptext">${Highlight.sourceHtml(value)}</pre>"""
+      case _              => s"""<pre class="ptext">${escape(value)}</pre>"""
 
   /** The parts of a system message for the page of an exchange (5.4): the parts of its instructions, and then each
     * fixed field behind a click. None for a system message whose instructions have no parts.
@@ -156,6 +157,25 @@ object Instructions:
   private[inspect] def trim(lines: Vector[String]): String =
     lines.dropWhile(_.isBlank).reverse.dropWhile(_.isBlank).reverse.mkString("\n")
 
+private object CodeFence:
+  private val Start = """(`{3,}|~{3,})(.*)""".r
+
+  def opening(line: String): Option[String] =
+    line.strip match
+      case Start(mark, info) if mark.head == '~' || !info.contains('`') => Some(mark)
+      case _                                                            => None
+
+  def closes(line: String, mark: String): Boolean =
+    val stripped = line.strip
+    stripped.length >= mark.length && stripped.forall(_ == mark.head)
+
+  /** Remove a single enclosing fence. Keep all source whitespace, and leave mixed or incomplete blocks visible. */
+  def body(value: String): String =
+    val lines = value.linesIterator.toVector
+    if lines.size >= 2 && opening(lines.head).exists(mark => lines.indexWhere(closes(_, mark), 1) == lines.size - 1)
+    then lines.slice(1, lines.size - 1).mkString("\n")
+    else value
+
 /** A message with its fields in markers, as `FramedTurns` of the adapters writes it
   * (docs/code-harness/OBSERVABILITY.md, 5.4 and L28): a user message, a reply, or a step of the history.
   *
@@ -197,18 +217,38 @@ object Framed:
     * `ReminderStart`.
     */
   def parse(text: String): Option[Framed] =
-    val lines = text.linesIterator.toVector
-    val first = lines.indexWhere(Prompt.isMarker)
-    Option.when(first >= 0) {
-      val (ends, fields)    = Prompt.sectionsOf(lines.drop(first)).partition(_._1 == "completed")
-      val (shown, reminder) = fields.lastOption.fold((fields, "")) { (name, value) =>
+    // The first part is the lead. A marker can carry its first line of text, as in "[[ ## completed ## ]] Halt.".
+    val parts          = Vector.newBuilder[(String, String)]
+    val lines          = Vector.newBuilder[String]
+    var name           = ""
+    var fence          = Option.empty[String]
+    def finish(): Unit =
+      parts += name -> Instructions.trim(lines.result())
+      lines.clear()
+    text.linesIterator.foreach { raw =>
+      val line   = raw.stripLeading
+      val marker = if fence.isEmpty && name != "completed" then Prompt.Marker.findPrefixMatchOf(line) else None
+      val value  = marker match
+        case Some(m) =>
+          finish()
+          name = m.group(1)
+          line.substring(m.end).stripLeading
+        case None => raw
+      lines += value
+      fence = if fence.isEmpty then CodeFence.opening(value) else fence.filterNot(CodeFence.closes(value, _))
+    }
+    finish()
+    val sections = parts.result()
+    Option.when(sections.size > 1) {
+      val (ends, fields)    = sections.tail.partition(_._1 == "completed")
+      val (shown, reminder) = fields.lastOption.filter(_ => ends.isEmpty).fold((fields, "")) { (name, value) =>
         val inner = value.linesIterator.toVector
         val at    = inner.lastIndexWhere(_.startsWith(ReminderStart))
         if at < 0 || (at > 0 && !inner(at - 1).isBlank) then (fields, "")
         else (fields.init :+ (name -> Instructions.trim(inner.take(at))), Instructions.trim(inner.drop(at)))
       }
       val rest = (reminder +: ends.map(_._2)).filter(_.nonEmpty).mkString("\n\n")
-      Framed(Instructions.trim(lines.take(first)), shown, ends.nonEmpty, rest)
+      Framed(sections.head._2, shown, ends.nonEmpty, rest)
     }
 
   /** The HTML of `framed`: the lead, each field with its name and the view of its value (`Instructions.fieldHtml`), the

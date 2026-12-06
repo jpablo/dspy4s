@@ -153,10 +153,36 @@ object Highlight:
     */
   def code(lines: Vector[String]): String =
     lines.zipWithIndex.map { (line, i) =>
-      val indent = line.takeWhile(_ == ' ').length
-      s"""<div class="ln"><span class="n">${i + 1}</span><span class="c" style="--i:$indent">""" +
-        s"""${html(json(line.drop(indent)))}</span></div>"""
+      s"""<div class="ln">${cells(line, i + 1)}</div>"""
     }.mkString("""<div class="code">""", "", "</div>")
+
+  /** The numbered lines of a value formatted by `JsonText.pretty`. Each nonempty object or array opens and closes on
+    * its own lines. Pair those lines so the closed summary can show the matching delimiter and its original comma.
+    */
+  def jsonCode(formatted: String): String =
+    val lines = formatted.linesIterator.toVector
+    val rows  = new Array[String](lines.size)
+    var open  = List.empty[Int]
+    lines.indices.foreach { i =>
+      val line = lines(i)
+      if line.endsWith("{") || line.endsWith("[") then open = i :: open
+      else
+        rows(i) = s"""<div class="ln">${cells(line, i + 1)}</div>"""
+        val end = line.stripLeading
+        if end.startsWith("}") || end.startsWith("]") then
+          val start = open.head
+          open = open.tail
+          rows(start) =
+            s"""<details class="json-node" open><summary class="ln">${cells(lines(start), start + 1, end)}</summary>"""
+          rows(i) += "</details>"
+    }
+    rows.mkString("""<div class="code">""", "", "</div>")
+
+  private def cells(line: String, number: Int, foldedEnd: String = ""): String =
+    val indent  = line.takeWhile(_ == ' ').length
+    val colored = html(json(line.drop(indent)))
+    val preview = if foldedEnd.isEmpty then "" else s"""<span class="folded"> … ${escape(foldedEnd)}</span>"""
+    s"""<span class="n">$number</span><span class="c" style="--i:$indent">$colored$preview</span>"""
 
   /** The first index from `from` whose character does not satisfy `p`, or the length of `text`. */
   private def span(text: String, from: Int, p: Char => Boolean): Int =

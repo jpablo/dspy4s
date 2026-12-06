@@ -71,7 +71,7 @@ object ExchangePage:
   private def request(session: SessionId, x: Exchange): String =
     val headers = x.requestHeaders.map((k, v) => s"<dt>${escape(k)}</dt><dd>${escape(v)}</dd>").mkString
     s"<dl><dt>URL</dt><dd>${escape(x.url)}</dd>$headers<dt>body</dt><dd>${x.body.getBytes(UTF_8).length} bytes</dd></dl>" +
-      tools(session, x, "request", "request-exact", "") + Highlight.code(pretty(x.body).linesIterator.toVector) +
+      tools(session, x, "request", "request-exact", "") + bodyCode(x.body) +
       s"""<pre id="request-exact" hidden>${escape(x.body)}</pre>"""
 
   /** The status, the headers, the code view of the reply, and the buttons that copy and save it. A plain reply shows
@@ -92,12 +92,12 @@ object ExchangePage:
           val toggle = """<span class="group"><button data-reply="response" class="on">Response</button>""" +
             """<button data-reply="stream">Stream</button></span>"""
           tools(session, x, "reply", "reply-merged", toggle) + """<div class="replies show-response">""" +
-            s"""<div class="r-view r-response">${Highlight.code(laid.linesIterator.toVector)}</div>""" +
+            s"""<div class="r-view r-response">${Highlight.jsonCode(laid)}</div>""" +
             s"""<div class="r-view r-stream">${Highlight.code(x.replied)}</div></div>""" +
             exact + s"""<pre id="reply-merged" hidden>${escape(laid)}</pre>"""
         case None =>
-          val lines = if x.stream then x.replied else pretty(x.replied.mkString("\n")).linesIterator.toVector
-          tools(session, x, "reply", "reply-exact", "") + Highlight.code(lines) + exact
+          val body = if x.stream then Highlight.code(x.replied) else bodyCode(x.replied.mkString("\n"))
+          tools(session, x, "reply", "reply-exact", "") + body + exact
       facts.map((k, v) => s"<dt>${escape(k)}</dt><dd>${escape(v)}</dd>").mkString("<dl>", "", "</dl>") + views
 
   /** The row of buttons of a view: `before` (for example a toggle), the button that copies the hidden copy `copied`,
@@ -105,7 +105,8 @@ object ExchangePage:
     */
   private def tools(session: SessionId, x: Exchange, item: String, copied: String, before: String): String =
     val saved = s"/raw/${session.value}/x/${escape(x.id)}/$item?download=1"
-    s"""<p class="tools">$before<button data-copy="$copied">Copy</button> """ +
+    s"""<p class="tools">$before<label><input type="checkbox" name="wrap" checked> Wrap lines</label>""" +
+      s"""<button data-copy="$copied">Copy</button> """ +
       s"""<a class="button" href="$saved">Download</a></p>"""
 
   /** The diff of the text of the request of `target` and of `x` (`Chat.requestLines`), in parts with three lines around
@@ -140,5 +141,9 @@ object ExchangePage:
     s"""<div class="hunk"><div class="hunk-head">@@ −${h.fromA} +${h.fromB} @@</div>""" +
       s"""<pre class="diff">${lines.mkString}</pre></div>"""
 
-  /** `text` with indents when it is JSON, else as it is. */
-  private def pretty(text: String): String = Json.parse(text).fold(_ => text, JsonText.pretty)
+  /** The foldable view of a JSON body, or the recorded lines of any other body. */
+  private def bodyCode(text: String): String =
+    Json.parse(text).fold(
+      _ => Highlight.code(text.linesIterator.toVector),
+      value => Highlight.jsonCode(JsonText.pretty(value))
+    )

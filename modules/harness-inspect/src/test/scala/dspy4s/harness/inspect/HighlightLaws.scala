@@ -139,6 +139,26 @@ class HighlightLaws extends ScalaCheckSuite:
     assert(html.contains("""<span class="c" style="--i:4"><span class="t-num">1</span></span>"""), html)
   }
 
+  test("Inspect L20: nonempty JSON containers fold with their own closing line and original line numbers") {
+    val value = Json.Object(
+      "messages" -> Json.Array(Json.Object("text" -> Json.String("}<tag>[")), Json.Array()),
+      "empty"    -> Json.Object()
+    )
+    val formatted = JsonText.pretty(value)
+    val view      = Highlight.jsonCode(formatted)
+    val summary   = """<details class="json-node" open><summary class="ln">"""
+    assertEquals(view.sliding(summary.length).count(_ == summary), 3)
+    assertEquals(
+      """<span class="folded"> … ([^<]+)</span>""".r.findAllMatchIn(view).map(_.group(1)).toList,
+      List("}", "],", "},")
+    )
+    // Remove the disclosure markup to recover the expanded, numbered source exactly.
+    val expanded = view.replace(summary, """<div class="ln">""").replace("</summary>", "</div>")
+      .replace("</details>", "").replaceAll("""<span class="folded">[^<]+</span>""", "")
+    assertEquals(expanded, Highlight.code(formatted.linesIterator.toVector))
+    assert(!view.contains("<tag>"))
+  }
+
   // ── L26: the colors of Scala source ──
 
   property("Inspect L26: the pieces of Scala source, joined, give the text, and the HTML shows it with no markup") {

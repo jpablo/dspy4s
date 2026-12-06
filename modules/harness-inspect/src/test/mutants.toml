@@ -294,15 +294,15 @@ new = '<span class="t-${tint.toString.toLowerCase}">${t.text}</span>'
 name = "Mutant: the request view of an exchange shows the body on one line"
 [[mutant.edit]]
 file = "ExchangePage.scala"
-old = "Highlight.code(pretty(x.body).linesIterator.toVector)"
+old = "bodyCode(x.body)"
 new = "Highlight.code(Vector(x.body))"
 
 [[mutant]]
 name = "Mutant: the lines of the code view have no colors"
 [[mutant.edit]]
 file = "Highlight.scala"
-old = "${html(json(line.drop(indent)))}</span></div>"
-new = "${escape(line.drop(indent))}</span></div>"
+old = "html(json(line.drop(indent)))"
+new = "escape(line.drop(indent))"
 
 # ── The layout of the JSON view (5.3, law L19) ──
 
@@ -349,15 +349,15 @@ new = '''call ${effect.cell}</span>'''
 name = "Mutant: a line of the code view keeps its first spaces in its text"
 [[mutant.edit]]
 file = "Highlight.scala"
-old = "val indent = line.takeWhile(_ == ' ').length"
-new = "val indent = line.takeWhile(_ == '\\u0000').length"
+old = "line.takeWhile(_ == ' ').length"
+new = "line.takeWhile(_ == '\\u0000').length"
 
 [[mutant]]
 name = "Mutant: the numbers of the code view start at 0"
 [[mutant.edit]]
 file = "Highlight.scala"
-old = '<div class="ln"><span class="n">${i + 1}</span>'
-new = '<div class="ln"><span class="n">${i}</span>'
+old = '<span class="n">$number</span>'
+new = '<span class="n">${number - 1}</span>'
 
 [[mutant]]
 name = "Mutant: the copy button of a view names no hidden copy"
@@ -993,15 +993,15 @@ new = "val start = if done < 0 then -1 else -1"
 name = "Mutant: instructions: the task of the exchange page shows its raw text"
 [[mutant.edit]]
 file = "Instructions.scala"
-old = '''      case "task"                  => s"""<div class="md ptask">${Markdown.html(value)}</div>"""'''
-new = '''      case "task"                  => s"""<div class="md ptask">${escape(value)}</div>"""'''
+old = '''<div class="md ptask">${Markdown.html(value)}</div>'''
+new = '''<div class="md ptask">${escape(value)}</div>'''
 
 [[mutant]]
 name = "Mutant: instructions: a fixed field of the exchange page is not escaped"
 [[mutant.edit]]
 file = "Instructions.scala"
-old = '''      case _                       => s"""<pre class="ptext">${escape(value)}</pre>"""'''
-new = '''      case _                       => s"""<pre class="ptext">$value</pre>"""'''
+old = '''<pre class="ptext">${escape(value)}</pre>'''
+new = '''<pre class="ptext">$value</pre>'''
 
 [[mutant]]
 name = "Mutant: instructions: the exchange page shows no fixed field"
@@ -1072,15 +1072,15 @@ new = "(at > 0 && false)"
 name = "Mutant: framed: the end mark is lost"
 [[mutant.edit]]
 file = "Instructions.scala"
-old = "Framed(Instructions.trim(lines.take(first)), shown, ends.nonEmpty, rest)"
-new = "Framed(Instructions.trim(lines.take(first)), shown, ends.isEmpty, rest)"
+old = "Framed(sections.head._2, shown, ends.nonEmpty, rest)"
+new = "Framed(sections.head._2, shown, ends.isEmpty, rest)"
 
 [[mutant]]
 name = "Mutant: framed: the lead is lost"
 [[mutant.edit]]
 file = "Instructions.scala"
-old = "Framed(Instructions.trim(lines.take(first)), shown, ends.nonEmpty, rest)"
-new = "Framed(Instructions.trim(lines.take(0)), shown, ends.nonEmpty, rest)"
+old = "Framed(sections.head._2, shown, ends.nonEmpty, rest)"
+new = 'Framed("", shown, ends.nonEmpty, rest)'
 
 [[mutant]]
 name = "Mutant: framed: the text after the marker completed is lost"
@@ -1100,15 +1100,15 @@ new = '''if value.isEmpty then ""'''
 name = "Mutant: framed: the code of a reply has no colors"
 [[mutant.edit]]
 file = "Instructions.scala"
-old = '''case "apiReference" | "code" =>'''
-new = '''case "apiReference" | "x"    =>'''
+old = "Highlight.sourceHtml(CodeFence.body(value))"
+new = "escape(CodeFence.body(value))"
 
 [[mutant]]
 name = "Mutant: framed: the text of a reply shows no Markdown"
 [[mutant.edit]]
 file = "Instructions.scala"
-old = '''      case "text"                  => s"""<div class="md">${Markdown.html(value)}</div>"""'''
-new = '''      case "text"                  => s"""<div class="md">${escape(value)}</div>"""'''
+old = '''<div class="md">${Markdown.html(value)}</div>'''
+new = '''<div class="md">${escape(value)}</div>'''
 
 [[mutant]]
 name = "Mutant: framed: a user message shows no fields"

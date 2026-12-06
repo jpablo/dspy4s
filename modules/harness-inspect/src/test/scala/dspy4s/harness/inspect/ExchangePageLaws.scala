@@ -156,6 +156,8 @@ class ExchangePageLaws extends ScalaCheckSuite:
         )
           .foreach { case (view, (item, copied, exact)) =>
             assert(view.exists(_.contains("""<div class="code">""")), view)
+            assert(view.exists(_.contains("""<details class="json-node" open>""")), view)
+            assert(view.exists(_.contains("""<input type="checkbox" name="wrap" checked> Wrap lines""")), view)
             assert(view.exists(_.contains(s"""<button data-copy="$copied">Copy</button>""")), view)
             assert(view.exists(_.contains(s"""href="$raw/$item?download=1"""")), view)
             assert(view.exists(_.contains(s"""<pre id="$exact" hidden>""")), view)
@@ -171,12 +173,16 @@ class ExchangePageLaws extends ScalaCheckSuite:
           reply
         )
         assert(reply.exists(_.contains("""<pre id="reply-merged" hidden>""")), reply)
+        val stream = reply.flatMap(_.split("""class="r-view r-stream">""", 2).lift(1))
+          .map(_.split("""<pre id="reply-exact" """, 2).head)
+        assert(stream.exists(s => s.contains("data:") && !s.contains("""class="json-node"""")), stream)
         // A plain reply is already the reply with no stream, so it has no toggle.
         val (_, second) = get(inspector, s"/s/${session.value}/x/x2")
         val plain       = """(?s)<section class="x-view x-reply">(.*?)</section>""".r.findFirstMatchIn(second).map(_.group(1))
         assert(
           plain.exists(p =>
-            !p.contains("data-reply") && p.contains("""<button data-copy="reply-exact">Copy</button>""")
+            !p.contains("data-reply") && p.contains("""<details class="json-node" open>""") &&
+              p.contains("""<button data-copy="reply-exact">Copy</button>""")
           ),
           plain
         )
@@ -184,6 +190,22 @@ class ExchangePageLaws extends ScalaCheckSuite:
         val bar = """(?s)<header class="bar">(.*?)</header>""".r.findFirstMatchIn(page).map(_.group(1))
         assert(bar.exists(b => !b.contains("Raw:") && !b.contains("/raw/")), bar)
         assertEquals(get(inspector, s"/s/${session.value}/x/fake-none")._1, 404)
+      }
+    }
+  }
+
+  test("Inspect: invalid JSON in a recorded request or reply keeps its original lines") {
+    withRoot { root =>
+      val session = fixture(root)
+      val body    = "{\n  unfinished <tag> ["
+      val error   = "Gateway error\n]"
+      val rows    = Vector(request("bad", 1L, "policy", stream = false, body), plain("bad", error))
+      Files.writeString(ExchangeFile.pathOf(root, session), rows.map(_.print + "\n").mkString, UTF_8)
+      serving(root) { inspector =>
+        val (status, page) = get(inspector, s"/s/${session.value}/x/bad")
+        assertEquals(status, 200)
+        Vector(body, error).foreach(value => assert(page.contains(Highlight.code(value.linesIterator.toVector))))
+        assert(!page.contains("""<details class="json-node" """))
       }
     }
   }

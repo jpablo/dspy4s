@@ -154,12 +154,19 @@ vertical-align:1px;background:var(--muted)}
 .role-user .role::before{background:var(--good)}.role-assistant .role::before{background:var(--policy)}
 .role-tool .role::before{background:var(--leaf)}
 .code{font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin:4px 0;padding:8px 10px 8px 0;
-background:var(--code);border-radius:6px}
-.code .ln{display:grid;grid-template-columns:4.5em 1fr}
+background:var(--code);border-radius:6px;overflow-x:auto}
+.code .ln{display:grid;grid-template-columns:4.5em minmax(0,1fr)}
 .code .n{color:var(--muted);text-align:right;padding-right:1.2em;user-select:none}
 .code .c{white-space:pre-wrap;overflow-wrap:anywhere;padding-left:calc(var(--i) * 1ch + 4ch);text-indent:-4ch}
-.tools{display:flex;gap:6px;justify-content:flex-end;margin:6px 0 2px}
+.json-node>summary{position:relative;cursor:pointer}
+.json-node>summary::before{position:absolute;left:.35em;top:.45em}
+.json-node>summary:hover,.json-node>summary:focus-visible{background:var(--card)}
+.json-node[open]>summary .folded{display:none}
+.json-node .folded{color:var(--muted)}
+.x-view:has(>.tools input[name=wrap]:not(:checked)) .code .c{white-space:pre;overflow-wrap:normal}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;justify-content:flex-end;margin:6px 0 2px}
 .tools .group{display:flex;gap:4px;margin-right:auto}
+.tools label{display:inline-flex;align-items:center;gap:4px;color:var(--muted);font-size:12px;cursor:pointer}
 .replies.show-response .r-stream,.replies.show-stream .r-response{display:none}
 a.button{font-size:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:5px;
 padding:1px 8px;text-decoration:none}
@@ -267,7 +274,7 @@ border-radius:7px;padding:2px 9px;background:var(--card);margin:10px 0 8px}
 .bstep .bexchanges{color:var(--muted);font-size:11.5px}
 .bstep summary.c{cursor:pointer}
 .bstep .output-source{margin:4px 0;color:var(--muted);font-size:11.5px}
-.bstep details[data-output]>pre{height:16rem;overflow:auto}
+.bstep details[data-output]>pre{max-height:16rem;overflow:auto}
 .bstep pre mark{background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn)}
 .bfoot{font-size:12px;color:var(--muted);margin-top:4px}.bfoot button{font-size:11.5px}
 body.mode-chat details.prompt>summary.r{display:flex;justify-content:center;padding:0;margin:8px 0}

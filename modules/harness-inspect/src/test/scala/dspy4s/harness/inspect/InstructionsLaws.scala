@@ -206,6 +206,27 @@ class InstructionsLaws extends ScalaCheckSuite:
     forAllNoShrink(Gen.oneOf(text, words))(t => assertEquals(Framed.parse(t), None, t))
   }
 
+  test("Framed L28: a reply can put values on marker lines and quote a marker inside its Scala code") {
+    val source = s"  val example = \"\"\"\n[[ ## completed ## ]]\n\n$Reminder\n\"\"\"\n  println(example)"
+    val block  = s"```scala\n$source\n```"
+    val reply  = s"[[ ## text ## ]] Running.\n\n[[ ## code ## ]] $block\n\n[[ ## completed ## ]] Halt."
+    val parts  = Framed.parse(reply).getOrElse(fail("no fields"))
+    assertEquals(parts, Framed("", Vector("text" -> "Running.", "code" -> block), completed = true, rest = "Halt."))
+    val html = Framed.html(parts)
+    assert(html.contains(s"""<pre class="ptext">${Highlight.sourceHtml(source)}</pre>"""), html)
+    assert(html.contains("""<div class="fend">completed</div><div class="rest"><p>Halt.</p></div>"""), html)
+    assert(!html.contains("```"), html)
+  }
+
+  test("Framed L28: code with an incomplete fence or text outside the fence stays visible") {
+    val block = "```scala\nval a = 1\n```"
+    for value <- Vector("```scala\nval a = 1", s"$block\nmore", s"$block\n$block") do
+      assertEquals(
+        Instructions.fieldHtml("code", value),
+        s"""<pre class="ptext">${Highlight.sourceHtml(value)}</pre>"""
+      )
+  }
+
   property("Framed L28: the HTML of the fields has each name and each value, escaped") {
     forAllNoShrink(turns) { t =>
       val html = Framed.html(t.framed)

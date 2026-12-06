@@ -372,7 +372,9 @@ Four buttons select its view. A row of the tree links to the page.
     marker and the message has no tool call. `Framed.parse` reads the text as `FramedTurns` of the adapters writes
     it: a lead, each field with its value, the marker `completed`, and the reminder of the output fields at the end
     of a user message. Each field shows its name and its value: the `text` of the policy as Markdown, the `code` with
-    the colors of Scala, and each other field as its text. An empty value shows the word `empty`. The reminder is a
+    the colors of Scala, and each other field as its text. A field value can start on the marker line.
+    For example, `[[ ## completed ## ]] Halt.` shows `Halt.` under `completed`. When one fence encloses the code,
+    the Fields view shows only the source inside it. An empty value shows the word `empty`. The reminder is a
     gray note, and the `Raw` button shows the exact text.
   - `Chat.read` sends the request again through `OpenAiLanguageModel` on a transport that gives the recorded status,
     headers, and body or lines. So the view and the model read a reply on one path: the same parser of the stream, the
@@ -392,8 +394,9 @@ Four buttons select its view. A row of the tree links to the page.
     button copies the view that shows, and the Download link saves the exact stream.
 - **The code view** of the Request and Reply views is as an editor shows a JSON file (2026-11-12). Each line has its
   number and the colors of JSON. The rest of a line after its first spaces goes in a block with that indent, so a
-  long line, for example the system message, wraps under its own indent and not at the left edge. The first version
-  showed the body in one block of text, and a long string made a wall of text.
+  long line, for example the system message, wraps under its own indent. Clear `Wrap lines` to scroll horizontally
+  in Request, Response, or Stream. In a JSON body, select the arrow beside an object or array to fold or expand it.
+  The line numbers refer to the expanded JSON.
   - Each of the two views has a `Copy` button, which copies the exact text from a hidden copy, and a `Download` link
     (5.5). So the bar has no raw links. A first version had them, and a raw path in a browser shows the exact text
     with no layout.
@@ -516,7 +519,7 @@ with the selected turn. The changes:
   runs. The counts of tokens are short, for example `43.7k → 947`. In the chat view, a click on the line opens a short
   list of the steps (`Story.brief`). Each step shows the policy request before its parsed reply, then the code and
   its output on separate lines. Expand **Code** to see the full Scala source of that cell. Expand **Output** to
-  read the observation from the next step's recorded policy request in a fixed-height, scrollable panel.
+  read the observation from the next step's recorded policy request. The panel fits its content up to 16rem and then scrolls.
   The link opens that exchange. A cut note is highlighted at its place in the text. If the request or its
   observation is unavailable, the panel identifies the journal as the source and shows the recorded cell output.
   The output has ✓ or ✗. Requests for memory summaries and other model calls appear
