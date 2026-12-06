@@ -33,6 +33,15 @@ class LedgerLaws extends ScalaCheckSuite:
     assertEquals(got.made, Vector.empty)
   }
 
+  test("Ledger: readLines and grep with a value add their path to read, and fileSize does not") {
+    val got = ledgerOf(
+      call(0, "fileSize", path("/w/a.txt"), value) ++ call(1, "readLines", path("/w/b.txt"), value) ++
+        call(2, "grep", path("/w/c.txt"), value) ++ call(3, "grep", path("/w/d.txt"), EffectResult.Error("bad pattern"))
+    )
+    assertEquals(got.read, Vector("/w/b.txt", "/w/c.txt"))
+    assert(Vector("fileSize", "readLines", "grep").forall(readOnlyOps.contains))
+  }
+
   test(
     "Ledger: a write or an edit with a value or Unknown adds its path to made, and an error or a pending call does not"
   ) {

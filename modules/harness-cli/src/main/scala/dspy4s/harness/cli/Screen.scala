@@ -551,7 +551,8 @@ object Screen:
       kind match
         case "exec"     => s"ran ${count(same.size, "command")}"
         case "spawn"    => startedJobs(same)
-        case "read"     => s"read ${count(same.size, "file")}"
+        case "read"     => s"read ${count(filesOf(same), "file")}"
+        case "grep"     => s"searched ${count(filesOf(same), "file")}"
         case "write"    => s"wrote ${count(same.size, "file")}"
         case "edit"     => s"edited ${count(same.size, "file")}"
         case "ask"      => s"asked the model ${count(same.map(questions).sum, "question")}"
@@ -573,11 +574,19 @@ object Screen:
 
   private def kindOf(op: String): String =
     op match
+      case "readLines" | "fileSize"       => "read"
       case "llmQuery" | "llmQueryBatched" => "ask"
       case "rlm" | "rlmBatched"           => "rlm"
       case "load" | "keys"                => "load"
       case "stopJob" | "jobOutput"        => "jobs"
       case other                          => other
+
+  /** The number of the files of the file calls `calls`: one for each path, also for many calls of one file. */
+  private def filesOf(calls: Vector[CallView]): Int =
+    calls.map(_.args).map {
+      case Json.Object(fields) => fields.collectFirst { case ("path", Json.String(path)) => path }
+      case _                   => None
+    }.distinct.size
 
   /** The questions of a call to the model: the prompts of a batch, else one. */
   private def questions(call: CallView): Int =
@@ -595,11 +604,22 @@ object Screen:
       call.args match
         case Json.Object(fields) => fields.collectFirst { case (`name`, Json.String(text)) => text }.getOrElse("")
         case _                   => ""
-    def arg(name: String): String = oneLine(field(name), g)
+    def arg(name: String): String                = oneLine(field(name), g)
+    def number(name: String): Option[BigDecimal] =
+      call.args match
+        case Json.Object(fields) => fields.collectFirst { case (`name`, Json.Number(n)) => n }
+        case _                   => None
+    def range: String =
+      (number("from"), number("count")) match
+        case (Some(from), Some(n)) => s" lines $from-${from + n - 1}"
+        case _                     => ""
     call.op match
       case "exec"            => s"$$ ${arg("command")}"
       case "spawn"           => s"$$ ${arg("command")} ${g.dot} job ${jobName(call.id)}"
       case "read"            => s"read ${arg("path")}"
+      case "readLines"       => s"read ${arg("path")}$range"
+      case "fileSize"        => s"size of ${arg("path")}"
+      case "grep"            => s"grep ${arg("pattern")} in ${arg("path")}"
       case "write"           => s"write ${arg("path")}"
       case "edit"            => s"edit ${arg("path")}"
       case "llmQuery"        => "ask the model"

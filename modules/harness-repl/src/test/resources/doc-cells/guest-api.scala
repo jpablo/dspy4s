@@ -8,6 +8,24 @@ println(s"README.md has ${lines.size} lines")
 println(lines.filter(_.startsWith("#")).mkString("\n"))
 // --8<-- [end:read-and-count]
 
+// --8<-- [start:read-a-large-file]
+val log = "logs/app.log"
+println(s"$log has ${fileSize(log)} bytes")
+val errors = grep(log, "ERROR", 20)
+errors.foreach(hit => println(s"${hit.line}: ${hit.text}"))
+// The lines before and after the first error.
+println(readLines(log, (errors.head.line - 2).max(1), 5).mkString("\n"))
+// --8<-- [end:read-a-large-file]
+
+// --8<-- [start:read-in-parts]
+// Each part has at most 1000 lines and 100000 characters.
+def parts(from: Long, done: Vector[String]): Vector[String] =
+  val lines = readLines(log, from, 1000)
+  if lines.isEmpty then done else parts(from + lines.size, done :+ lines.mkString("\n"))
+val summaries = llmQueryBatched(parts(1, Vector.empty).map(part => s"List the failed requests in this log.\n\n$part"))
+println(summaries.mkString("\n"))
+// --8<-- [end:read-in-parts]
+
 // --8<-- [start:write-and-edit]
 write("notes/plan.md", "# Plan\n\n- read the build\n")
 edit("notes/plan.md", "- read the build\n", "- read the build\n- run the tests\n")

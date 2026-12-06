@@ -225,6 +225,28 @@ class ScreenLaws extends munit.FunSuite:
     )
   }
 
+  // The bounded calls of a large file (2026-12-06): a loop of readLines over one file reads one file.
+  test("Screen: the calls of a large file name the path, the lines and the pattern, and count each file once") {
+    val calls = Vector(
+      call(3, 0, "fileSize", "path"  -> text("app.log")),
+      call(3, 1, "readLines", "path" -> text("app.log"), "from"    -> Json.Number(1), "count"    -> Json.Number(1000)),
+      call(3, 2, "readLines", "path" -> text("app.log"), "from"    -> Json.Number(1001), "count" -> Json.Number(1000)),
+      call(3, 3, "grep", "path"      -> text("app.log"), "pattern" -> text("ERROR"), "max"       -> Json.Number(20))
+    )
+    val log =
+      Vector(at(1, 0, Entry.TurnStarted), at(2, 0, Entry.StepStarted(0)), at(3, 0, Entry.Acted("", "", Some("x")))) ++
+        calls.zipWithIndex.flatMap((c, i) => Vector(at(4L + 2 * i, 0, c), at(5L + 2 * i, 0, done(3, i, "ok")))) :+
+        at(30, 1_000, Entry.Observed("", CellOutcome.Ok, Map.empty))
+    assertEquals(printed(log).last, "  ▸ Read 1 file, searched 1 file · 1.0 s  #3")
+    val rows = printed(log, look.copy(detail = Detail.Full))
+    Vector(
+      "    ✓ size of app.log ·",
+      "    ✓ read app.log lines 1-1000 ·",
+      "    ✓ read app.log lines 1001-2000 ·",
+      "    ✓ grep ERROR in app.log ·"
+    ).foreach(start => assert(rows.exists(_.startsWith(start)), s"no row [$start] in\n${rows.mkString("\n")}"))
+  }
+
   // In the live session of 2026-11-15, the controller zoomed into a work session, and the screen showed "zoom 40". The
   // line did not show which session the controller read.
   test("Screen: a zoom into another session names that session, and a zoom of this session shows only the reference") {

@@ -10,8 +10,8 @@ mode of the session gives. Thus a call that the mode does not give does not comp
 ## The capabilities and the calls
 
 There are seven capabilities: `Files`, `Shell`, `Network`, `Llm`, `Store`, `Sessions` and `Children`. The bare type of
-a capability can only read. The type `T^` can also change something. For example, the bare `Files` gives `read`, and
-`Files^` also gives `write` and `edit`. Seven calls need no capability, and each cell can use them.
+a capability can only read. The type `T^` can also change something. For example, the bare `Files` gives `read`,
+`fileSize`, `readLines` and `grep`, and `Files^` also gives `write` and `edit`. Seven calls need no capability, and each cell can use them.
 
 | Call | Needs | What it does |
 |---|---|---|
@@ -23,6 +23,9 @@ a capability can only read. The type `T^` can also change something. For example
 | `command(line: String): String` | nothing | Runs a command of the terminal client for this session, and gives the text that the client shows for it. `/status`, `/config`, `/jobs`, `/reasoning` and `/goal` show a state at once. `/reasoning LEVEL`, `/goal set TEXT`, `/goal off` and `/inspect` change something, so the call waits for your approval (`/allow`). Each other command gives an error with the reason. See [The commands that the model runs](terminal-client.md#the-commands-that-the-model-runs). |
 | `manual(topic: String = ""): String` | nothing | Gives a part of this manual, for a question of the person about the harness. The empty topic gives the list of the pages and their parts. A page, for example `memory`, gives the start of the page and the list of its parts. A page and the title of one of its parts, for example `sessions/Scopes`, gives that part. A text that is longer than the output of a cell comes in pieces, and the end of each piece names the next one, for example `sessions/Scopes#2`. An unknown topic gives an error. |
 | `read(path: String): String` | `Files` | Gives the text of a file in UTF-8. A path is relative to the folder of the session. A file that does not exist, a path outside the folder, or a closed file such as `.env` gives an error. |
+| `fileSize(path: String): Long` | `Files` | Gives the size of a file in bytes. It reads no text. The path has the rules of `read`. |
+| `readLines(path: String, from: Long, count: Int): Vector[String]` | `Files` | Gives at most `count` lines of a file from the line `from`. The first line is 1. See [Large files](#large-files). |
+| `grep(path: String, pattern: String, max: Int = 100): Vector[Hit]` | `Files` | Gives at most `max` lines of a file that match the regular expression `pattern`. A `Hit` has the number of its line and its text. See [Large files](#large-files). |
 | `write(path: String, content: String): Unit` | `Files^` | Replaces the whole file, and makes the folders of the path. A read-only part such as `.git` gives an error. |
 | `edit(path: String, oldText: String, newText: String): Unit` | `Files^` | Replaces the one place of `oldText`. No place, or more than one place, gives an error, and the file does not change. |
 | `exec(command: String): String` | `Shell^`, `Files^` | Runs the command with `/bin/sh -c` in the folder of the session, waits for its end, and gives stdout and stderr as one text. |
@@ -70,6 +73,39 @@ A batch of queries is one call. Give the text that the model needs inside each p
 ```scala
 --8<-- "modules/harness-repl/src/test/resources/doc-cells/guest-api.scala:ask-a-model"
 ```
+
+## Large files
+
+`read` gives the whole file, and the journal records the whole text. For a large file, use the three calls that read
+a part. Each call keeps at most one line in memory, so the size of the file has no limit. The journal records only
+the small value of each call:
+
+- `fileSize` gives the size in bytes, and it reads no text.
+- `grep` finds the lines that match a regular expression, with their numbers.
+- `readLines` reads the lines near a line number.
+
+```scala
+--8<-- "modules/harness-repl/src/test/resources/doc-cells/guest-api.scala:read-a-large-file"
+```
+
+To work on all of a large file, read it in parts, and give each part to a model:
+
+```scala
+--8<-- "modules/harness-repl/src/test/resources/doc-cells/guest-api.scala:read-in-parts"
+```
+
+Each query uses one model call of the budget of the turn. So give the model only the parts that it needs, for
+example the parts that `grep` found.
+
+| Limit | Value | What happens |
+|---|---|---|
+| The lines of one `readLines` call, and the hits of one `grep` call | 1,000 | A higher `count` or `max` gives an error. |
+| The characters of one line | 2,000 | The line is cut, and its end tells the size of the line in bytes, for example `… [cut: the line has 52000 bytes]`. |
+| The characters of the lines of one call | 100,000 | The call gives fewer lines. Read the next part from `from + lines.size`. |
+| The bytes of one line that `grep` sees | 100,000 | The pattern does not see the rest of a longer line. |
+
+A line ends at `\n`. A `\r` before the `\n` is not part of the line. A line after the end of the file gives an
+empty `Vector`.
 
 ## Modes
 
@@ -195,5 +231,11 @@ The harness started a new REPL, because the REPL ran its limit of cells. These n
 
 3. Type `Start the command "sleep 5 && echo done" as a job with spawn, wait for it with waitJob, and show its output.`
    You must see a call line that starts with `$ sleep 5 && echo done`, and a reply with `done`.
+
+4. Make a large log file in the folder:
+   `seq -f %.0f 1 3000000 | awk '{ if ($1 % 500000 == 0) print "ERROR request " $1; else print "INFO request " $1 }' > big.log`.
+   Type `Use grep to find the ERROR lines of big.log, and show the 2 lines before the first one with readLines.` You
+   must see the call lines `grep ERROR in big.log` and `read big.log lines 499998-500000`, or near lines. The reply
+   names the requests 500000, 1000000, 1500000, 2000000, 2500000 and 3000000.
 
 Next: [The sandbox and approvals](sandbox.md).

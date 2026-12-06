@@ -16,9 +16,12 @@ class SandboxedShellLaws extends FunSuite:
   /** `exec` takes `Files^`, and the handler does not use it. */
   private given GuestFiles =
     new GuestFiles:
-      def read(path : String): String                                 = ""
-      def write(path: String, content: String): Unit                  = ()
-      def edit(path : String, oldText: String, newText: String): Unit = ()
+      def read(path     : String): String                                                          = ""
+      def fileSize(path : String): Long                                                            = 0L
+      def readLines(path: String, from   : Long, count    : Int): Vector[String]                   = Vector.empty
+      def grep(path     : String, pattern: String, max    : Int): Vector[dspy4s.harness.guest.Hit] = Vector.empty
+      def write(path    : String, content: String): Unit                                           = ()
+      def edit(path     : String, oldText: String, newText: String): Unit                          = ()
 
   private val parentEnv = Map(
     "PATH"          -> sys.env.getOrElse("PATH", "/usr/bin:/bin"),

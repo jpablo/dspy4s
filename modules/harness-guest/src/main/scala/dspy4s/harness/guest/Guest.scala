@@ -11,6 +11,16 @@ import caps.assumeSafe
 /** The files of the workspace. The bare `Files` can only read, and `Files^` can also write. */
 @assumeSafe trait Files extends Cap:
   def read(path: String): String
+
+  /** The size of the file in bytes. */
+  def fileSize(path: String): Long
+
+  /** At most `count` lines of the file from the line `from`, with the limits of `api.readLines`. */
+  def readLines(path: String, from: Long, count: Int): Vector[String]
+
+  /** At most `max` lines of the file that match `pattern`, with the limits of `api.grep`. */
+  def grep(path: String, pattern: String, max: Int): Vector[Hit]
+
   update def write(path: String, content: String): Unit
 
   /** Replaces the one place of `oldText` in the file with `newText`. A file where `oldText` occurs no time, or more
@@ -118,6 +128,10 @@ import caps.assumeSafe
 
 @assumeSafe object JobStatus
 
+/** A line of a file that `grep` found: the number of the line, from 1, and its text. */
+@assumeSafe final case class Hit(line: Long, text: String) derives Data
+@assumeSafe object Hit
+
 /** A guard needs a person for this call. The handler throws it before the call runs. Safe mode rejects its
   * constructor, so a cell cannot make one.
   */
@@ -146,6 +160,28 @@ final case class NeedsApproval(op: String, argument: String)
     * it. A missing file, a path outside the folder, and a closed file such as `.env` give an error.
     */
   def read(path: String)(using f: Files): String                                  = f.read(path)
+
+  /** The size of the file at `path` in bytes. The call reads no text, so it is fast for a file of each size. The path
+    * has the rules of `read`.
+    */
+  def fileSize(path: String)(using f: Files): Long                                = f.fileSize(path)
+
+  /** At most `count` lines of the file at `path` in UTF-8, from the line `from`. The first line has the number 1. Use
+    * it for a part of a large file, because `read` gives the whole file. The path has the rules of `read`. `count` is
+    * at most 1000. A line keeps at most 2000 characters, and the end of a cut line tells the size of the line in bytes.
+    * The lines of one call have at most 100000 characters, so a call can give fewer lines than `count`. The end of the
+    * file also gives fewer lines, and an empty Vector comes after the end. So read the next part from
+    * `from + lines.size`.
+    */
+  def readLines(path: String, from: Long, count: Int)(using f: Files): Vector[String] =
+    f.readLines(path, from, count)
+
+  /** The lines of the file at `path` that contain a match of the regular expression `pattern` of java.util.regex, in
+    * the order of the file. Each `Hit` has the number of its line and its text, with the limits of `readLines`. The
+    * search stops after `max` hits, or when the texts of the hits have 100000 characters. `max` is at most 1000. The
+    * pattern sees the first 100000 bytes of each line. Example: `grep("logs/app.log", "ERROR|WARN", 50)`.
+    */
+  def grep(path: String, pattern: String, max: Int = 100)(using f: Files): Vector[Hit] = f.grep(path, pattern, max)
 
   /** Writes `content` to the file at `path`, in UTF-8. The text replaces the whole file, and the call makes the folders
     * that the path needs. A path outside the folder, or in a read-only part such as `.git`, gives an error.

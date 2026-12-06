@@ -27,8 +27,11 @@ final class BlockingFiles extends Files:
         throw e
     s"the text of $path"
 
-  def write(path: String, content: String): Unit                  = ()
-  def edit(path : String, oldText: String, newText: String): Unit = ()
+  def fileSize(path : String): Long                                          = 0L
+  def readLines(path: String, from   : Long, count    : Int): Vector[String] = Vector.empty
+  def grep(path     : String, pattern: String, max    : Int): Vector[Hit]    = Vector.empty
+  def write(path    : String, content: String): Unit                         = ()
+  def edit(path     : String, oldText: String, newText: String): Unit        = ()
 
 /** The files of a test: each read gives a fixed text after `delayMillis`, and the writes go to a list. */
 final class FakeFiles(delayMillis: Long = 0L) extends Files:
@@ -39,6 +42,10 @@ final class FakeFiles(delayMillis: Long = 0L) extends Files:
     if delayMillis > 0 then Thread.sleep(delayMillis)
     reads = reads :+ path
     s"the text of $path"
+
+  def fileSize(path : String): Long                                      = 0L
+  def readLines(path: String, from   : Long, count: Int): Vector[String] = Vector(s"the line $from of $path")
+  def grep(path     : String, pattern: String, max: Int): Vector[Hit]    = Vector(Hit(1L, s"a line of $path"))
 
   def write(path: String, content: String): Unit                  = writes = writes :+ (path -> content)
   def edit(path : String, oldText: String, newText: String): Unit = writes = writes :+ (path -> s"$oldText>$newText")
@@ -58,6 +65,20 @@ final class MemoryFiles(initial: Map[String, String] = Map.empty) extends Files:
   @volatile var texts: Map[String, String] = initial
 
   def read(path: String): String = texts.getOrElse(path, throw IllegalArgumentException(s"no file $path"))
+
+  def fileSize(path: String): Long = read(path).getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong
+
+  /** The lines of the text with no limit: a line end at the end of the text starts no line. */
+  private def lines(path: String): Vector[String] =
+    val text = read(path)
+    if text.isEmpty then Vector.empty else text.stripSuffix("\n").split("\n", -1).toVector
+
+  def readLines(path: String, from: Long, count: Int): Vector[String] =
+    lines(path).slice(from.toInt - 1, from.toInt - 1 + count)
+
+  def grep(path: String, pattern: String, max: Int): Vector[Hit] =
+    val regex = java.util.regex.Pattern.compile(pattern)
+    lines(path).zipWithIndex.collect { case (line, i) if regex.matcher(line).find() => Hit(i + 1L, line) }.take(max)
 
   def write(path: String, content: String): Unit = texts = texts.updated(path, content)
 

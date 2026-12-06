@@ -1,6 +1,6 @@
 package dspy4s.harness
 
-import dspy4s.harness.guest.{Data, Delivery, Llm, Scope, SessionCard, SessionRef, Sessions, StrategyName}
+import dspy4s.harness.guest.{Data, Delivery, Hit, Llm, Scope, SessionCard, SessionRef, Sessions, StrategyName}
 import dspy4s.harness.kernel.*
 import dspy4s.harness.repl.Bindings
 import dspy4s.harness.sandbox.{HostList, Profiles}
@@ -283,7 +283,53 @@ class HandlerLaws extends FunSuite:
     assert(error.getMessage.contains("manual()"), error.getMessage)
   }
 
+  test("Recorded: fileSize, readLines and grep record the absolute path, their arguments and their values") {
+    withPlace { place =>
+      val j        = journal()
+      val recorder = Recorder(j)
+      recorder.startCell(inCell(j))
+      val bound =
+        recorded(Bindings(turn = JournalTurn(j, () => 5L), files = Some(files(place))), recorder, Some(place.root))
+      bound.files.foreach { f =>
+        f.write("log.txt", "one\nERROR two\nthree\n")
+        assertEquals(f.fileSize("log.txt"), 20L)
+        assertEquals(f.readLines("log.txt", 2, 2), Vector("ERROR two", "three"))
+        assertEquals(f.grep("log.txt", "ERROR", 5), Vector(Hit(2L, "ERROR two")))
+      }
+      val full    = place.root.toRealPath().resolve("log.txt").toString
+      val started = effects(j).collect { case Entry.EffectStarted(_, op, args) => op -> args }.drop(1)
+      assertEquals(
+        started,
+        Vector(
+          "fileSize"  -> Json.Object(("path", Json.String(full))),
+          "readLines" -> Json.Object(("path", Json.String(full)), ("from", Json.Number(2)), ("count", Json.Number(2))),
+          "grep"      -> Json.Object(("path", Json.String(full)), ("pattern", Json.String("ERROR")), ("max", Json.Number(5)))
+        )
+      )
+      val values = effects(j).collect { case Entry.EffectDone(_, EffectResult.Value(_, text)) => text }.drop(1)
+      assertEquals(values.head, "20")
+      assert(values(2).contains("ERROR two"), values.toString)
+    }
+  }
+
   // ── Files.local ──
+
+  test("Files: fileSize, readLines and grep have the rules of read") {
+    withPlace { place =>
+      val f = files(place)
+      assertEquals(f.readLines("a.txt", 1, 1), Vector("FAKE-A"))
+      assertEquals(f.grep("a.txt", "A$", 1).map(_.line), Vector(1L))
+      assertEquals(f.fileSize("a.txt"), 6L)
+      JFiles.createSymbolicLink(place.root.resolve("link"), place.outside.resolve("o.txt")): Unit
+      JFiles.createLink(place.root.resolve("hard.txt"), place.outside.resolve("o.txt")): Unit
+      val closed = Vector("../outside/o.txt", place.outside.resolve("o.txt").toString, "link", "hard.txt", ".env")
+      closed.foreach { path =>
+        intercept[RuntimeException](f.fileSize(path)): Unit
+        intercept[RuntimeException](f.readLines(path, 1, 1)): Unit
+        intercept[RuntimeException](f.grep(path, "FAKE", 1)): Unit
+      }
+    }
+  }
 
   test("Files: read, write and edit work under the root") {
     withPlace { place =>

@@ -40,10 +40,10 @@ object LedgerState:
 
 /** The ledger as a fold of the journal (11: Derived, a pure `Fold`).
   *
-  *   - An effect counts at its `EffectDone`. A `read` with a value adds its `path` to `read`. A `write` or an `edit`
-  *     with a value or with `Unknown` adds its `path` to `made`, because a cut write can have changed the file. An
-  *     `exec` or a `spawn` with a value or with `Unknown` adds one command. An error or a pending call counts for
-  *     nothing.
+  *   - An effect counts at its `EffectDone`. A `read`, a `readLines` or a `grep` with a value adds its `path` to
+  *     `read`. A `write` or an `edit` with a value or with `Unknown` adds its `path` to `made`, because a cut write can
+  *     have changed the file. An `exec` or a `spawn` with a value or with `Unknown` adds one command. An error or a
+  *     pending call counts for nothing.
   *   - `ScopeRecorded` sets `head` and `clean`. `Released` adds its step.
   *   - Each other entry changes nothing.
   *
@@ -74,7 +74,8 @@ private def counted(ledger: Ledger, call: OpenCall, result: EffectResult): Ledge
     case _                        => false
   val touched = done || result == EffectResult.Unknown
   call.op match
-    case "read" if done              => pathArg(call.args).fold(ledger)(p => ledger.copy(read = once(ledger.read, p)))
+    case "read" | "readLines" | "grep" if done =>
+      pathArg(call.args).fold(ledger)(p => ledger.copy(read = once(ledger.read, p)))
     case "write" | "edit" if touched => pathArg(call.args).fold(ledger)(p => ledger.copy(made = once(ledger.made, p)))
     case "exec" | "spawn" if touched => ledger.copy(commands = ledger.commands + 1)
     case _                           => ledger

@@ -1,11 +1,11 @@
 package dspy4s.harness
 
-import dspy4s.harness.guest.{Children, Data, Delivery, Files, JobId, JobStatus, Llm, Scope, SessionCard, SessionRef}
-import dspy4s.harness.guest.{Sessions, Shell, StrategyName, Store, Turn}
+import dspy4s.harness.guest.{Children, Data, Delivery, Files, Hit, JobId, JobStatus, Llm, Scope, SessionCard}
+import dspy4s.harness.guest.{SessionRef, Sessions, Shell, StrategyName, Store, Turn}
 import dspy4s.harness.kernel.{EffectId, EffectResult, Owner, Running}
 import dspy4s.harness.kernel.Moves.*
 import dspy4s.harness.repl.Bindings
-import dspy4s.harness.sandbox.{Layout, Profile}
+import dspy4s.harness.sandbox.{FileParts, Layout, Profile}
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.json.Json
 
@@ -126,6 +126,13 @@ final class LocalFiles(root: Path, profile: Profile, names: Set[String]) extends
     val stream = JFiles.newInputStream(readable(path), LinkOption.NOFOLLOW_LINKS)
     try String(stream.readAllBytes(), UTF_8)
     finally stream.close()
+
+  def fileSize(path: String): Long = FileParts.size(readable(path), path)
+
+  def readLines(path: String, from: Long, count: Int): Vector[String] =
+    FileParts.lines(readable(path), path, from, count)
+
+  def grep(path: String, pattern: String, max: Int): Vector[Hit] = FileParts.grep(readable(path), path, pattern, max)
 
   def write(path: String, content: String): Unit =
     val target = writable(path)
@@ -323,7 +330,19 @@ def recorded(
     ,
     files = bindings.files.map { inner =>
       new Files:
-        def read(p: String): String                 = recorder.call("read", args("path" -> text(path(p))))(inner.read(p))
+        def read(p: String): String   = recorder.call("read", args("path" -> text(path(p))))(inner.read(p))
+        def fileSize(p: String): Long =
+          recorder.call("fileSize", args("path" -> text(path(p))))(inner.fileSize(p))
+        def readLines(p: String, from: Long, count: Int): Vector[String] =
+          recorder.call(
+            "readLines",
+            args("path" -> text(path(p)), "from" -> Json.Number(from), "count" -> Json.Number(count))
+          )(inner.readLines(p, from, count))
+        def grep(p: String, pattern: String, max: Int): Vector[Hit] =
+          recorder.call(
+            "grep",
+            args("path" -> text(path(p)), "pattern" -> text(pattern), "max" -> Json.Number(max))
+          )(inner.grep(p, pattern, max))
         def write(p: String, content: String): Unit =
           recorder.call("write", args("path" -> text(path(p)), "content" -> text(content)))(inner.write(p, content))
         def edit(p: String, oldText: String, newText: String): Unit =

@@ -367,6 +367,9 @@ final case class Logged(seq: Long, meta: Meta, entry: Entry) derives Schema, Can
 /** The operations that change nothing outside the session (4.1). Each other operation flushes, so a new one is safe. */
 val readOnlyOps: Set[String] = Set(
   "read",
+  "fileSize",
+  "readLines",
+  "grep",
   "keys",
   "load",
   "sessions",

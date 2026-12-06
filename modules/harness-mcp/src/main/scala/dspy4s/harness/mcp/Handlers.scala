@@ -1,7 +1,7 @@
 package dspy4s.harness.mcp
 
 import dspy4s.harness.guest.*
-import dspy4s.harness.sandbox.Layout
+import dspy4s.harness.sandbox.{FileParts, Layout}
 import zio.blocks.schema.json.Json
 
 import java.nio.charset.StandardCharsets.UTF_8
@@ -31,9 +31,13 @@ final class DirectoryFiles(root: Path, hidden: Vector[Path], names: Set[String])
     hidden.exists(path.startsWith) ||
       path.startsWith(base) && base.relativize(path).asScala.exists(part => Layout.isSecretName(part.toString, names))
 
-  def read(path : String): String                                 = JFiles.readString(readable(path), UTF_8)
-  def write(path: String, content: String): Unit                  = readOnly("write")
-  def edit(path : String, oldText: String, newText: String): Unit = readOnly("edit")
+  def read(path    : String): String                                  = JFiles.readString(readable(path), UTF_8)
+  def fileSize(path: String): Long                                    = FileParts.size(readable(path), path)
+  def readLines(path: String, from: Long, count: Int): Vector[String] =
+    FileParts.lines(readable(path), path, from, count)
+  def grep(path : String, pattern: String, max    : Int): Vector[Hit] = FileParts.grep(readable(path), path, pattern, max)
+  def write(path: String, content: String): Unit                      = readOnly("write")
+  def edit(path : String, oldText: String, newText: String): Unit     = readOnly("edit")
 
   private def readOnly(op: String): Nothing = throw UnsupportedOperationException(s"$op: this workspace is read-only")
 

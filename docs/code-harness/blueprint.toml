@@ -1515,6 +1515,15 @@ uses = ["data"]
 text = "Running, Exited, Stopped or Lost."
 
 [[node]]
+id = "hit"
+group = "guest-api"
+kind = "data"
+name = "Hit"
+ref = "5.1"
+uses = ["data"]
+text = "A line of a file that grep found: the number of the line, from 1, and its text. A proposal of 2026-12-06 for large files: section 5.1 has no grep."
+
+[[node]]
 id = "needs-approval"
 group = "guest-api"
 kind = "data"
@@ -1531,8 +1540,8 @@ kind = "data"
 name = "Files"
 ref = "5.1"
 spec = true
-uses = ["cap"]
-text = "read, write, and edit(path, oldText, newText). The edit signature is a proposal: section 5.1 names edit and gives no signature."
+uses = ["cap", "hit"]
+text = "read, write, and edit(path, oldText, newText). The edit signature is a proposal: section 5.1 names edit and gives no signature. The bare Files also gives fileSize, readLines and grep, which read a part of a large file (a proposal of 2026-12-06)."
 
 [[node]]
 id = "shell"
@@ -1610,7 +1619,7 @@ ops = ["now", "input"]
 ref = "5.1"
 spec = true
 uses = ["files", "shell", "network", "llm", "store", "sessions", "children", "data", "job-id", "job-status", "turn",
-        "session-ref", "session-card", "scope", "strategy-name"]
+        "session-ref", "session-card", "scope", "strategy-name", "hit"]
 text = "The functions that a cell calls. Each one takes its capability as a given, so the mode limits what compiles."
 
 # ── Phase 2: the REPL (6). harness-repl uses the kernel: a cell gives a CellOutcome (decision of 2026-11-09). ──────
@@ -2436,9 +2445,9 @@ id = "local-files"
 group = "handlers"
 kind = "data"
 name = "LocalFiles"
-ops = ["read", "write", "edit"]
+ops = ["read", "fileSize", "readLines", "grep", "write", "edit"]
 ref = "5.3"
-uses = ["files", "profile", "layout"]
+uses = ["files", "profile", "layout", "file-parts", "hit"]
 proof_uses = ["profile"]
 text = "Files.local(root) of 5.3: the real files under the root, with the rules of the profile. A hidden path, and a file with a secret name that exists, can be neither read nor written. A path outside the root is an error, also through a symbolic link."
 
@@ -6056,3 +6065,39 @@ name = "ModelPicker:"
 ref = "10.6"
 uses = ["model-picker", "editor-console"]
 text = "The picker starts on the model of the session. After each key, the selection is a shown model in the window, and Enter gives that model. On a terminal, the keys pick a model, and the terminal gets its modes back. The line editor prints no text into the rows of the picker."
+
+# ── The bounded reads of a large file (2026-12-06) ─────────────────────────────────────────────────────────────────
+
+[[group]]
+id = "file-parts"
+phase = "p7"
+module = "harness-sandbox"
+file = "FileParts.scala"
+title = "The bounded reads of a large file"
+
+[[node]]
+id = "file-parts"
+group = "file-parts"
+kind = "data"
+name = "FileParts"
+ops = ["size", "lines", "grep"]
+ref = "5.3"
+uses = ["hit"]
+text = "fileSize, readLines and grep for a file of each size. A call keeps at most one line of ScanBytes bytes in memory, and it gives at most MaxLines lines and TotalChars characters, so the journal records a small value. A line keeps at most LineChars characters, and a note tells the size of a cut line in bytes. An interrupt stops a scan, also inside a regular expression. LocalFiles and the files of the MCP server use it after the checks of the path."
+
+[[group]]
+id = "file-parts-laws"
+phase = "p7"
+module = "harness-sandbox"
+file = "FilePartsLaws.scala"
+where = "tests"
+title = "The laws of the bounded reads of a large file"
+
+[[node]]
+id = "law-file-parts"
+group = "file-parts-laws"
+kind = "law"
+name = "FileParts:"
+ref = "5.3"
+uses = ["file-parts", "hit"]
+text = "readLines gives the lines from from, in order, and grep gives the number and the text of each line with a match, as a split of the text gives them. A line across the buffer of the scan is whole. A cut line keeps no part of a character, and the note tells its size in bytes. The lines of one call stop at TotalChars, and the next call goes on. A bad argument, a bad pattern and a folder give an error. An interrupt stops a pattern that takes a very long time."

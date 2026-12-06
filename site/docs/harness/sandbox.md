@@ -1,8 +1,8 @@
 # The sandbox and approvals
 
 Each command of a cell (`exec` or `spawn`) runs in an OS sandbox. On macOS the sandbox is Seatbelt
-(`/usr/bin/sandbox-exec`). On Linux it is bubblewrap (`bwrap`) with a seccomp filter. The file calls `read`, `write`
-and `edit` start no process, but they use the same rules.
+(`/usr/bin/sandbox-exec`). On Linux it is bubblewrap (`bwrap`) with a seccomp filter. The file calls `read`,
+`fileSize`, `readLines`, `grep`, `write` and `edit` start no process, but they use the same rules.
 
 The guard checks each call of the guest API before the call runs. A guard rule can stop a call until the person
 approves it with `/allow`.

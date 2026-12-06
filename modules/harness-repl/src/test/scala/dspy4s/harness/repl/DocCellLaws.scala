@@ -105,7 +105,9 @@ object DocCellLaws:
   val workspace: Map[String, String] = Map(
     "README.md"                 -> "# app\n\nA small Scala 3 app.\n\nRun it with `sbt run`.\n",
     "build.sbt"                 -> "scalaVersion := \"3.10.1\"\n\nname := \"app\"\n",
-    "src/main/scala/Main.scala" -> "@main def hello(): Unit =\n  println(\"hello\")\n"
+    "src/main/scala/Main.scala" -> "@main def hello(): Unit =\n  println(\"hello\")\n",
+    "logs/app.log"              ->
+      "10:00:01 INFO start\n10:00:02 INFO request 17\n10:00:03 ERROR request 17 failed: timeout\n10:00:04 INFO end\n"
   )
 
   /** A handler for each capability. The mode decides which of them the REPL binds. */

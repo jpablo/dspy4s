@@ -87,6 +87,9 @@ class ApiReferenceLaws extends munit.FunSuite:
   test("ApiReference: a definition that goes takes its doc comment, and a trait that goes takes its members") {
     val reference = ApiReference(Mode.readOnly.copy(llm = Access.None, sessions = Access.None))
     assert(reference.contains("def read(path: String): String"), reference)
+    // The bounded calls of a large file need only the bare Files, so a read-only mode has them (2026-12-06).
+    Vector("def fileSize(path: String)", "def readLines(path: String, from: Long, count: Int)", "def grep(path: String")
+      .foreach(text => assert(reference.contains(text), s"the reference has no $text"))
     Vector("Replaces the one place", "def edit", "Commands in the workspace", "def exec", "Starts a job", "def spawn")
       .foreach(text => assert(!reference.contains(text), s"the reference holds $text"))
   }

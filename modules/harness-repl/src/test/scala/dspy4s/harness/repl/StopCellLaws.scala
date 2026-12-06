@@ -66,8 +66,11 @@ class StopCellLaws extends munit.FunSuite:
         entered.countDown()
         Thread.sleep(60_000)
         ""
-      def write(path: String, content: String): Unit                  = ()
-      def edit(path : String, oldText: String, newText: String): Unit = ()
+      def fileSize(path : String): Long                                          = 0L
+      def readLines(path: String, from   : Long, count    : Int): Vector[String] = Vector.empty
+      def grep(path     : String, pattern: String, max    : Int): Vector[Hit]    = Vector.empty
+      def write(path    : String, content: String): Unit                         = ()
+      def edit(path     : String, oldText: String, newText: String): Unit        = ()
     val r = ScalaRepl(readFiles, Bindings(FakeTurn(), files = Some(slow)), "", 60.seconds)
     try
       val result = AtomicReference[CellRun]()

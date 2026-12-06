@@ -115,6 +115,9 @@ private val reserved = Set(
 /** The names of the guest API. An input with one of these names would hide the function. */
 private val apiNames = Set(
   "read",
+  "fileSize",
+  "readLines",
+  "grep",
   "write",
   "edit",
   "exec",

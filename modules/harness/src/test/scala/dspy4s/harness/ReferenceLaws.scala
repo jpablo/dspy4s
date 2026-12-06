@@ -150,9 +150,12 @@ object ReferenceLaws:
       def command(line: String): String       = ???
     ,
     files = Some(new Files:
-      def read(path : String): String                                 = ???
-      def write(path: String, content: String): Unit                  = ???
-      def edit(path : String, oldText: String, newText: String): Unit = ???),
+      def read(path     : String): String                                                          = ???
+      def fileSize(path : String): Long                                                            = ???
+      def readLines(path: String, from   : Long, count    : Int): Vector[String]                   = ???
+      def grep(path     : String, pattern: String, max    : Int): Vector[dspy4s.harness.guest.Hit] = ???
+      def write(path    : String, content: String): Unit                                           = ???
+      def edit(path     : String, oldText: String, newText: String): Unit                          = ???),
     shell = Some(new Shell:
       def exec(command : String)(using Files): String                            = ???
       def spawn(command: String, report   : Boolean = false)(using Files): JobId = ???

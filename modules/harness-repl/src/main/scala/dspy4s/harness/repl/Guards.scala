@@ -66,9 +66,13 @@ private final class GatedTurn(inner: Turn, gate: CallGate) extends Turn:
   def command(line: String): String       = gate("command")(inner.command(line))
 
 private final class GatedFiles(inner: Files, gate: CallGate) extends Files:
-  def read(path : String): String                                = gate("read")(inner.read(path))
-  def write(path: String, content: String): Unit                 = gate("write")(inner.write(path, content))
-  def edit(path: String, oldText: String, newText: String): Unit =
+  def read(path    : String): String                                  = gate("read")(inner.read(path))
+  def fileSize(path: String): Long                                    = gate("fileSize")(inner.fileSize(path))
+  def readLines(path: String, from: Long, count: Int): Vector[String] =
+    gate("readLines")(inner.readLines(path, from, count))
+  def grep(path : String, pattern: String, max: Int): Vector[Hit] = gate("grep")(inner.grep(path, pattern, max))
+  def write(path: String, content: String): Unit                  = gate("write")(inner.write(path, content))
+  def edit(path: String, oldText: String, newText: String): Unit  =
     gate("edit")(inner.edit(path, oldText, newText))
 
 private final class GatedShell(inner: Shell, gate: CallGate) extends Shell:
