@@ -730,7 +730,7 @@ new = "if fresh.seq >= 0 || fresh.seq <= now.replayed =>"
 name = "Mutant: a message of the person in a replay keeps its control characters and its lines"
 [[mutant.edit]]
 file = "Screen.scala"
-old = "def typed(text: String, glyphs: Glyphs): Vector[Row] = marked(glyphs.prompt, Tone.Accent, text)"
+old = "def typed(text: String, glyphs: Glyphs): Vector[Row] = marked(glyphs.prompt, Tone.InputMark, text, Tone.Input)"
 new = 'def typed(text: String, glyphs: Glyphs): Vector[Row] = Vector(Row(Vector(Span(s"${glyphs.prompt} ", Tone.Accent), Span(text, Tone.Plain))))'
 
 # ── The lines of the models and the providers (docs/code-harness/PROVIDERS.md, 6) ──

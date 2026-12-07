@@ -282,7 +282,9 @@ Each phase keeps the script mode as it is: plain lines, with no live block and n
 
 ### 9.1 Colors and glyphs
 
-- Only the 16 ANSI colors, so each terminal theme works. `NO_COLOR` turns the colors off.
+- The tones use the 16 ANSI colors. Each line of user input has a background across the terminal. The client moves
+  the terminal background color by 5 percent toward white on a dark terminal or toward black on a light terminal.
+  `NO_COLOR` turns the colors off.
 - Green for `✓`, red for `✗` and errors, yellow for `⚠` and the approval card, dim for the reasoning, the output, the
   hints and the times, and one accent (cyan) for `›` and `●`.
 - An ASCII set for a terminal with no Unicode, as in ATC: `*` for `●`, `+` for `✓`, `x` for `✗`, `!` for `⚠`, `>`

@@ -71,7 +71,11 @@ class ResumeLaws extends munit.FunSuite:
     Cli.loop(PastHandle(past, state), console, script = false, desk = None, home = "/fake/home"): Unit
     val text = console.printed.asScala.mkString("\n")
     assert(inOrder(text), text)
-    Vector("FAKE-ASK-1", "FAKE-ASK-2").foreach(ask => assertEquals(count(text, ask), 1, text))
+    val lines = text.linesIterator.toVector
+    Vector("FAKE-ASK-1", "FAKE-ASK-2").foreach { ask =>
+      assertEquals(count(text, ask), 1, text)
+      assert(lines.sliding(2).contains(Vector("", s"› $ask")), text)
+    }
   }
 
   test("Resume: a message that the person types after the start does not print again") {
@@ -89,11 +93,13 @@ class ResumeLaws extends munit.FunSuite:
     Cli.loop(PastHandle(past, state), BufferedReader(StringReader("/quit\n")), PrintStream(out, true, UTF_8)): Unit
     val lines = String(out.toByteArray, UTF_8).linesIterator.toVector
     assert(lines.contains("› FAKE-ASK-1") && lines.contains("› FAKE-ASK-2"), lines.mkString("\n"))
-    // A rich console gets the mark in the accent tone, as the editor shows it. A control character goes, and each other
-    // line of the message comes after two spaces, as a line after a `\`.
+    // The prompt mark and both lines use the input background. The second line starts with two spaces.
     assertEquals(
       Screen.typed("FAKE\u001b]0;T\u0007-ASK\r\nFAKE-NEXT", Glyphs.unicode),
-      Vector(Row(Vector(Span("› ", Tone.Accent), Span("FAKE]0;T-ASK", Tone.Plain))), Row.of("  FAKE-NEXT"))
+      Vector(
+        Row(Vector(Span("› ", Tone.InputMark), Span("FAKE]0;T-ASK", Tone.Input))),
+        Row.of("  FAKE-NEXT", Tone.Input)
+      )
     )
     assertEquals(Screen.typed("FAKE-ASK", Glyphs.ascii).map(_.plain), Vector("> FAKE-ASK"))
   }

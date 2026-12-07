@@ -899,7 +899,8 @@ private final class View(
           val (next, out) = Screen.after(now.screen.get, fresh, shown)
           now.screen.set(next)
           val modelRows = changed.map(text => Vector(Row.of(s"  ${shown.glyphs.arrow} ${printable(text)}", Tone.Dim)))
-          printRows(typed ++ modelRows.getOrElse(out))
+          val inputRows = if typed.isEmpty then typed else Row.of("") +: typed
+          printRows(inputRows ++ modelRows.getOrElse(out))
         case None =>
           if typed.nonEmpty then print(typed.map(_.plain).mkString("\n"))
           changed.fold(entryText(fresh, shown.reasoning))(Some(_)).foreach(print)

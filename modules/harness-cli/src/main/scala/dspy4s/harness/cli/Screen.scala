@@ -10,7 +10,7 @@ import zio.blocks.schema.json.Json
   * is the tone of the inline code of the Markdown of the model (CLI_SCREEN.md, 15).
   */
 enum Tone derives CanEqual:
-  case Plain, Dim, Accent, Good, Bad, Warn, Code
+  case Plain, Dim, Accent, Good, Bad, Warn, Code, Input, InputMark
 
 /** A mark of the style of a span, apart from its tone: the styles of the Markdown of the model (CLI_SCREEN.md, 15). The
   * console gives each mark an attribute of the terminal, also with `NO_COLOR`.
@@ -231,13 +231,11 @@ object Screen:
         (screen, Vector(Row.of(s"  $glyph ${printable(proof.words)}", tone)))
       case _ => (screen, Vector.empty)
 
-  /** The rows of a message of the person in a replay (the report of 2026-12-03): the line that the person typed, as the
-    * editor showed it. The prompt mark `glyphs.prompt` in the accent tone comes before the first line, and each other
-    * line comes after two spaces, as a line after a `\`. The text goes through `printable`, so it sends no control
-    * character, and each line of the text starts with the mark or with the two spaces. `after` gives no such row,
-    * because in the live feed the terminal already shows the line.
+  /** The rows of a message of the person in a replay. The first line starts with the prompt mark, and each other line
+    * starts with two spaces. All the rows use the input background. The text goes through `printable`, which removes
+    * control characters. In the live feed, the editor already shows these rows.
     */
-  def typed(text: String, glyphs: Glyphs): Vector[Row] = marked(glyphs.prompt, Tone.Accent, text)
+  def typed(text: String, glyphs: Glyphs): Vector[Row] = marked(glyphs.prompt, Tone.InputMark, text, Tone.Input)
 
   /** The live block at `nowMillis`, for the session in `state`, with the activity of the host. A step with no `Acted`
     * shows `draft`, the text that the model writes now (CLI_SCREEN.md, 13).
@@ -413,10 +411,10 @@ object Screen:
       if i > 0 && row.spans.isEmpty then row else Row(MarkdownRows.compact(mark +: row.spans))
     }
 
-  /** `text` with `glyph` in `tone` before its first line, and each other line after two spaces. */
-  private def marked(glyph: String, tone: Tone, text: String): Vector[Row] =
+  /** `text` with `glyph` in `tone` before its first line, and each other line after two spaces in `textTone`. */
+  private def marked(glyph: String, tone: Tone, text: String, textTone: Tone = Tone.Plain): Vector[Row] =
     printable(text.strip).linesIterator.toVector.zipWithIndex.map { (line, i) =>
-      if i == 0 then Row(Vector(Span(s"$glyph ", tone), Span(line, Tone.Plain))) else Row.of("  " + line)
+      if i == 0 then Row(Vector(Span(s"$glyph ", tone), Span(line, textTone))) else Row.of("  " + line, textTone)
     }
 
   private def askedRows(seq: Long, rule: GuardRule, g: Glyphs): Vector[Row] =

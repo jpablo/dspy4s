@@ -3,7 +3,7 @@ package dspy4s.harness.cli
 import dspy4s.harness.host.HostSupport.withRoot
 import org.jline.terminal.{Attributes, Size, Terminal}
 import org.jline.terminal.impl.{DumbTerminal, ExternalTerminal}
-import org.jline.utils.{Curses, InfoCmp}
+import org.jline.utils.{Curses, InfoCmp, ScreenTerminal}
 
 import java.io.{BufferedReader, ByteArrayInputStream, ByteArrayOutputStream, PipedInputStream, PipedOutputStream}
 import java.io.{InputStream, OutputStream, PrintStream, StringReader}
@@ -233,6 +233,19 @@ class ConsoleLaws extends munit.FunSuite:
   /** What a person sees after the output `out`. */
   private def seen(out: ByteArrayOutputStream): Vector[String] = FakeScreen.of(out.toString(UTF_8), 80, 24)
 
+  private def shadedRow(out: ByteArrayOutputStream, prefix: String): Boolean =
+    val screen = ScreenTerminal(80, 24)
+    screen.write(out.toString(UTF_8)): Unit
+    val cells = Array.ofDim[Long](80 * 24)
+    screen.dump(cells, null)
+    cells.grouped(80).exists { row =>
+      val text  = row.map(cell => ScreenTerminal.cellCodePoint(cell).toChar).mkString
+      val shade = ScreenTerminal.cellBackground(row.head)
+      text.startsWith(prefix) && row.forall(cell =>
+        ScreenTerminal.cellHasBackground(cell) && ScreenTerminal.cellBackground(cell) == shade
+      )
+    }
+
   /** Runs `body` with an editor on a terminal of 80 columns, with the live block `live`, while a read waits. The
     * terminal shows `before` first, so a law can put the prompt at the bottom of the window.
     */
@@ -261,8 +274,8 @@ class ConsoleLaws extends munit.FunSuite:
       val shown = seen(out)
       val first = shown.indexWhere(_.contains("FAKE-ROW-A"))
       assertEquals(
-        shown.slice(first, first + 5).map(_.take(14)),
-        Vector("  FAKE-ROW-A", "  FAKE-ROW-B", "  FAKE-ROW-C", "─" * 14, "›")
+        shown.slice(first, first + 6).map(_.take(14)),
+        Vector("  FAKE-ROW-A", "  FAKE-ROW-B", "  FAKE-ROW-C", "─" * 14, "", "›")
       )
       live.set(busy("  FAKE-ROW-Z"))
       def old(rows: Vector[String]) = rows.exists(r => r.contains("FAKE-ROW-A") || r.contains("FAKE-ROW-B"))
@@ -290,7 +303,8 @@ class ConsoleLaws extends munit.FunSuite:
       val rule = shown.indexWhere(_.startsWith("─"))
       assertEquals(shown.count(_.startsWith("─")), 1, shown.mkString("\n"))
       assert(rule > 0 && shown(rule - 1) == "  FAKE-TICK-8", shown.mkString("\n"))
-      assert(shown.lift(rule + 1).exists(_.startsWith("›")), shown.mkString("\n"))
+      assertEquals(shown.lift(rule + 1), Some(""), shown.mkString("\n"))
+      assert(shown.lift(rule + 2).exists(_.startsWith("›")), shown.mkString("\n"))
       assertEquals(shown.last, "  FAKE-FOOTER", shown.mkString("\n"))
       // The rows above the rule are the last rows of the block, in their order, with no row twice.
       val rows = shown.take(rule - 1).filter(_.contains("FAKE-ROW"))
@@ -299,17 +313,54 @@ class ConsoleLaws extends munit.FunSuite:
     }
   }
 
-  test("CLI editor: Enter keeps only the line of the person in the history, with no live block") {
+  test("CLI editor: Enter keeps a blank line and the line of the person in the history") {
     val live = AtomicReference(busy("  FAKE-ROW-A", "  FAKE-ROW-B"))
-    editing(live) { (_, writer, out, got) =>
+    editing(live) { (console, writer, out, got) =>
       assert(soon(seen(out).exists(_.contains("FAKE-ROW-B"))), seen(out).mkString("\n"))
+      console.print("Previous output")
       writer.write("hi\r".getBytes(UTF_8))
       writer.flush()
       assert(soon(got.get == Typed.Text("hi")), String.valueOf(got.get))
       val shown = seen(out)
-      assert(shown.contains("› hi"), shown.mkString("\n"))
+      assert(shown.sliding(3).contains(Vector("Previous output", "", "› hi")), shown.mkString("\n"))
       assert(!shown.exists(_.contains("FAKE-ROW")), shown.mkString("\n"))
     }
+  }
+
+  test("CLI editor: the background fills each row of a long paste") {
+    val live    = AtomicReference(busy("  FAKE-ROW-A"))
+    val message = "First line\nSecond line " + "x" * 1_050
+    editing(live) { (_, writer, out, got) =>
+      assert(soon(shadedRow(out, "› ")), seen(out).mkString("\n"))
+      writer.write(s"\u001b[200~${message}\u001b[201~".getBytes(UTF_8))
+      writer.flush()
+
+      assert(
+        soon(shadedRow(out, "› First line") && shadedRow(out, "  Second line") &&
+          shadedRow(out, "x" * 24 + " ")),
+        seen(out).mkString("\n")
+      )
+      writer.write('\r')
+      writer.flush()
+      assert(soon(got.get == Typed.Text(message)), String.valueOf(got.get))
+    }
+  }
+
+  test("CLI editor: the background fills each row of a saved message") {
+    val live = AtomicReference(busy("  FAKE-ROW-A"))
+    editing(live) { (console, _, out, _) =>
+      assert(soon(seen(out).contains("›")), seen(out).mkString("\n"))
+      console.printRows(Screen.typed("First saved line\nSecond saved line", Glyphs.unicode))
+      assert(
+        soon(shadedRow(out, "› First saved line") && shadedRow(out, "  Second saved line")),
+        seen(out).mkString("\n")
+      )
+    }
+  }
+
+  test("CLI editor: the tint is close to the reported color on dark and light terminals") {
+    assertEquals(EditorConsole.tintBackground(0x10151b), 0x1c2126)
+    assertEquals(EditorConsole.tintBackground(0xf6f4f0), 0xeae8e4)
   }
 
   // In a live run of 2026-11-16, Ctrl-C during a turn left a frozen copy of the live block, its status line and its
@@ -363,7 +414,7 @@ class ConsoleLaws extends munit.FunSuite:
     }
   }
 
-  test("CLI editor: a key at the bottom of the window keeps one rule right above the prompt, with the footer") {
+  test("CLI editor: a key at the bottom of the window keeps one rule and a blank line above the prompt") {
     // A live session of 2026-11-11: the first key after the footer showed a second rule and an empty row above the
     // prompt, at the bottom of the window.
     val live   = AtomicReference(Live(Vector.empty, busy = false, title = "dspy4s · shop"))
@@ -377,12 +428,14 @@ class ConsoleLaws extends munit.FunSuite:
       Thread.sleep(400)
       val shown = seen(out)
       assertEquals(shown.count(_.startsWith("─")), 1, shown.mkString("\n"))
-      assertEquals(shown.indexWhere(_.startsWith("› H")) - shown.indexWhere(_.startsWith("─")), 1, shown.mkString("\n"))
+      val prompt = shown.indexWhere(_.startsWith("› H"))
+      assertEquals(prompt - shown.indexWhere(_.startsWith("─")), 2, shown.mkString("\n"))
+      assertEquals(shown(prompt - 1), "", shown.mkString("\n"))
       assertEquals(shown.last, "  FAKE-FOOTER", shown.mkString("\n"))
     }
   }
 
-  test("CLI editor: a resize of the window keeps the live block and one rule right above the prompt") {
+  test("CLI editor: a resize of the window keeps the live block, rule and blank line above the prompt") {
     // JLine redraws the whole prompt at a resize, from the row of the cursor, which is the last row of the prompt. The
     // terminal loses one column and keeps its rows, so the model of the screen, which has no resize, stays right.
     val live = AtomicReference(busy("  FAKE-ROW-A"))
@@ -404,13 +457,14 @@ class ConsoleLaws extends munit.FunSuite:
       assertEquals(shown.count(_.contains("FAKE-ROW-A")), 1, shown.mkString("\n"))
       assertEquals(shown.count(_.startsWith("─")), 1, shown.mkString("\n"))
       val prompt = shown.indexWhere(_.startsWith("› H"))
-      assertEquals(prompt - shown.indexWhere(_.startsWith("─")), 1, shown.mkString("\n"))
+      assertEquals(prompt - shown.indexWhere(_.startsWith("─")), 2, shown.mkString("\n"))
+      assertEquals(shown(prompt - 1), "", shown.mkString("\n"))
       assertEquals(shown(prompt), "› H", shown.mkString("\n"))
     }
   }
 
   test("CLI editor: a resize at the bottom of the window keeps a live block of three rows once, above one rule") {
-    // The prompt has five rows, and the cursor is on the last of them, right above the footer. At a smaller width, the
+    // The prompt has six rows, and the cursor is on the last of them, right above the footer. At a smaller width, the
     // status also clears the row above the footer, which is the row of the prompt mark.
     val live   = AtomicReference(busy("  FAKE-ROW-A", "  FAKE-ROW-B", "  FAKE-ROW-C"))
     val before = (1 to 23).map(i => s"FAKE-LINE-$i").mkString("", "\r\n", "\r\n")
@@ -431,10 +485,10 @@ class ConsoleLaws extends munit.FunSuite:
       Vector("FAKE-ROW-A", "FAKE-ROW-B", "FAKE-ROW-C").foreach(row =>
         assertEquals(shown.count(_.contains(row)), 1, shown.mkString("\n"))
       )
-      // The resize removes no row of the session above the live block, and it adds no blank row.
+      // The resize keeps the session row above the live block and the blank row below the rule.
       assertEquals(
-        shown.takeRight(7).map(_.take(14)),
-        Vector("FAKE-LINE-23", "  FAKE-ROW-A", "  FAKE-ROW-B", "  FAKE-ROW-C", "─" * 14, "› H", "  FAKE-FOOTER"),
+        shown.takeRight(8).map(_.take(14)),
+        Vector("FAKE-LINE-23", "  FAKE-ROW-A", "  FAKE-ROW-B", "  FAKE-ROW-C", "─" * 14, "", "› H", "  FAKE-FOOTER"),
         shown.mkString("\n")
       )
       assertEquals(shown.count(_.startsWith("─")), 1, shown.mkString("\n"))
@@ -450,7 +504,7 @@ class ConsoleLaws extends munit.FunSuite:
     }
   }
 
-  test("CLI editor: a footer that first shows during a turn keeps the live block and one rule right above the prompt") {
+  test("CLI editor: a footer that first shows during a turn keeps the live block, rule and blank line") {
     val live   = AtomicReference(busy("  FAKE-ROW-A", "  FAKE-ROW-B"))
     val footer = AtomicReference(Option.empty[Row])
     val before = (1 to 23).map(i => s"FAKE-LINE-$i").mkString("", "\r\n", "\r\n")
@@ -465,8 +519,8 @@ class ConsoleLaws extends munit.FunSuite:
       val shown = seen(out)
       val mark  = shown.indexWhere(_.startsWith("› H"))
       assertEquals(
-        shown.slice(mark - 3, mark + 2).map(_.take(14)),
-        Vector("  FAKE-ROW-A", "  FAKE-ROW-B", "─" * 14, "› H", "  FAKE-FOOTER"),
+        shown.slice(mark - 4, mark + 2).map(_.take(14)),
+        Vector("  FAKE-ROW-A", "  FAKE-ROW-B", "─" * 14, "", "› H", "  FAKE-FOOTER"),
         shown.mkString("\n")
       )
       assertEquals(shown.count(_.startsWith("─")), 1, shown.mkString("\n"))
@@ -474,14 +528,16 @@ class ConsoleLaws extends munit.FunSuite:
     }
   }
 
-  test("CLI editor: a footer that changes its text, and then goes away, keeps one rule right above the prompt") {
+  test("CLI editor: a footer that changes its text, and then goes away, keeps one rule and a blank line") {
     val live   = AtomicReference(Live(Vector.empty, busy = false, title = "dspy4s · shop"))
     val footer = AtomicReference(Option(Row.of("  FAKE-FOOTER-1")))
     val before = (1 to 5).map(i => s"FAKE-LINE-$i").mkString("", "\r\n", "\r\n")
 
     def ruleOver(mark: String, shown: Vector[String]): Unit =
       assertEquals(shown.count(_.startsWith("─")), 1, shown.mkString("\n"))
-      assertEquals(shown.indexWhere(_.startsWith(mark)) - shown.indexWhere(_.startsWith("─")), 1, shown.mkString("\n"))
+      val prompt = shown.indexWhere(_.startsWith(mark))
+      assertEquals(prompt - shown.indexWhere(_.startsWith("─")), 2, shown.mkString("\n"))
+      assertEquals(shown(prompt - 1), "", shown.mkString("\n"))
     editing(live, () => footer.get, before) { (_, writer, out, _) =>
       assert(soon(seen(out).last == "  FAKE-FOOTER-1"), seen(out).mkString("\n"))
       footer.set(Some(Row.of("  FAKE-FOOTER-2")))
