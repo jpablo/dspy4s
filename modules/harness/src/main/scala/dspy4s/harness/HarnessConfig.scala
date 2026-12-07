@@ -49,8 +49,11 @@ object HarnessEnv:
   *   the most characters of the view of the memory tree (7.2, choice 10). A larger view joins its oldest parts. The
   *   field memory takes at most `MemoryTree.room(viewChars)` characters, on top of `budget`.
   * @param modelCalls
-  *   the model calls of one program call, for the whole tree (8.2): each policy call of the call and of each child, and
-  *   each query. The finisher does not count.
+  *   the model calls of one program call, or of one turn of a work session, for the whole tree (8.2): each policy call
+  *   of the top session and of each child, and each query. The finisher does not count. The top session keeps the calls
+  *   of its next steps, so the queries and the children cannot spend them (`Budget.keep`). A proposal for the review
+  *   (step 2 of the RLM plan, 2026-12-07): 200 in place of 60, so a cell can send a batch of about 150 parts of a large
+  *   file to the model, or run a batch of children of 10 steps each, in one turn.
   * @param depth
   *   the depth limit of `rlm` (8.2). The top call has the depth 0, and a child has the depth of its parent and 1. A
   *   REPL at the limit has no `Children^`.
@@ -80,7 +83,7 @@ final case class HarnessLimits(
     execTimeout    : Int                    = 600,
     maxObservation : Int                    = 4_000,
     cellLimit      : Int                    = 300,
-    modelCalls     : Int                    = 60,
+    modelCalls     : Int                    = 200,
     depth          : Int                    = 2,
     batch          : Int                    = 4,
     summaryCalls   : Int                    = 64,

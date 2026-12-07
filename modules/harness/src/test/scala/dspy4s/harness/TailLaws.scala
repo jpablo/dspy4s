@@ -39,7 +39,7 @@ class TailLaws extends ScalaCheckSuite:
   private def output(n: Int, chars: Int): String = s"out-start <$n> " + ("x" * chars) + s" out-end <$n>"
 
   private def logOf(entries: Vector[Entry]): Vector[Logged] =
-    Support.logOf(1000L, (Entry.Activated(Harness.versions, Support.config(TurnKind.Chat)) +: entries)*)
+    Support.logOf(1000L, (Entry.Activated(SessionTree.versions, Support.config(TurnKind.Chat)) +: entries)*)
 
   /** A chat of `turns` turns that ended. The cell of the turn `n` has the output `out(n)`. */
   private def chat(turns: Int, out: Int => String): Vector[Logged] =
@@ -215,7 +215,7 @@ class TailLaws extends ScalaCheckSuite:
   test("Tail: a program call has no turn that ended in a chat, so it has no sizes and no messages") {
     val program = Support.logOf(
       1000L,
-      (Entry.Activated(Harness.versions, Support.config(TurnKind.Program)) +: turn(0, "out").drop(1))*
+      (Entry.Activated(SessionTree.versions, Support.config(TurnKind.Program)) +: turn(0, "out").drop(1))*
     )
     assertEquals(Window.turnSizes(program, 5_000), Vector.empty)
     assertEquals(Window.turnMessages(program, 0, 5_000), Vector.empty)

@@ -50,7 +50,10 @@ class MemoryTreeLaws extends munit.FunSuite:
   private def chat(turns: Int, output: Int): Vector[Logged] =
     Support.logOf(
       1000L,
-      (Entry.Activated(Harness.versions, Support.config(TurnKind.Chat)) +: (0 until turns).flatMap(turn(_, output)))*
+      (Entry.Activated(
+        SessionTree.versions,
+        Support.config(TurnKind.Chat)
+      ) +: (0 until turns).flatMap(turn(_, output)))*
     )
 
   /** `journal` and the first `k` entries of `extra`, with `seq` after the journal. */

@@ -20,6 +20,7 @@ final case class Exchange(index: Int, request: Json, reply: Option[Json]):
   def after: Long               = number(request, "after").getOrElse(-1L)
   def predictor: Option[String] = text(request, "predictor")
   def probe: Option[String]     = text(request, "probe")
+  def child: Option[String]     = text(request, "child")
   def stream: Boolean           = bool(request, "stream").getOrElse(false)
   def at: Option[Long]          = number(request, "at")
   def body: String              = text(request, "body").getOrElse("")
@@ -98,13 +99,14 @@ object Exchanges:
       s"""<span class="kind">HTTP</span><span class="sum">${Story.xref(session, x)} """ +
       s"""${escape(Story.httpWords(x) + numbers)}</span><span class="marks"></span></div></div>"""
 
-  /** The facts of an exchange in words: the probe, stream or plain, the status, the end, the times, the bytes, the
-    * tokens and the error. The row in the tree and the page of the exchange show them.
+  /** The facts of an exchange in words: the probe or the child of `rlm`, stream or plain, the status, the end, the
+    * times, the bytes, the tokens and the error. The row in the tree and the page of the exchange show them.
     */
   def facts(x: Exchange): Vector[String] =
     val seconds = (from: Option[Long], to: Option[Long]) => from.zip(to).map((a, b) => f"${(b - a) / 1000.0}%.2f s")
     Vector(
       x.probe.map(p => s"probe $p"),
+      x.child.map(c => s"child $c"),
       Some(if x.stream then "stream" else "plain"),
       x.status.map(s => s"status $s"),
       x.end.orElse(Option.when(x.open)("open")),

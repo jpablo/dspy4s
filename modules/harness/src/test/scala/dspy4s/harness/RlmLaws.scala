@@ -195,7 +195,8 @@ class RlmLaws extends ScalaCheckSuite:
   // ── The shared budget ──
 
   test("Budget: the policy calls, the queries and the children share one budget") {
-    // The step of the parent, the step of the child and the query of the child are three model calls.
+    // The step of the parent, the step of the child and the query of the child are three model calls. After its first
+    // step, the parent keeps 2 calls for its next steps (8.2, the reserve), so the tree needs 5 calls.
     def script =
       ScriptLm(
         policy("delegate", Some("""submit(rlm[String]("FAKE-CHILD-TASK"))""")),
@@ -203,22 +204,84 @@ class RlmLaws extends ScalaCheckSuite:
         answer("FAKE-ANSWER")
       )
     val enough = script
-    call(enough, HarnessLimits(steps = 3, modelCalls = 3)) { (_, result, _) =>
+    call(enough, HarnessLimits(steps = 3, modelCalls = 5)) { (_, result, _) =>
       assertEquals(result, Right(Answer("FAKE-ANSWER")))
       assertEquals(enough.requests.size, 3)
     }
     RuntimeEnvironment.resetForTests()
-    val short = script
-    call(short, HarnessLimits(steps = 3, modelCalls = 2)) { (_, result, journals) =>
-      assert(result.left.exists(_.message.contains("budget")), result.toString)
-      assertEquals(short.requests.size, 2)
+    // With 4 calls, the query of the child finds no shared call. The child fails, and the parent uses a kept call.
+    val short = RequestLm(request =>
+      if request.contains("FAKE-CHILD-TASK") && !request.contains("rlm[String]") then
+        Right(policy("ask", Some("""submit(llmQuery("FAKE-QUESTION"))""")))
+      else if request.contains("Step 2 of 3.") then Right(policy("recover", Some("""submit("FAKE-RECOVERED")""")))
+      else Right(policy("delegate", Some("""submit(rlm[String]("FAKE-CHILD-TASK"))""")))
+    )
+    call(short, HarnessLimits(steps = 3, modelCalls = 4)) { (_, result, journals) =>
+      assertEquals(result, Right(Answer("FAKE-RECOVERED")), journals.mkString("\n"))
+      assertEquals(short.requests.size, 3)
       val child = kids(journals).headOption.getOrElse(fail("no child journal"))
-      assert(failedWith(child, "spent"), cells(child).mkString("\n"))
+      assert(failedWith(child, "no call left for queries and children"), cells(child).mkString("\n"))
       assert(ended(child).exists {
         case TurnOutcome.Failed(error) => error.contains("budget")
         case _                         => false
       })
       assert(failedWith(top(journals), "budget"), cells(top(journals)).mkString("\n"))
+    }
+  }
+
+  test("Budget: the top session keeps the calls of its next steps, so its children cannot end its turn Failed") {
+    // 4 calls and 3 steps: the first step of the parent spends 1 and keeps 2, so its child gets 1 shared call. The
+    // child spends it on its step, and its query fails. The parent still makes its second step.
+    val model = RequestLm(request =>
+      childTask(request) match
+        case Some(_)                                  => Right(policy("ask", Some("""submit(llmQuery("FAKE-QUESTION"))""")))
+        case None if request.contains("Step 2 of 3.") => Right(policy("recover", Some("""submit("FAKE-RECOVERED")""")))
+        case None                                     => Right(policy("delegate", Some("""println(rlm[String]("FAKE-TASK-1"))""")))
+    )
+    call(model, HarnessLimits(steps = 3, modelCalls = 4)) { (_, result, journals) =>
+      assertEquals(result, Right(Answer("FAKE-RECOVERED")), journals.mkString("\n"))
+      // The step of the parent, the step of the child, and the second step of the parent: the query made no call.
+      assertEquals(model.requests.size, 3)
+      val child = kids(journals).headOption.getOrElse(fail("no child journal"))
+      assert(failedWith(child, "the last 2 stay for the next steps of the session"), cells(child).mkString("\n"))
+      assert(failedWith(top(journals), "rlm: the child failed"), cells(top(journals)).mkString("\n"))
+    }
+  }
+
+  test("Budget: llmQueryBatched with more prompts than the shared calls that are left fails before its first call") {
+    val model = RequestLm(request =>
+      if request.contains("Step 2 of 3.") then Right(policy("done", Some("""submit("FAKE-DONE")""")))
+      else Right(policy("ask", Some("""println(llmQueryBatched(Vector("Q1", "Q2")).mkString(","))""")))
+    )
+    call(model, HarnessLimits(steps = 3, modelCalls = 4)) { (_, result, journals) =>
+      assertEquals(result, Right(Answer("FAKE-DONE")), journals.mkString("\n"))
+      assertEquals(model.requests.size, 2)
+      val log = top(journals)
+      assert(
+        failedWith(
+          log,
+          "2 prompts need at least 2 model calls, and the budget has only 1 call left for queries and children"
+        ),
+        cells(log).mkString("\n")
+      )
+      assert(failedWith(log, "No call ran."), cells(log).mkString("\n"))
+    }
+  }
+
+  test("Budget: rlmBatched with more tasks than the shared calls that are left starts no child") {
+    val code =
+      """println(rlmBatched[String](Vector("FAKE-TASK-1", "FAKE-TASK-2").map(t => (t, Map.empty))).mkString(","))"""
+    val model = RequestLm(request =>
+      childTask(request) match
+        case Some(n)                                  => Right(policy("give", Some(s"""submit("v$n")""")))
+        case None if request.contains("Step 2 of 3.") => Right(policy("done", Some("""submit("FAKE-DONE")""")))
+        case None                                     => Right(policy("delegate", Some(code)))
+    )
+    call(model, HarnessLimits(steps = 3, modelCalls = 4)) { (_, result, journals) =>
+      assertEquals(result, Right(Answer("FAKE-DONE")), journals.mkString("\n"))
+      assertEquals(kids(journals).size, 0, kids(journals).mkString("\n"))
+      assertEquals(model.requests.size, 2)
+      assert(failedWith(top(journals), "2 children need at least 2 model calls"), cells(top(journals)).mkString("\n"))
     }
   }
 
@@ -568,6 +631,18 @@ class RlmLaws extends ScalaCheckSuite:
       val seconds = (System.nanoTime() - start) / 1e9
       assert(!batch.isAlive && seconds < 10, s"the batch waited $seconds s")
     finally released.countDown()
+  }
+
+  test("Budget: with no shared call left, rlm starts no child, so no child journal reaches env.journals") {
+    // The first policy call of the top session spends 1 call and keeps 2 for its next steps, so 0 shared calls stay.
+    val code  = """println(rlm[String]("FAKE-TASK"))"""
+    val model = RequestLm(request =>
+      Right(childTask(request).fold(policy("delegate", Some(code)))(n => policy("give", Some(s"""submit("v$n")"""))))
+    )
+    call(model, HarnessLimits(steps = 3, modelCalls = 3)) { (_, _, journals) =>
+      assertEquals(kids(journals).size, 0, kids(journals).mkString("\n"))
+      assert(failedWith(top(journals), "no call left for queries and children"), cells(top(journals)).mkString("\n"))
+    }
   }
 
   test("Budget: with a spent budget, rlmBatched starts no child, so no child journal reaches env.journals") {

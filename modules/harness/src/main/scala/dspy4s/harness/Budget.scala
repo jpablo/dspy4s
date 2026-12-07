@@ -7,47 +7,86 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 import java.util.concurrent.{Callable, ConcurrentLinkedQueue, ExecutionException, Executors, ThreadFactory, TimeUnit}
 import scala.concurrent.duration.*
 
-/** The budget of model calls of one program call (CODE_HARNESS_DESIGN.md, 8.2: "`rlm` shares the budget of the
-  * parent"). `forward` makes one budget, and each session of the tree of the call takes from it: each policy call of
-  * the call and of each child, and each query. The finisher does not take from it. The calls of a batch run on several
-  * threads, so `spend` is one atomic step.
+/** The budget of model calls of one program call, or of one turn of a work session (CODE_HARNESS_DESIGN.md, 8.2: "`rlm`
+  * shares the budget of the parent"). `forward` makes one budget, and each session of the tree of the call takes from
+  * it: each policy call of the call and of each child, and each query. The finisher does not take from it. The calls of
+  * a batch run on several threads, so a spend is one atomic step. `of` names the work of the budget in its errors, for
+  * example `this program call` or `this turn`.
   *
-  * The budget is also the cancel of the tree (9). The end of the top call closes it. After `close`, `spend` and `check`
-  * fail with a plain error, and the recorder of each session of the tree refuses each guest API call. So a child that
-  * outlives its parent cannot make a model call, write or exec.
+  * The top session keeps calls for its own steps (8.2, the reserve). A policy call of the top session uses `spend`, and
+  * it can spend each call of `limit`. After each such call, the top session gives the steps that it can still make with
+  * `keep`. A query, a policy call of a child and a probe use `spendShared`, which cannot spend the kept calls. So the
+  * queries and the children of a cell cannot spend the calls of the next steps of the top session, and the top session
+  * can always tell the person what the cell found. Before the reserve, a batch of children could spend the whole
+  * budget, and the next policy call of the top session ended the turn `Failed`.
   *
-  * A proposal for the review: the design gives no number. `HarnessLimits.modelCalls` is 60.
+  * The budget is also the cancel of the tree (9). The end of the top call closes it. After `close`, each spend and each
+  * check fails with a plain error, and the recorder of each session of the tree refuses each guest API call. So a child
+  * that outlives its parent cannot make a model call, write or exec.
+  *
+  * A proposal for the review: the design gives no number. `HarnessLimits.modelCalls` is 200 since step 2 of the RLM
+  * plan (2026-12-07), in place of 60.
   */
-final class Budget(val limit: Int):
+final class Budget(val limit: Int, of: String = "this program call"):
   private val used  = AtomicInteger(0)
+  private val held  = AtomicInteger(0)
   private val ended = AtomicBoolean(false)
 
-  /** Spends one call. A spent or closed budget gives a plain error, and the count does not change. */
+  /** Spends one call of the top session. A spent or closed budget gives a plain error, and the count does not change.
+    * The memory tree spends its summary calls from a budget of its own with this call (7.1), and that budget keeps no
+    * calls.
+    */
   def spend(): Either[String, Unit] =
-    if closed then Left(Budget.Closed)
+    if closed then Left(closedError)
     else
       val before = used.getAndUpdate(n => if n < limit then n + 1 else n)
       Either.cond(before < limit, (), spentError)
 
-  /** The error of `spend` when no call is left, with no spend. A child checks it before it starts (8.2). */
+  /** Spends one call of a query, of a child or of a probe: a call that is not a kept call. A closed budget, or a budget
+    * with no shared call left (`left`), gives a plain error, and the count does not change.
+    */
+  def spendShared(): Either[String, Unit] =
+    if closed then Left(closedError)
+    else
+      val before = used.getAndUpdate(n => if n < limit - held.get() then n + 1 else n)
+      Either.cond(before < limit - held.get(), (), sharedError)
+
+  /** The error of `spend` when no call is left, with no spend. */
   def check(): Either[String, Unit] =
-    if closed then Left(Budget.Closed) else Either.cond(used.get() < limit, (), spentError)
+    if closed then Left(closedError) else Either.cond(used.get() < limit, (), spentError)
+
+  /** The error of `spendShared` when no shared call is left, with no spend. A child checks it before it starts (8.2).
+    */
+  def checkShared(): Either[String, Unit] =
+    if closed then Left(closedError) else Either.cond(left > 0, (), sharedError)
+
+  /** Keeps `calls` calls for the next steps of the top session (the reserve). The last value counts. */
+  def keep(calls: Int): Unit = held.set(calls.max(0))
+
+  /** The calls that the top session keeps now. */
+  def kept: Int = held.get()
+
+  /** The calls that a query, a child or a probe can still spend: the calls that are not spent and not kept. */
+  def left: Int = (limit - held.get() - used.get()).max(0)
 
   /** The calls that the tree spent. */
   def spent: Int = used.get()
 
-  /** Ends the program call of the budget. Each later `spend` and `check` fails. */
+  /** Ends the work of the budget. Each later spend and check fails. */
   def close(): Unit = ended.set(true)
 
   /** True after `close`. */
   def closed: Boolean = ended.get()
 
-  private def spentError: String = s"the budget of $limit model calls of this program call is spent"
+  private def spentError: String = s"the budget of $limit model calls of $of is spent"
 
-object Budget:
+  private def sharedError: String =
+    if used.get() >= limit then spentError
+    else
+      s"the budget of $limit model calls of $of has no call left for queries and children: ${used.get()} calls are " +
+        s"spent, and the last ${held.get()} stay for the next steps of the session"
 
-  /** The error of a closed budget. */
-  private val Closed = "the program call of this budget ended, so its tree can make no more calls"
+  private def closedError: String = s"$of ended, so its tree can make no more calls"
 
 /** The work of a program call on a thread that is not the thread of the call (6, 9). A query runs on the thread of its
   * cell, a child runs on the thread of the cell of its parent, and a batch runs on host threads. `run` gives its body

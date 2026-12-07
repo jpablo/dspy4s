@@ -42,9 +42,10 @@ object Probe:
 /** The probe of a work runtime (8.7): a program call of a `Harness` with the leaves `policy` and `subQuery`. Its input
   * is the text of the journal (`journalText`) and the question, and its output is the text of `submit`. Its mode is
   * `mode`: only `Llm^`, so the code of the probe reads its input and asks the LM, and it can neither read files nor run
-  * commands. The harness of the probe has a limit of model calls of the rest of `budget`, at most `limits.modelCalls`,
-  * and after the call `budget` spends the calls that the probe made. `home` is the home of the secret paths, and
-  * `secrets` the mask of its journal, which goes to `pathOf(root, link)`.
+  * commands. The harness of the probe has a limit of model calls of the shared calls of `budget` that are left
+  * (`Budget.left`), at most `limits.modelCalls`, and after the call `budget` spends the calls that the probe made as
+  * shared calls. So a probe cannot spend the calls that the caller keeps for its next steps (8.2, the reserve). `home`
+  * is the home of the secret paths, and `secrets` the mask of its journal, which goes to `pathOf(root, link)`.
   */
 final class HarnessProbe(
     root    : Path,
@@ -60,7 +61,7 @@ final class HarnessProbe(
   ): Either[String, String] =
     import HarnessProbe.*
     for
-      _      <- budget.check()
+      _      <- budget.checkShared()
       model  <- context.lm.collect { case model: LanguageModel => model }.toRight("the probe has no model")
       answer <-
         val counted = Counted(model)
@@ -71,7 +72,7 @@ final class HarnessProbe(
           case other              => other
         }
         val inner = context.copy(lm = Some(counted), exchangeSink = sink)
-        val left  = (budget.limit - budget.spent).max(0).min(limits.modelCalls)
+        val left  = budget.left.min(limits.modelCalls)
         val env   = HarnessEnv(
           workspace = None,
           home = home,
@@ -92,7 +93,7 @@ final class HarnessProbe(
               journalText(journal),
               question
             ))(using inner))
-          finally (0 until counted.calls).foreach(_ => budget.spend(): Unit)
+          finally (0 until counted.calls).foreach(_ => budget.spendShared(): Unit)
         result.map(_.output.answer).left.map((error: DspyError) => error.message)
     yield answer
 

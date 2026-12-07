@@ -304,7 +304,7 @@ class PolicyPromptLaws extends munit.FunSuite:
 
   test("H1 the text of a program task is the text of the builder before round 5, but for an empty head") {
     programTasks.foreach { (head, fields, preamble) =>
-      val text   = ProgramTask.render.render(Harness.programTask(head, fields, preamble)).layout
+      val text   = ProgramTask.render.render(SessionTree.programTask(head, fields, preamble)).layout
       val before = taskBefore(head, fields, preamble)
       // An empty head leaves no part of the Doc, so its two blank lines go (PROMPT_FORMS.md, 7.8).
       assertEquals(text, if head.isEmpty then before.stripPrefix("\n\n") else before, s"$head $fields $preamble")
@@ -315,7 +315,7 @@ class PolicyPromptLaws extends munit.FunSuite:
     val typed = Predict(Harness.policySignature[ProgramTask](Harness.policyInstructions), name = Some("policy"))
     val plain = Predict(Harness.policySignature[String](Harness.policyInstructions), name = Some("policy"))
     programTasks.foreach { (head, fields, preamble) =>
-      val task = Harness.programTask(head, fields, preamble)
+      val task = SessionTree.programTask(head, fields, preamble)
       val text = ProgramTask.render.render(task).layout
       assertEquals(requestWith(typed, input.copy(task = task)), requestWith(plain, input.copy(task = text)), head)
     }
@@ -324,10 +324,10 @@ class PolicyPromptLaws extends munit.FunSuite:
   test("H3 the policy input of a program task has a round trip, and the trace holds the structure of the task") {
     val signature = Harness.policySignature[ProgramTask](Harness.policyInstructions)
     programTasks.foreach { (head, fields, preamble) =>
-      val typed = input.copy(task = Harness.programTask(head, fields, preamble))
+      val typed = input.copy(task = SessionTree.programTask(head, fields, preamble))
       assertEquals(signature.inputShape.decode(signature.inputShape.encode(typed)), Right(typed))
     }
-    val task  = Harness.programTask("Do the task.", Vector("question" -> Json.String("FAKE-Q")), None)
+    val task  = SessionTree.programTask("Do the task.", Vector("question" -> Json.String("FAKE-Q")), None)
     val trace = withModel(ScriptLm(policy("FAKE-DONE", None))) {
       Predict(signature, name = Some("policy"))(input.copy(task = task))(using
         PolicyAdapter.around(summon[RuntimeContext])
@@ -353,8 +353,9 @@ class PolicyPromptLaws extends munit.FunSuite:
   }
 
   test("ProgramTask: the outline names the head, each input field, the preamble and the line about submit") {
-    val task = Harness.programTask("FAKE-HEAD", Vector("question" -> Json.String("FAKE-Q")), Some("val question = 1"))
-    val doc  = ProgramTask.render.render(task)
+    val task =
+      SessionTree.programTask("FAKE-HEAD", Vector("question" -> Json.String("FAKE-Q")), Some("val question = 1"))
+    val doc = ProgramTask.render.render(task)
     assertEquals(
       doc.outline.map(_.path),
       Vector(Vector("head"), Vector("inputs"), Vector("inputs", "question"), Vector("preamble"), Vector("submit"))

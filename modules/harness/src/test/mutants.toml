@@ -363,14 +363,14 @@ new = "else JFiles.copy("
 [[mutant]]
 name = "Mutant: an exception leaves the turn open"
 [[mutant.edit]]
-file = "Harness.scala"
+file = "SessionTree.scala"
 old = "if journal.state.position != Position.NoTurn then"
 new = "if false then"
 
 [[mutant]]
 name = "Mutant: a stop gives no reason"
 [[mutant.edit]]
-file = "Harness.scala"
+file = "SessionTree.scala"
 old = "(r => s\"the turn stopped: $r\")"
 new = "(_ => \"the turn stopped\")"
 
@@ -441,8 +441,8 @@ new = "PolicyReply(\"\","
 name = "Mutant: the task of the policy has no preamble"
 [[mutant.edit]]
 file = "Harness.scala"
-old = "Harness.programTask(Harness.instructions(signature), fields, Some(text))"
-new = "Harness.programTask(Harness.instructions(signature), fields)"
+old = "SessionTree.programTask(Harness.instructions(signature), fields, Some(text))"
+new = "SessionTree.programTask(Harness.instructions(signature), fields)"
 
 [[mutant]]
 name = "Mutant: the two leaves have one name"
@@ -522,35 +522,39 @@ new = "(task, _) => rlm[A](task, Map.empty)"
 [[mutant]]
 name = "Mutant: env.journals does not get the journal of a child"
 [[mutant.edit]]
-file = "Harness.scala"
-old = "      finally env.journals(id, journal.log)"
+file = "SessionTree.scala"
+old = "      finally parts.journals(id, journal.log)"
 new = "      finally journal.log.size: Unit"
 
 [[mutant]]
 name = "Mutant: a query spends no call of the budget"
 [[mutant.edit]]
 file = "SubQueries.scala"
-old = "budget().spend().left.foreach(error => throw IllegalStateException(s\"llmQuery: $error\"))"
+old = "budget().spendShared().left.foreach(error => throw IllegalStateException(s\"llmQuery: $error\"))"
 new = "budget().spent: Unit"
 
 [[mutant]]
 name = "Mutant: a policy call spends no call of the budget"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "budget().spend().flatMap(_ => runner.run(call))"
-new = "Right(budget().spent).flatMap(_ => runner.run(call))"
+old = "      now.spend().map(_ => now.keep("
+new = "      Right(now.spent).map(_ => now.keep("
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "    else now.spendShared()"
+new = "    else Right(now.spent).map(_ => ())"
 
 [[mutant]]
 name = "Mutant: each child has a budget of its own"
 [[mutant.edit]]
-file = "Harness.scala"
-old = "ChildTurns(childStart(depth + 1, tree, id, journal), tree.host, limits.batch)"
-new = "ChildTurns(childStart(depth + 1, tree.copy(budget = Budget(limits.modelCalls)), id, journal), tree.host, limits.batch)"
+file = "SessionTree.scala"
+old = "      val budget   = parts.budget\n"
+new = "      val budget   = if depth == 0 then parts.budget else Budget(limits.modelCalls)\n"
 
 [[mutant]]
 name = "Mutant: a REPL at the depth limit has Children^"
 [[mutant.edit]]
-file = "Harness.scala"
+file = "SessionTree.scala"
 old = "if depth < limits.depth then base"
 new = "if depth <= limits.depth then base"
 
@@ -566,14 +570,14 @@ new = "    host.foreach(_.join())\n    val run = repl.run(code)\n"
 [[mutant]]
 name = "Mutant: an interrupt of a call leaves its turn open"
 [[mutant.edit]]
-file = "Harness.scala"
+file = "SessionTree.scala"
 old = "      case interrupt: InterruptedException =>\n        val error = stopped(journal, interrupt)\n        Thread.currentThread().interrupt()\n        error\n"
 new = ""
 
 [[mutant]]
 name = "Mutant: an interrupt of a call clears the interrupt flag of its thread"
 [[mutant.edit]]
-file = "Harness.scala"
+file = "SessionTree.scala"
 old = "        Thread.currentThread().interrupt()\n"
 new = ""
 
@@ -581,8 +585,8 @@ new = ""
 name = "Mutant: env.journals gets the journal of a call only after a result"
 [[mutant.edit]]
 file = "Harness.scala"
-old = "    try Harness.repaired(journal) {"
-new = "    val result = Harness.repaired(journal) {"
+old = "    try SessionTree.repaired(journal) {"
+new = "    val result = SessionTree.repaired(journal) {"
 [[mutant.edit]]
 file = "Harness.scala"
 old = "\n    finally env.journals(id, journal.log)\n"
@@ -592,15 +596,15 @@ new = "\n    env.journals(id, journal.log)\n    result\n"
 name = "Mutant: the end of a call leaves the budget of its tree open"
 [[mutant.edit]]
 file = "Harness.scala"
-old = "      tree.budget.close()\n"
-new = "      tree.budget.spent: Unit\n"
+old = "      budget.close()\n      shell.close()\n"
+new = "      budget.spent: Unit\n      shell.close()\n"
 
 [[mutant]]
 name = "Mutant: a closed budget still spends"
 [[mutant.edit]]
 file = "Budget.scala"
-old = "    if closed then Left(Budget.Closed)\n    else\n"
-new = "    if false then Left(Budget.Closed)\n    else\n"
+old = "  def spend(): Either[String, Unit] =\n    if closed then Left(closedError)\n"
+new = "  def spend(): Either[String, Unit] =\n    if false then Left(closedError)\n"
 
 [[mutant]]
 name = "Mutant: the recorder runs a call after the end of its program call"
@@ -647,8 +651,8 @@ new = "step + 1 > journal.state.config.steps"
 [[mutant]]
 name = "Mutant: a child with a spent budget starts its journal and its REPL"
 [[mutant.edit]]
-file = "Harness.scala"
-old = "    tree.budget.check().left.foreach(error => throw IllegalStateException(s\"rlm: $error\"))\n"
+file = "SessionTree.scala"
+old = "    parts.budget.checkShared().left.foreach(error => throw IllegalStateException(s\"rlm: $error\"))\n"
 new = ""
 
 # ── The memory tree (7.1) ──
@@ -1590,14 +1594,14 @@ new = ".label(\"field\")"
 [[mutant]]
 name = "Mutant: a program task does not cut a long input value"
 [[mutant.edit]]
-file = "Harness.scala"
+file = "SessionTree.scala"
 old = "Window.cut(value.print, InputLimit)"
 new = "Window.cut(value.print, InputLimit * 2)"
 
 [[mutant]]
 name = "Mutant: the first message of a program call is the head of its task only"
 [[mutant.edit]]
-file = "Harness.scala"
+file = "SessionTree.scala"
 old = "Command.Send(RequestId(\"task\"), ProgramTask.render.render(task).layout"
 new = "Command.Send(RequestId(\"task\"), task.head"
 
@@ -1759,9 +1763,9 @@ new = 'case List("/model", _)                                                   
 [[mutant]]
 name = "Mutant: (models) a child gets another model than its parent (rule 8)"
 [[mutant.edit]]
-file = "Harness.scala"
-old = "val config  = sessionConfig(depth, text, tree.scope, parentJournal.state.config.model)"
-new = 'val config  = sessionConfig(depth, text, tree.scope, parentJournal.state.config.model.copy(model = "other"))'
+file = "SessionTree.scala"
+old = "val config  = configAt(depth, text, parts.scope, parentJournal.state.config.model)"
+new = 'val config  = configAt(depth, text, parts.scope, parentJournal.state.config.model.copy(model = "other"))'
 
 # ── The native reasoning of a model (docs/code-harness/PROVIDERS.md, 15.2) ──
 
@@ -2061,3 +2065,40 @@ name = "Mutant: (tail) the count of a turn cuts a field at a quarter of the budg
 file = "HarnessConfig.scala"
 old = "TailLimit(chars.max(0L).min(Int.MaxValue.toLong).toInt, Window.fieldChars(budget))"
 new = "TailLimit(chars.max(0L).min(Int.MaxValue.toLong).toInt, Window.fieldChars(budget) * 2)"
+
+# ── The reserve and the batch checks of the budget (8.2, 2026-12-07) ──
+
+[[mutant]]
+name = "Mutant: (reserve) the top session keeps no call for its next steps"
+[[mutant.edit]]
+file = "Budget.scala"
+old = "  def keep(calls: Int): Unit = held.set(calls.max(0))"
+new = "  def keep(calls: Int): Unit = held.set(calls.min(0))"
+
+[[mutant]]
+name = "Mutant: (reserve) a shared spend takes a kept call"
+[[mutant.edit]]
+file = "Budget.scala"
+old = "used.getAndUpdate(n => if n < limit - held.get() then n + 1 else n)\n      Either.cond(before < limit - held.get(), (), sharedError)"
+new = "used.getAndUpdate(n => if n < limit then n + 1 else n)\n      Either.cond(before < limit, (), sharedError)"
+
+[[mutant]]
+name = "Mutant: (reserve) a policy call of a child spends a kept call"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "    else now.spendShared()"
+new = "    else now.spend()"
+
+[[mutant]]
+name = "Mutant: (reserve) a chat keeps one call too few"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "val last = if kind == TurnKind.Chat then steps else steps - 1"
+new = "val last = if kind == TurnKind.Chat then steps - 1 else steps - 1"
+
+[[mutant]]
+name = "Mutant: (batch) a batch with more items than the calls that are left starts its first calls"
+[[mutant.edit]]
+file = "SubQueries.scala"
+old = "      if size > left then"
+new = "      if size > left + size then"

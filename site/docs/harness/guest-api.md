@@ -94,7 +94,8 @@ To work on all of a large file, read it in parts, and give each part to a model:
 --8<-- "modules/harness-repl/src/test/resources/doc-cells/guest-api.scala:read-in-parts"
 ```
 
-Each query uses one model call of the budget of the turn. So give the model only the parts that it needs, for
+Each query uses one model call of the budget of the turn, and a turn has 200 calls by default. A batch with more
+prompts than the calls that are left fails before its first call. So give the model only the parts that it needs, for
 example the parts that `grep` found.
 
 | Limit | Value | What happens |
@@ -107,24 +108,66 @@ example the parts that `grep` found.
 A line ends at `\n`. A `\r` before the `\n` is not part of the line. A line after the end of the file gives an
 empty `Vector`.
 
+## Children
+
+A child is a second session that a cell starts with `rlm` or `rlmBatched`. It gets a task and some text inputs, it
+works with its own cells, and it gives one value with `submit`. Use children when a part of the work needs its own
+steps, for example the cause of each error in a large log.
+
+By default, the sessions of the terminal client have no children. To turn them on, open the settings of the
+inspector at `/config`, set `Work mode` to `Work mode with read-only children (rlm)`, and save. The next start of the
+client gives this mode to each new session. A session that exists keeps its mode.
+
+This cell finds the errors of a log with `grep`, and starts one child for each error. Each child gets the lines near
+its error as the input `near`, and the path of the log as the input `log`:
+
+```scala
+--8<-- "modules/harness-repl/src/test/resources/doc-cells/children.scala:a-child-for-each-error"
+```
+
+A child of a work session:
+
+- reads the files of the folder of its session with `read`, `fileSize`, `readLines` and `grep`. It cannot write a
+  file, run a command, or use the network.
+- asks a model with `llmQuery` and `llmQueryBatched`, and keeps values in its own store.
+- can start its own children. A child at the depth limit (2 by default) cannot call `rlm`.
+- has the steps of a turn (10 by default) and the model of its session. It must call `submit`. A child that ends with
+  no `submit` makes the call fail, and the error gives the last text of the child.
+- has its own journal, in the file `children/<session>.<child>.db` under the root of the host. The exchange file of
+  the session holds its model calls, with the key `child`.
+
+Each step of a child and each query uses one model call of the budget of the turn: 200 calls by default. The session
+keeps the calls of its own next steps, so the queries and the children cannot spend them. Thus after a failed batch,
+the session can still tell you what it found. A batch with more prompts or tasks than the calls that are left fails
+before its first call, and the error gives the number of calls that are left:
+
+```text
+rlmBatched: 40 children need at least 40 model calls, and the budget has only 25 calls left for queries and children. No call ran. Send at most 25, for example only the parts that grep found.
+```
+
+`rlmBatched` runs at most 4 children at the same time. A cell that waits for its children longer than the wall time
+of a cell (15 minutes) stops.
+
 ## Modes
 
 A mode gives each capability one of three levels: `None`, `Read` or `Full`. `Full` gives `T^`. `Read` gives the bare
 type, but only for `Files`, `Store` and `Sessions`. For `Shell`, `Network`, `Llm` and `Children`, `Read` gives
 nothing.
 
-| Capability | Work session | Controller | `Mode.full` | `Mode.readOnly` |
-|---|---|---|---|---|
-| `Files` | `Full` | `Read` | `Full` | `Read` |
-| `Shell` | `Full` | `None` | `Full` | `None` |
-| `Network` | `None` | `None` | `Full` | `None` |
-| `Llm` | `Full` | `Full` | `Full` | `Full` |
-| `Store` | `Full` | `Full` | `Full` | `Full` |
-| `Sessions` | `None` | `Full` | `Full` | `Read` |
-| `Children` | `None` | `None` | `Full` | `None` |
+| Capability | Work session | Work session with children | Child of a work session | Controller | `Mode.full` | `Mode.readOnly` |
+|---|---|---|---|---|---|---|
+| `Files` | `Full` | `Full` | `Read` | `Read` | `Full` | `Read` |
+| `Shell` | `Full` | `Full` | `None` | `None` | `Full` | `None` |
+| `Network` | `None` | `None` | `None` | `None` | `Full` | `None` |
+| `Llm` | `Full` | `Full` | `Full` | `Full` | `Full` | `Full` |
+| `Store` | `Full` | `Full` | `Full` | `Full` | `Full` | `Full` |
+| `Sessions` | `None` | `None` | `None` | `Full` | `Full` | `Read` |
+| `Children` | `None` | `Full` | `Full` | `None` | `Full` | `None` |
 
-The terminal client starts a work session and the controller with the modes of the first two columns. Thus no session
-of the terminal client can call `httpGet`, `rlm` or `rlmBatched`. In a work session, `httpGet` gives this error:
+The terminal client starts its sessions with the modes of the first four columns. A child at the depth limit has no
+`Children`. Thus no session of the terminal client can call `httpGet`, and only a work session in the mode with
+children and its children can call `rlm` or `rlmBatched` (see [Children](#children)). In a work session, `httpGet`
+gives this error:
 
 ```text
 No given instance of type dspy4s.harness.guest.Network^ was found for parameter n of method httpGet in object api

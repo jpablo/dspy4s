@@ -88,12 +88,13 @@ object DocCellLaws:
 
   final case class CellFile(mode: Mode, cells: Vector[Cell]) derives CanEqual
 
-  /** The modes of the mode comment. `work` and `controller` are the modes of the sessions of the terminal client:
-    * `WorkRuntime.workMode` and `Controller.mode` of harness-host. This module does not see harness-host, so the two
-    * modes are copies, and a change there needs the same change here.
+  /** The modes of the mode comment. `work`, `children` and `controller` are the modes of the sessions of the terminal
+    * client: `WorkRuntime.workMode`, `WorkRuntime.childrenMode` and `Controller.mode` of harness-host. This module does
+    * not see harness-host, so the three modes are copies, and a change there needs the same change here.
     */
   val modes: Map[String, Mode] = Map(
     "work"       -> Mode.local.copy(sessions = Access.None, children = Access.None),
+    "children"   -> Mode.local.copy(sessions = Access.None),
     "controller" -> Mode.controller.copy(children = Access.None),
     "full"       -> Mode.full,
     "local"      -> Mode.local,

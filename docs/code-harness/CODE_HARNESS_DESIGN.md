@@ -2154,6 +2154,37 @@ configuration. Neither one cut any work.
 | `zoom(session, ref): String` | `Sessions` | Reads a part of a journal. |
 | `list(): Vector[SessionCard]` | `Sessions` | The cards of the sessions. The catalog gives the deterministic part (10.2). |
 
+**The reserve** (step 2 of the RLM plan, 2026-12-07, a proposal for the review). `rlm` shares the budget of the
+parent, and the queries take from it too. Before this step, a batch of children could spend the whole budget, and the
+next policy call of the top session then ended the turn `Failed`, so the person got no answer. Now the top session
+keeps the calls of its next steps. After each of its policy calls, it keeps the number of steps that it can still make
+(`Budget.keep`): a chat turn has one more step after its limit, which only answers (4.3). A query, a policy call of a
+child and a probe spend only the calls that are not kept (`Budget.spendShared`). So the cell of a child that finds no
+call fails, and the top session still tells the person what happened. A batch call checks first:
+`llmQueryBatched` and `rlmBatched` with more items than the shared calls that are left fail before their first call,
+and the error gives the number that is left. A batch that failed in its middle spent its calls for nothing. The
+default of `HarnessLimits.modelCalls` goes from 60 to 200, so a cell can send about 150 parts of a large file to the
+model in one turn. The person can set a lower limit in the settings of the inspector (`Model calls per turn`), and
+the facts of each activation show the limit (8.1).
+
+**The children of a work session** (step 3 of the RLM plan, 2026-12-07, a proposal for the review). A work session
+in the opt-in mode `WorkMode.Children` (`WorkRuntime.childrenMode`) has `Children^`. Each `rlm` or `rlmBatched` call
+makes a tree of children (`SessionTree`), with these differences from a program call:
+
+| Part | A child of a program call | A child of a work session |
+|---|---|---|
+| Mode | The mode of the parent `meet` `Mode.closed` | The mode of the session `meet` `WorkRuntime.childCeiling`: the bare `Files`, `Llm^`, `Store^` and `Children^`, with no shell, no network and no sessions |
+| Files | The copy of the workspace of the call | The scope of the session, with no copy. A child that cannot write needs no copy. |
+| Budget | The budget of the call | The budget of the turn of the call, shared calls only |
+| Policy calls | On the thread of the child (`PolicyRunner.Direct`) | Through the runner of the activation, so a hard stop cuts them (10.3) |
+| Stop | An interrupt of the thread of the call | The stop of the session also stops the cell of a child |
+| Journal | `HarnessEnv.journals` | `<root>/children/<session>.<child>.db` (`WorkRuntime.childPath`) |
+| Exchanges | The sink of the call | The exchange file of the session, with the key `child` and the name of the child (`ExchangeFile.forChild`) |
+
+A child still has its own journal in memory while it runs, `Guard.allowAll` (it makes no call that a rule asks for),
+the window, and the model of its session. Children that write come later: they need a copy of the scope and a way to
+give their changes back to the session.
+
 `rlm` shares the budget of the parent and has a depth limit. `start` has no budget of its parent, and the new session
 knows only its goal: it has no view of the conversation of its parent. There is no third form of subagent. The
 `spawn(command)` of `Shell` is a job (10.3), and it stays.
@@ -2387,7 +2418,8 @@ the plans use `SessionOutcome`.
 These points are proposals for the review:
 
 - The controller has the fixed id `controller` in the root of a host, the scope `Home`, the memory tree, the owner
-  `User`, and the mode `Controller.mode`: `Mode.controller` with no `Children^`, as a work session has no `rlm`.
+  `User`, and the mode `Controller.mode`: `Mode.controller` with no `Children^`, as a work session has no `rlm`
+  apart from the opt-in mode with children (8.2).
 - The source of a message of `tell` is `Source.Controller` from the controller, and `Source.Child(sender)` from another
   session (8.2). The request id of `tell` and of the task of `start` holds the sender and the effect, so a second send
   after a crash commits nothing (8.6).
@@ -3014,7 +3046,8 @@ These choices were made with the user on 2026-11-10:
 - A work session has `WorkRuntime.workMode`: local mode with no `Sessions^` and no `Children^`. `Sessions^` comes
   with phase 9, and the network of a work session comes with a recorded handler of `Network^`. So the CLI has no
   flag for the mode, and a work session has no `rlm`. `rlm` stays in program calls, with the link of
-  `Source.Parent`.
+  `Source.Parent`. Changed on 2026-12-07: the opt-in mode `WorkMode.Children` gives a work session `rlm` with
+  read-only children (8.2, the children of a work session).
 - An `exec` runs under the same wrapper as a job (`ProcessWrapper`), so a crash of the host stops it on each system.
   The time limit of an `exec` is a loop in the JVM, so after a crash nothing else stops it.
 - Each chat turn gets a new budget of `HarnessLimits.modelCalls` model calls. `HarnessEffects` and `LeafLlm` take a
@@ -3467,6 +3500,7 @@ and the start probe also ran on JDK 21.0.11. The code is in `tmp/design-check/`,
 | A code review of phase 5 and of the other work of 2026-11-10, by a subagent that read the code and not the conclusions, and the fixes | 6 findings, each fixed with a law that failed first. The worst: one parser state for all threads, so two restarts at the same time threw `RecursionOverflow` (3074 of 16000 calls on 8 threads), and later calls in the same JVM failed too. The others: an interrupt skipped the repair and lost the journal, a child went on after its call ended and wrote into the deleted copy of the workspace, the trace of two children came out of order, a restart came after the last step, and a child started before the check of its budget. The harness has 112 laws and 62 mutants, and each mutant is killed. After these fixes, the baseline of the 32 tasks gave 31 of 32 right answers with 77 model calls in 120 s and no restart. The model used `llmQuery` and `rlm` only in the two tasks that ask for them, and the one miss was again the 32nd Fibonacci number for the 30th. |
 | The review of the phase 5 choices with the user, and the changes | The other choices stay. `rlmBatched` takes a task and its inputs for each child, and a new law shows that each child gets its own inputs. The instructions of `subQuery` set no length. The task of a child keeps the source `User` until phase 7. The harness has 113 laws and 63 mutants. The new mutant and the 9 other mutants of the batch, the budget and the children are killed. The code of the other 53 mutants did not change. |
 | The laws of `harness` (phase 4), with scripts of `TurnEffects`, a real REPL, the sandbox of the host, and a scripted model through the chat adapter | 60 tests pass: `drive` with the scripts of this table, the journal in memory, the mask, the handlers, the window, a harness that submits, a reply and the step limit that run the finisher, a call in a copy of the workspace, `exec` in the sandbox, and the leaves for the optimizers. 18 mutants, each one killed. The runner of the optimizers puts the output in `RawPrediction.values`. A first run found that the chat adapter reads the text `null` in the field `code` as code. |
+| The acceptance test of the RLM plan (2026-12-07): a work session in the mode with children, `gpt-6.1-terra` through the terminal client in a temp home, and a log of 3.0 GB (41.4 million lines) with 8 incidents. Each incident is an ERROR line, and its cause is a WARN line 52 to 177 lines before it. The message asked for one child for each incident | One turn of 204 s found the 8 ERROR lines and the 8 cause lines, each with the right line number. The session found the ERROR lines with `exec("grep -n ...")` and started 8 children with `rlmBatched`. Each child ended with `submit` after 3 to 6 steps. The turn made 42 of its 200 model calls: 3 of the session and 39 of the children, with 229,527 prompt tokens. Each child journal is in the children folder, and each exchange of a child has the key `child`. The children used `grep` 18 times on the whole file, and one `grep` took 3 to 57 s with 4 children at the same time. So most of the time of a child went to whole-file reads. A child that knows the line of its error needs a `grep` in a range of lines. One child wrote a cell that did not compile, and its next cell was right. |
 
 The cells that models wrote. A cell counts if it compiled, so the table does not say that the cell does its task. The
 last column has this `Data` and the second try of section 6:

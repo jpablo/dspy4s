@@ -173,7 +173,7 @@ In the terminal client, each `zoom` call of a cell has a line such as `zoom 0.0`
   (`HarnessLimits.batch`). The rounds run one after the other.
 - While the summary calls run, the footer and the status line show a label, for example
   `the memory: 2 of 5 summaries`, also between turns.
-- Each turn has a budget of 64 summary calls (`HarnessLimits.summaryCalls`), apart from the 60 model calls of the
+- Each turn has a budget of 64 summary calls (`HarnessLimits.summaryCalls`), apart from the 200 model calls of the
   turn (`HarnessLimits.modelCalls`). After the budget, the builder waits for the next turn. The store does not keep a
   stand-in, so the builder makes the part again in a later turn.
 - A failed summary call gives the start of its text as the line, and the store keeps that line. So one bad message

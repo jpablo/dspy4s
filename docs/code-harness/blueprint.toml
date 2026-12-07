@@ -2681,7 +2681,7 @@ uses = ["turn-effects", "predict", "policy-input", "policy-step", "context-strat
         "policy-runner", "zoom-source", "memory-progress", "drafts", "goal-answer", "goal-check", "goal-question"]
 proof_uses = ["cell-result", "policy-reply", "window", "recorder", "snapshot-store", "lost-names", "budget",
               "host-threads", "zoom-source", "memory-progress", "policy-stream", "turn-text"]
-text = "callPolicy projects the log with the strategy, spends one call of the budget, and calls the policy leaf through the PolicyRunner, so the trace reaches the RuntimeContext. A spent budget fails the call, and the turn ends Failed. runCell starts the calls of the cell, takes the snapshot of the store, runs the code in the REPL, and joins the trace of the host threads. After the error of the compiler defect, it starts a new REPL and adds the note of the lost names. With drafts, the call to the policy streams its draft through a PolicyStream, and the step does not change. Each call to the policy has the options of the model of the session in the state of the journal, so a ModelChanged of the activation applies to the next call, and the progress gets the tokens of its last model call (CLI_SCREEN.md, 14.4). callPolicy updates the derived data only at the first step of a turn, and that step commits a DerivedRead for each derivation that the strategy reads (7.2, choices 2 and 3). A ParseError of the policy is the result of its step: callPolicy gives an UnparsedReply with the parse error and the start of the reply, with no white space at its ends and cut to 200 characters. The policy makes no fallback call (9, 2026-12-03)."
+text = "callPolicy projects the log with the strategy, spends one call of the budget, and calls the policy leaf through the PolicyRunner, so the trace reaches the RuntimeContext. A spent budget fails the call, and the turn ends Failed. The policy call of a top session keeps the calls of its next steps (stepsAfter, Budget.keep), and the policy call of a child spends a shared call (8.2, 2026-12-07). runCell starts the calls of the cell, takes the snapshot of the store, runs the code in the REPL, and joins the trace of the host threads. After the error of the compiler defect, it starts a new REPL and adds the note of the lost names. With drafts, the call to the policy streams its draft through a PolicyStream, and the step does not change. Each call to the policy has the options of the model of the session in the state of the journal, so a ModelChanged of the activation applies to the next call, and the progress gets the tokens of its last model call (CLI_SCREEN.md, 14.4). callPolicy updates the derived data only at the first step of a turn, and that step commits a DerivedRead for each derivation that the strategy reads (7.2, choices 2 and 3). A ParseError of the policy is the result of its step: callPolicy gives an UnparsedReply with the parse error and the start of the reply, with no white space at its ends and cut to 200 characters. The policy makes no fallback call (9, 2026-12-03)."
 
 [[group]]
 id = "harness"
@@ -2708,7 +2708,7 @@ ops = ["tail"]
 ref = "9"
 uses = ["backend", "host-list", "layout", "session-state", "memory-tree", "tail-limit"]
 proof_uses = ["window", "memory-tree"]
-text = "The limits of a call: the steps, the budget of a projection (40,000), apart from the view of the memory tree, which takes at most viewChars (100,000) on top of it since 2026-11-20, the time of a cell and of a command, the size of an observation, the cell limit, and since phase 5 the model calls of the tree (60), the depth limit of rlm (2) and the width of a batch (4). Since 2026-11-16 also the guest API calls of a cell (10,000), since 2026-11-17 the limit of the turns with no person (8), and the facts of an activation (HostFacts) with the backend, the host list and the secrets of the layout, which the host records in each Activate. Since 2026-12-05 also contextTokens (100,000): the tokens of a request. tail gives the limit of the tail of the memory tree (7.3): contextTokens, or the window of the model less 16,384 tokens for a reply if that is less, at 3 characters for each token, less the budget, the room of the view and 30,000 characters for the fixed parts. That is 129,883 characters by default, and 0 for a window of 73,089 tokens or less."
+text = "The limits of a call: the steps, the budget of a projection (40,000), apart from the view of the memory tree, which takes at most viewChars (100,000) on top of it since 2026-11-20, the time of a cell and of a command, the size of an observation, the cell limit, and since phase 5 the model calls of the tree (60, and 200 since 2026-12-07, a proposal), the depth limit of rlm (2) and the width of a batch (4). Since 2026-11-16 also the guest API calls of a cell (10,000), since 2026-11-17 the limit of the turns with no person (8), and the facts of an activation (HostFacts) with the backend, the host list and the secrets of the layout, which the host records in each Activate. Since 2026-12-05 also contextTokens (100,000): the tokens of a request. tail gives the limit of the tail of the memory tree (7.3): contextTokens, or the window of the model less 16,384 tokens for a reply if that is less, at 3 characters for each token, less the budget, the room of the view and 30,000 characters for the fixed parts. That is 129,883 characters by default, and 0 for a window of 73,089 tokens or less."
 
 [[node]]
 id = "finish-input"
@@ -2732,8 +2732,9 @@ uses = ["dspy-module", "signature", "predict", "policy-input", "policy-step", "f
         "session-id"]
 proof_uses = ["drive", "memory-journal", "harness-effects", "recorded", "local-files", "snapshot-store", "journal-turn",
               "sandboxed-shell", "profile-for-mode", "layout", "preamble", "scala-repl", "window", "budget",
-              "host-threads", "leaf-llm", "child-turns", "child-start", "rejection", "cell-outcome"]
-text = "A harness for one task, as a dspy4s Module. forward copies the workspace, starts a journal in memory and a REPL with the handlers of the mode, sends the input fields, runs drive and reads the last TurnEnded: Submitted gives the output through Data, Replied and Exhausted run the finisher. The transcript of the finisher gives the outcome of each cell in words (CellOutcome.words). Since phase 5 a child of rlm has the same session path: its own journal, a new REPL with a preamble from Data[A].shape, the same policy leaf, the window strategy and the same copy, files and shell. Only submit gives the value of a child. modeAt gives Children^ only below the depth limit. A proposal: the leaves are policy, finisher and subQuery. policySignature gives the policy signature with the description of each field (policyFields)."
+              "host-threads", "leaf-llm", "child-turns", "child-start", "rejection", "cell-outcome", "session-tree",
+              "tree-parts"]
+text = "A harness for one task, as a dspy4s Module. forward copies the workspace, starts a journal in memory and a REPL with the handlers of the mode, sends the input fields, runs drive and reads the last TurnEnded: Submitted gives the output through Data, Replied and Exhausted run the finisher. The transcript of the finisher gives the outcome of each cell in words (CellOutcome.words). Since phase 5 a child of rlm has the same session path: its own journal, a new REPL with a preamble from Data[A].shape, the same policy leaf, the window strategy and the same copy, files and shell. Only submit gives the value of a child. modeAt gives Children^ only below the depth limit. Since 2026-12-07 this path is in SessionTree, and a work session uses it too. A proposal: the leaves are policy, finisher and subQuery. policySignature gives the policy signature with the description of each field (policyFields)."
 
 [[group]]
 id = "harness-givens"
@@ -2959,11 +2960,11 @@ id = "budget"
 group = "budget"
 kind = "data"
 name = "Budget"
-ops = ["spend"]
+ops = ["spend", "spendShared", "keep", "left"]
 ref = "8.2"
 spec = true
 uses = []
-text = "The model calls of one program call, for the whole tree: each policy call of the call and of each child, and each query. The finisher does not count. spend is one atomic step, because a batch runs on several threads. A proposal: the limit is 60."
+text = "The model calls of one program call, for the whole tree: each policy call of the call and of each child, and each query. The finisher does not count. spend is one atomic step, because a batch runs on several threads. Since 2026-12-07 the top session keeps the calls of its next steps (keep), and the queries and the children spend only shared calls (spendShared), so a spent tree cannot end the turn of the top session Failed. left gives the shared calls that are left, and a batch with more items fails before its first call. A work session makes a new budget for each turn. A proposal: the limit is 200 (it was 60)."
 
 [[node]]
 id = "host-threads"
@@ -3021,7 +3022,7 @@ ref = "5.1"
 spec = true
 uses = ["llm", "predict", "sub-query", "sub-answer", "budget", "host-threads"]
 proof_uses = ["in-batch", "budget", "host-threads"]
-text = "The handler of Llm^. query spends one call of the budget and runs the subQuery leaf on the host threads, with the adapter of the context in a MarkerAdapter, so a near-marker of the reply counts as the exact marker. A spent budget and a failed model call throw, so the cell fails. queryBatched runs at most HarnessLimits.batch queries at the same time, keeps the order of the prompts, and throws with the index of the prompt that failed."
+text = "The handler of Llm^. query spends one call of the budget and runs the subQuery leaf on the host threads, with the adapter of the context in a MarkerAdapter, so a near-marker of the reply counts as the exact marker. A spent budget and a failed model call throw, so the cell fails. queryBatched runs at most HarnessLimits.batch queries at the same time, keeps the order of the prompts, and throws with the index of the prompt that failed. Since 2026-12-07 a query spends a shared call (Budget.spendShared), and queryBatched with more prompts than the shared calls that are left throws before its first call, with the number of calls that are left (LeafLlm.fits)."
 
 # ── Phase 5: the handler of Children^ (5.1, 8.1, 8.2) ─────────────────────────────────────────────────────────────
 
@@ -3049,9 +3050,9 @@ name = "ChildTurns"
 ops = ["rlm", "rlmBatched"]
 ref = "8.2"
 spec = true
-uses = ["children", "child-start", "host-threads", "data"]
-proof_uses = ["in-batch", "host-threads"]
-text = "The handler of Children^. rlm runs a child turn inside the cell, with the context of the program call. rlmBatched runs at most HarnessLimits.batch children at the same time, each with its task and its inputs as rlm gets them, keeps the order of the tasks, and throws with the task of the child that failed."
+uses = ["children", "child-start", "host-threads", "data", "budget"]
+proof_uses = ["in-batch", "host-threads", "leaf-llm"]
+text = "The handler of Children^. rlm runs a child turn inside the cell, with the context of the program call. rlmBatched runs at most HarnessLimits.batch children at the same time, each with its task and its inputs as rlm gets them, keeps the order of the tasks, and throws with the task of the child that failed. Since 2026-12-07 rlmBatched with more tasks than the shared calls that are left (Budget.left) throws before its first child."
 
 # ── Phase 5: the laws ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -3079,7 +3080,7 @@ kind = "law"
 name = "Budget:"
 ref = "8.2"
 uses = ["harness", "budget", "harness-effects", "leaf-llm"]
-text = "The policy calls of the parent and of a child and the queries share one budget. A query with a spent budget fails its cell, and a policy call with a spent budget ends the turn Failed."
+text = "The policy calls of the parent and of a child and the queries share one budget. A query with a spent budget fails its cell, and a policy call with a spent budget ends the turn Failed. The top session keeps the calls of its next steps, so its children cannot end its turn Failed. llmQueryBatched and rlmBatched with more items than the shared calls that are left make no call. With no shared call left, rlm starts no child, and with a spent budget, rlmBatched starts no child."
 
 [[node]]
 id = "law-rlm"
@@ -3089,6 +3090,57 @@ name = "RLM:"
 ref = "8.2"
 uses = ["harness", "child-turns", "recorded"]
 text = "rlm gives the typed value of the submit of a child, also for a record, the inputs are String vals of the child, the child has its own journal, which env.journals gets, and the parent journal has one rlm effect. A child that replies with no code makes rlm fail in the cell of the parent, with the text of the child. A child below the depth limit can call rlm, and a child at the limit cannot compile it. A child works in the copy of the parent. rlmBatched keeps the order of the tasks, gives each child its own inputs, runs at most HarnessLimits.batch children at the same time, and fails with the task of the child that failed."
+
+[[group]]
+id = "budget-laws"
+phase = "p5"
+module = "harness"
+file = "BudgetLaws.scala"
+where = "tests"
+title = "The laws of the budget alone: the shared calls and the kept calls"
+
+[[node]]
+id = "law-spend"
+group = "budget-laws"
+kind = "law"
+name = "Spend:"
+ref = "8.2"
+uses = ["budget", "harness-effects"]
+text = "A shared spend never takes a kept call, also on several threads at the same time, and left is the calls that are not spent or kept. After the shared spends, the top session can still spend each kept call. The error of a shared spend names the kept calls. A closed budget refuses each spend and each check. The kept calls of a step are the steps after it (stepsAfter): a chat has one more step, which only answers. Added on 2026-12-07."
+
+# ── Phase 5, 2026-12-07: the path of the sessions of one tree, for a program call and for a work session (8.1, 8.2) ──
+
+[[group]]
+id = "session-tree"
+phase = "p5"
+module = "harness"
+file = "SessionTree.scala"
+title = "The sessions of one tree: the top session and the children of rlm"
+
+[[node]]
+id = "tree-parts"
+group = "session-tree"
+kind = "data"
+name = "TreeParts"
+ref = "8.2"
+uses = ["budget", "host-threads", "files", "shell", "scope", "mode", "policy-runner", "session-id", "logged",
+        "runtime-context"]
+text = "What the sessions of one tree share: the budget, the host threads, the files, the shell, the root of the relative paths, the scope, the ceiling of a child, the runner of the policy calls, the stop, where the journal of each child goes, and the context of the model calls of a child. A program call gives its fork and its shell. A work session gives the files of its scope with no fork, no shell, the ceiling of a read-only child, its gated runner and its stop."
+
+[[node]]
+id = "session-tree"
+group = "session-tree"
+kind = "data"
+name = "SessionTree"
+ops = ["modeAt", "configAt", "session", "childStart"]
+ref = "8.2"
+spec = true
+uses = ["predict", "policy-input", "policy-step", "sub-query", "sub-answer", "harness-limits", "secrets", "mode",
+        "tree-parts", "session-config", "context-strategy", "child-start", "data", "runtime-context", "dspy-error",
+        "session-id", "memory-journal"]
+proof_uses = ["drive", "harness-effects", "recorded", "recorder", "snapshot-store", "journal-turn", "preamble",
+              "scala-repl", "window", "budget", "leaf-llm", "child-turns", "rejection", "repair"]
+text = "The path of each session of a tree, moved out of Harness on 2026-12-07: its own journal, a new REPL with the handlers of its mode, the policy leaf, the strategy of its depth, and the files and the shell of its parts. modeAt gives the mode of the top session at the depth 0, the meet with the ceiling for a child, and no Children^ at the depth limit. A child checks the shared calls first, gets the model of its parent, has the source Parent, and gives its journal to its parts at its end. Only submit gives the value of a child. A proposal: a work session reuses this path for its children."
 
 # ── Phase 7: the session host. The proofs go in the order of the parts: the host and its journal, the approvals, the
 # CLI, then the jobs and the hard stop (decision of 2026-11-10). ─────────────────────────────────────────────────────
@@ -3499,9 +3551,9 @@ name = "WorkRuntime"
 ops = ["activate", "defaultGuard", "config", "forWork", "taskOf", "shellWords", "ownedConfig", "forHost"]
 ref = "8.1"
 spec = true
-uses = ["work-env", "harness-limits", "predict", "policy-input", "policy-step", "sub-query", "sub-answer", "runtime-context", "session-runtime", "session-id", "session-config", "journal-trait", "job-table", "activation", "mode", "guard", "access", "harness", "line-store", "file-lines", "memory-tree", "session-file", "peers", "host-sessions", "harness-probe", "scope", "strategy-name", "activity", "memory-progress", "memory-use", "drafts", "draft", "context-use", "project-files", "goal-answer", "goal-question", "builder", "built-derivation", "gated-runner", "memory-builder", "policy-gate", "tail-limit"]
-proof_uses = ["session-model", "harness-effects", "recorded", "recorder", "guarded", "window", "scala-repl", "job-shell", "sandboxed-shell", "leaf-llm", "budget", "local-files", "snapshot-store", "journal-turn", "preamble", "memory-tree", "controller", "project-files", "layout", "policy-gate"]
-text = "A chat turn of the user with the effects of a harness: the policy leaf, the window with the earlier turns, a REPL for the activation, the handlers of workMode through recorded and guarded, and JobShell. workMode is local mode with no Sessions^ and no Children^, so a work session has no rlm. Each turn gets a new budget of model calls. The first rules of 5.5: git push gets Ask in a mode with Network^. The task of a session with a shell gives the words of the profile of its activation (shellWords), and tells the model to tell the person when a task needs a write that the shell refuses. config takes the option bag of the model, and contextUse gives the tokens of the last call to the policy (CLI_SCREEN.md, 14.4). The task of a work session also holds the files of the project (ProjectFiles), read once at each activation. When a rule of the guard of a work session can ask, its task also holds the rule of an approval of the controller (Controller.approvalRule): the person types /allow, and a message refuses the call. The default guard of a work session asks for no call, so its task has no such text. The task holds no instructions: they come one time, in the system message. The layout of an activation holds the hooks folder of the scope (Layout.hooksFolder, choice 19). The memory tree of an activation, in the turn and in the builder, gets the tail limit of the limits and of the window of the model of the session at that time (7.3, choice 22)."
+uses = ["work-env", "harness-limits", "predict", "policy-input", "policy-step", "sub-query", "sub-answer", "runtime-context", "session-tree", "tree-parts", "child-start", "child-turns", "session-runtime", "session-id", "session-config", "journal-trait", "job-table", "activation", "mode", "guard", "access", "harness", "line-store", "file-lines", "memory-tree", "session-file", "peers", "host-sessions", "harness-probe", "scope", "strategy-name", "activity", "memory-progress", "memory-use", "drafts", "draft", "context-use", "project-files", "goal-answer", "goal-question", "builder", "built-derivation", "gated-runner", "memory-builder", "policy-gate", "tail-limit"]
+proof_uses = ["session-model", "harness-effects", "recorded", "recorder", "guarded", "window", "scala-repl", "job-shell", "sandboxed-shell", "leaf-llm", "budget", "session-tree", "local-files", "snapshot-store", "journal-turn", "preamble", "memory-tree", "controller", "project-files", "layout", "policy-gate"]
+text = "A chat turn of the user with the effects of a harness: the policy leaf, the window with the earlier turns, a REPL for the activation, the handlers of workMode through recorded and guarded, and JobShell. workMode is local mode with no Sessions^ and no Children^, so a work session has no rlm. Since 2026-12-07 the opt-in mode childrenMode adds Children^: each rlm or rlmBatched call of a cell makes a SessionTree of read-only children (childCeiling) with the budget of the turn, the gated runner and the stop of the activation, and the journal of each child goes to children/<session>.<child>.db (a proposal). Each turn gets a new budget of model calls. The first rules of 5.5: git push gets Ask in a mode with Network^. The task of a session with a shell gives the words of the profile of its activation (shellWords), and tells the model to tell the person when a task needs a write that the shell refuses. config takes the option bag of the model, and contextUse gives the tokens of the last call to the policy (CLI_SCREEN.md, 14.4). The task of a work session also holds the files of the project (ProjectFiles), read once at each activation. When a rule of the guard of a work session can ask, its task also holds the rule of an approval of the controller (Controller.approvalRule): the person types /allow, and a message refuses the call. The default guard of a work session asks for no call, so its task has no such text. The task holds no instructions: they come one time, in the system message. The layout of an activation holds the hooks folder of the scope (Layout.hooksFolder, choice 19). The memory tree of an activation, in the turn and in the builder, gets the tail limit of the limits and of the window of the model of the session at that time (7.3, choice 22)."
 
 [[group]]
 id = "cli-args"
@@ -4059,8 +4111,8 @@ group = "work-laws"
 kind = "law"
 name = "Work:"
 ref = "8.1"
-uses = ["work-runtime", "local-host"]
-text = "config and workMode, with no Sessions^ and no Children^, and defaultGuard. A cell runs in the scope, a val stays for the next turn, and rlm does not compile. Each turn gets a new budget. An Ask call does not run, pending holds its rule, and a Grant lets the new turn run it. A catch does not hide it. Under the sandbox a job runs on after its cell, Abort during a cell stops no job, and StopJobs(OfLastTurn) stops it. A report starts a turn. stopJob stops the job, and stopJob of a job that has ended does nothing, so the cell goes on. jobStatus gives Running for a job that runs, and Stopped after StopJobs. A stop ends a long exec and its process. A stop during a long policy call ends the call, the turn ends Aborted before the grace period, and the REPL stays. The handle gives the summaries of the memory while they run, and memoryUse after the first policy call. The handle gives the draft of the policy while the model writes it, and none after the turn or after a stop, also when the thread of the cut call goes on. Each turn of a work session has one DerivedRead before its first Acted, with the newest build number of the store, and a cell output gets its compress call at the first step of the next turn. A policy call does not wait for a summary call, the builder starts no summary call while a policy call waits, makes at most summaryCalls calls for each turn, stops its calls at the close of the session, and a line that it stores during a turn does not change the memory field of a later step. With a tail (7.3), the next turn shows a long output of the turn before whole, with no summary call (session 3e49e531), and a turn that leaves the tail becomes lines of the memory, with a summary from the builder."
+uses = ["work-runtime", "local-host", "session-tree"]
+text = "config and workMode, with no Sessions^ and no Children^, and defaultGuard. childrenMode is workMode with Children^: a child reads the files of the scope, cannot write, has no shell, no network and no sessions, and its journal goes to the children folder with the source Parent. The steps of a child spend the shared calls of the budget of the turn, and the session keeps its own. A stop cuts the policy call of a child, also a call that ignores the interrupt, the turn ends Aborted before the grace period, and the REPL stays (2026-12-07). A cell runs in the scope, a val stays for the next turn, and rlm does not compile. Each turn gets a new budget. An Ask call does not run, pending holds its rule, and a Grant lets the new turn run it. A catch does not hide it. Under the sandbox a job runs on after its cell, Abort during a cell stops no job, and StopJobs(OfLastTurn) stops it. A report starts a turn. stopJob stops the job, and stopJob of a job that has ended does nothing, so the cell goes on. jobStatus gives Running for a job that runs, and Stopped after StopJobs. A stop ends a long exec and its process. A stop during a long policy call ends the call, the turn ends Aborted before the grace period, and the REPL stays. The handle gives the summaries of the memory while they run, and memoryUse after the first policy call. The handle gives the draft of the policy while the model writes it, and none after the turn or after a stop, also when the thread of the cut call goes on. Each turn of a work session has one DerivedRead before its first Acted, with the newest build number of the store, and a cell output gets its compress call at the first step of the next turn. A policy call does not wait for a summary call, the builder starts no summary call while a policy call waits, makes at most summaryCalls calls for each turn, stops its calls at the close of the session, and a line that it stores during a turn does not change the memory field of a later step. With a tail (7.3), the next turn shows a long output of the turn before whole, with no summary call (session 3e49e531), and a turn that leaves the tail becomes lines of the memory, with a summary from the builder."
 
 [[group]]
 id = "crash-laws"
@@ -4980,7 +5032,7 @@ ref = "8.7"
 spec = true
 uses = ["probe", "secrets", "harness-limits", "predict", "policy-input", "policy-step", "sub-query", "sub-answer", "session-id", "logged", "probe-link", "budget", "runtime-context", "mode", "access"]
 proof_uses = ["harness", "harness-env", "session-file"]
-text = "A Harness program call with the journal text and the question as input, only Llm^, and the rest of the budget of the caller. The answer is the value of submit, and the journal goes to probes/<caller>.<cell>.<n>.db."
+text = "A Harness program call with the journal text and the question as input, only Llm^, and the shared calls that are left in the budget of the caller (Budget.left, 2026-12-07). The answer is the value of submit, and the journal goes to probes/<caller>.<cell>.<n>.db."
 
 [[group]]
 id = "report-pass"

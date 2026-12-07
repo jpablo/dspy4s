@@ -280,7 +280,7 @@ Limits
   steps of a turn: 10
   turns with no person: 8
   goal loop: off
-  model calls of a turn: 60
+  model calls of a turn: 200
   time of the guest code of a cell: 30 s
   wall time of a cell: 15 min
   guest API calls of a cell: 10,000

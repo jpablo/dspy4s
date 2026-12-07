@@ -1,0 +1,14 @@
+// mode: children
+// The cells of the part "Children" of site/docs/harness/guest-api.md. DocCellLaws runs them in order, in one REPL.
+
+// --8<-- [start:a-child-for-each-error]
+val log    = "logs/app.log"
+val errors = grep(log, "ERROR", 20)
+val tasks  = errors.map { hit =>
+  val near = readLines(log, (hit.line - 50).max(1), 100).mkString("\n")
+  val task = s"Find the cause of the error at line ${hit.line} of the log. Use readLines for more lines."
+  (task, Map("log" -> log, "near" -> near))
+}
+val causes = rlmBatched[String](tasks)
+errors.zip(causes).foreach((hit, cause) => println(s"line ${hit.line}: $cause"))
+// --8<-- [end:a-child-for-each-error]

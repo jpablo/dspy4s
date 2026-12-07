@@ -4,7 +4,8 @@ import dspy4s.core.contracts.{DspyError, DynamicValues, LmUsage, ParseError, Run
 import dspy4s.core.runtime.{UsageScope, UsageTracker}
 import dspy4s.core.prompt.Doc
 import dspy4s.harness.kernel.{
-  CellOutcome, Command, DerivationName, Entry, GoalCheck, Logged, Position, PromptField, PromptPart, Running, Source
+  CellOutcome, Command, DerivationName, Entry, GoalCheck, Logged, Position, PromptField, PromptPart, Running, Source,
+  TurnKind
 }
 import dspy4s.harness.kernel.Moves.*
 import dspy4s.harness.repl.{CellRun, ScalaRepl, lostNames, topLevelNames}
@@ -24,23 +25,25 @@ import zio.blocks.schema.json.Json
   *     the policy input (docs/code-harness/PROMPT_PARTS.md, 4.3). These come from the view of the policy signature
   *     (`recordedFields`), as the text of the request does (docs/signatures/PROMPT_FORMS.md, 7.8, H2), so the effects
   *     never render the task themselves. A spent budget fails the call with a plain error, so the turn ends `Failed`
-  *     (8.2). The status says when a step is the last one, and the code of a step that must answer does not run. The
-  *     call has the adapter of the context in a `PolicyAdapter`, so a reply with no text field gets a step from the
-  *     rules of `PolicyAdapter.values`. A marker at the end of a line, after other text, starts its field, and a
-  *     near-marker, for example `[[ ## completed ##]]`, counts as the exact marker of its name (`PolicyAdapter.apart`).
-  *     The `PolicyAdapter` has no fallback, so a call makes one model call. A reply that did not parse after these
-  *     rules gives an `UnparsedReply`: the message of the parse error and the start of the reply (`unparsed`, 9). The
-  *     code of a step is a `Code["scala"]` (docs/signatures/PROMPT_FORMS.md, 7.9): its read takes the body of a fence,
-  *     and a null text is no code. An empty code, for example an empty fence, is no cell (`PolicyStep.cell`). So
-  *     `Acted` holds the code with no fence. The trace of the call goes to the `RuntimeContext`, so an optimizer sees
-  *     it. The call of `policy` runs through `runner`, so a work session can cut it (10.3). After the update, `zooms`
-  *     gets the reader `strategy.zoom` of the new derived data, so `zoom` of a cell reads it (7.1). After the
-  *     projection, `progress` gets its size and the budget, so a client shows them (10.6). With `drafts`, the call
-  *     streams: each model call of the policy writes its draft there while it runs, and the draft goes away at the end
-  *     of the call (CLI_SCREEN.md, 13). The stream is a preview, so the step is the same as with no `drafts`. Each call
-  *     has the options of the model of the session in the state of the journal, so a `ModelChanged` of this activation
-  *     applies to the next call (CLI_SCREEN.md, 14.4). At the end of the call, `progress` gets the prompt and
-  *     completion tokens of its last model call, when the reply had a usage.
+  *     (8.2). With `top`, the call is a call of the top session (`Budget.spend`), and after it the budget keeps the
+  *     calls of the next steps of the turn (`Budget.keep`, `stepsAfter`). Else it is a call of a child
+  *     (`Budget.spendShared`). The status says when a step is the last one, and the code of a step that must answer
+  *     does not run. The call has the adapter of the context in a `PolicyAdapter`, so a reply with no text field gets a
+  *     step from the rules of `PolicyAdapter.values`. A marker at the end of a line, after other text, starts its
+  *     field, and a near-marker, for example `[[ ## completed ##]]`, counts as the exact marker of its name
+  *     (`PolicyAdapter.apart`). The `PolicyAdapter` has no fallback, so a call makes one model call. A reply that did
+  *     not parse after these rules gives an `UnparsedReply`: the message of the parse error and the start of the reply
+  *     (`unparsed`, 9). The code of a step is a `Code["scala"]` (docs/signatures/PROMPT_FORMS.md, 7.9): its read takes
+  *     the body of a fence, and a null text is no code. An empty code, for example an empty fence, is no cell
+  *     (`PolicyStep.cell`). So `Acted` holds the code with no fence. The trace of the call goes to the
+  *     `RuntimeContext`, so an optimizer sees it. The call of `policy` runs through `runner`, so a work session can cut
+  *     it (10.3). After the update, `zooms` gets the reader `strategy.zoom` of the new derived data, so `zoom` of a
+  *     cell reads it (7.1). After the projection, `progress` gets its size and the budget, so a client shows them
+  *     (10.6). With `drafts`, the call streams: each model call of the policy writes its draft there while it runs, and
+  *     the draft goes away at the end of the call (CLI_SCREEN.md, 13). The stream is a preview, so the step is the same
+  *     as with no `drafts`. Each call has the options of the model of the session in the state of the journal, so a
+  *     `ModelChanged` of this activation applies to the next call (CLI_SCREEN.md, 14.4). At the end of the call,
+  *     `progress` gets the prompt and completion tokens of its last model call, when the reply had a usage.
   *   - `runCell` starts the calls of the cell in `recorder`, takes the snapshot of the store, and runs the code in the
   *     current REPL. The writes of the store go into the result only when the cell completes. The output in the journal
   *     is `CellRun.text`, the text that the MCP server also shows (6): the hints of a compile error, and a note of a
@@ -76,7 +79,8 @@ final class HarnessEffects[T](
     zooms    : ZoomSource                                = ZoomSource(),
     progress : MemoryProgress                            = MemoryProgress.none,
     drafts   : Option[Drafts]                            = None,
-    goalLeaf : Option[Predict[GoalQuestion, GoalAnswer]] = None
+    goalLeaf : Option[Predict[GoalQuestion, GoalAnswer]] = None,
+    top      : Boolean                                   = true
 )(using RuntimeContext)
     extends TurnEffects:
 
@@ -156,7 +160,7 @@ final class HarnessEffects[T](
         case Left(error)             => Left(error.message)
         case Right(step)             => Right(Right(step))
     try
-      budget().spend().flatMap(_ => runner.run(call)).flatMap {
+      spendOne().flatMap(_ => runner.run(call)).flatMap {
         case Left(unparsed) => Left(unparsed)
         case Right(step)    =>
           val code = step.output.cell
@@ -166,6 +170,16 @@ final class HarnessEffects[T](
     finally
       number.foreach((d, n) => d.end(n))
       HarnessEffects.lastUsage(tokens).foreach(u => progress.used(u.promptTokens, u.completionTokens))
+
+  /** Spends the call of a policy step: a call of the top session that keeps the calls of its next steps, or a shared
+    * call of a child (8.2, the reserve).
+    */
+  private def spendOne(): Either[String, Unit] =
+    val now   = budget()
+    val state = journal.state
+    if top then
+      now.spend().map(_ => now.keep(HarnessEffects.stepsAfter(state.config.kind, state.config.steps, state.position)))
+    else now.spendShared()
 
   /** The answer of `goalLeaf` about `goal` after the last turn of the journal (8.5): one call with the text of the last
     * turn (`turnText`), `blocker`, and the options of the model of the session. It runs through `runner`, so a stop of
@@ -220,6 +234,17 @@ final class HarnessEffects[T](
     HarnessEffects.restartNote(reason, earlier ++ defined, run.outcome)
 
 object HarnessEffects:
+
+  /** The policy calls that a session can still make after the call of the step at `position` of a turn of the kind
+    * `kind` with `steps` steps (8.2, the reserve). A program turn has the steps 0 to `steps - 1`. A chat turn has one
+    * more step after them, which only answers (4.3). A position with no open step gives 0.
+    */
+  def stepsAfter(kind: TurnKind, steps: Int, position: Position): Int =
+    val last = if kind == TurnKind.Chat then steps else steps - 1
+    position match
+      case Position.InPolicy(step)   => (last - step).max(0)
+      case Position.BeforeStep(step) => (last - step).max(0)
+      case _                         => 0
 
   /** The recorded form of the input field `name` with the document `doc`: its text, and a part for each span of the
     * outline (docs/code-harness/PROMPT_PARTS.md, 4.3).

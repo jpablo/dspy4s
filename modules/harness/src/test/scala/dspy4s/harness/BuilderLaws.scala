@@ -130,7 +130,7 @@ class BuilderLaws extends munit.FunSuite:
         Entry.TurnEnded(TurnOutcome.Replied(s"reply $n"))
       )
     }
-    Support.logOf(1000L, (Entry.Activated(Harness.versions, Support.config(TurnKind.Chat)) +: entries)*)
+    Support.logOf(1000L, (Entry.Activated(SessionTree.versions, Support.config(TurnKind.Chat)) +: entries)*)
 
   private def summaries: RequestLm =
     RequestLm(text => Right(s"[[ ## line ## ]]\nS${(text.hashCode & 0x7fffffff) % 100000}\n\n[[ ## completed ## ]]"))

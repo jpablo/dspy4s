@@ -25,14 +25,15 @@ Line 1 is the mode comment. It names the mode of the REPL:
 | Value | Mode | Capabilities |
 |---|---|---|
 | `work` | a work session of the terminal client (`WorkRuntime.workMode`) | `Files^`, `Shell^`, `Llm^`, `Store^` |
+| `children` | a work session in the mode with children (`WorkRuntime.childrenMode`) | `work` and `Children^` |
 | `controller` | the controller of the terminal client (`Controller.mode`) | `Files`, `Llm^`, `Sessions^`, `Store^` |
 | `full` | `Mode.full` | all seven capabilities at `Full` |
 | `local` | `Mode.local` | `Mode.full` with no network |
 | `read` | `Mode.readOnly` | `Files`, `Llm^`, `Sessions`, `Store^` |
 | `closed` | `Mode.closed` | `Mode.full` with the bare `Sessions` |
 
-Use `work` or `controller` for a cell that a reader can try in the terminal client. No session of the terminal client
-has `Network` or `Children`.
+Use `work`, `children` or `controller` for a cell that a reader can try in the terminal client. No session of the
+terminal client has `Network`, and only the mode with children has `Children`.
 
 Each cell is a region. A region name is kebab-case, and it is unique in its file:
 

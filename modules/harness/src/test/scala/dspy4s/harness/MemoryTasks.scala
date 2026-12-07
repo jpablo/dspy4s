@@ -95,9 +95,10 @@ object MemoryTasks:
       val place = if isNear then Vector(Place.Message, Place.Reply)(k % 2) else Place.values(k % 3)
       (turn, place, names(k), values(k))
     }
-    val entries = Entry.Activated(Harness.versions, Support.config(TurnKind.Chat)) +: (0 until turns).toVector.flatMap {
-      turn => chatTurn(random, turn, placed.filter(_._1 == turn).map(p => (p._2, s"Note: the ${p._3} is ${p._4}.")))
-    }
+    val entries = Entry.Activated(SessionTree.versions, Support.config(TurnKind.Chat)) +:
+      (0 until turns).toVector.flatMap {
+        turn => chatTurn(random, turn, placed.filter(_._1 == turn).map(p => (p._2, s"Note: the ${p._3} is ${p._4}.")))
+      }
     val journal = Support.logOf(1000L, entries*)
     placed.map { (turn, _, name, value) =>
       MemoryTask(

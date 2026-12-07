@@ -324,8 +324,11 @@ object Story:
         case Some(Part.Model(calls, None)) => parts(parts.size - 1) = Part.Model(calls, Some(row))
         case _                             => parts += Part.Model(Vector.empty, Some(row)): Unit
 
+    /** The part of the exchange `x`. A policy call of a probe or of a child of `rlm` is not a step of this session
+      * (`Prompt.policy`), so it is an LLM call of the cell, as a query.
+      */
     private def callPart(x: Exchange): Part =
-      if x.predictor.contains("policy") then Part.Model(Vector(x), None)
+      if Prompt.policy(x) then Part.Model(Vector(x), None)
       else if x.predictor.exists(Summaries) then Part.Memory(Vector(x))
       else Part.Llm(x)
 

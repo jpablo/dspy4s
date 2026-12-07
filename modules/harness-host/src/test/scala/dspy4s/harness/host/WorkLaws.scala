@@ -429,6 +429,175 @@ class WorkLaws extends munit.FunSuite:
     }
   }
 
+  // ── Children of rlm (step 3 of the RLM plan, 2026-12-07) ──
+
+  /** Runs a work session in the mode with children (`WorkMode.Children`) in a new place with `model`, and gives the
+    * folder of the scope, the root of the host and the handle to `check`.
+    */
+  private def withChildren(model: LanguageModel)(check: (Path, Path, SessionHandle) => Unit): Unit =
+    val place = Place()
+    try withRoot { root =>
+        val env     = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        val runtime = Models.withModel(model)(WorkRuntime.forWork(env, limits))
+        val base    = WorkRuntime.config(place.root, "fake-model", limits, preset = WorkMode.Children)
+        withHost(root, runtime)(host => check(place.root, root, opened(host, id(1), Some(base))))
+      }
+    finally place.close()
+
+  /** The journals of the children of the session `id(1)` under `root` (`WorkRuntime.childPath`). */
+  private def childJournals(root: Path): Vector[Vector[Logged]] =
+    val folder = root.resolve("children")
+    if !Files.isDirectory(folder) then Vector.empty
+    else
+      Files.list(folder).iterator().asScala.toVector.filter(_.getFileName.toString.startsWith(s"${id(1).value}."))
+        .map { path =>
+          val child = SessionId(path.getFileName.toString.stripPrefix(s"${id(1).value}.").stripSuffix(".db"))
+          SessionFile.readOnly(path, child).flatMap(file =>
+            try file.readFrom(0)
+            finally file.close()
+          ).fold(e => fail(e), identity)
+        }
+
+  test("Work: childrenMode is workMode with Children^, and a child gets no shell, no network and no sessions") {
+    assertEquals(WorkMode.Children.capabilities, WorkRuntime.workMode.copy(children = Access.Full))
+    assertEquals(modeName(WorkMode.Children.capabilities), "work mode with children")
+    val child = WorkRuntime.childrenMode.meet(WorkRuntime.childCeiling)
+    assertEquals(
+      child,
+      Mode(Access.Read, Access.None, Access.None, Access.Full, Access.None, Access.Full, Access.Full)
+    )
+  }
+
+  test(
+    "Work: in the mode with children, a cell runs a read-only child with rlm; the child reads the scope, cannot write, and its journal goes to the children folder"
+  ) {
+    val model = sessionModel(
+      policy("delegate", Some("""println("got: " + rlm[String]("FAKE-CHILD-TASK"))""")),
+      policy("try", Some("""write("b.txt", "FAKE-B")""")),
+      policy("read", Some("""submit(read("a.txt").trim)""")),
+      policy("FAKE-DONE", None)
+    )
+    withChildren(model) { (scope, root, handle) =>
+      Files.writeString(scope.resolve("a.txt"), "FAKE-CONTENT\n"): Unit
+      assertEquals(handle.send(message("m1")), Right(()))
+      assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+      assertEquals(outcomes(handle), Vector(TurnOutcome.Replied("FAKE-DONE")))
+      assert(outputs(handle).exists(_.contains("got: FAKE-CONTENT")), outputs(handle).toString)
+      assert(!Files.exists(scope.resolve("b.txt")))
+      // The prompt of the session names rlm and rlmBatched.
+      val text = promptOf(model, 0)
+      assert(defines(text, "rlm") && defines(text, "rlmBatched"), text.take(3_000))
+      val logged = childJournals(root) match
+        case Vector(log) => log
+        case other       => fail(s"the session has ${other.size} child journals")
+      val child  = logged.map(_.entry)
+      val config = child.collectFirst { case Entry.Activated(_, c) => c }.getOrElse(fail("no Activated"))
+      assertEquals(config.mode, WorkRuntime.childrenMode.meet(WorkRuntime.childCeiling))
+      assertEquals(config.owner, Owner.Cell)
+      assert(config.host.nonEmpty, config.toString)
+      assert(child.exists {
+        case Entry.Observed(_, CellOutcome.CompileError(_), _) => true
+        case _                                                 => false
+      })
+      assert(child.exists {
+        case Entry.TurnEnded(TurnOutcome.Submitted(value)) => value.print.contains("FAKE-CONTENT")
+        case _                                             => false
+      })
+      // The task of the child links it to the rlm call of the session.
+      val rlmCall = entries(handle).collectFirst { case Entry.EffectStarted(effect, "rlm", _) => effect }
+      assert(rlmCall.nonEmpty, entries(handle).toString)
+      assert(
+        logged.exists {
+          case Logged(_, meta, Entry.Input(_, _, _, _)) => meta.source == Source.Parent(id(1), rlmCall.get)
+          case _                                        => false
+        },
+        logged.toString
+      )
+    }
+  }
+
+  test("Work: the steps of a child spend the shared calls of the budget of the turn, and the session keeps its own") {
+    // 3 steps and 5 calls: the first step of the session spends 1 and keeps 3 (a chat has one more step), so the child
+    // gets 1 shared call. Its second step finds no call, and the session still answers.
+    val model = sessionModel(
+      policy("delegate", Some("""println(rlm[String]("FAKE-CHILD-TASK"))""")),
+      policy("wait", Some("""println("FAKE-WAIT")""")),
+      policy("FAKE-ANSWERED", None)
+    )
+    val place = Place()
+    try withRoot { root =>
+        val env      = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        val settings = limits.copy(modelCalls = 5)
+        val runtime  = Models.withModel(model)(WorkRuntime.forWork(env, settings))
+        val base     = WorkRuntime.config(place.root, "fake-model", settings, preset = WorkMode.Children)
+        withHost(root, runtime) { host =>
+          val handle = opened(host, id(1), Some(base))
+          assertEquals(handle.send(message("m1")), Right(()))
+          assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+          assertEquals(outcomes(handle), Vector(TurnOutcome.Replied("FAKE-ANSWERED")))
+          assert(
+            outputs(handle).exists(_.contains("the last 3 stay for the next steps of the session")),
+            outputs(handle).toString
+          )
+        }
+      }
+    finally place.close()
+  }
+
+  test("Work: a stop cuts the policy call of a child that ignores the interrupt, in time, and the REPL stays") {
+    // The calls of the top session: 1 and 2 define x, 3 starts the child, 4 and 5 use x. The policy call of the child
+    // waits for `release` and ignores the interrupt, as a model call that does not see the interrupt flag.
+    val calls                 = java.util.concurrent.atomic.AtomicInteger(0)
+    val release               = CountDownLatch(1)
+    val held                  = CountDownLatch(1)
+    def isChild(text: String) = text.contains("FAKE-CHILD-TASK") && !text.contains("rlm[String]")
+    def hold(): Unit          =
+      held.countDown()
+      val end = System.nanoTime() + 30_000_000_000L
+      while release.getCount > 0 && System.nanoTime() < end do
+        try release.await(100, TimeUnit.MILLISECONDS): Unit
+        catch case _: InterruptedException => ()
+    val model = RequestLm(
+      text =>
+        if isSummary(text) then Right(summaryReply(text))
+        else if isChild(text) then Right(policy("late", Some("""submit("late")""")))
+        else
+          Right(calls.get match
+            case 1 => policy("define", Some("val x = 41"))
+            case 2 => policy("defined", None)
+            case 3 => policy("delegate", Some("""println(rlm[String]("FAKE-CHILD-TASK"))"""))
+            case 4 => policy("use", Some("println(x + 1)"))
+            case _ => policy("FAKE-USED", None))
+      ,
+      text =>
+        if isSummary(text) then 0L
+        else if isChild(text) then
+          hold()
+          0L
+        else
+          calls.incrementAndGet(): Unit
+          0L
+    )
+    try withChildren(model) { (_, root, handle) =>
+        assertEquals(handle.send(message("m1")), Right(()))
+        assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+        assertEquals(handle.send(message("m2")), Right(()))
+        assert(held.await(30, TimeUnit.SECONDS), entries(handle).toString)
+        val start = System.nanoTime()
+        assertEquals(handle.send(Command.Abort("FAKE-STOP")), Right(()))
+        assert(eventually(20)(outcomes(handle).size == 2), entries(handle).toString)
+        // Before the grace period of 5 s, so no fence: the activation and its REPL stay.
+        assert((System.nanoTime() - start) / 1_000_000L < 4_000L, "the stop waited for the call of the child")
+        assertEquals(outcomes(handle).last, TurnOutcome.Aborted)
+        // The child ended, and its journal is in the children folder.
+        assert(eventually(10)(childJournals(root).size == 1), root.toString)
+        assertEquals(handle.send(message("m3")), Right(()))
+        assert(eventually(60)(outcomes(handle).size == 3), entries(handle).toString)
+        assert(outputs(handle).exists(_.contains("42")), outputs(handle).toString)
+      }
+    finally release.countDown()
+  }
+
   test("Work: each turn gets a new budget of model calls") {
     val model = sessionModel(
       policy("one", Some("val a = 1")),

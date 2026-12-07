@@ -1,7 +1,7 @@
 package dspy4s.harness.host
 
 import dspy4s.core.contracts.RuntimeContext
-import dspy4s.harness.{Budget, Draft, Harness, Journal, MemoryTree, Secrets, TurnEffects, drive, textSuffix}
+import dspy4s.harness.{Budget, Draft, Journal, MemoryTree, Secrets, SessionTree, TurnEffects, drive, textSuffix}
 import dspy4s.harness.guest.{JobStatus, Mode, Scope}
 import dspy4s.harness.kernel.{Command, EffectId, Entry, Logged, Next, Position, ReleaseItem, ReleaseStep, RequestId}
 import dspy4s.harness.kernel.Moves.*
@@ -914,11 +914,11 @@ private final class OpenSession private (
     * `loop` turns when `loop` is above 0 (8.5).
     */
   private def begin(config: SessionConfig, task: Command.Send, source: Source, loop: Int): Either[HostError, Unit] =
-    writer.run(Command.Begin(Harness.versions, config, task.request, task.text, loop), source).map(_ => ())
+    writer.run(Command.Begin(SessionTree.versions, config, task.request, task.text, loop), source).map(_ => ())
 
   /** Commits the `Activate` of this open. */
   private def activate(config: SessionConfig): Either[HostError, Unit] =
-    writer.run(Command.Activate(Harness.versions, config), Source.Harness).map(_ => ())
+    writer.run(Command.Activate(SessionTree.versions, config), Source.Harness).map(_ => ())
 
   /** Calls `SessionRuntime.opened` once for this open, with the configuration `config` of the open, and keeps the
     * result until the end of the session. `start` calls it before the `Activate`, when no commit and no other thread

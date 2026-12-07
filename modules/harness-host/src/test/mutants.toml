@@ -426,8 +426,8 @@ new = "val fresh = newest * 0 + 1"
 name = "Mutant: the policy calls of a work session pass no gate"
 [[mutant.edit]]
 file = "WorkRuntime.scala"
-old = "          gated,\n"
-new = "          Option(gated).filter(_ => false).getOrElse(calls),\n"
+old = "          Some(host),\n          gated,\n"
+new = "          Some(host),\n          Option(gated).filter(_ => false).getOrElse(calls),\n"
 
 [[mutant]]
 name = "Mutant: a work session starts no builder"
@@ -912,3 +912,40 @@ name = "Mutant: (tail) the window of the list of a provider wins over the window
 file = "ModelResolver.scala"
 old = "now.entry(pair).flatMap(_.window).orElse(now.listedOf(pair).flatMap(_.window))"
 new = "now.listedOf(pair).flatMap(_.window).orElse(now.entry(pair).flatMap(_.window))"
+
+# ── The children of a work session (CODE_HARNESS_DESIGN.md, 8.2, 2026-12-07) ──
+
+[[mutant]]
+name = "Mutant: (children) a child of a work session can write"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "    Mode(Access.Read, Access.None, Access.None, Access.Full, Access.None, Access.Full, Access.Full)"
+new = "    Mode(Access.Full, Access.None, Access.None, Access.Full, Access.None, Access.Full, Access.Full)"
+
+[[mutant]]
+name = "Mutant: (children) a child of a work session has a budget of its own"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "            val parts = TreeParts(\n              turns.current,"
+new = "            val parts = TreeParts(\n              Budget(used.modelCalls),"
+
+[[mutant]]
+name = "Mutant: (children) the journal of a child of a work session is lost"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "(child, log) => WorkRuntime.keepChild(env.journals, session, child, log),"
+new = "(_, _) => (),"
+
+[[mutant]]
+name = "Mutant: (children) the policy calls of a child pass no gate, so a stop does not cut them"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "              WorkRuntime.childCeiling,\n              gated,\n"
+new = "              WorkRuntime.childCeiling,\n              PolicyRunner.Direct,\n"
+
+[[mutant]]
+name = "Mutant: (children) the exchanges of a child have no child key"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "(child, context) => WorkRuntime.childContext(context, session, child)"
+new = "(_, context) => context"

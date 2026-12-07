@@ -126,8 +126,10 @@ object Prompt:
   /** The start of a call: `def` and its name, with an optional modifier before it. */
   private val Def = """(?:(?:inline|transparent|final|override)\s+)*def\s+([A-Za-z_][A-Za-z0-9_]*).*""".r
 
-  /** True for a policy call of the session. A probe runs its own policy, so the calls of a probe do not count. */
-  def policy(x: Exchange): Boolean = x.predictor.contains("policy") && x.probe.isEmpty
+  /** True for a policy call of the session. A probe and a child of `rlm` run their own policy, so their calls do not
+    * count.
+    */
+  def policy(x: Exchange): Boolean = x.predictor.contains("policy") && x.probe.isEmpty && x.child.isEmpty
 
   /** True for a marker line of the chat format. */
   def isMarker(line: String): Boolean = markerOf(line).isDefined

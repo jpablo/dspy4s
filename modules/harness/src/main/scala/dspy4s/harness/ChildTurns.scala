@@ -18,12 +18,15 @@ trait ChildStart:
   *   - `rlmBatched` runs at most `width` children at the same time on host threads, each with its task and its inputs
   *     as `rlm` gets them, and keeps the order of the tasks. When one child fails, it throws, and the message has the
   *     text of that task.
+  *   - Each child needs at least one model call. So `rlmBatched` with more tasks than the shared calls that are left in
+  *     the budget that `budget` gives (`Budget.left`) throws before its first child, and no child starts.
   */
-final class ChildTurns(start: ChildStart, host: HostThreads, width: Int) extends Children:
+final class ChildTurns(start: ChildStart, host: HostThreads, width: Int, budget: () => Budget) extends Children:
 
   def rlm[A: Data](task: String, inputs: Map[String, String]): A = host.run(start.child[A](task, inputs))
 
   def rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[A] =
+    LeafLlm.fits("rlmBatched", tasks.size, "child", "children", budget())
     inBatch(tasks, width)((task, inputs) => rlm[A](task, inputs)) match
       case Right(values)      => values
       case Left((i, failure)) => throw IllegalStateException(

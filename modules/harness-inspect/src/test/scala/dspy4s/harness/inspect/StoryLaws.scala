@@ -38,7 +38,8 @@ class StoryLaws extends ScalaCheckSuite:
   private def n(x: Long): Json = Json.Number(BigDecimal(x))
 
   /** An exchange with a plain reply. `usage` is the prompt tokens, the completion tokens and the cached tokens. With
-    * `withCached = false`, the usage has no cached tokens.
+    * `withCached = false`, the usage has no cached tokens. `link` is the key and the name of the link of a probe or of
+    * a child (docs/code-harness/OBSERVABILITY.md, 4.2).
     */
   private def exchange(
       id         : String,
@@ -54,9 +55,10 @@ class StoryLaws extends ScalaCheckSuite:
       stream     : Boolean                    = false,
       open       : Boolean                    = false,
       withCached : Boolean                    = true,
-      requestBody: String                     = "{}"
+      requestBody: String                     = "{}",
+      link       : Option[(String, String)]   = None
   ): Exchange =
-    val request = Json.Object(
+    val labels = Vector(
       "kind"      -> Json.String("request"),
       "id"        -> Json.String(id),
       "after"     -> n(after),
@@ -66,7 +68,8 @@ class StoryLaws extends ScalaCheckSuite:
       "body"      -> Json.String(requestBody),
       "url"       -> Json.String("http://test.invalid/v1/chat/completions")
     )
-    val body = usage.fold("{}") { (p, c, cached) =>
+    val request = Json.Object((labels ++ link.map((key, name) => key -> Json.String(name)))*)
+    val body    = usage.fold("{}") { (p, c, cached) =>
       val details = if withCached then s""","prompt_tokens_details":{"cached_tokens":$cached}""" else ""
       s"""{"usage":{"prompt_tokens":$p,"completion_tokens":$c$details}}"""
     }
@@ -216,6 +219,18 @@ class StoryLaws extends ScalaCheckSuite:
       case other                                       => fail(s"the parts of step 2: $other")
   }
 
+  test("Story L23: a policy call of a probe or of a child is a model call of the step, not a policy call of the step") {
+    val linked = Vector(
+      exchange("x8", 5L, "policy", Start + 5100L, Start + 5400L, index = 3, link = Some("child" -> "fake-1.fake-2")),
+      exchange("x9", 5L, "policy", Start + 5500L, Start + 5800L, index = 4, link = Some("probe" -> "fake-1.5.0"))
+    )
+    val parts = turnOf(Story.of(rowsOf(turn), calls ++ linked)).steps.flatMap(_.parts)
+    val llm   = parts.collect { case Part.Llm(x) => x.id }
+    val model = parts.collect { case Part.Model(xs, _) => xs.map(_.id) }.flatten
+    assertEquals(llm.filter(Set("x8", "x9")).sorted, Vector("x8", "x9"), parts.toString)
+    assertEquals(model, Vector("x1", "x3"), parts.toString)
+  }
+
   test("Story L23: the numbers of a turn are the counts and the sums of its parts") {
     val plain = Story.summary(turnOf(Story.of(rowsOf(turn), calls)))
     // The totals are of each request of the turn: the two policy calls and the summary call (L37).
@@ -288,7 +303,7 @@ class StoryLaws extends ScalaCheckSuite:
     val html    = Story.html(SessionId("fake-session-1"), Story.of(rowsOf(entries), calls), Start)
     val started = sectionOf(html, 0L)
     assert(started.contains("""<div class="ev c-only"><span><b>Session started</b> """), started)
-    assert(started.contains(" · fake-model · custom mode · 3 steps a turn"), started)
+    assert(started.contains(" · fake-model · work mode with children · 3 steps a turn"), started)
     assert(started.contains("""<div class="t-only">"""), started)
     // ScopeRecorded has no words, so only the trajectory shows it.
     val scope = sectionOf(html, 11L)
@@ -505,7 +520,9 @@ class StoryLaws extends ScalaCheckSuite:
     val start = Story.html(SessionId("fake-session-1"), Story.of(rowsOf(turn), calls), Start)
     assert(
       start.contains(
-        s"""<b>Session started</b> <span class="note">${Html.minute(Start)} · fake-model · custom mode · """ +
+        s"""<b>Session started</b> <span class="note">${Html.minute(
+            Start
+          )} · fake-model · work mode with children · """ +
           "3 steps a turn</span>"
       ),
       start

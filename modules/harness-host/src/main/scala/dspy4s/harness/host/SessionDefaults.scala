@@ -8,15 +8,19 @@ import zio.blocks.schema.Schema
 
 import scala.concurrent.duration.*
 
-/** Modes available for a work session opened by the CLI. The read-only mode also removes shell access. */
+/** Modes available for a work session opened by the CLI. The read-only mode also removes shell access. The mode with
+  * children adds `rlm` and `rlmBatched` to the work mode, with read-only children (`WorkRuntime.childCeiling`).
+  */
 enum WorkMode(val key: String, val label: String) derives Schema, CanEqual:
   case Work     extends WorkMode("work", "Work mode")
   case ReadOnly extends WorkMode("read-only", "Read-only files")
+  case Children extends WorkMode("children", "Work mode with read-only children (rlm)")
 
   def capabilities: Mode =
     this match
       case Work     => WorkRuntime.workMode
       case ReadOnly => WorkRuntime.workMode.meet(Mode.readOnly)
+      case Children => WorkRuntime.childrenMode
 
 /** Preferences for a CLI launch. For the optional wall and unattended limits, zero removes the limit. */
 final case class SessionDefaults(
@@ -98,7 +102,7 @@ enum RuntimeLimit(
       extends RuntimeLimit("maxObservation", "Cell output (characters)", RuntimeLimit.builtins.maxObservation)
   case CellsPerRepl extends RuntimeLimit("cellLimit", "Cells per REPL", RuntimeLimit.builtins.cellLimit)
   case ModelCalls   extends RuntimeLimit("modelCalls", "Model calls per turn", RuntimeLimit.builtins.modelCalls)
-  case ChildDepth   extends RuntimeLimit("depth", "Child depth for probes", RuntimeLimit.builtins.depth, min = 0)
+  case ChildDepth   extends RuntimeLimit("depth", "Child depth", RuntimeLimit.builtins.depth, min = 0)
   case BatchSize    extends RuntimeLimit("batch", "Parallel calls", RuntimeLimit.builtins.batch)
   case SummaryCalls extends RuntimeLimit(
         "summaryCalls",

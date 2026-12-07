@@ -19,8 +19,8 @@ import scala.util.{Try, Using}
   * the exchange sink of each activation of the session (4.2).
   *
   *   - `start` writes a `request` line: the session, `after` (the last `seq` of the journal), the predictor that runs
-  *     on the thread of the call, the link of a probe, the time, the URL, the headers, the stream flag and the exact
-  *     body. The record keeps the reply, and its end writes one `reply` line (4.3).
+  *     on the thread of the call, the link of a probe or of a child, the time, the URL, the headers, the stream flag
+  *     and the exact body. The record keeps the reply, and its end writes one `reply` line (4.3).
   *   - Each text goes through the mask of `secrets`, and the value of a header with a secret name (5.6) is the mark of
   *     its name (4.4).
   *   - Each line is one write under one lock of the process, through a `FileOutputStream` that opens, appends and
@@ -33,7 +33,7 @@ final class ExchangeFile private (
     session : SessionId,
     position: () => Long,
     secrets : Secrets,
-    probe   : Option[String]
+    link    : Option[(String, String)]
 ) extends ExchangeSink:
 
   /** The path of the file. */
@@ -41,7 +41,12 @@ final class ExchangeFile private (
 
   /** The same file, with the link of the probe `link` in the lines of its exchanges (4.2). */
   def forProbe(link: ProbeLink): ExchangeFile =
-    new ExchangeFile(writer, session, position, secrets, Some(HarnessProbe.nameOf(link)))
+    new ExchangeFile(writer, session, position, secrets, Some("probe" -> HarnessProbe.nameOf(link)))
+
+  /** The same file, with the name `name` of a child of `rlm` in the lines of its exchanges, under the key `child`
+    * (4.2). The name is the name of the journal of the child (`WorkRuntime.childName`).
+    */
+  def forChild(name: String): ExchangeFile = new ExchangeFile(writer, session, position, secrets, Some("child" -> name))
 
   def start(request: ExchangeRequest)(using RuntimeContext): ExchangeRecord =
     val id     = UUID.randomUUID().toString
@@ -49,7 +54,7 @@ final class ExchangeFile private (
       Vector("kind" -> Json.String("request"), "id" -> Json.String(id), "session" -> Json.String(session.value))
         ++ Vector("after" -> Json.Number(position()))
         ++ RuntimeEnvironment.activePredictor.map(key => "predictor" -> Json.String(key.moduleName))
-        ++ probe.map(link => "probe" -> Json.String(link))
+        ++ link.map((key, name) => key -> Json.String(name))
     val sent = Vector(
       "at"      -> Json.Number(System.currentTimeMillis()),
       "url"     -> text(request.url),

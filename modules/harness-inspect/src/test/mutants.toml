@@ -525,7 +525,7 @@ new = "case (None, Some(Entry.Input(_, _, _, _))) if startsTurn(i) && i < 0 => p
 name = "Mutant: a policy call is not a model part of its step"
 [[mutant.edit]]
 file = "Story.scala"
-old = 'if x.predictor.contains("policy") then Part.Model(Vector(x), None)'
+old = 'if Prompt.policy(x) then Part.Model(Vector(x), None)'
 new = 'if x.predictor.contains("fake-policy") then Part.Model(Vector(x), None)'
 
 [[mutant]]
@@ -1991,3 +1991,10 @@ name = "Mutant: (unparsed) the list of the steps shows Working for a reply that 
 file = "Story.scala"
 old = "else if failure.nonEmpty then EntryViews.UnparsedWords"
 new = "else if failure.nonEmpty && false then EntryViews.UnparsedWords"
+
+[[mutant]]
+name = "Mutant: (children) a policy call of a child is a model part of the step of its parent"
+[[mutant.edit]]
+file = "Prompt.scala"
+old = "x.predictor.contains(\"policy\") && x.probe.isEmpty && x.child.isEmpty"
+new = "x.predictor.contains(\"policy\") && x.probe.isEmpty"

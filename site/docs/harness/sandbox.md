@@ -228,7 +228,8 @@ that a command gets.
     still needs a refused call, it asks again in a later turn.
 
 Two kinds of session have no person, so they cannot ask: a child of `rlm` and a run of an optimizer. There, a call
-with `Ask` fails with `no person can answer in this session`.
+with `Ask` fails with `no person can answer in this session`. A child of a work session cannot write a file or run a
+command, so it makes no call that a guard can ask about (see [Children](guest-api.md#children)).
 
 The default guard has a rule only in a mode with `Network^`: `exec` and `spawn` with the command prefix `git push`
 get `Ask`. The work mode of the terminal client has no `Network^`, so a work session has no rule, and none of its

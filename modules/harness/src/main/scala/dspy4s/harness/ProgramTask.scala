@@ -4,7 +4,7 @@ import dspy4s.core.prompt.{Doc, InputType, Render}
 
 /** The task of the policy in a program call (docs/signatures/PROMPT_FORMS.md, 7.8): the head, the input fields with the
   * cut text of each value, and the source of the preamble, if any. The head is the instructions of the signature, or
-  * the task of a child of `rlm`. `Harness.programTask` makes it.
+  * the task of a child of `rlm`. `SessionTree.programTask` makes it.
   *
   * The policy input holds this value, so a trace keeps its structure (7.2). Its form gives its text in the prompt, the
   * text that `Harness.task` gave before round 5, with a label for each part.
@@ -14,7 +14,7 @@ final case class ProgramTask(head: String, inputs: Vector[ProgramTask.Input], pr
 
 object ProgramTask:
 
-  /** One input field of the task: its name, and the text of its value, cut to `Harness.InputLimit` characters. */
+  /** One input field of the task: its name, and the text of its value, cut to `SessionTree.InputLimit` characters. */
   final case class Input(name: String, value: String) derives CanEqual
 
   /** The line before the input fields. */

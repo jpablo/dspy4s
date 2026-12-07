@@ -93,6 +93,12 @@ object WorkEnv:
   *   - Opening a session and starting a command do not scan the scope for secret files. Commands use the fixed sandbox
   *     profile of the session, so the first command does not wait for a directory walk.
   *   - `llmQuery` goes to the `subQuery` leaf. A work session of phase 7 has no `Children^`, so no `rlm`.
+  *   - A mode with `Children^` (`WorkMode.Children`, step 3 of the RLM plan) gets the handler of `rlm` and
+  *     `rlmBatched`. Each call makes a tree of read-only children (`SessionTree`, `childCeiling`): they read the files
+  *     of the scope with no fork, and they have no shell and no network. They spend the shared calls of the budget of
+  *     the turn, their policy calls run through the runner of the activation, so a hard stop cuts them, and their cells
+  *     stop when the session stops. The journal of each child goes to `<root>/children/<session>.<child>.db` at its end
+  *     (`childPath`), and the exchanges of a child have its name (`ExchangeFile.forChild`).
   *   - The REPL lives as long as the activation, so a value of a turn stays for the next turns. A new activation has a
   *     new REPL, and the store comes back from the journal (11, scenario 3). The window gives the first step after a
   *     new activation the note of the names that the new REPL lost (6, `NewReplNote.afterActivation`).
@@ -271,7 +277,32 @@ final class WorkRuntime(
         val probe = HarnessProbe(env.journals, env.home, env.secrets, used, Harness.programPolicy(policy), subQuery)
         // The files of the cells. The task gets AGENTS.md and the README of the folder through them, once for this
         // activation (`ProjectFiles`). The controller works in the home folder, so its task gets no files.
-        val reader  = Option.when(config.mode.files != Access.None)(LocalFiles(scope, profile, made.secretNames))
+        val reader = Option.when(config.mode.files != Access.None)(LocalFiles(scope, profile, made.secretNames))
+        // The children of `rlm` and `rlmBatched`: one tree for each call, with the budget of the turn of the call.
+        val start = new ChildStart:
+          def child[A: Data](task: String, inputs: Map[String, String])(using RuntimeContext): A =
+            val parts = TreeParts(
+              turns.current,
+              host,
+              reader,
+              None,
+              Some(scope),
+              config.scope,
+              WorkRuntime.childCeiling,
+              gated,
+              () => journal.state.stopping,
+              (child, log) => WorkRuntime.keepChild(env.journals, session, child, log),
+              (child, context) => WorkRuntime.childContext(context, session, child)
+            )
+            SessionTree(
+              WorkRuntime.childPolicy(policy),
+              subQuery,
+              used,
+              env.secrets,
+              config.mode,
+              parts,
+              made => used.facts(env.backend, env.hosts, env.home, made.env)
+            ).childStart(1, session, journal).child[A](task, inputs)
         val project =
           if session == Controller.id then Vector.empty
           else reader.fold(Vector.empty[ProjectFiles.Part])(ProjectFiles.of)
@@ -288,6 +319,9 @@ final class WorkRuntime(
           shell = Option.when(config.mode.shell == Access.Full)(JobShell(commands, jobs, journal)),
           llm = Option.when(config.mode.llm == Access.Full)(LeafLlm(subQuery, () => turns.current, host, used.batch)),
           store = Option.when(config.mode.store != Access.None)(store),
+          children = Option.when(config.mode.children == Access.Full)(
+            ChildTurns(start, host, used.batch, () => turns.current)
+          ),
           sessions = Option.when(config.mode.sessions != Access.None)(
             HostSessions(
               peers,
@@ -462,7 +496,7 @@ private[host] final class StoppablePolicy(context: RuntimeContext, stopping: () 
   */
 private final class TurnBudget(journal: Journal, limit: Int):
   private var turn            = Long.MinValue
-  private var budget          = Budget(limit)
+  private var budget          = Budget(limit, "this turn")
   @volatile private var ended = false
 
   def current: Budget =
@@ -470,7 +504,7 @@ private final class TurnBudget(journal: Journal, limit: Int):
       val now = journal.state.lastTurn
       if now != turn && !ended then
         budget.close()
-        budget = Budget(limit)
+        budget = Budget(limit, "this turn")
         turn = now
       budget
     }
@@ -516,6 +550,59 @@ object WorkRuntime:
     * `Network^`.
     */
   val workMode: Mode = Mode.local.copy(sessions = Access.None, children = Access.None)
+
+  /** The mode of a work session with children (`WorkMode.Children`, step 3 of the RLM plan): `workMode` with
+    * `Children^`, so a cell can call `rlm` and `rlmBatched`.
+    */
+  val childrenMode: Mode = workMode.copy(children = Access.Full)
+
+  /** The most that a child of a work session gets (8.1, step 3 of the RLM plan): the bare `Files`, `Llm^`, `Store^` and
+    * `Children^`, with no shell, no network and no sessions. The mode of a child is the mode of its session `meet` this
+    * mode, and the depth limit takes `Children^` away (`SessionTree.modeAt`). A child that cannot write needs no fork
+    * of the scope, and its writes cannot meet the writes of its session or of another child.
+    *
+    * A proposal for the review: children that write come later. They need a fork, and a way to give the changes back.
+    */
+  val childCeiling: Mode =
+    Mode(Access.Read, Access.None, Access.None, Access.Full, Access.None, Access.Full, Access.Full)
+
+  /** The policy leaf of a child of a work session: the leaf `policy` of the work sessions, with the task of a program
+    * call and the instructions of a program call (`Harness.policyInstructions`). A child solves a task and calls
+    * `submit`, so it does not get the instructions of a chat with the person.
+    */
+  def childPolicy(policy: Predict[PolicyInput[WorkTask], PolicyStep]): Predict[PolicyInput[ProgramTask], PolicyStep] =
+    val program = Harness.programPolicy(policy)
+    program.copy(signature = program.signature.withInstructions(Harness.policyInstructions))
+
+  /** The name of the child `child` of the session `session`: `<session>.<child>`. */
+  def childName(session: SessionId, child: SessionId): String = s"${session.value}.${child.value}"
+
+  /** The journal file of the child `child` of the session `session`: `<root>/children/<session>.<child>.db`, so `list`
+    * does not show it, and its name links it to its session. The task of the child holds the link to the `rlm` call of
+    * its parent (`Source.Parent`).
+    */
+  def childPath(root: Path, session: SessionId, child: SessionId): Path =
+    root.resolve("children").resolve(s"${childName(session, child)}.db")
+
+  /** Writes the journal `log` of the child `child` of `session` to its file under `root` (`childPath`). A failed write
+    * does not change the value of the child.
+    */
+  def keepChild(root: Path, session: SessionId, child: SessionId, log: Vector[Logged]): Unit =
+    val path = childPath(root, session, child)
+    Try(JFiles.createDirectories(path.getParent)): Unit
+    SessionFile.open(path, child).foreach { file =>
+      try file.append(log, flush = true): Unit
+      finally file.close()
+    }
+
+  /** `context` with the name of the child `child` of `session` in the lines of its exchanges, when the sink of
+    * `context` is an exchange file (`ExchangeFile.forChild`). So a client does not count a policy call of a child as a
+    * policy call of the session.
+    */
+  def childContext(context: RuntimeContext, session: SessionId, child: SessionId): RuntimeContext =
+    context.exchangeSink match
+      case Some(file: ExchangeFile) => context.copy(exchangeSink = Some(file.forChild(childName(session, child))))
+      case _                        => context
 
   /** The first instructions of the policy of a work session (`WorkEnv.WorkInstructions`). */
   val instructions: String = WorkEnv.WorkInstructions
@@ -791,6 +878,7 @@ object WorkRuntime:
   */
 def modeName(mode: Mode): String =
   if mode == WorkRuntime.workMode then "work mode"
+  else if mode == WorkRuntime.childrenMode then "work mode with children"
   else if mode == WorkMode.ReadOnly.capabilities then "read-only files mode"
   else if mode == Mode.full then "full mode"
   else if mode == Mode.local then "local mode"

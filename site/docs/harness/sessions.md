@@ -117,7 +117,7 @@ A list of the other sessions, a message, and a probe:
 ```
 
 A probe has only `Llm^`, so it cannot read files or run commands. Its model calls use the budget of the current turn
-of the controller. A session in a clone of a repository:
+of the controller: only the calls that the controller does not keep for its next steps. A session in a clone of a repository:
 
 ```scala
 --8<-- "modules/harness-repl/src/test/resources/doc-cells/sessions.scala:start-worktree"

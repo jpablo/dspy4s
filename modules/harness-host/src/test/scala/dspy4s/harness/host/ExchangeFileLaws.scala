@@ -54,12 +54,14 @@ class ExchangeFileLaws extends ScalaCheckSuite:
   private val limits = HarnessLimits(steps = 3, contextTokens = 0)
 
   /** Runs a work session with `endpoint` in a new place, and gives the root of the host and the handle to `check`. */
-  private def work(endpoint: ChatEndpoint, exchanges: Boolean = true)(check: (Path, SessionHandle) => Unit): Unit =
+  private def work(endpoint: ChatEndpoint, exchanges: Boolean = true, preset: WorkMode = WorkMode.Work)(
+      check: (Path, SessionHandle) => Unit
+  ): Unit =
     val place = Place()
     try withRoot { root =>
         val env     = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root, exchanges = exchanges)
         val runtime = Models.withModel(modelOf(endpoint))(WorkRuntime.forWork(env, limits))
-        val base    = WorkRuntime.config(place.root, "fake-model", limits)
+        val base    = WorkRuntime.config(place.root, "fake-model", limits, preset = preset)
         withHost(root, runtime)(host => check(root, opened(host, id(1), Some(base))))
       }
     finally place.close()
@@ -239,6 +241,34 @@ class ExchangeFileLaws extends ScalaCheckSuite:
         entries(handle).exists { case Entry.Observed(output, _, _) => output.contains(Answer); case _ => false },
         entries(handle).toString
       )
+    }
+  }
+
+  test("Exchange L7: a child of rlm adds its name to the lines of its exchanges, and the session has none") {
+    sandboxed()
+    val child    = "FAKE-CHILD-TASK"
+    val endpoint = ChatEndpoint(text =>
+      if isSummary(text) then Right(summaryReply(text))
+      else if text.contains(child) && !text.contains("rlm[String]") then Right(policy("give", Some("""submit("v")""")))
+      else if text.contains("rlm[String]") then Right(policy("FAKE-DONE", None))
+      else Right(policy("delegate", Some(s"""println(rlm[String]("$child"))""")))
+    )
+    work(endpoint, preset = WorkMode.Children) { (root, handle) =>
+      assertEquals(handle.send(message("m1")), Right(()))
+      ended(handle, 1)
+      assertEquals(outcomes(handle), Vector(TurnOutcome.Replied("FAKE-DONE")))
+      val requests             = linesOf(ExchangeFile.pathOf(root, id(1))).filter(text(_, "kind").contains("request"))
+      val (ofChild, ofSession) = requests.partition(r => text(r, "child").nonEmpty)
+      assertEquals(ofChild.size, 1, requests.map(_.print).toString)
+      assert(ofChild.forall(text(_, "predictor").contains("policy")), ofChild.map(_.print).toString)
+      assert(
+        ofChild.forall(text(_, "child").exists(_.startsWith(s"${id(1).value}."))),
+        ofChild.map(_.print).toString
+      )
+      // The name in the line is the name of the journal file of the child.
+      val name = ofChild.flatMap(text(_, "child")).head
+      assert(Files.exists(root.resolve("children").resolve(s"$name.db")), name)
+      assertEquals(ofSession.count(r => text(r, "predictor").contains("policy")), 2, requests.map(_.print).toString)
     }
   }
 
