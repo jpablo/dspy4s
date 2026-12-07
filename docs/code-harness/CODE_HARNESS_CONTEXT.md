@@ -115,7 +115,8 @@ The questions for each harness are the six questions of the design space, and th
 
 ## 4. The strategies, in families
 
-The eight harnesses use five families of strategies. The first two are the common ones.
+The eight harnesses use five families of strategies. The first family is the common one. The second is a form of
+it.
 
 | Family | Harnesses | What the model sees | Cost |
 |---|---|---|---|
@@ -242,8 +243,8 @@ keeps its values across calls, so the model can keep data in variables and out o
 
 ## 6. dspy4s now
 
-These facts come from the code on `main` at 4ea2f819, and from the review of session 3e49e531. A check at 760706ff
-(2026-12-05) found no change.
+These facts come from the code on `main` at 962e5052 (2026-12-06), after step 1 of 8.4, and from the review of
+session 3e49e531.
 
 - **The strategies.** `trait ContextStrategy` (`modules/harness/src/main/scala/dspy4s/harness/Context.scala:83`) has
   two implementations: `Window` and `MemoryTree`. `StrategyName.PrefixSummary` has no code, and a session with it
@@ -253,16 +254,19 @@ These facts come from the code on `main` at 4ea2f819, and from the review of ses
   strategy. The person cannot choose one.
 - **The limits.** A projection has a budget of 40,000 characters (`HarnessLimits.budget`). The view of the memory tree
   has at most 100,000 more (`MemoryTree.DefaultViewChars`). The model sees at most 4,000 characters of a cell output
-  (`HarnessLimits.maxObservation`). The harness counts characters, not tokens.
+  (`HarnessLimits.maxObservation`). A request has at most 100,000 tokens (`HarnessLimits.contextTokens`). The harness
+  counts characters, and a token counts as 3 characters (`HarnessLimits.CharsPerToken`).
 - **The tokens.** The host has the prompt tokens of the last policy call, from the usage of the provider
   (`ContextUse`). It has the window of a model from the provider file or from `GET /models`, when one of them gives it
-  ([PROVIDERS.md](PROVIDERS.md)). No strategy uses the two numbers. The client shows them in its footer.
+  ([PROVIDERS.md](PROVIDERS.md)). The memory tree uses the window for the limit of its tail (`HarnessLimits.tail`). No
+  strategy uses the prompt tokens. The client shows the two numbers in its footer.
 - **A large output.** `Window.cut` keeps the first 4,000 characters of a cell output, and adds a note with the number
   of characters that it removed. The `Observed` entry holds the cut text. So the journal has each text that the model
   saw, and it does not have the rest of a long output. No file holds the full output. A value with a name stays in
   the REPL, and the note tells the model to print a smaller part of it.
-- **The memory tree.** The open turn shows in full. Each message of an earlier turn shows as one line of at most 512
-  bytes (`MemoryLine.MaxBytes`). A longer message gets a `compress` line from the first 16,000 characters
+- **The memory tree.** The open turn shows in full. The newest turns that ended also show in full (the tail, 8.4).
+  When the tail passes its limit, its oldest turns leave it until it takes half of the limit. Each message of a turn
+  that left the tail shows as one line of at most 512 bytes (`MemoryLine.MaxBytes`). A longer message gets a `compress` line from the first 16,000 characters
   (`MemoryTree.MaxSource`). `zoom(ref)` gives the full text. A reference of level 0, for example `0.6`, names one
   message, and `zoom` reads that message with no summary line. The text is a value of the cell, so the model sees its
   first 4,000 characters, and prints a longer text in parts. The summary calls run in a background builder.
@@ -271,10 +275,10 @@ These facts come from the code on `main` at 4ea2f819, and from the review of ses
   decided the answers, and the summary calls did not. A view that held each message as its own line gave 42 of 42
   points with no summary call. The messages with the facts of that task were short. Session 3e49e531 shows a case
   that the runs did not have: a long message that the next turn needs.
-- **The difference from the other harnesses.** dspy4s summarizes each long message when its turn ends, also when
-  the window has much room. The prefix-summary harnesses show the whole conversation until the window is nearly
-  full. In session 3e49e531, the view used less than 4 KB of its 100,000 characters, but the list of 104 models was
-  already one line.
+- **The difference from the other harnesses.** Before step 1, dspy4s summarized each long message when its turn
+  ended, also when the window had much room. The prefix-summary harnesses show the whole conversation until the
+  window is nearly full. In session 3e49e531, the view used less than 4 KB of its 100,000 characters, but the list of
+  104 models was already one line. After step 1, a message gets its line only when its turn leaves the tail.
 - **The design.** [CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md), 7, gives the prefix summary to a work session,
   and the memory tree to the controller and to a long work session. Phase 8 (`beb683a3`, 2026-11-10) built only the
   memory tree, and made it the default of each new work session.
@@ -324,7 +328,7 @@ prefix summary makes no summary call before the trigger.
    the prompt tokens of the last call (`ContextUse`), as in atc. The harness checks the count before each policy
    call, also before the first call after a change of the model. For this strategy, the budget takes the place of
    `HarnessLimits.budget`. The limit of 4,000 characters of a cell output stays.
-2. **The trigger and the target (question 7).** A compaction starts when the count passes 85% of the budget. It ends
+2. **The trigger and the target (questions 3 and 7).** A compaction starts when the count passes 85% of the budget. It ends
    when the count is at or below 50% of the budget (the choice of 2026-12-05). Between two compactions, the prompt
    changes only at its end, so the prompt cache holds. The standing instructions do not change between two
    compactions.
@@ -384,7 +388,8 @@ this change, the two strategies show the same text before the trigger. They diff
   messages to lines in groups, as a compaction does.
 
 So a work session gets the prefix summary, because its next step depends on the goal and on the recent turns. The
-controller gets the change of question 8: its view shows a message in full while it has room.
+controller gets the change of question 8: its view shows a message in full while it has room. Step 3 of 8.4 builds
+the prefix summary. Until then, a work session keeps the memory tree with its tail.
 
 Step 1 of 8.4 built the change of question 8 for each session of the memory tree. The full messages leave in groups,
 so the prompt cache holds between two changes.
@@ -459,12 +464,7 @@ Step 1 differs from the rules of 8.1 in these points:
 - A work session keeps the memory tree. The prefix summary, the retry after an overflow error (rule 8) and the choice
   of a strategy (rule 9) are not built.
 
-These facts of section 6 are different after step 1:
-
-- A strategy uses the window of the model: the window gives the limit of the full text.
-- The memory tree shows the newest earlier turns in full. A message gets its line when its turn leaves the full text,
-  and no earlier.
-- A new limit, `HarnessLimits.contextTokens`, has the default of 100,000 tokens.
+Section 6 gives the code after step 1.
 
 **The live check of step 1 (2026-12-05).** Case 1 of 8.3 ran 5 times with `openai/gpt-6.1-terra` at low reasoning
 effort. Each run used a copy of the journal through entry 53, with an empty folder as its scope. Each of the 5 runs
@@ -476,4 +476,4 @@ passed:
 - The turn used 11,883 prompt tokens, and took 3.2 to 4.6 seconds.
 
 The replay of the memory study had the lines and one `zoom` call: 16,171 input tokens in two policy calls, and 5.58
-seconds. That replay had another question, which named `zoom`.
+seconds. That replay had another question, which named `zoom`. The baseline with the question of 8.3 is open.
