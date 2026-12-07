@@ -70,9 +70,10 @@ private final class GatedFiles(inner: Files, gate: CallGate) extends Files:
   def fileSize(path: String): Long                                    = gate("fileSize")(inner.fileSize(path))
   def readLines(path: String, from: Long, count: Int): Vector[String] =
     gate("readLines")(inner.readLines(path, from, count))
-  def grep(path : String, pattern: String, max: Int): Vector[Hit] = gate("grep")(inner.grep(path, pattern, max))
-  def write(path: String, content: String): Unit                  = gate("write")(inner.write(path, content))
-  def edit(path: String, oldText: String, newText: String): Unit  =
+  def grep(path: String, pattern: String, max: Int, from: Long, to: Long): Vector[Hit] =
+    gate("grep")(inner.grep(path, pattern, max, from, to))
+  def write(path: String, content: String): Unit                 = gate("write")(inner.write(path, content))
+  def edit(path: String, oldText: String, newText: String): Unit =
     gate("edit")(inner.edit(path, oldText, newText))
 
 private final class GatedShell(inner: Shell, gate: CallGate) extends Shell:

@@ -25,7 +25,7 @@ a capability can only read. The type `T^` can also change something. For example
 | `read(path: String): String` | `Files` | Gives the text of a file in UTF-8. A path is relative to the folder of the session. A file that does not exist, a path outside the folder, or a closed file such as `.env` gives an error. |
 | `fileSize(path: String): Long` | `Files` | Gives the size of a file in bytes. It reads no text. The path has the rules of `read`. |
 | `readLines(path: String, from: Long, count: Int): Vector[String]` | `Files` | Gives at most `count` lines of a file from the line `from`. The first line is 1. See [Large files](#large-files). |
-| `grep(path: String, pattern: String, max: Int = 100): Vector[Hit]` | `Files` | Gives at most `max` lines of a file that match the regular expression `pattern`. A `Hit` has the number of its line and its text. See [Large files](#large-files). |
+| `grep(path: String, pattern: String, max: Int = 100, from: Long = 1, to: Long = Long.MaxValue): Vector[Hit]` | `Files` | Gives at most `max` lines of a file that match the regular expression `pattern`, from the line `from` to the line `to`. A `Hit` has the number of its line and its text. See [Large files](#large-files). |
 | `write(path: String, content: String): Unit` | `Files^` | Replaces the whole file, and makes the folders of the path. A read-only part such as `.git` gives an error. |
 | `edit(path: String, oldText: String, newText: String): Unit` | `Files^` | Replaces the one place of `oldText`. No place, or more than one place, gives an error, and the file does not change. |
 | `exec(command: String): String` | `Shell^`, `Files^` | Runs the command with `/bin/sh -c` in the folder of the session, waits for its end, and gives stdout and stderr as one text. |
@@ -81,12 +81,28 @@ a part. Each call keeps at most one line in memory, so the size of the file has 
 the small value of each call:
 
 - `fileSize` gives the size in bytes, and it reads no text.
-- `grep` finds the lines that match a regular expression, with their numbers.
+- `grep` finds the lines that match a regular expression, with their numbers. With `from` and `to`, it searches only
+  the lines of that range.
 - `readLines` reads the lines near a line number.
 
 ```scala
 --8<-- "modules/harness-repl/src/test/resources/doc-cells/guest-api.scala:read-a-large-file"
 ```
+
+A search reads the file from its start to the line `to`. The lines before `from` cost only the search of their line
+ends, and the search reads no line after `to`. So when you know where to look, search a range, for example the lines
+before an error:
+
+```scala
+--8<-- "modules/harness-repl/src/test/resources/doc-cells/guest-api.scala:search-a-range"
+```
+
+The pattern also decides the time of a search. A pattern of plain words with `|` between them is the fastest kind,
+for example `(?i)disk|space|full` or `payments\.internal`. It can start with `(?i)`, and it can have one group around
+all the words. A backslash before a character such as `.` makes the character part of a word. On a log of 1 GB, a
+search for such a pattern took 0.9 to 2.2 s. A pattern with other parts of a regular expression, for example
+`ERROR.*timeout`, goes to java.util.regex. When such a pattern also has `|` or `(?i)`, a search of 1 GB can take 3 to
+16 s.
 
 To work on all of a large file, read it in parts, and give each part to a model:
 
@@ -101,6 +117,7 @@ example the parts that `grep` found.
 | Limit | Value | What happens |
 |---|---|---|
 | The lines of one `readLines` call, and the hits of one `grep` call | 1,000 | A higher `count` or `max` gives an error. |
+| The range of one `grep` call | `from` is 1 or more, and `to` is `from` or more | A different range gives an error. |
 | The characters of one line | 2,000 | The line is cut, and its end tells the size of the line in bytes, for example `… [cut: the line has 52000 bytes]`. |
 | The characters of the lines of one call | 100,000 | The call gives fewer lines. Read the next part from `from + lines.size`. |
 | The bytes of one line that `grep` sees | 100,000 | The pattern does not see the rest of a longer line. |
@@ -279,6 +296,8 @@ The harness started a new REPL, because the REPL ran its limit of cells. These n
    `seq -f %.0f 1 3000000 | awk '{ if ($1 % 500000 == 0) print "ERROR request " $1; else print "INFO request " $1 }' > big.log`.
    Type `Use grep to find the ERROR lines of big.log, and show the 2 lines before the first one with readLines.` You
    must see the call lines `grep ERROR in big.log` and `read big.log lines 499998-500000`, or near lines. The reply
-   names the requests 500000, 1000000, 1500000, 2000000, 2500000 and 3000000.
+   names the requests 500000, 1000000, 1500000, 2000000, 2500000 and 3000000. Then type
+   `Use grep with from and to to find the ERROR line between the lines 900000 and 1100000 of big.log.` You must see
+   the call line `grep ERROR in big.log lines 900000-1100000`, and a reply that names the request 1000000.
 
 Next: [The sandbox and approvals](sandbox.md).

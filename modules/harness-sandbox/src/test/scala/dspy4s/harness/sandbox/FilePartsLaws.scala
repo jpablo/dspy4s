@@ -5,6 +5,7 @@ import munit.ScalaCheckSuite
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 
+import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files as JFiles, Path}
 import java.util.concurrent.atomic.AtomicReference
@@ -23,7 +24,27 @@ class FilePartsLaws extends ScalaCheckSuite:
 
   private def lines(path: Path, from: Long, count: Int): Vector[String] = FileParts.lines(path, "f.txt", from, count)
 
-  private def grep(path: Path, pattern: String, max: Int): Vector[Hit] = FileParts.grep(path, "f.txt", pattern, max)
+  private def grep(path: Path, pattern: String, max: Int, from: Long = 1L, to: Long = Long.MaxValue): Vector[Hit] =
+    FileParts.grep(path, "f.txt", pattern, max, from, to)
+
+  /** The outcome of `run` on its own thread, or None when it does not end in `millis`. Then an interrupt stops it. */
+  private def inTime[A](millis: Long)(run: => A): Option[Either[Throwable, A]] =
+    val outcome = AtomicReference[Option[Either[Throwable, A]]](None)
+    val thread  = Thread(() =>
+      try outcome.set(Some(Right(run)))
+      catch case e: Exception => outcome.set(Some(Left(e)))
+    )
+    thread.start()
+    thread.join(millis)
+    if thread.isAlive then
+      thread.interrupt()
+      thread.join(10_000)
+      None
+    else outcome.get()
+
+  /** A line where the pattern `Slow` takes many seconds. The JDK of 2026 ends `(a+)+b` at once, but not this one. */
+  private val SlowLine = ("a" * 60) + "b"
+  private val Slow     = "^(.*a){20}$"
 
   /** A line with no line end, with letters, spaces and characters of more than one byte. */
   private val line: Gen[String] =
@@ -43,6 +64,31 @@ class FilePartsLaws extends ScalaCheckSuite:
     val parts = body.split("\n", -1).toVector
     if body.isEmpty then Vector.empty else if body.endsWith("\n") then parts.init else parts
 
+  /** True when `pattern` takes the fast path of grep: words with `|` between them. */
+  private def fast(pattern: String): Boolean =
+    FileParts.LineTest.of(pattern) match
+      case FileParts.LineTest.Words(_, _) => true
+      case FileParts.LineTest.Regex(_)    => false
+
+  /** The characters of the words and of the lines: few letters, so that a word often matches a line. */
+  private val wordChar: Gen[Char] = Gen.oneOf('a', 'b', 'A', 'B', '1', ' ', '.', '|', '-', '(', 'é', 'É', '漢')
+
+  private def escaped(word: String): String = word.flatMap(c => if ".|(".contains(c) then s"\\$c" else c.toString)
+
+  /** A pattern of words with `|` between them, with or without `(?i)` and an outer group. */
+  private val wordsPattern: Gen[String] =
+    for
+      n     <- Gen.choose(1, 3)
+      words <- Gen.listOfN(n, Gen.choose(1, 3).flatMap(k => Gen.listOfN(k, wordChar).map(_.mkString)))
+      ci    <- Gen.oneOf("(?i)", "")
+      group <- Gen.oneOf("", "(", "(?:")
+    yield ci + group + words.map(escaped).mkString("|") + (if group.isEmpty then "" else ")")
+
+  private val wordLines: Gen[String] = Gen.choose(0, 20).flatMap(n =>
+    Gen.listOfN(n, Gen.choose(0, 8).flatMap(k => Gen.listOfN(k, wordChar).map(_.mkString)))
+  )
+    .map(_.mkString("\n"))
+
   property("FileParts: readLines gives the lines from `from`, in order, as many as `count`") {
     forAll(text, Gen.choose(1L, 45L), Gen.choose(1, 50)) { (body, from, count) =>
       assertEquals(lines(file(body), from, count), split(body).slice((from - 1).toInt, (from - 1).toInt + count))
@@ -54,6 +100,92 @@ class FilePartsLaws extends ScalaCheckSuite:
       val expected = split(body).zipWithIndex.collect { case (l, i) if l.contains("é") => Hit(i + 1L, l) }.take(max)
       assertEquals(grep(file(body), "é", max), expected)
     }
+  }
+
+  // A child that knows the line of its error searches only the lines near it (the live test of 2026-12-07).
+  property("FileParts: grep with a range gives the hits of the lines from `from` to `to` only, at most `max`") {
+    forAll(text, Gen.choose(1, 50), Gen.choose(1L, 45L), Gen.choose(0L, 45L)) { (body, max, from, length) =>
+      val to       = from + length
+      val expected = split(body).zipWithIndex
+        .collect { case (l, i) if i + 1L >= from && i + 1L <= to && l.contains("é") => Hit(i + 1L, l) }.take(max)
+      assertEquals(grep(file(body), "é", max, from, to), expected)
+    }
+  }
+
+  test("FileParts: the pattern of a grep with a range sees no line before `from` and no line after `to`") {
+    val path = file(s"$SlowLine\nERROR one\nERROR two\n$SlowLine\n")
+    assertEquals(
+      inTime(5_000)(grep(path, Slow + "|ERROR", 10, from = 2, to = 3)),
+      Some(Right(Vector(Hit(2, "ERROR one"), Hit(3, "ERROR two"))))
+    )
+  }
+
+  test("FileParts: a grep with a range stops its scan at the end of the line `to`") {
+    // A sparse file of 32 GB uses no disk. A scan to its end takes many seconds, and the read of its start does not.
+    val path = JFiles.createTempFile(folder, "sparse-", ".log")
+    val out  = RandomAccessFile(path.toFile, "rw")
+    try
+      out.write("INFO start\nERROR one\n".getBytes(UTF_8))
+      out.setLength(32L << 30)
+    finally out.close()
+    try
+      assertEquals(
+        inTime(2_000)(grep(path, "ERROR|INFO", 10, from = 2, to = 2)),
+        Some(Right(Vector(Hit(2, "ERROR one"))))
+      )
+      assertEquals(inTime(2_000)(grep(path, "WARN", 10, from = 1, to = 2)), Some(Right(Vector.empty)))
+    finally JFiles.delete(path)
+  }
+
+  // All 16 patterns of the children in the live test of 2026-12-07 were words with `|`, and java.util.regex took up
+  // to 16 s for each GB for them. String.indexOf takes about 2 s.
+  property("FileParts: grep with words and `|` takes the fast path and finds the lines that java.util.regex finds") {
+    forAll(wordsPattern, wordLines) { (pattern, body) =>
+      assert(fast(pattern), pattern)
+      val regex    = java.util.regex.Pattern.compile(pattern)
+      val expected = split(body).zipWithIndex.collect { case (l, i) if regex.matcher(l).find() => Hit(i + 1L, l) }
+      assertEquals(grep(file(body), pattern, FileParts.MaxLines), expected)
+    }
+  }
+
+  test("FileParts: grep takes the fast path only for words with `|`, an optional (?i) and one outer group") {
+    val words = Vector(
+      "ERROR",
+      "payments\\.internal",
+      "db-3|connection pool",
+      "(?i)clock skew|clock|ntp|time",
+      "(?i)(null|deploy 4411)",
+      "(?:a|b)",
+      "a\\|b",
+      "2026-12-05T09:"
+    )
+    words.foreach(p => assert(fast(p), s"$p takes java.util.regex"))
+    val others = Vector(
+      "",
+      "|a",
+      "a|",
+      "a||b",
+      "ERROR.*timeout",
+      "^ERROR",
+      "a$",
+      "[ab]",
+      "a{2}",
+      "a+",
+      "a?",
+      "(a)|(b)",
+      "\\d",
+      "\\bword",
+      "(?x)a b",
+      "(?i)(?u)é",
+      "(?iu)é",
+      "\uD83D\uDE00"
+    )
+    others.foreach(p => assert(!fast(p), s"$p takes the fast path"))
+    assertEquals(FileParts.LineTest.of("(?i)Disk|FULL"), FileParts.LineTest.Words(true, Vector("disk", "full")))
+  }
+
+  test("FileParts: (?i) of the fast path folds only the ASCII letters, as java.util.regex does") {
+    assertEquals(grep(file("É\nerror\nERROR\né\n"), "(?i)é|error", 10).map(_.line), Vector(2L, 3L, 4L))
   }
 
   test("FileParts: a \\r before the end of a line is not part of the line") {
@@ -114,17 +246,20 @@ class FilePartsLaws extends ScalaCheckSuite:
     intercept[IllegalArgumentException](lines(path, 1, FileParts.MaxLines + 1)): Unit
     intercept[IllegalArgumentException](grep(path, "a", 0)): Unit
     intercept[IllegalArgumentException](grep(path, "(", 1)): Unit
+    val first = intercept[IllegalArgumentException](grep(path, "a", 1, from = 0))
+    assertEquals(first.getMessage, "grep: from is 0, and the first line is 1")
+    val last = intercept[IllegalArgumentException](grep(path, "a", 1, from = 5, to = 4))
+    assertEquals(last.getMessage, "grep: to is 4, and it must be equal to or more than from (5)")
     val error = intercept[IllegalArgumentException](FileParts.size(folder, "logs"))
     assertEquals(error.getMessage, "logs is not a regular file")
     intercept[IllegalArgumentException](lines(folder, 1, 1)): Unit
   }
 
   test("FileParts: an interrupt stops a pattern that takes a very long time") {
-    // This pattern takes many seconds on this line in the JDK of 2026, which ends `(a+)+b` at once.
-    val path    = file(("a" * 60) + "b\n")
+    val path    = file(s"$SlowLine\n")
     val outcome = AtomicReference[Option[Throwable]](None)
     val thread  = Thread(() =>
-      try grep(path, "^(.*a){20}$", 1): Unit
+      try grep(path, Slow, 1): Unit
       catch case e: Exception => outcome.set(Some(e))
     )
     thread.start()

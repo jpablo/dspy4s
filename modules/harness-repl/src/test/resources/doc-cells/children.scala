@@ -6,7 +6,7 @@ val log    = "logs/app.log"
 val errors = grep(log, "ERROR", 20)
 val tasks  = errors.map { hit =>
   val near = readLines(log, (hit.line - 50).max(1), 100).mkString("\n")
-  val task = s"Find the cause of the error at line ${hit.line} of the log. Use readLines for more lines."
+  val task = s"Find the cause of the error at line ${hit.line} of the log. Use grep with from and to for more lines."
   (task, Map("log" -> log, "near" -> near))
 }
 val causes = rlmBatched[String](tasks)

@@ -1541,7 +1541,7 @@ name = "Files"
 ref = "5.1"
 spec = true
 uses = ["cap", "hit"]
-text = "read, write, and edit(path, oldText, newText). The edit signature is a proposal: section 5.1 names edit and gives no signature. The bare Files also gives fileSize, readLines and grep, which read a part of a large file (a proposal of 2026-12-06)."
+text = "read, write, and edit(path, oldText, newText). The edit signature is a proposal: section 5.1 names edit and gives no signature. The bare Files also gives fileSize, readLines and grep, which read a part of a large file (a proposal of 2026-12-06). grep takes the range from and to (a proposal of 2026-12-07): the children of the live test of 2026-12-07 searched the whole log of 3 GB 18 times, and each knew the line of its error."
 
 [[node]]
 id = "shell"
@@ -6135,7 +6135,7 @@ name = "FileParts"
 ops = ["size", "lines", "grep"]
 ref = "5.3"
 uses = ["hit"]
-text = "fileSize, readLines and grep for a file of each size. A call keeps at most one line of ScanBytes bytes in memory, and it gives at most MaxLines lines and TotalChars characters, so the journal records a small value. A line keeps at most LineChars characters, and a note tells the size of a cut line in bytes. An interrupt stops a scan, also inside a regular expression. LocalFiles and the files of the MCP server use it after the checks of the path."
+text = "fileSize, readLines and grep for a file of each size. A call keeps at most one line of ScanBytes bytes in memory, and it gives at most MaxLines lines and TotalChars characters, so the journal records a small value. A line keeps at most LineChars characters, and a note tells the size of a cut line in bytes. grep searches the lines from from to to: the lines before from keep no bytes, and the scan stops after the line to. A pattern of words with | between them, with an optional (?i) and one outer group, goes to String.indexOf (LineTest.Words), and each other pattern to java.util.regex (a proposal of 2026-12-07: on a log of 1 GB, (?i)clock skew|clock|ntp|time took 2.2 s, and 16.3 s before). An interrupt stops a scan, also inside a regular expression. LocalFiles and the files of the MCP server use it after the checks of the path."
 
 [[group]]
 id = "file-parts-laws"
@@ -6152,4 +6152,4 @@ kind = "law"
 name = "FileParts:"
 ref = "5.3"
 uses = ["file-parts", "hit"]
-text = "readLines gives the lines from from, in order, and grep gives the number and the text of each line with a match, as a split of the text gives them. A line across the buffer of the scan is whole. A cut line keeps no part of a character, and the note tells its size in bytes. The lines of one call stop at TotalChars, and the next call goes on. A bad argument, a bad pattern and a folder give an error. An interrupt stops a pattern that takes a very long time."
+text = "readLines gives the lines from from, in order, and grep gives the number and the text of each line with a match, as a split of the text gives them. grep with a range gives only the hits from from to to, and its pattern sees no line out of the range. A pattern of words with | takes the fast path and finds the lines that java.util.regex finds, only such a pattern takes it, and its (?i) folds only the ASCII letters. A line across the buffer of the scan is whole. A cut line keeps no part of a character, and the note tells its size in bytes. The lines of one call stop at TotalChars, and the next call goes on. A bad argument, a bad pattern and a folder give an error. An interrupt stops a pattern that takes a very long time."

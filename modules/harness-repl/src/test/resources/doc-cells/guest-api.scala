@@ -17,6 +17,13 @@ errors.foreach(hit => println(s"${hit.line}: ${hit.text}"))
 println(readLines(log, (errors.head.line - 2).max(1), 5).mkString("\n"))
 // --8<-- [end:read-a-large-file]
 
+// --8<-- [start:search-a-range]
+// The INFO and WARN lines in the 100 lines before the first error. The search reads the file only to the line `to`.
+val first  = errors.head.line
+val before = grep(log, "INFO|WARN", from = (first - 100).max(1), to = first - 1)
+before.foreach(hit => println(s"${hit.line}: ${hit.text}"))
+// --8<-- [end:search-a-range]
+
 // --8<-- [start:read-in-parts]
 // Each part has at most 1000 lines and 100000 characters.
 def parts(from: Long, done: Vector[String]): Vector[String] =

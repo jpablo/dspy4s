@@ -59,16 +59,22 @@ object FileParts:
     }
     out.result()
 
-  /** At most `max` lines of `file` with a match of `pattern`, with the limits of this object. */
-  def grep(file: Path, name: String, pattern: String, max: Int): Vector[Hit] =
+  /** At most `max` lines of `file` with a match of `pattern`, with the limits of this object. The search starts at the
+    * line `from` and stops after the line `to`. The pattern sees no line out of that range, and the scan stops at the
+    * end of the line `to`. The lines before `from` keep no bytes, so they cost only the search of their line ends.
+    */
+  def grep(file: Path, name: String, pattern: String, max: Int, from: Long, to: Long): Vector[Hit] =
     checkCount("grep", "max", max)
-    val compiled = Pattern.compile(pattern)
+    if from < 1 then throw IllegalArgumentException(s"grep: from is $from, and the first line is 1")
+    if to < from then
+      throw IllegalArgumentException(s"grep: to is $to, and it must be equal to or more than from ($from)")
+    val test = LineTest.of(pattern)
     regular(file, name)
     val out = Vector.newBuilder[Hit]
     var n   = 0
     var all = 0
-    scan(file, 1L) { (number, line) =>
-      if !compiled.matcher(StoppableChars(line.text)).find() then true
+    scan(file, from) { (number, line) =>
+      if !test(line.text) then number < to
       else
         val text = line.shown
         if n > 0 && all + text.length > TotalChars then false
@@ -76,9 +82,99 @@ object FileParts:
           out.addOne(Hit(number, text)): Unit
           n += 1
           all += text.length
-          n < max
+          n < max && number < to
     }
     out.result()
+
+  /** The test of one line for `grep`. A pattern of words with `|` between them, for example `(?i)disk|space`, goes to
+    * `String.indexOf`. Each other pattern goes to java.util.regex. Both give the same answer for each line.
+    *
+    * On a log of 1 GB, a grep with java.util.regex took 3.4 s for `(?i)acme`, 5.7 s for `db-3|connection pool` and 16.3
+    * s for `(?i)clock skew|clock|ntp|time`. With `String.indexOf`, it took 1.3 s, 1.1 s and 2.2 s. Each of the 16
+    * patterns of the children in the live test of 2026-12-07 was of this kind.
+    */
+  private[sandbox] enum LineTest:
+
+    /** The words of the pattern. With `ignoreCase` (the pattern starts with `(?i)`), the ASCII capital letters of the
+      * words are small letters.
+      */
+    case Words(ignoreCase: Boolean, words: Vector[String])
+
+    case Regex(pattern: Pattern)
+
+    /** True when `text` has a match of the pattern. */
+    def apply(text: String): Boolean =
+      this match
+        case Words(ignoreCase, words) =>
+          // A pattern of words takes no long time on a line, so one look at the interrupt for each line is enough.
+          if Thread.interrupted() then throw InterruptedException("the search of the file stopped")
+          val searched = if ignoreCase then asciiSmall(text) else text
+          words.exists(word => searched.indexOf(word) >= 0)
+        case Regex(compiled) => compiled.matcher(StoppableChars(text)).find()
+
+  private[sandbox] object LineTest:
+
+    /** The test of `pattern`. A bad pattern gives the error of java.util.regex. */
+    def of(pattern: String): LineTest =
+      val compiled = Pattern.compile(pattern)
+      wordsOf(pattern).getOrElse(Regex(compiled))
+
+    /** The words of `pattern` when it has only words with `|` between them, an optional `(?i)` at its start, and an
+      * optional group around all the words. A word has no character with a special meaning, and no surrogate. A
+      * backslash before an ASCII character that is not a letter or a digit makes that character part of the word, as
+      * java.util.regex does. java.util.regex with `(?i)` and no `u` folds only the ASCII letters, and so does this
+      * test.
+      */
+    private def wordsOf(pattern: String): Option[Words] =
+      val ignoreCase = pattern.startsWith("(?i)")
+      val rest       = if ignoreCase then pattern.substring(4) else pattern
+      val body       =
+        if rest.startsWith("(?:") && rest.endsWith(")") then rest.substring(3, rest.length - 1)
+        else if rest.startsWith("(") && !rest.startsWith("(?") && rest.endsWith(")") then
+          rest.substring(1, rest.length - 1)
+        else rest
+      val words = Vector.newBuilder[String]
+      val word  = StringBuilder()
+      var ok    = true
+      var i     = 0
+      while ok && i < body.length do
+        val c = body.charAt(i)
+        if c == '|' then
+          ok = word.nonEmpty
+          words.addOne(word.result()): Unit
+          word.clear()
+          i += 1
+        else if c == '\\' && i + 1 < body.length then
+          val after = body.charAt(i + 1)
+          ok = after < 128 && !after.isLetterOrDigit
+          word.append(after): Unit
+          i += 2
+        else
+          ok = Special.indexOf(c) < 0 && !Character.isSurrogate(c)
+          word.append(c): Unit
+          i += 1
+      if !ok || word.isEmpty then None
+      else
+        words.addOne(word.result()): Unit
+        val all = words.result()
+        Some(Words(ignoreCase, if ignoreCase then all.map(asciiSmall) else all))
+
+    /** The characters with a special meaning in a pattern outside a class, with no flag but `i`. */
+    private val Special = "\\^$.|?*+()[]{}"
+
+  /** `text` with each ASCII capital letter as a small letter, and each other character as it is. */
+  private def asciiSmall(text: String): String =
+    var i = 0
+    while i < text.length && !isCapital(text.charAt(i)) do i += 1
+    if i == text.length then text
+    else
+      val chars = text.toCharArray
+      while i < chars.length do
+        if isCapital(chars(i)) then chars(i) = (chars(i) + 32).toChar
+        i += 1
+      String(chars)
+
+  private def isCapital(c: Char): Boolean = c >= 'A' && c <= 'Z'
 
   /** One line of a scan: the text of its kept bytes, and its size in bytes. */
   private final class ScannedLine(val text: String, val bytes: Long, cut: Boolean):

@@ -132,7 +132,8 @@ final class LocalFiles(root: Path, profile: Profile, names: Set[String]) extends
   def readLines(path: String, from: Long, count: Int): Vector[String] =
     FileParts.lines(readable(path), path, from, count)
 
-  def grep(path: String, pattern: String, max: Int): Vector[Hit] = FileParts.grep(readable(path), path, pattern, max)
+  def grep(path: String, pattern: String, max: Int, from: Long, to: Long): Vector[Hit] =
+    FileParts.grep(readable(path), path, pattern, max, from, to)
 
   def write(path: String, content: String): Unit =
     val target = writable(path)
@@ -338,11 +339,17 @@ def recorded(
             "readLines",
             args("path" -> text(path(p)), "from" -> Json.Number(from), "count" -> Json.Number(count))
           )(inner.readLines(p, from, count))
-        def grep(p: String, pattern: String, max: Int): Vector[Hit] =
+        def grep(p: String, pattern: String, max: Int, from: Long, to: Long): Vector[Hit] =
           recorder.call(
             "grep",
-            args("path" -> text(path(p)), "pattern" -> text(pattern), "max" -> Json.Number(max))
-          )(inner.grep(p, pattern, max))
+            args(
+              "path"    -> text(path(p)),
+              "pattern" -> text(pattern),
+              "max"     -> Json.Number(max),
+              "from"    -> Json.Number(from),
+              "to"      -> Json.Number(to)
+            )
+          )(inner.grep(p, pattern, max, from, to))
         def write(p: String, content: String): Unit =
           recorder.call("write", args("path" -> text(path(p)), "content" -> text(content)))(inner.write(p, content))
         def edit(p: String, oldText: String, newText: String): Unit =

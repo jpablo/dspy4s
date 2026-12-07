@@ -227,11 +227,18 @@ class ScreenLaws extends munit.FunSuite:
 
   // The bounded calls of a large file (2026-12-06): a loop of readLines over one file reads one file.
   test("Screen: the calls of a large file name the path, the lines and the pattern, and count each file once") {
+    // A grep of the whole file has to Long.MaxValue (2026-12-07), and only a narrower grep names its lines.
+    def grep(cell: Long, n: Int, from: Long, to: Long): Entry =
+      val fields = Vector("path" -> text("app.log"), "pattern" -> text("WARN"), "max" -> Json.Number(100))
+      call(cell, n, "grep", (fields ++ Vector("from" -> Json.Number(from), "to" -> Json.Number(to)))*)
     val calls = Vector(
       call(3, 0, "fileSize", "path"  -> text("app.log")),
       call(3, 1, "readLines", "path" -> text("app.log"), "from"    -> Json.Number(1), "count"    -> Json.Number(1000)),
       call(3, 2, "readLines", "path" -> text("app.log"), "from"    -> Json.Number(1001), "count" -> Json.Number(1000)),
-      call(3, 3, "grep", "path"      -> text("app.log"), "pattern" -> text("ERROR"), "max"       -> Json.Number(20))
+      call(3, 3, "grep", "path"      -> text("app.log"), "pattern" -> text("ERROR"), "max"       -> Json.Number(20)),
+      grep(3, 4, 1, Long.MaxValue),
+      grep(3, 5, 4800, 4999),
+      grep(3, 6, 4800, Long.MaxValue)
     )
     val log =
       Vector(at(1, 0, Entry.TurnStarted), at(2, 0, Entry.StepStarted(0)), at(3, 0, Entry.Acted("", "", Some("x")))) ++
@@ -243,7 +250,10 @@ class ScreenLaws extends munit.FunSuite:
       "    ✓ size of app.log ·",
       "    ✓ read app.log lines 1-1000 ·",
       "    ✓ read app.log lines 1001-2000 ·",
-      "    ✓ grep ERROR in app.log ·"
+      "    ✓ grep ERROR in app.log ·",
+      "    ✓ grep WARN in app.log ·",
+      "    ✓ grep WARN in app.log lines 4800-4999 ·",
+      "    ✓ grep WARN in app.log from line 4800 ·"
     ).foreach(start => assert(rows.exists(_.startsWith(start)), s"no row [$start] in\n${rows.mkString("\n")}"))
   }
 

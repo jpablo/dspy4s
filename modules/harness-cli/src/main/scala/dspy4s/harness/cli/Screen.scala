@@ -611,13 +611,19 @@ object Screen:
       (number("from"), number("count")) match
         case (Some(from), Some(n)) => s" lines $from-${from + n - 1}"
         case _                     => ""
+    // A grep of the whole file has from 1 and to Long.MaxValue, and its line names no range.
+    def searched: String =
+      (number("from"), number("to")) match
+        case (Some(from), Some(to)) if to < BigDecimal(Long.MaxValue) => s" lines $from-$to"
+        case (Some(from), _) if from > 1                              => s" from line $from"
+        case _                                                        => ""
     call.op match
       case "exec"            => s"$$ ${arg("command")}"
       case "spawn"           => s"$$ ${arg("command")} ${g.dot} job ${jobName(call.id)}"
       case "read"            => s"read ${arg("path")}"
       case "readLines"       => s"read ${arg("path")}$range"
       case "fileSize"        => s"size of ${arg("path")}"
-      case "grep"            => s"grep ${arg("pattern")} in ${arg("path")}"
+      case "grep"            => s"grep ${arg("pattern")} in ${arg("path")}$searched"
       case "write"           => s"write ${arg("path")}"
       case "edit"            => s"edit ${arg("path")}"
       case "llmQuery"        => "ask the model"

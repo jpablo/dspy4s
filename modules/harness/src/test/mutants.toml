@@ -2102,3 +2102,21 @@ name = "Mutant: (batch) a batch with more items than the calls that are left sta
 file = "SubQueries.scala"
 old = "      if size > left then"
 new = "      if size > left + size then"
+
+# ── The range of grep (2026-12-07) ──
+
+[[mutant]]
+name = "Mutant: (files) the journal of a grep has no range"
+[[mutant.edit]]
+file = "Handlers.scala"
+old = '''              "max"     -> Json.Number(max),
+              "from"    -> Json.Number(from),
+              "to"      -> Json.Number(to)'''
+new = '''              "max"     -> Json.Number(max)'''
+
+[[mutant]]
+name = "Mutant: (files) the grep of LocalFiles searches the whole file"
+[[mutant.edit]]
+file = "Handlers.scala"
+old = "FileParts.grep(readable(path), path, pattern, max, from, to)"
+new = "FileParts.grep(readable(path), path, pattern, max, 1L, Long.MaxValue)"

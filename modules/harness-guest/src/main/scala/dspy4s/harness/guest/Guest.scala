@@ -18,8 +18,10 @@ import caps.assumeSafe
   /** At most `count` lines of the file from the line `from`, with the limits of `api.readLines`. */
   def readLines(path: String, from: Long, count: Int): Vector[String]
 
-  /** At most `max` lines of the file that match `pattern`, with the limits of `api.grep`. */
-  def grep(path: String, pattern: String, max: Int): Vector[Hit]
+  /** At most `max` lines of the file from the line `from` to the line `to` that match `pattern`, with the limits of
+    * `api.grep`.
+    */
+  def grep(path: String, pattern: String, max: Int, from: Long, to: Long): Vector[Hit]
 
   update def write(path: String, content: String): Unit
 
@@ -180,8 +182,18 @@ final case class NeedsApproval(op: String, argument: String)
     * the order of the file. Each `Hit` has the number of its line and its text, with the limits of `readLines`. The
     * search stops after `max` hits, or when the texts of the hits have 100000 characters. `max` is at most 1000. The
     * pattern sees the first 100000 bytes of each line. Example: `grep("logs/app.log", "ERROR|WARN", 50)`.
+    *
+    * A pattern of plain words with `|` between them, for example `(?i)disk|space|full`, is the fastest kind: it can be
+    * 7 times faster than a pattern with other parts of a regular expression. It can start with `(?i)`, and it can have
+    * one group around all the words. A backslash before a character such as `.` makes the character part of a word.
+    *
+    * `from` and `to` set the first and the last line of the search, and the search includes both. Search a range when
+    * you know where to look, because the search of a large file reads the file to the line `to`. Example: the WARN
+    * lines in the 200 lines before the line 5000 are `grep("logs/app.log", "WARN", from = 4800, to = 4999)`.
     */
-  def grep(path: String, pattern: String, max: Int = 100)(using f: Files): Vector[Hit] = f.grep(path, pattern, max)
+  def grep(path: String, pattern: String, max: Int = 100, from: Long = 1, to: Long = Long.MaxValue)(using
+      f: Files
+  ): Vector[Hit] = f.grep(path, pattern, max, from, to)
 
   /** Writes `content` to the file at `path`, in UTF-8. The text replaces the whole file, and the call makes the folders
     * that the path needs. A path outside the folder, or in a read-only part such as `.git`, gives an error.

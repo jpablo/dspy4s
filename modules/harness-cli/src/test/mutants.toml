@@ -970,3 +970,19 @@ name = "Mutant: (unparsed) a reply that did not parse gives no text"
 file = "EntryText.scala"
 old = "case Entry.Unparsed(error, start) =>"
 new = "case Entry.Unparsed(error, start) if error.isEmpty =>"
+
+# ── The range of grep (2026-12-07) ──
+
+[[mutant]]
+name = "Mutant: (files) the line of a grep with a range names no range"
+[[mutant.edit]]
+file = "Screen.scala"
+old = 'case "grep"            => s"grep ${arg("pattern")} in ${arg("path")}$searched"'
+new = 'case "grep"            => s"grep ${arg("pattern")} in ${arg("path")}${searched.take(0)}"'
+
+[[mutant]]
+name = "Mutant: (files) the line of a grep of the whole file names a range"
+[[mutant.edit]]
+file = "Screen.scala"
+old = "case (Some(from), Some(to)) if to < BigDecimal(Long.MaxValue) =>"
+new = "case (Some(from), Some(to)) =>"

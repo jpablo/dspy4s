@@ -294,16 +294,21 @@ class HandlerLaws extends FunSuite:
         f.write("log.txt", "one\nERROR two\nthree\n")
         assertEquals(f.fileSize("log.txt"), 20L)
         assertEquals(f.readLines("log.txt", 2, 2), Vector("ERROR two", "three"))
-        assertEquals(f.grep("log.txt", "ERROR", 5), Vector(Hit(2L, "ERROR two")))
+        assertEquals(f.grep("log.txt", "ERROR", 5, 1, Long.MaxValue), Vector(Hit(2L, "ERROR two")))
+        assertEquals(f.grep("log.txt", "e", 5, 3, 3), Vector(Hit(3L, "three")))
       }
-      val full    = place.root.toRealPath().resolve("log.txt").toString
+      val full                                                                = place.root.toRealPath().resolve("log.txt").toString
+      def grepArgs(path: String, pattern: String, from: Long, to: Long): Json =
+        val texts = Vector("path" -> Json.String(path), "pattern" -> Json.String(pattern))
+        Json.Object((texts ++ Vector("max" -> Json.Number(5), "from" -> Json.Number(from), "to" -> Json.Number(to)))*)
       val started = effects(j).collect { case Entry.EffectStarted(_, op, args) => op -> args }.drop(1)
       assertEquals(
         started,
         Vector(
           "fileSize"  -> Json.Object(("path", Json.String(full))),
           "readLines" -> Json.Object(("path", Json.String(full)), ("from", Json.Number(2)), ("count", Json.Number(2))),
-          "grep"      -> Json.Object(("path", Json.String(full)), ("pattern", Json.String("ERROR")), ("max", Json.Number(5)))
+          "grep"      -> grepArgs(full, "ERROR", 1, Long.MaxValue),
+          "grep"      -> grepArgs(full, "e", 3, 3)
         )
       )
       val values = effects(j).collect { case Entry.EffectDone(_, EffectResult.Value(_, text)) => text }.drop(1)
@@ -318,7 +323,7 @@ class HandlerLaws extends FunSuite:
     withPlace { place =>
       val f = files(place)
       assertEquals(f.readLines("a.txt", 1, 1), Vector("FAKE-A"))
-      assertEquals(f.grep("a.txt", "A$", 1).map(_.line), Vector(1L))
+      assertEquals(f.grep("a.txt", "A$", 1, 1, 1).map(_.line), Vector(1L))
       assertEquals(f.fileSize("a.txt"), 6L)
       JFiles.createSymbolicLink(place.root.resolve("link"), place.outside.resolve("o.txt")): Unit
       JFiles.createLink(place.root.resolve("hard.txt"), place.outside.resolve("o.txt")): Unit
@@ -326,7 +331,7 @@ class HandlerLaws extends FunSuite:
       closed.foreach { path =>
         intercept[RuntimeException](f.fileSize(path)): Unit
         intercept[RuntimeException](f.readLines(path, 1, 1)): Unit
-        intercept[RuntimeException](f.grep(path, "FAKE", 1)): Unit
+        intercept[RuntimeException](f.grep(path, "FAKE", 1, 1, Long.MaxValue)): Unit
       }
     }
   }

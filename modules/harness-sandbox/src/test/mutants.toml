@@ -577,3 +577,110 @@ name = "Mutant: (models) a command can read the provider files"
 file = "Profile.scala"
 old = '".dspy4s/harness/providers",'
 new = ''
+
+# ── The bounded reads of a large file: the range of grep (2026-12-07) ──
+
+[[mutant]]
+name = "Mutant: (files) grep searches the lines after the line to"
+[[mutant.edit]]
+file = "FileParts.scala"
+old = "if !test(line.text) then number < to"
+new = "if !test(line.text) then true"
+[[mutant.edit]]
+file = "FileParts.scala"
+old = "n < max && number < to"
+new = "n < max"
+
+[[mutant]]
+name = "Mutant: (files) grep gives no hit after the line to, but its scan reads the file to the end"
+[[mutant.edit]]
+file = "FileParts.scala"
+old = "if !test(line.text) then number < to"
+new = "if number > to || !test(line.text) then true"
+[[mutant.edit]]
+file = "FileParts.scala"
+old = "n < max && number < to"
+new = "n < max"
+
+[[mutant]]
+name = "Mutant: (files) grep searches from the line 1"
+[[mutant.edit]]
+file = "FileParts.scala"
+old = "scan(file, from) { (number, line) =>"
+new = "scan(file, 1L) { (number, line) =>"
+
+[[mutant]]
+name = "Mutant: (files) grep takes a from of 0"
+[[mutant.edit]]
+file = "FileParts.scala"
+old = 'if from < 1 then throw IllegalArgumentException(s"grep: from'
+new = 'if false then throw IllegalArgumentException(s"grep: from'
+
+[[mutant]]
+name = "Mutant: (files) grep takes a to before from"
+[[mutant.edit]]
+file = "FileParts.scala"
+old = "if to < from then"
+new = "if false then"
+
+# ── The fast path of grep for words with | (2026-12-07) ──
+
+[[mutant]]
+name = "Mutant: (files) the words of (?i) compare the case"
+[[mutant.edit]]
+file = "FileParts.scala"
+old = "val searched = if ignoreCase then asciiSmall(text) else text"
+new = "val searched = text"
+
+[[mutant]]
+name = "Mutant: (files) the words of (?i) fold each letter, not only the ASCII letters"
+[[mutant.edit]]
+file = "FileParts.scala"
+old = "val searched = if ignoreCase then asciiSmall(text) else text"
+new = "val searched = if ignoreCase then text.toLowerCase(java.util.Locale.ROOT) else text"
+
+[[mutant]]
+name = "Mutant: (files) an escaped character is not part of the word"
+[[mutant.edit]]
+file = "FileParts.scala"
+old = """          ok = after < 128 && !after.isLetterOrDigit
+          word.append(after): Unit"""
+new = """          ok = after < 128 && !after.isLetterOrDigit
+          word.append(""): Unit"""
+
+[[mutant]]
+name = "Mutant: (files) a pattern with a special character takes the fast path"
+[[mutant.edit]]
+file = "FileParts.scala"
+old = "ok = Special.indexOf(c) < 0 && !Character.isSurrogate(c)"
+new = "ok = Special.indexOf(c) < 1000 && !Character.isSurrogate(c)"
+
+[[mutant]]
+name = "Mutant: (files) an escape of a letter takes the fast path"
+[[mutant.edit]]
+file = "FileParts.scala"
+old = "ok = after < 128 && !after.isLetterOrDigit"
+new = "ok = true"
+
+[[mutant]]
+name = "Mutant: (files) an empty word takes the fast path"
+[[mutant.edit]]
+file = "FileParts.scala"
+old = """        if c == '|' then
+          ok = word.nonEmpty"""
+new = """        if c == '|' then
+          ok = true"""
+
+[[mutant]]
+name = "Mutant: (files) grep never takes the fast path"
+[[mutant.edit]]
+file = "FileParts.scala"
+old = "wordsOf(pattern).getOrElse(Regex(compiled))"
+new = "wordsOf(pattern).map(_ => Regex(compiled)).getOrElse(Regex(compiled))"
+
+[[mutant]]
+name = "Mutant: (files) a group around the words takes java.util.regex"
+[[mutant.edit]]
+file = "FileParts.scala"
+old = """        if rest.startsWith("(?:") && rest.endsWith(")") then rest.substring(3, rest.length - 1)"""
+new = """        if false then rest.substring(3, rest.length - 1)"""

@@ -35,9 +35,10 @@ final class DirectoryFiles(root: Path, hidden: Vector[Path], names: Set[String])
   def fileSize(path: String): Long                                    = FileParts.size(readable(path), path)
   def readLines(path: String, from: Long, count: Int): Vector[String] =
     FileParts.lines(readable(path), path, from, count)
-  def grep(path : String, pattern: String, max    : Int): Vector[Hit] = FileParts.grep(readable(path), path, pattern, max)
-  def write(path: String, content: String): Unit                      = readOnly("write")
-  def edit(path : String, oldText: String, newText: String): Unit     = readOnly("edit")
+  def grep(path: String, pattern: String, max: Int, from: Long, to: Long): Vector[Hit] =
+    FileParts.grep(readable(path), path, pattern, max, from, to)
+  def write(path: String, content: String): Unit                  = readOnly("write")
+  def edit(path : String, oldText: String, newText: String): Unit = readOnly("edit")
 
   private def readOnly(op: String): Nothing = throw UnsupportedOperationException(s"$op: this workspace is read-only")
 

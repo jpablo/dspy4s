@@ -130,12 +130,13 @@ class SeatbeltLaws extends EscapeProbes(Seatbelt, "Seatbelt:", proxies = true):
       val shell                        = SandboxedShell(config, layout, HostList.empty, Some(Seatbelt), 60, 200_000, env)
       given dspy4s.harness.guest.Files =
         new dspy4s.harness.guest.Files:
-          def read(path     : String): String                                                          = ""
-          def fileSize(path : String): Long                                                            = 0L
-          def readLines(path: String, from   : Long, count    : Int): Vector[String]                   = Vector.empty
-          def grep(path     : String, pattern: String, max    : Int): Vector[dspy4s.harness.guest.Hit] = Vector.empty
-          def write(path    : String, content: String): Unit                                           = ()
-          def edit(path     : String, oldText: String, newText: String): Unit                          = ()
+          def read(path     : String): String                                                                       = ""
+          def fileSize(path : String): Long                                                                         = 0L
+          def readLines(path: String, from: Long, count: Int): Vector[String]                                       = Vector.empty
+          def grep(path: String, pattern: String, max: Int, from: Long, to: Long): Vector[dspy4s.harness.guest.Hit] =
+            Vector.empty
+          def write(path: String, content: String): Unit                  = ()
+          def edit(path : String, oldText: String, newText: String): Unit = ()
       try
         val output = shell.exec(s"'${Support.java}' '$source'")
         assert(output.contains("BOUND"), output)
