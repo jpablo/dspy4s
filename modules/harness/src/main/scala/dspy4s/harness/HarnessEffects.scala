@@ -122,6 +122,7 @@ final class HarnessEffects[T](
         derived = data
         updatedFor = turn
         zooms.setReader(ref => strategy.zoom(data, ref))
+        zooms.setLog(MemoryLog.messages(log))
         val view  = strategy.project(log, data, limits.budget)
         val reads = strategy.reads.map { (derivation, build) =>
           val refs = if derivation == DerivationName.Memory then view.memoryNodes.map(_.map(_.ref)) else None

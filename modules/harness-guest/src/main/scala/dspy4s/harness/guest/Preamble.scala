@@ -141,6 +141,7 @@ private val apiNames = Set(
   "sessions",
   "observe",
   "zoom",
+  "search",
   "manual",
   "command",
   "submit",

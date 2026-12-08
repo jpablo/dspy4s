@@ -77,6 +77,15 @@ object LineStore:
           last.get
         }
 
+object ZoomSource:
+
+  /** The message `0.i` of `log`, for a strategy with no memory. */
+  private[harness] def message(log: Vector[MemoryMessage], ref: String): Either[String, String] =
+    ref match
+      case s"0.$i" if i.toIntOption.exists(n => n >= 0 && n < log.size) => Right(log(i.toInt).text)
+      case _ if log.isEmpty                                             => Left(ContextStrategy.NoMemory)
+      case _                                                            => Left(s"$ref is not a message of this session. The messages are 0.0 to 0.${log.size - 1}.")
+
 /** The derived data of the memory tree (7.1): the memory, and the view of the messages before the open turn. */
 final case class MemoryState(memory: Memory, view: View) derives CanEqual
 
@@ -88,10 +97,24 @@ final class ZoomSource:
   @volatile private var reader: String => Either[String, String] = _ => Left(ContextStrategy.NoMemory)
 
   /** The text of the part `ref` of the memory, or an error with a plain message. */
-  def zoom(ref: String): Either[String, String] = reader(ref)
+  def zoom(ref: String): Either[String, String] =
+    reader(ref) match
+      case Left(ContextStrategy.NoMemory) => ZoomSource.message(log, ref)
+      case other                          => other
 
   /** Sets the reader of the derived data after an update. */
   def setReader(read: String => Either[String, String]): Unit = reader = read
+
+  /** The memory log of the session at the last update (`MemoryLog.messages`), for `search` and for `zoom("0.i")` of a
+    * strategy with no memory (CODE_HARNESS_CONTEXT.md, 8.4, step 4).
+    */
+  @volatile private var log: Vector[MemoryMessage] = Vector.empty
+
+  /** Sets the memory log after an update. */
+  def setLog(messages: Vector[MemoryMessage]): Unit = log = messages
+
+  /** The hits of `query` in the memory log (`MemorySearch`). */
+  def search(query: String): Either[String, String] = MemorySearch.search(log, query)
 
 /** What the memory of a turn tells a client (CODE_HARNESS_DESIGN.md, 7.1 and 10.6): the summaries of the memory tree
   * while an update builds them, the size of each projection for a call to the policy, and the tokens of that call

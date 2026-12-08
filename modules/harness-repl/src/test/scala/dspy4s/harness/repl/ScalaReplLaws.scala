@@ -56,6 +56,7 @@ final class FakeTurn(inputs: Map[String, Json] = Map.empty) extends Turn:
   def now(): Long                         = 1000L
   def input(name  : String): Option[Json] = inputs.get(name)
   def zoom(ref    : String): String       = s"the part $ref of the memory"
+  def search(query: String): String       = s"the hits of [$query]"
   def manual(topic: String): String       = s"the topic [$topic] of the manual"
   def command(line: String): String       = s"the client ran [$line]"
 

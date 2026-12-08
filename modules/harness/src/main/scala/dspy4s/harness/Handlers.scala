@@ -278,6 +278,10 @@ final class JournalTurn(
   def zoom(ref: String): String =
     zooms.zoom(ref).fold(error => throw IllegalArgumentException(s"zoom: $error"), identity)
 
+  /** The messages of this session that hold each word of `query` (`MemorySearch`). An error fails the cell. */
+  def search(query: String): String =
+    zooms.search(query).fold(error => throw IllegalArgumentException(s"search: $error"), identity)
+
   /** The topic `topic` of the manual of the harness (`HarnessManual`). An unknown topic fails the cell with an error
     * that names the topics.
     */
@@ -338,6 +342,7 @@ def recorded(
       def now(): Long                         = recorder.call("now", Json.Null)(turn.now())
       def input(name  : String): Option[Json] = turn.input(name)
       def zoom(ref    : String): String       = recorder.call("zoom", args("ref" -> text(ref)))(turn.zoom(ref))
+      def search(query: String): String       = recorder.call("search", args("query" -> text(query)))(turn.search(query))
       def manual(topic: String): String       = recorder.call("manual", args("topic" -> text(topic)))(turn.manual(topic))
       // A line that a cell cannot run fails before the record. The kind tells the guard a view from a change. A change
       // that the client would refuse also fails before the record, so the person does not approve a call that fails.

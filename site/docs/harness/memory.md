@@ -160,6 +160,12 @@ A cell can also go down the tree, and then search the whole text of a message:
 In the terminal client, each `zoom` call of a cell has a line such as `zoom 0.0`, and the summary of the cell says
 `Read the memory`. A zoom of the controller into another session also names that session, for example `zoom s-1: 0.0`.
 
+## Find a message with search
+
+`search(words)` gives the messages of this session that hold each of the words, in any case, newest first: at most
+10, each as its reference `0.i` and a short excerpt. `zoom("0.i")` then gives the whole message. The search reads the
+journal, so it works with each strategy, and it finds a detail that no summary line names.
+
 ## When the summary calls run
 
 - A builder makes the summary calls in the background, on a thread of the session. It starts with the first turn of

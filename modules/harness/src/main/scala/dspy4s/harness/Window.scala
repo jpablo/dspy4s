@@ -180,7 +180,9 @@ object Window extends ContextStrategy:
       if !earlier then Vector.empty
       else
         turns.zipWithIndex.map { (turn, i) =>
-          Part(i, heard = false, message(seen(None, turn.heard, max), turn.reply, None, max), None)
+          // A turn with cells shows no cell, so a note says how to find them (CODE_HARNESS_CONTEXT.md, 8.4, step 4).
+          val note = Option.when(turn.steps.exists(_.code.nonEmpty))(leftOutCells(turn)).toVector
+          Part(i, heard = false, message(seen(None, turn.heard ++ note, max), turn.reply, None, max), None)
         }
     val stepParts = acted.zipWithIndex.map { (step, k) =>
       val whole = message(seen(before(k), step.heard, max), step.text, step.code, max)
@@ -205,6 +207,17 @@ object Window extends ContextStrategy:
       val gap  = if limit >= note.length + 2 then note else textPrefix("…", limit)
       val room = limit - gap.length
       textPrefix(text, room / 2) + gap + textSuffix(text, room - room / 2)
+
+  /** The note of an earlier turn of the window that ran cells: the window shows only its messages and its reply. The
+    * note names the reference of each cell with an output, so the model can read it at once, as with the short form
+    * of an output (`outputNote`). In the live check of 2026-12-08, a note with no reference gave 3 of 5 right answers.
+    */
+  private def leftOutCells(turn: ChatTurn): String =
+    val refs = turn.steps.flatMap(_.cell).collect { case Cell(_, _, Some(ref)) => s"zoom(\"0.$ref\")" }
+    if refs.isEmpty then "[The cells of this turn are left out. search(words) finds a message of this session.]"
+    else
+      s"[The cells of this turn and their outputs are left out. ${refs.mkString(", ")} reads " +
+        s"${if refs.size == 1 then "it" else "them"}, and search(words) finds a message of this session.]"
 
   /** The note in place of the output of a cell, in the short form of a step message (`chat`). The note gives the number
     * of characters that the short form left out.

@@ -62,6 +62,7 @@ private final class GatedTurn(inner: Turn, gate: CallGate) extends Turn:
   // An input is not an effect, because the journal already holds the value (5.1).
   def input(name  : String): Option[Json] = inner.input(name)
   def zoom(ref    : String): String       = gate("zoom")(inner.zoom(ref))
+  def search(query: String): String       = gate("search")(inner.search(query))
   def manual(topic: String): String       = gate("manual")(inner.manual(topic))
   def command(line: String): String       = gate("command")(inner.command(line))
 

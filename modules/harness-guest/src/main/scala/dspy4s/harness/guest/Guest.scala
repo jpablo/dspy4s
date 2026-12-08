@@ -109,6 +109,11 @@ import caps.assumeSafe
     */
   def zoom(ref: String): String
 
+  /** The messages of this session that hold each word of `query`, newest first, each with its reference and a short
+    * excerpt. `zoom` of a reference reads the whole message.
+    */
+  def search(query: String): String
+
   /** A page or a part of a page of the manual of the harness. The empty topic gives the list of the topics, and an
     * unknown topic gives an error.
     */
@@ -291,6 +296,13 @@ final case class NeedsApproval(op: String, argument: String)
     * session.
     */
   def zoom(ref: String)(using t: Turn): String = t.zoom(ref)
+
+  /** The messages of this session that hold each word of `query`, with no regard to case, newest first: at most 10,
+    * each as its reference `0.i` and a short excerpt. `zoom("0.i")` reads the whole message. Use it to find a detail
+    * of an earlier turn that no summary names, for example `println(search("model list gpt-6"))`. It needs no
+    * capability, because it reads only this session.
+    */
+  def search(query: String)(using t: Turn): String = t.search(query)
 
   /** The manual of the harness, for a question of the person about the harness: its parts, its words, the commands
     * and the keys of the client, the sessions, the sandbox, the limits and the setup. The empty topic gives the list of

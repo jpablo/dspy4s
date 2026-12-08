@@ -55,6 +55,8 @@ object WorkEnv:
       "the project for examples of the requested behavior, including its guides. Keep the matching lines with their " +
       "paths and line numbers. Read the relevant section on its own. When the person asks what a component accepts, " +
       "check the receiving code or a test that exercises it. A mock can show what its caller sends. " +
+      "The history can leave out parts of earlier turns. Before you answer about an earlier turn, find the exact " +
+      "detail with search(words) and read it with zoom(\"0.i\"), and do not guess it. " +
       "If a call needs an approval, end the turn and ask."
 
   /** The name of the variable of the summary options: a JSON object, the option bag of the provider. */

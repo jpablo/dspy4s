@@ -67,3 +67,12 @@ replay. The proposed comparison below covers more cases and adds journal search.
 3. Record exact answer accuracy, the reference used, the number of retrieval calls, tokens, and response time.
    Repeat with the original list in an earlier session. Use a topic or date as the clue and measure whether
    the agent finds the correct session and message.
+
+## Search in dspy4s
+
+Step 4 of the compaction plan built `search(query)` on 2026-12-08: a search of the memory log of the own session.
+In the `Window` strategy, with no reference in the prompt, 3 of 5 runs called it and each of them gave the right
+answer. The other runs did not search.
+With a note that names the references of the left-out cells, 4 of 5 `Window` runs searched. In `PrefixSummary`, with a
+summary that named no reference, 5 of 5 runs searched and gave the right answer.
+[Compaction study, 8.4](CODE_HARNESS_CONTEXT.md#84-the-order-of-work)

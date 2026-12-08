@@ -4,7 +4,7 @@ Status: research, 2026-12-03, with a recommendation of 2026-12-05. This document
 [CODE_HARNESS_DESIGN_SPACE.md](CODE_HARNESS_DESIGN_SPACE.md), "Context engineering": what the model sees at each step,
 and at what cost. It adds opencode and Claude Code to the harnesses of [CODE_HARNESS.md](CODE_HARNESS.md), section 2.
 It also describes what dspy4s does now. Section 7 lists the questions for the redesign. Section 8 gives the
-recommended strategy, its acceptance test, and the order of work. Steps 1 to 3 of that order are built (8.4).
+recommended strategy, its acceptance test, and the order of work. Steps 1 to 4 of that order are built (8.4).
 
 The request came after the review of the live session 3e49e531. In that session, a work session of the person lost
 the names of a model list after one turn, because the memory tree shows a long message as one line of at most 512
@@ -442,7 +442,7 @@ calls and the time of a turn. The numbers decide whether the next step is necess
 | 1 | The token budget, and the full text while it fits, for the work session and for the controller | built on 2026-12-05 |
 | 2 | The cut of old cell outputs to a note with a reference, with no model call (rule 3) | built on 2026-12-08; case 2 of 8.3 passed 5 of 5 |
 | 3 | One summary call, the prefix summary (rules 4 and 5), if the sessions reach the trigger | built on 2026-12-08; case 3 of 8.3 passed 5 of 5 |
-| 4 | A search of the journal ([memory study](CODE_HARNESS_MEMORY.md)) | open |
+| 4 | A search of the journal ([memory study](CODE_HARNESS_MEMORY.md)) | built on 2026-12-08; with `Window`, 3 of 5 |
 
 **Step 1 as built.** [CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md#73-the-tail-choice-22), 7.3, choice 22, has
 the rules. The user made three choices on 2026-12-05:
@@ -539,6 +539,42 @@ and a second call updated the summary. Each of the 5 runs passed:
   prompt tokens.
 - The question turn took 13.4 to 21.9 seconds, because the second summary call ran at its start. In case 2 the same
   turn took 3.4 to 5.1 seconds.
+
+**Step 4 as built (2026-12-08).** The user chose on 2026-12-08 a search of the own session, where a message matches
+when it holds each word of the query, in any case. `search(query)` is a function of the guest API with no capability,
+as `zoom` is. It reads the memory log of the journal (`MemorySearch`), so it works with each strategy. It gives at most
+10 hits, newest first, each as its reference `0.i` and an excerpt of about 200 characters. `zoom("0.i")` now also reads
+a message of the log in the `Window` strategy. Two texts tell the model about it:
+
+- The work instructions: "The history can leave out parts of earlier turns. Before you answer about an earlier turn,
+  find the exact detail with search(words) and read it with zoom("0.i"), and do not guess it."
+- In the `Window` strategy, an earlier turn with cells gets the note "[The cells of this turn and their outputs are
+  left out. search(words) finds them, and zoom("0.i") reads one.]".
+
+`MemorySearchLaws` has 5 laws. A search with the controller over other sessions, `search(session, query)`, is not
+built.
+
+**The live checks of step 4 (2026-12-08).** The question of 8.3 ran 5 times with `openai/gpt-6.1-terra` at low
+reasoning effort, from the same copy of the journal, in three setups:
+
+| Setup | Right answers | Calls of the right runs |
+|---|---|---|
+| Memory tree with no tail (window of 70,000 tokens): the list is the line `0.6` | 5 of 5 | `zoom("0.6")` only |
+| `Window`, before the two texts | 0 of 5 | none: each run guessed the IDs |
+| `Window`, with the instruction only | 3 of 5 | `search("gpt-5.6-terra")`, then `zoom("0.6")` |
+| `Window`, with the instruction and the note | 3 of 5 | `search("gpt-5.6-terra")`, then `zoom("0.6")` |
+| `Window`, with the instruction and a note that names the references of the cells | 4 of 5 | `search("gpt-5.6-terra")`, then `zoom("0.6")` |
+| `PrefixSummary`, with a summary cut to 16 tokens: no reference to the list | 5 of 5 | `search("gpt-5.6-terra")`, then `zoom("0.6")` |
+
+Each run that called `search` found the list in its first hit, and gave the right answer in three policy calls and
+about 9 seconds. With the note, one failed run said that it could not find the list, and one guessed. So the search
+works when the model uses it, and the texts do not yet make the model use it each time. With a reference in the prompt
+(steps 2 and 3, and the memory tree), the model called `zoom` at once in each run.
+
+In the `PrefixSummary` runs, the summary call had `max_completion_tokens` 16, so the summary was a cut fragment
+with no reference. Each run called `search` and then `zoom`, in about 17 seconds. The harness used the cut fragment as
+the summary. Rule 5 refuses a long summary, but not a cut one. A summary call that stops at its token limit must be a
+refusal. This is open.
 
 The replay of the memory study had the lines and one `zoom` call: 16,171 input tokens in two policy calls, and 5.58
 seconds. That replay had another question, which named `zoom`. The baseline with the question of 8.3 is open.

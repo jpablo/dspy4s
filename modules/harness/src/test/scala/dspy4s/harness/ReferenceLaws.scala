@@ -147,6 +147,7 @@ object ReferenceLaws:
       def now(): Long                         = 0L
       def input(name  : String): Option[Json] = None
       def zoom(ref    : String): String       = ???
+      def search(query: String): String       = ???
       def manual(topic: String): String       = ???
       def command(line: String): String       = ???
     ,
