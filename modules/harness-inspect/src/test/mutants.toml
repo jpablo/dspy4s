@@ -1318,8 +1318,8 @@ new = '''<details><summary>entry</summary><div class="v-card">${escape(ScalaText
 name = "Mutant: notes: a DerivedRead has a row"
 [[mutant.edit]]
 file = "Story.scala"
-old = '''          case Entry.DerivedRead(_, _)       => None'''
-new = '''          case Entry.DerivedRead(_, _)       => Some(("Read", minute))'''
+old = '''          case Entry.DerivedRead(_, _, _)    => None'''
+new = '''          case Entry.DerivedRead(_, _, _)    => Some(("Read", minute))'''
 
 [[mutant]]
 name = "Mutant: notes: a scope with changes says no change"
@@ -1353,8 +1353,8 @@ new = '''              case Json.Null => " null"'''
 name = "Mutant: notes: the chat shows a record of the harness"
 [[mutant.edit]]
 file = "Story.scala"
-old = '''            Entry.ScopeRecorded(_, _) | Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _, _) |'''
-new = '''            Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _, _) |'''
+old = '''            Entry.ScopeRecorded(_, _) | Entry.DerivedRead(_, _, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _, _) |'''
+new = '''            Entry.DerivedRead(_, _, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _, _) |'''
 
 [[mutant]]
 name = "Mutant: notes: a row that does not decode is not a bad row"
@@ -1450,8 +1450,8 @@ new = "open = view == SessionView.Entries)"
 name = "Mutant: paths: the button of the chat is always on"
 [[mutant.edit]]
 file = "Pages.scala"
-old = '''      val on = if v == view then " class=\"on\"" else ""'''
-new = '''      val on = if v == view || v == SessionView.Chat then " class=\"on\"" else ""'''
+old = '''        val on = if view.contains(v) then " class=\"on\"" else ""'''
+new = '''        val on = if view.contains(v) || v == SessionView.Chat then " class=\"on\"" else ""'''
 
 [[mutant]]
 name = "Mutant: paths: the page of each path opens on the chat"
@@ -1903,8 +1903,8 @@ old = "Entry.GoalLoopStarted(_) | Entry.GoalChecked(_) | Entry.GoalLoopEnded(_) 
 new = "Entry.GoalLoopStarted(_) | Entry.GoalChecked(_) | Entry.GoalLoopEnded(_) => 1"
 [[mutant.edit]]
 file = "EntryViews.scala"
-old = "Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) => 2"
-new = "Entry.DerivedRead(_, _) | Entry.PromptRecorded(_) | Entry.ReasoningProved(_) => 2"
+old = "Entry.DerivedRead(_, _, _) | Entry.PromptRecorded(_) => 2"
+new = "Entry.DerivedRead(_, _, _) | Entry.PromptRecorded(_) | Entry.ReasoningProved(_) => 2"
 
 # ── A reply that does not parse (docs/code-harness/CODE_HARNESS_DESIGN.md, 9) ──
 
@@ -1933,8 +1933,8 @@ new = '''s"""<p class="error">$error</p>"""'''
 name = "Mutant: (unparsed) the line of an Unparsed has no parse error"
 [[mutant.edit]]
 file = "EntryViews.scala"
-old = 'case Entry.Unparsed(error, _)             => text(s"$UnparsedWords · $error")'
-new = 'case Entry.Unparsed(error, _)             => text(UnparsedWords + error.take(0))'
+old = 'case Entry.Unparsed(error, _)     => text(s"$UnparsedWords · $error")'
+new = 'case Entry.Unparsed(error, _)     => text(UnparsedWords + error.take(0))'
 
 [[mutant]]
 name = "Mutant: (unparsed) an Unparsed has no words"

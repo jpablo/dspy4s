@@ -814,8 +814,8 @@ new = "if at > now() - FactsMillis * 1_000_000L then kept"
 name = "Mutant: (models) a change of the desk does not show in the facts at once"
 [[mutant.edit]]
 file = "ModelDesk.scala"
-old = "recent.set((Long.MinValue, ModelCatalog()))"
-new = "recent.set(recent.get)"
+old = "    recent.set((Long.MinValue, ModelCatalog()))\n    result"
+new = "    recent.set(recent.get)\n    result"
 
 [[mutant]]
 name = "Mutant: (models) the window of the cache wins over the window of the entry"

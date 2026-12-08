@@ -249,7 +249,7 @@ new = "At(s.common.copy(jobs = Map.empty, inputs = Map.empty), life)"
 name = "Mutant: a ModelChanged keeps the old model"
 [[mutant.edit]]
 file = "Moves.scala"
-old = "val common = stepped(s.common).copy(config = s.common.config.copy(model = model))"
+old = "val common = stepped(s.common).copy(config = s.common.config.withModel(model))"
 new = "val common = stepped(s.common)"
 
 [[mutant]]
