@@ -405,8 +405,8 @@ private[harness] object PolicyAdapter:
   * each later prompt showed them. This adapter does not read a reply with the rules of `PolicyAdapter.values`.
   *
   * When `whole` is true, the parse refuses a reply that the provider cut at its token limit. The metadata of such a
-  * reply has the `finish_reason` "length". A leaf that needs the whole reply sets `whole`, for example the `summarize`
-  * leaf of the prefix summary. The other leaves keep the default, false.
+  * reply has the `finish_reason` "length". The summary leaves set `whole`: the `summarize` leaf of the prefix summary,
+  * and `compress`, `merge` and `shorten` of the memory tree. The other leaves keep the default, false.
   */
 private[harness] final case class MarkerAdapter(delegate: Adapter, whole: Boolean = false) extends DelegatingAdapter:
 

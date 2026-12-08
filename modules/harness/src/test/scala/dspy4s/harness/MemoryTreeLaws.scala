@@ -180,6 +180,19 @@ class MemoryTreeLaws extends munit.FunSuite:
     }
   }
 
+  test("Memory tree: a leaf reply cut at its token limit gives the line of the source, as a failed call") {
+    val lm = RequestLm(_ => Right("[[ ## line ## ]]\nFAKE-CUT-LINE"), finish = _ => Some("length"))
+    Models.withModel(lm) {
+      val tree = MemoryTree.withLeaves(LineStore.inMemory(), viewChars = AllMerges)
+      val d    = updated(tree, chat(2, output = 700), tree.empty)
+      assert(calls(lm, MemoryTree.compressInstructions) > 0, "no compress call")
+      assert(!d.memory.built.values.exists(_.text.contains("FAKE-CUT-LINE")), d.memory.built.toString)
+      d.memory.log.zipWithIndex.foreach((message, i) =>
+        assertEquals(d.memory.built.get(NodeId(0, i.toLong)), Some(MemoryLine.of(message.text)))
+      )
+    }
+  }
+
   test("Memory tree: a spent summary budget gives the line of the source, and the store does not keep it") {
     val store = LineStore.inMemory()
     val lm    = summaries()

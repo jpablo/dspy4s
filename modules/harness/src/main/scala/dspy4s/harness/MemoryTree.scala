@@ -243,8 +243,9 @@ final class MemoryTree(
     // With a tail, a turn gets its lines when it leaves the tail (7.3, choice 22). With no tail, the update builds
     // the lines of the newest view of all the messages (7.2, choice 9).
     val needed = View.needed(if full.chars > 0 then view else View.advance(view, shape, limit, start.log.size.toLong))
-    // Each leaf call reads the markers of its reply with the rules of `PolicyAdapter.apart` (`MarkerAdapter`).
-    val leaves = MarkerAdapter.leafContext(summon[RuntimeContext])
+    // Each leaf call reads the markers of its reply with the rules of `PolicyAdapter.apart` (`MarkerAdapter`), and a
+    // reply that the provider cut at its token limit is a failed call (`MarkerAdapter.whole`).
+    val leaves = MarkerAdapter.leafContext(summon[RuntimeContext], whole = true)
     val memory = counted(start, needed, bound)(count => settle(start, needed, budget, count, bound)(using leaves))
     pinned = bound.max(written.get).min(upTo)
     Right(MemoryState(memory, view))
