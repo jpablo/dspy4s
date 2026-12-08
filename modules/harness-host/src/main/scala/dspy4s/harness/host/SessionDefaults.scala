@@ -70,7 +70,8 @@ object SessionDefaults:
   /** A `FiniteDuration` must fit in a long count of nanoseconds. */
   val MaxWallMinutes: Int = Long.MaxValue.nanos.toMinutes.toInt
 
-  val workStrategies: Vector[StrategyName] = Vector(StrategyName.MemoryTree, StrategyName.Window)
+  val workStrategies: Vector[StrategyName] =
+    Vector(StrategyName.MemoryTree, StrategyName.PrefixSummary, StrategyName.Window)
 
 /** The stored keys and ranges of the additional runtime limits. */
 enum RuntimeLimit(

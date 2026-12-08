@@ -22,9 +22,9 @@ private[inspect] object ConfigFields:
 
   def strategyLabel(strategy: StrategyName): String =
     strategy match
-      case StrategyName.MemoryTree => "Memory tree"
-      case StrategyName.Window     => "Recent turns"
-      case other                   => other.toString
+      case StrategyName.MemoryTree    => "Memory tree"
+      case StrategyName.Window        => "Recent turns"
+      case StrategyName.PrefixSummary => "Recent turns and one summary"
 
   def form(action: String, token: String, revision: String): String =
     s"""<form class="config-form" method="post" action="${escape(action)}">""" +

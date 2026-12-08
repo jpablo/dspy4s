@@ -26,8 +26,8 @@ and marks the cut. A new turn starts with its own request.
 
 The strategy is a field of the configuration of the session, so a session keeps it when it opens again. A session that
 the controller starts with `start(goal, scope, strategy)` gets the strategy of that call (see
-[Sessions and the controller](sessions.md)). `StrategyName.PrefixSummary` has no code yet, so a session with it does
-not start.
+[Sessions and the controller](sessions.md)). `StrategyName.PrefixSummary` keeps the same tail, and puts one summary
+of the older turns in the field memory in place of the lines.
 
 ## The tail
 

@@ -808,7 +808,7 @@ object WorkRuntime:
     * at most `viewChars` characters, at most `width` summaries at a time with the option bag `options`, the runner of
     * the activation, the budget of the summaries of the turn, and the progress of the activation for a client. `lines`
     * is the table `memory` of the session file, and the activation opens it only for the memory tree, and closes it in
-    * its `close`. `PrefixSummary` has no code, so it gives an error, and the activation fails with it.
+    * its `close`. `PrefixSummary` gets the tail and one summary of the turns that leave it (`PrefixSummary`).
     *
     * With `background`, the runner of the builder and the source of `zoom`, the memory tree of the turn only reads, and
     * the second value is its builder (7.2, choice 5): a tree with the leaves, `background._1` as its runner, and the
@@ -845,7 +845,17 @@ object WorkRuntime:
               (tree, None)
         }
       case StrategyName.PrefixSummary =>
-        Left("the strategy PrefixSummary has no code yet, so a session with it cannot start")
+        // The summary call runs in the update of the turn, with the runner of the activation (CODE_HARNESS_CONTEXT.md,
+        // 8.4, step 3). The store is in memory, so a reopen makes the summaries again.
+        val strategy = PrefixSummary.withLeaf(
+          SummaryStore.inMemory(),
+          tail,
+          background.fold(leafRunner)(_._1),
+          summaries,
+          options = options,
+          progress = progress
+        )
+        Right((strategy, None))
 
   /** `context` with the exchange file of `session` as its exchange sink (docs/code-harness/OBSERVABILITY.md, 4.2), or
     * `context` itself when `env.exchanges` is off. The file gives each exchange the last `seq` of `journal` at its

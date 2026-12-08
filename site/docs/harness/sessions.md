@@ -80,7 +80,7 @@ The third argument of `start` is the context strategy of the new session (`Strat
 |---|---|
 | `StrategyName.MemoryTree` | The memory tree of the earlier turns. See [Memory](memory.md). |
 | `StrategyName.Window` | The earlier turns as messages. When they do not fit, the oldest turns go first. |
-| `StrategyName.PrefixSummary` | It has no code yet. Do not use it. |
+| `StrategyName.PrefixSummary` | The newest turns in full, and one summary of the older turns. `zoom("0.i")` reads a message. |
 
 ## The guest API of the controller
 

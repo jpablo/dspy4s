@@ -4,7 +4,7 @@ Status: research, 2026-12-03, with a recommendation of 2026-12-05. This document
 [CODE_HARNESS_DESIGN_SPACE.md](CODE_HARNESS_DESIGN_SPACE.md), "Context engineering": what the model sees at each step,
 and at what cost. It adds opencode and Claude Code to the harnesses of [CODE_HARNESS.md](CODE_HARNESS.md), section 2.
 It also describes what dspy4s does now. Section 7 lists the questions for the redesign. Section 8 gives the
-recommended strategy, its acceptance test, and the order of work. Steps 1 and 2 of that order are built (8.4).
+recommended strategy, its acceptance test, and the order of work. Steps 1 to 3 of that order are built (8.4).
 
 The request came after the review of the live session 3e49e531. In that session, a work session of the person lost
 the names of a model list after one turn, because the memory tree shows a long message as one line of at most 512
@@ -441,7 +441,7 @@ calls and the time of a turn. The numbers decide whether the next step is necess
 |---|---|---|
 | 1 | The token budget, and the full text while it fits, for the work session and for the controller | built on 2026-12-05 |
 | 2 | The cut of old cell outputs to a note with a reference, with no model call (rule 3) | built on 2026-12-08; case 2 of 8.3 passed 5 of 5 |
-| 3 | One summary call, the prefix summary (rules 4 and 5), if the sessions reach the trigger | open |
+| 3 | One summary call, the prefix summary (rules 4 and 5), if the sessions reach the trigger | built on 2026-12-08; case 3 of 8.3 passed 5 of 5 |
 | 4 | A search of the journal ([memory study](CODE_HARNESS_MEMORY.md)) | open |
 
 **Step 1 as built.** [CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md#73-the-tail-choice-22), 7.3, choice 22, has
@@ -504,6 +504,41 @@ first turn and the output of entry 49, and no turn left the tail. Each of the 5 
   seconds.
 
 The question did not name `zoom`. The note in the history was enough.
+
+**Step 3 as built (2026-12-08).** The user chose on 2026-12-08 to build `StrategyName.PrefixSummary` as a strategy of
+its own, before the sessions showed that they need it. In `~/.dspy4s/harness`, about 3 of 107 sessions had more
+journal text than the default limit of the tail. `PrefixSummary` has the tail of steps 1 and 2. When `Tail.fold` moves
+the start of the tail, one `summarize` call reads the summary before it and the messages of the turns that leave, each
+with its reference, and writes one new summary (rule 4). The field memory holds the summary in place of the lines of
+the memory tree. A summary of more than 12,000 characters, or not shorter than its source, is refused. After a
+refusal, a failed or a stopped call, or a spent budget, the summary stays as it was, and the field memory names the
+references of the turns that left with no summary (rule 5). `zoom("0.i")` reads a message of the memory log.
+`PrefixSummaryLaws` has 8 laws. A person chooses the strategy as the context strategy of new work sessions, on the
+configuration pages. The default stays the memory tree, and the controller keeps the memory tree.
+
+These points differ from the rules of 8.1:
+
+- The trigger is the move of the tail of step 2, not 85% of a count of the whole request.
+- The summary call runs in the update of the turn, so the turn after a move waits for it. The memory tree makes its
+  calls in a background builder.
+- The store of the summaries is in memory, so a reopen makes the summaries again.
+- The limit of the tail still keeps the room of the view of the memory tree (100,117 characters), which this
+  strategy does not use.
+- The retry after an overflow error (rule 8), and a change of the strategy in a live session (rule 9), are not built.
+
+**The live check of step 3 (2026-12-08).** Case 3 of 8.3 ran 5 times with `openai/gpt-6.1-terra` at low reasoning
+effort, from the same copy of the journal, with the strategy of entry 0 set to `PrefixSummary`. A window of 75,090
+tokens gave a tail limit of 6,001 characters. The input was the input of case 2. The first update after the reopen
+summarized turn 0. At the end of the second short turn, turn 1 (with entry 49) and the first short turn left the tail,
+and a second call updated the summary. Each of the 5 runs passed:
+
+- Each summary said where the list is, for example "The full model names and statuses are in zoom("0.6")". The
+  first request of the question held this reference, and none of the five IDs.
+- The first step ran `println(zoom("0.6"))`, and its output held the five IDs. The answer was right.
+- The session had 2 summary calls. The question turn had two policy calls with 9,413 to 9,713 and 11,046 to 11,346
+  prompt tokens.
+- The question turn took 13.4 to 21.9 seconds, because the second summary call ran at its start. In case 2 the same
+  turn took 3.4 to 5.1 seconds.
 
 The replay of the memory study had the lines and one `zoom` call: 16,171 input tokens in two policy calls, and 5.58
 seconds. That replay had another question, which named `zoom`. The baseline with the question of 8.3 is open.

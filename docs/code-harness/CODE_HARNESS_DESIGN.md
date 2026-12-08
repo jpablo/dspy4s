@@ -2098,8 +2098,9 @@ run after the merge with the session settings (`8640fdaa`) gave the same result.
   it. A person can set a smaller `window` in the model entry of a provider file.
 - Step 2 of the plan is built (2026-12-08): before a turn leaves the tail, the old outputs of the tail take a short
   form with a `zoom` reference, with no model call (`Tail.fold`, `Window.outputNote`;
-  [CODE_HARNESS_CONTEXT.md](CODE_HARNESS_CONTEXT.md), 8.4). Steps 3 and 4 are not built: one summary call
-  (`PrefixSummary`), and a search of the journal.
+  [CODE_HARNESS_CONTEXT.md](CODE_HARNESS_CONTEXT.md), 8.4). Step 3 is built (2026-12-08): `StrategyName.PrefixSummary`
+  keeps the same tail and one summary of the turns that leave it (`PrefixSummary`). Step 4, a search of the journal,
+  is not built.
 
 ## 8. Sessions
 
