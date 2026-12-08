@@ -2096,7 +2096,9 @@ run after the merge with the session settings (`8640fdaa`) gave the same result.
   That note does not fit a reply.
 - The client has no flag for `contextTokens` yet, and the session settings of the configuration pages do not have
   it. A person can set a smaller `window` in the model entry of a provider file.
-- Steps 2 to 4 of the plan are not built: a cut of the old cell outputs with no model call, one summary call
+- Step 2 of the plan is built (2026-12-08): before a turn leaves the tail, the old outputs of the tail take a short
+  form with a `zoom` reference, with no model call (`Tail.fold`, `Window.outputNote`;
+  [CODE_HARNESS_CONTEXT.md](CODE_HARNESS_CONTEXT.md), 8.4). Steps 3 and 4 are not built: one summary call
   (`PrefixSummary`), and a search of the journal.
 
 ## 8. Sessions

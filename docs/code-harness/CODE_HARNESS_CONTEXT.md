@@ -4,7 +4,7 @@ Status: research, 2026-12-03, with a recommendation of 2026-12-05. This document
 [CODE_HARNESS_DESIGN_SPACE.md](CODE_HARNESS_DESIGN_SPACE.md), "Context engineering": what the model sees at each step,
 and at what cost. It adds opencode and Claude Code to the harnesses of [CODE_HARNESS.md](CODE_HARNESS.md), section 2.
 It also describes what dspy4s does now. Section 7 lists the questions for the redesign. Section 8 gives the
-recommended strategy, its acceptance test, and the order of work. Step 1 of that order is built (8.4).
+recommended strategy, its acceptance test, and the order of work. Steps 1 and 2 of that order are built (8.4).
 
 The request came after the review of the live session 3e49e531. In that session, a work session of the person lost
 the names of a model list after one turn, because the memory tree shows a long message as one line of at most 512
@@ -440,7 +440,7 @@ calls and the time of a turn. The numbers decide whether the next step is necess
 | Step | Work | State |
 |---|---|---|
 | 1 | The token budget, and the full text while it fits, for the work session and for the controller | built on 2026-12-05 |
-| 2 | The cut of old cell outputs to a note with a reference, with no model call (rule 3) | open |
+| 2 | The cut of old cell outputs to a note with a reference, with no model call (rule 3) | built on 2026-12-08; case 2 of 8.3 passed 5 of 5 |
 | 3 | One summary call, the prefix summary (rules 4 and 5), if the sessions reach the trigger | open |
 | 4 | A search of the journal ([memory study](CODE_HARNESS_MEMORY.md)) | open |
 
@@ -474,6 +474,36 @@ passed:
 - The answer was right.
 - The turn had one policy call, no cell, no summary call and no `zoom` call.
 - The turn used 11,883 prompt tokens, and took 3.2 to 4.6 seconds.
+
+**Step 2 as built (2026-12-08).** The user chose on 2026-12-08 to put the cut in the tail of step 1, before a turn
+leaves it. `Tail.fold` adds one step to the fold of the start of the tail:
+
+- While the tail and the new turn take at most the limit, nothing changes.
+- Else the outputs of the cells of the tail take a short form, oldest first, until the tail takes at most the target,
+  which is half of the limit. The outputs of the two newest turns keep their full text. The step needs no model call.
+- When these cuts are not enough, the oldest turns leave the tail as in step 1, and get their summary lines.
+
+The short form is a note (`Window.outputNote`), for example
+`[The 3397 characters of this output were left out. zoom("0.48") reads them.]`. The reference names the message of
+the cell in the memory log. A cut output stays cut, and the start of the tail never goes back. So the history changes
+only when the tail passes its limit, and the prompt cache holds between two changes. `TailLaws` has 5 new laws, and
+one of them is case 2 of 8.3 with no model: the note is in the history, the IDs are not, no turn left the tail, no
+summary call ran, and `zoom` gives the IDs.
+
+**The live check of step 2 (2026-12-08).** Case 2 of 8.3 ran 5 times with `openai/gpt-6.1-terra` at low reasoning
+effort, from the same copy of the journal as step 1. A provider file with a window of 79,156 tokens gave a tail limit
+of 18,199 characters. Two short turns came before the question: each one was a message of 1,310 characters, and the
+model replied "OK". At the end of the second turn the tail passed its limit. The fold cut the three outputs of the
+first turn and the output of entry 49, and no turn left the tail. Each of the 5 runs passed:
+
+- The first request of the question held the notes of the four outputs, `zoom("0.6")` among them, and none of the
+  five IDs.
+- The first step ran `println(zoom("0.6"))`, and its output held the five IDs.
+- The answer was right.
+- The turn had two policy calls, no summary call, 21,781 prompt tokens (10,074 and 11,707), and took 3.4 to 5.1
+  seconds.
+
+The question did not name `zoom`. The note in the history was enough.
 
 The replay of the memory study had the lines and one `zoom` call: 16,171 input tokens in two policy calls, and 5.58
 seconds. That replay had another question, which named `zoom`. The baseline with the question of 8.3 is open.

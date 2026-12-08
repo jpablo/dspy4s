@@ -128,9 +128,9 @@ object Window extends ContextStrategy:
     */
   private def seen(cell: Option[Cell | FailedReply], after: Vector[String], max: Int): String =
     cell match
-      case None                     => cut(after.mkString("\n"), max)
-      case Some(FailedReply(note))  => cut((note +: after).mkString("\n"), max)
-      case Some(Cell(output, took)) =>
+      case None                        => cut(after.mkString("\n"), max)
+      case Some(FailedReply(note))     => cut((note +: after).mkString("\n"), max)
+      case Some(Cell(output, took, _)) =>
         val note = cellNote(took)
         val kept = cut((output +: after).mkString("\n"), max)
         if output.length > max then s"$kept\n$note"
@@ -265,9 +265,11 @@ object Window extends ContextStrategy:
     *     a last step that did not act. Its text is the report of the outcome (`TurnOutcome.report`), so the model reads
     *     the outcome in words. A reply that is not the text of the last step is the text of a closing message too.
     */
-  private def fullTurn(turn: ChatTurn, max: Int): Vector[DynamicValue.Record] =
-    val acted  = turn.steps.filter(_.acted)
-    val before = None +: acted.map(_.cell)
+  private def fullTurn(turn: ChatTurn, max: Int, cut: Int): Vector[DynamicValue.Record] =
+    val acted = turn.steps.filter(_.acted)
+    // The first `cut` outputs that can take the short form take it (CODE_HARNESS_CONTEXT.md, 8.4, step 2).
+    val short  = shortened(acted.map(_.cell), cut)
+    val before = None +: short
     val steps  = acted.zipWithIndex.map { (step, k) =>
       message(seen(before(k), step.heard, max), step.text, step.code, max)
     }
@@ -277,7 +279,31 @@ object Window extends ContextStrategy:
         val replied = late.isEmpty && acted.lastOption.exists(s => s.cell.isEmpty && s.code.isEmpty && s.text == text)
         Option.unless(replied)(text)
       case other => Some(other.report)
-    steps ++ closing.map(text => message(seen(acted.lastOption.flatMap(_.cell), late, max), text, None, max))
+    steps ++ closing.map(text => message(seen(short.lastOption.flatten, late, max), text, None, max))
+
+  /** The outputs of a turn that can take the short form: each cell output that is longer than its note. */
+  private def cutsOf(cells: Vector[Option[Cell | FailedReply]]): Vector[Int] =
+    cells.indices.toVector.filter { i =>
+      cells(i) match
+        case Some(cell: Cell) => cell.output.length > outputNote(cell.output.length, cell.ref).length
+        case _                => false
+    }
+
+  /** The cells of a turn with the short form for the first `cut` outputs that can take it (`cutsOf`). */
+  private def shortened(cells: Vector[Option[Cell | FailedReply]], cut: Int): Vector[Option[Cell | FailedReply]] =
+    cutsOf(cells).take(cut).foldLeft(cells) { (all, i) =>
+      all(i) match
+        case Some(cell: Cell) => all.updated(i, Some(cell.copy(output = outputNote(cell.output.length, cell.ref))))
+        case _                => all
+    }
+
+  /** The short form of an output of a turn of the tail (CODE_HARNESS_CONTEXT.md, 8.4, step 2): the number of its
+    * characters, and the reference of its message in the memory log, which `zoom` reads.
+    */
+  def outputNote(chars: Int, ref: Option[Long]): String =
+    ref match
+      case Some(i) => s"""[The $chars characters of this output were left out. zoom("0.$i") reads them.]"""
+      case None    => s"[The $chars characters of this output were left out.]"
 
   /** True for the journal of a chat. Each `Activated` holds the kind of its session, and the kind never changes. */
   private def isChat(journal: Vector[Logged]): Boolean =
@@ -288,15 +314,29 @@ object Window extends ContextStrategy:
     * cut to `max` characters. The tail of the memory tree counts them (`Tail.start`). The size of a turn never changes
     * after its end. A program call has no such turn.
     */
-  private[harness] def turnSizes(journal: Vector[Logged], max: Int): Vector[Int] =
+  private[harness] def turnSizes(journal: Vector[Logged], max: Int): Vector[TurnSize] =
     if !isChat(journal) then Vector.empty
-    else chatTurns(journal)._1.map(turn => fullTurn(turn, max).map(Projection.text).sum)
+    else
+      chatTurns(journal)._1.map { turn =>
+        val outputs = cutsOf(turn.steps.filter(_.acted).map(_.cell)).size
+        TurnSize((0 to outputs).toVector.map(cut => fullTurn(turn, max, cut).map(Projection.text).sum))
+      }
 
   /** The full messages of the turns of a chat that ended, from the turn `from`, oldest first (`fullTurn`). The memory
     * tree puts them in the history before the steps of the open turn. A program call has none.
     */
-  private[harness] def turnMessages(journal: Vector[Logged], from: Int, max: Int): Vector[DynamicValue.Record] =
-    if !isChat(journal) then Vector.empty else chatTurns(journal)._1.drop(from).flatMap(fullTurn(_, max))
+  private[harness] def turnMessages(
+      journal: Vector[Logged],
+      from   : Int,
+      max    : Int,
+      cut    : Int = 0
+  ): Vector[DynamicValue.Record] =
+    if !isChat(journal) then Vector.empty
+    else
+      val turns  = chatTurns(journal)._1
+      val counts = turns.map(turn => cutsOf(turn.steps.filter(_.acted).map(_.cell)).size)
+      val before = counts.scanLeft(0)(_ + _)
+      turns.indices.drop(from).toVector.flatMap(i => fullTurn(turns(i), max, (cut - before(i)).max(0)))
 
   /** A step of the open turn of a chat: the messages before it, its text and code, the output of its cell with its
     * time, and the time of its `Acted`. `acted` is true when the step has the outcome of its call: an `Acted`, or an
@@ -318,6 +358,7 @@ object Window extends ContextStrategy:
     * is the text of its report (`TurnOutcome.report`), then the last text of the turn.
     */
   private def chatTurns(journal: Vector[Logged]): (Vector[ChatTurn], Vector[ChatStep]) =
+    val refs = MemoryLog.cellRefs(journal)
     final case class Walk(
         turns  : Vector[ChatTurn],
         steps  : Vector[ChatStep],
@@ -339,7 +380,8 @@ object Window extends ContextStrategy:
           w.copy(steps = w.steps.dropRight(1) :+ step)
         case Entry.Observed(output, _, _) if w.steps.nonEmpty =>
           val step = w.steps.last
-          w.copy(steps = w.steps.dropRight(1) :+ step.copy(cell = Some(Cell(output, at - step.actedAt))))
+          val cell = Cell(output, at - step.actedAt, refs.get(logged.seq))
+          w.copy(steps = w.steps.dropRight(1) :+ step.copy(cell = Some(cell)))
         case Entry.TurnEnded(outcome) =>
           val reply = outcome match
             case TurnOutcome.Replied(text) => text
@@ -366,7 +408,7 @@ object Window extends ContextStrategy:
       case Source.Policy         => "The model"
 
   /** The output of a cell, and its time in milliseconds: the time of its `Observed` minus the time of its `Acted`. */
-  private final case class Cell(output: String, took: Long)
+  private final case class Cell(output: String, took: Long, ref: Option[Long] = None)
 
   /** The output of a step whose reply did not parse: the note of `UnparsedNote.text`, with no time note (9). */
   private final case class FailedReply(note: String)

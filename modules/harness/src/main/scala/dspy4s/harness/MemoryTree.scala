@@ -248,7 +248,11 @@ final class MemoryTree(
   private def tailMessages(journal: Vector[Logged], d: MemoryState, budget: Int): Vector[DynamicValue.Record] =
     val covered = MemoryTree.replies(d.memory.log.take(d.view.upTo.min(Int.MaxValue.toLong).toInt))
     if covered >= MemoryTree.replies(d.memory.log) then Vector.empty
-    else Window.turnMessages(journal, covered, Window.fieldChars(budget))
+    else
+      // The outputs that the tail cut when it passed its limit keep their short form (CODE_HARNESS_CONTEXT.md, 8.4).
+      val limit = tail()
+      val cut   = if limit.chars > 0 then Tail.fold(Window.turnSizes(journal, limit.field), limit).cut else 0
+      Window.turnMessages(journal, covered, Window.fieldChars(budget), cut)
 
   /** The budget of the open turn, the room of the view (7.2, choice 10), and the limit of the tail (7.3, choice 22). */
   override def maxSize(budget: Int): Int = budget + MemoryTree.room(viewChars) + tail().chars
@@ -564,7 +568,7 @@ object MemoryTree:
     val sizes = if tail.chars > 0 then Window.turnSizes(journal, tail.field) else Vector.empty
     if sizes.isEmpty then MemoryLog.beforeOpenTurn(journal)
     else
-      val first = Tail.start(sizes, tail)
+      val first = Tail.fold(sizes, tail).first
       // The reply of a turn is its last message, so the view ends after the reply of the turn `first - 1`.
       if first == 0 then 0L
       else

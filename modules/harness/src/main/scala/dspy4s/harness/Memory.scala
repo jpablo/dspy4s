@@ -339,6 +339,20 @@ object MemoryLog:
     journal.foreach(reader.add)
     messages.result()
 
+  /** The index in the log of each `Cell` message, by the sequence number of its `Observed` entry
+    * (CODE_HARNESS_CONTEXT.md, 8.4, step 2). `zoom("0.i")` reads the message `i`, so the short form of an output names
+    * it (`Window.outputNote`).
+    */
+  def cellRefs(journal: Vector[Logged]): Map[Long, Long] =
+    val refs   = Map.newBuilder[Long, Long]
+    var index  = 0L
+    val reader = Reader { (seq, message) =>
+      if message.kind == MessageKind.Cell then refs += seq -> index
+      index += 1L
+    }
+    journal.foreach(reader.add)
+    refs.result()
+
   /** The number of messages up to and with the `Reply` of the last `TurnEnded`, or 0 with no `TurnEnded`. The view of a
     * step covers these messages, so it stays the same from the first `Input` of a turn to its end. An `Input` that
     * comes before the last `TurnEnded` is in the view, and the window part can show it too.
