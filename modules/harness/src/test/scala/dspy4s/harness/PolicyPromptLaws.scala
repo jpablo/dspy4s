@@ -61,7 +61,7 @@ class PolicyPromptLaws extends munit.FunSuite:
     val signature = Harness.policySignature[String](Harness.policyInstructions)
     val fields    = signature.layout.inputFields ++ signature.layout.outputFields
     assertEquals(fields.map(_.name).toSet, Harness.policyFields.keySet)
-    val text = system(requestOf(input))
+    val text = system(requestOf(input.copy(userRequest = "FAKE-REQUEST")))
     fields.foreach { field =>
       val description = Harness.policyFields(field.name)
       assert(description.nonEmpty && text.contains(s"`${field.name}` (") && text.contains(description), field.name)
@@ -69,6 +69,33 @@ class PolicyPromptLaws extends munit.FunSuite:
   }
 
   // ── The order of the messages ──
+
+  test("Prompt: policy input saved before the userRequest field still decodes") {
+    val shape = Harness.policySignature[String](Harness.policyInstructions).inputShape
+    val saved = DynamicValues.recordFilterKeys(shape.encode(input), _ != "userRequest")
+    assertEquals(shape.decode(saved), Right(input))
+  }
+
+  test("Prompt: the active request is a field of the latest user message alongside the cell evidence") {
+    val step = DynamicValues.record(
+      "observation" -> DynamicValues.string("Earlier SDK mock"),
+      "text"        -> DynamicValues.string("Check the server."),
+      "code"        -> DynamicValues.record("text" -> DynamicValues.string("println(1)"))
+    )
+    val question = "Which format can I send to the export API?"
+    val result   = requestOf(input.copy(
+      userRequest = question,
+      observation = "Server accepts table-v2",
+      history = History(Vector(step))
+    ))
+    val last = result.messages.last
+    assertEquals(last.role, MessageRole.User)
+    assert(last.text.exists(_.startsWith(s"[[ ## userRequest ## ]]\n$question\n\n[[ ## status ## ]]")), last.toString)
+    assert(last.text.exists(_.contains("[[ ## observation ## ]]\nServer accepts table-v2")), last.toString)
+    assert(!system(result).contains(question))
+    assert(!last.text.exists(_.contains("Earlier SDK mock")))
+    assert(!system(requestOf(input)).contains("userRequest"))
+  }
 
   test("Prompt: the system message ends with task, apiReference and memory, and the last message has the rest") {
     // So the endpoint can reuse the start of the request from its cache at each step (2026-11-12: 256 tokens of 3,245).
@@ -258,7 +285,7 @@ class PolicyPromptLaws extends munit.FunSuite:
   }
 
   test("Prompt P7: where the rule before 2026-11-29 moved the fixed fields, the request is the same") {
-    val matched = inputs.filter { in =>
+    val matched = inputs.map(_.copy(userRequest = "FAKE-REQUEST")).filter { in =>
       val old = messagesOf(in, OldPolicyAdapter(_))
       old != messagesOf(in, identity)
     }

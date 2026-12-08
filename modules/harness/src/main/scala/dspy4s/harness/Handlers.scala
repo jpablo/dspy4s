@@ -2,7 +2,7 @@ package dspy4s.harness
 
 import dspy4s.harness.guest.{Children, Data, Delivery, Files, Hit, JobId, JobStatus, Llm, Scope, SessionCard}
 import dspy4s.harness.guest.{SessionRef, Sessions, Shell, StrategyName, Store, Turn}
-import dspy4s.harness.kernel.{EffectId, EffectResult, Owner, Running}
+import dspy4s.harness.kernel.{EffectId, EffectResult, Entry, Logged, Owner, Running}
 import dspy4s.harness.kernel.Moves.*
 import dspy4s.harness.repl.Bindings
 import dspy4s.harness.sandbox.{FileParts, Layout, Profile}
@@ -11,6 +11,7 @@ import zio.blocks.schema.json.Json
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files as JFiles, LinkOption, Path, StandardOpenOption}
+import scala.collection.mutable
 
 /** The gate of the guest API calls of a cell: `recorded(h)` of CODE_HARNESS_DESIGN.md, 5.3. It commits `EffectStarted`
   * before each call and `EffectDone` after it, with the value as `Json` for a replay and as text for a reader (4.1). A
@@ -31,6 +32,25 @@ final class Recorder(journal: Journal, ended: () => Boolean = () => false, mask:
     * cell safely, for example when the thread of a cell still runs. Then that thread cannot reach a handler (9).
     */
   def close(): Unit = synchronized { closed = true }
+
+  /** The saved values of `exec` calls of this cell, in the order of their intents. The journal has already masked them.
+    */
+  private[harness] def savedCommands(cell: Long): Vector[String] =
+    val saved  = mutable.Map.empty[EffectId, String]
+    val output = Vector.newBuilder[String]
+    journal.log.reverseIterator.takeWhile(_.seq > cell).foreach {
+      case Logged(_, _, Entry.EffectDone(id, EffectResult.Value(Json.String(text), _))) if id.cell == cell =>
+        saved.update(id, text)
+      case Logged(_, _, Entry.EffectStarted(id, "exec", _)) if id.cell == cell => saved.get(id).foreach(output += _)
+      case _                                                                   =>
+    }
+    output.result().reverse
+
+  /** Mask the whole cell output before a preview can split a secret across its cut. */
+  private[harness] def maskOutput(text: String): String =
+    mask(Json.String(text)) match
+      case Json.String(value) => value
+      case value              => value.print
 
   /** One call: the intent, the check of `guarded` (5.5), the call, and the outcome. A call that throws gets
     * `EffectResult.Error`, and the exception goes on to the cell. A call that `guarded` stops does not run: its
@@ -361,6 +381,22 @@ def recorded(
       new Shell:
         def exec(command: String)(using files: Files): String =
           recorder.call("exec", args("command" -> text(command)))(inner.exec(command))
+        override def execOutput(cell: Long, from: Int, count: Int, command: Int): String =
+          recorder.call(
+            "execOutput",
+            args(
+              "cell"    -> Json.Number(cell),
+              "from"    -> Json.Number(from),
+              "count"   -> Json.Number(count),
+              "command" -> Json.Number(command)
+            )
+          ) {
+            require(from >= 1 && count >= 1 && command >= 1, "execOutput: from, count and command must be positive")
+            recorder.savedCommands(cell).lift(command - 1) match
+              case Some(output) => output.linesIterator.drop(from - 1).take(count).mkString("\n")
+              case None         =>
+                throw IllegalArgumentException(s"execOutput: cell #$cell has no saved command result $command")
+          }
         def spawn(command: String, report: Boolean)(using files: Files): JobId =
           recorder.call("spawn", args("command" -> text(command), "report" -> Json.Boolean(report)))(
             inner.spawn(command, report)

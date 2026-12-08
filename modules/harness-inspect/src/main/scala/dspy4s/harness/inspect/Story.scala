@@ -826,9 +826,10 @@ object Story:
     }.mkString
     if reply.isEmpty then lines + model else lines
 
-  /** The cut note that Window.cut puts immediately after the kept text. */
+  /** The cut notice in a cell preview, including journals written before previews kept both ends. */
   private val CutNote =
-    """\n(\[\d+ more characters were cut\. Print a smaller part of the value to see them\.\])(?=\n|\z)""".r
+    ("""\n(\[\d+ (?:characters were cut from the middle\. [^\n]*|""" +
+      """more characters were cut\. Print a smaller part of the value to see them\.)\])(?=\n|\z)""").r
 
   private def briefOutput(session: SessionId, row: Row, mark: String, next: Option[Exchange]): String =
     val output      = row.logged.toOption.map(_.entry).collect { case Entry.Observed(o, _, _) => o }.getOrElse("")

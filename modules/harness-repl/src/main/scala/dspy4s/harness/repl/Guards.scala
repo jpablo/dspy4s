@@ -77,7 +77,9 @@ private final class GatedFiles(inner: Files, gate: CallGate) extends Files:
     gate("edit")(inner.edit(path, oldText, newText))
 
 private final class GatedShell(inner: Shell, gate: CallGate) extends Shell:
-  def exec(command: String)(using files: Files): String                  = gate("exec")(inner.exec(command)(using files))
+  def exec(command: String)(using files: Files): String                            = gate("exec")(inner.exec(command)(using files))
+  override def execOutput(cell: Long, from: Int, count: Int, command: Int): String =
+    gate("execOutput")(inner.execOutput(cell, from, count, command))
   def spawn(command: String, report: Boolean)(using files: Files): JobId =
     gate("spawn")(inner.spawn(command, report)(using files))
   def jobOutput(job: JobId): String                     = gate("jobOutput")(inner.jobOutput(job))

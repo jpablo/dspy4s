@@ -87,6 +87,37 @@ object Window extends ContextStrategy:
       kept +
         s"\n[${text.length - kept.length} more characters were cut. Print a smaller part of the value to see them.]"
 
+  /** The start and end of a cell's output, with the cut notice inside the preview budget. */
+  private[harness] def cellPreview(text: String, max: Int, cell: Long, commands: Vector[String]): String =
+    if text.length <= max then text
+    else if max <= 0 then ""
+    else
+      val directlyPrinted = commands match
+        case Vector(output) if output.trim == text => Some(output)
+        case _                                     => None
+      def notice(omitted: Int, from: Int): String =
+        val recovery = commands.size match
+          case 0     => "Print a smaller part of the value to see them."
+          case 1     => s"Read saved command output with println(execOutput($cell, $from, 20))."
+          case count => s"Read saved command output with println(execOutput($cell, 1, 20, command = 1)). " +
+              s"Choose command 1 to $count in call order."
+        s"\n[$omitted characters were cut from the middle. $recovery]\n"
+      val noticeSize = notice(text.length, directlyPrinted.fold(1)(_.length)).length
+      val showNotice = noticeSize + 2 <= max
+      val room       = max - (if showNotice then noticeSize else 1)
+      val start      = textPrefix(text, room / 2)
+      val end        = textSuffix(text, room - room / 2)
+      val gap        =
+        if !showNotice then "…"
+        else
+          val from = directlyPrinted.fold(1) { output =>
+            val before = output.take(output.indexOf(text) + start.length)
+            before.linesIterator.size +
+              (if before.isEmpty || before.endsWith("\n") || before.endsWith("\r") then 1 else 0)
+          }
+          notice(text.length - start.length - end.length, from)
+      start + gap + end
+
   /** The note of the time of a cell, for example `The cell took 12.3 s.` (`TurnTimes.seconds`). */
   def cellNote(millis: Long): String = s"The cell took ${TurnTimes.seconds(millis)} s."
 
@@ -108,9 +139,9 @@ object Window extends ContextStrategy:
   /** The projection of a chat (phase 7). The messages that a step sees come before its observation, and each earlier
     * turn is one message of the history before the steps of the open turn:
     *
-    *   - The messages of the open turn before a step are in the observation before that step, after the output of the
-    *     cell before it and its time. A message from the person is "The person wrote: ...", and a message from the
-    *     harness, for example the end of a job, is "The harness wrote: ...".
+    *   - Each step gets the person's messages for the open turn in the userRequest field. The observation contains the
+    *     latest cell output, its time, and new messages from other sources. The history labels messages at the step
+    *     that heard them.
     *   - The first step after a new activation has the note of the lost names (`NewReplNote.afterActivation`) in its
     *     observation, before its messages. Only the observation of that step holds the note. A program call has one
     *     activation, so its projection has no such note.
@@ -136,12 +167,16 @@ object Window extends ContextStrategy:
     val (turns, open) = chatTurns(journal)
     val acted         = open.filter(_.acted)
     val current       = open.lastOption.filterNot(_.acted)
-    val heardNow      = current.fold(Vector.empty[String])(_.heard)
+    val heardNow      = current.toVector.flatMap(_.messages.filterNot(_.from == Source.User).map(quoted))
     val notes         = (NewReplNote.afterActivation(journal) ++ RefusedCallNote.afterTurnStart(journal)).toVector
     val observation   = seen(acted.flatMap(_.cell).lastOption, notes ++ heardNow, budget / 2)
     val before        = None +: acted.map(_.cell)
     val max           = fieldChars(budget)
-    val turnParts     =
+    val room          = (budget - status.length - observation.length).max(0)
+    // Allow a new user message as much room as the first observation had. Bound repeats like a history field.
+    val requestLimit = if current.exists(_.messages.exists(_.from == Source.User)) then budget / 2 else max
+    val request      = userRequest(open, requestLimit.min(room))
+    val turnParts    =
       if !earlier then Vector.empty
       else
         turns.zipWithIndex.map { (turn, i) =>
@@ -158,8 +193,18 @@ object Window extends ContextStrategy:
         }
       Part(turnParts.size + k, step.heard.nonEmpty, whole, short)
     }
-    val history = fitted(turnParts, stepParts, budget - status.length - observation.length)
-    Projection(status, observation, History(history))
+    val history = fitted(turnParts, stepParts, room - request.length)
+    Projection(status, observation, History(history), userRequest = request)
+
+  /** The messages of the person in this turn. A cut keeps the start of the request and the latest correction. */
+  private def userRequest(open: Vector[ChatStep], limit: Int): String =
+    val text = open.iterator.flatMap(_.messages).filter(_.from == Source.User).map(_.text).mkString("\n\n")
+    if text.length <= limit then text
+    else
+      val note = "\n[… user text omitted …]\n"
+      val gap  = if limit >= note.length + 2 then note else textPrefix("…", limit)
+      val room = limit - gap.length
+      textPrefix(text, room / 2) + gap + textSuffix(text, room - room / 2)
 
   /** The note in place of the output of a cell, in the short form of a step message (`chat`). The note gives the number
     * of characters that the short form left out.
@@ -258,13 +303,16 @@ object Window extends ContextStrategy:
     * `Unparsed` with the note of the failed reply in place of the cell (9).
     */
   private final case class ChatStep(
-      heard  : Vector[String],
-      acted  : Boolean,
-      text   : String,
-      code   : Option[String],
-      cell   : Option[Cell | FailedReply],
-      actedAt: Long
-  )
+      messages: Vector[Entry.Input],
+      acted   : Boolean,
+      text    : String,
+      code    : Option[String],
+      cell    : Option[Cell | FailedReply],
+      actedAt : Long
+  ):
+    def heard: Vector[String] = messages.map(quoted)
+
+  private def quoted(input: Entry.Input): String = s"${speaker(input.from)} wrote: ${input.text}"
 
   /** The turns of a chat that ended, and the steps of the open turn. The reply of a turn that ended with no `Replied`
     * is the text of its report (`TurnOutcome.report`), then the last text of the turn.
@@ -273,16 +321,13 @@ object Window extends ContextStrategy:
     final case class Walk(
         turns  : Vector[ChatTurn],
         steps  : Vector[ChatStep],
-        pending: Vector[String],
-        heard  : Vector[String],
+        pending: Vector[Entry.Input],
         last   : String
     )
-    val done = journal.foldLeft(Walk(Vector.empty, Vector.empty, Vector.empty, Vector.empty, "")) { (w, logged) =>
+    val done = journal.foldLeft(Walk(Vector.empty, Vector.empty, Vector.empty, "")) { (w, logged) =>
       val at = logged.meta.atMillis
       logged.entry match
-        case Entry.Input(_, text, _, from) =>
-          val line = s"${speaker(from)} wrote: $text"
-          w.copy(pending = w.pending :+ line, heard = w.heard :+ line)
+        case input: Entry.Input   => w.copy(pending = w.pending :+ input)
         case Entry.StepStarted(_) =>
           w.copy(steps = w.steps :+ ChatStep(w.pending, acted = false, "", None, None, at), pending = Vector.empty)
         case Entry.Acted(_, text, code) if w.steps.nonEmpty =>
@@ -300,8 +345,8 @@ object Window extends ContextStrategy:
             case TurnOutcome.Replied(text) => text
             case other                     => Vector(other.report, w.last).filter(_.nonEmpty).mkString(" ")
           // A message after the last step of the turn waits for the next turn, as in the kernel (4.2).
-          val turn = ChatTurn(w.heard.dropRight(w.pending.size), reply, w.steps, outcome)
-          Walk(w.turns :+ turn, Vector.empty, w.pending, w.pending, "")
+          val turn = ChatTurn(w.steps.flatMap(_.heard), reply, w.steps, outcome)
+          Walk(w.turns :+ turn, Vector.empty, w.pending, "")
         case _ => w
     }
     // The messages after the last step belong to the next step, as the first messages of a turn belong to its first step.

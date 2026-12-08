@@ -282,8 +282,7 @@ class TailLaws extends ScalaCheckSuite:
           assertEquals(inHistory, k >= first, s"turn $k of $n in the history")
           assertEquals(inMemory, k < first, s"turn $k of $n in the memory")
         }
-        // The message of the open turn is in the observation of its first step, after the history.
-        assert(p.observation.contains(s"message <$n>"), p.observation)
+        assertEquals(p.userRequest, s"message <$n>")
         assert(p.size <= tree.maxSize(40_000), s"${p.size} at turn $n")
         d
       }: Unit

@@ -19,6 +19,11 @@ text with `zoom`, and what the summary calls cost.
 Both strategies cut a long output, text or code with no model call. They add a note with the number of characters
 that the cut removed. The open turn is the same in both: the steps of the turn that fit the budget.
 
+At each step of a chat, the model gets your request and any later messages you sent in that turn in the
+`userRequest` field. The latest cell output and messages from other sources go in `observation`.
+Both fields count toward the context budget. If your messages exceed their share, the field keeps the start and end
+and marks the cut. A new turn starts with its own request.
+
 The strategy is a field of the configuration of the session, so a session keeps it when it opens again. A session that
 the controller starts with `start(goal, scope, strategy)` gets the strategy of that call (see
 [Sessions and the controller](sessions.md)). `StrategyName.PrefixSummary` has no code yet, so a session with it does

@@ -68,6 +68,32 @@ class HandlerLaws extends FunSuite:
     assertEquals(ids, Vector(EffectId(cell, 0), EffectId(cell, 1), EffectId(cell, 2)))
   }
 
+  test("Recorded: execOutput reads masked lines in command order from the journal") {
+    val secret   = "fake-secret-value-for-a-command"
+    val secrets  = Secrets(Map("FAKE_KEY" -> secret))
+    val j        = journal(secrets)
+    val cell     = inCell(j)
+    val recorder = Recorder(j, mask = secrets.maskJson)
+    recorder.startCell(cell)
+    recorder.call("exec", Json.Null)(s"first\r\n$secret\r\nthird"): Unit
+    recorder.call("read", Json.Null)("file output"): Unit
+    intercept[IllegalStateException](recorder.call[String](
+      "exec",
+      Json.Null
+    )(throw IllegalStateException("no result"))): Unit
+    recorder.call("exec", Json.Null)("two\nmore"): Unit
+
+    val bound = recorded(Bindings(turn = JournalTurn(j, () => 5L), shell = ReferenceLaws.bindings.shell), recorder)
+    val shell = bound.shell.getOrElse(fail("no shell"))
+    assertEquals(shell.execOutput(cell, 2, 2, 1), "«secret:FAKE_KEY»\nthird")
+    assertEquals(shell.execOutput(cell, 1, 1, 2), "two")
+    assertEquals(shell.execOutput(cell, 3, 1, 2), "")
+    intercept[IllegalArgumentException](shell.execOutput(cell, 1, 1, 3)): Unit
+    intercept[IllegalArgumentException](shell.execOutput(cell, 0, 1, 1)): Unit
+    assert(readOnlyOps.contains("execOutput"))
+    assert(!j.log.toString.contains(secret))
+  }
+
   test("Recorded: after a stop, a call does not run, and it commits no intent") {
     val j        = journal()
     val cell     = inCell(j)

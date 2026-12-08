@@ -722,6 +722,51 @@ class WorkLaws extends munit.FunSuite:
     finally place.close()
   }
 
+  test("Work: a cut preview gives the model a line read that still works after a reopen") {
+    sandboxed()
+    val place = Place()
+    try withRoot { root =>
+        val output = (1 to 100).map { line =>
+          val label = line match
+            case 1   => "FIRST-LINE"
+            case 35  => "OMITTED-LINE"
+            case 100 => "LAST-LINE"
+            case _   => ""
+          s"$line $label ${"x" * 75}"
+        }.mkString("\n")
+        val file = place.root.resolve("output.txt")
+        Files.writeString(file, "\n" + output + "\n"): Unit
+        val first = sessionModel(
+          policy("read", Some("""println(exec("cat output.txt"))""")),
+          policy("done", None)
+        )
+        val env    = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        val config = WorkRuntime.config(place.root, "fake-model", limits)
+        val read   = withHost(root, Models.withModel(first)(WorkRuntime.forWork(env, limits))) { host =>
+          val handle = opened(host, id(1), Some(config))
+          assertEquals(handle.send(message("first")), Right(()))
+          assert(eventually(60)(outcomes(handle) == Vector(TurnOutcome.Replied("done"))), entries(handle).toString)
+          assert(outputs(handle).head.length <= 4_000)
+          val observation = fieldOf(first, 1, "observation")
+          assert(observation.contains("FIRST-LINE") && observation.contains("LAST-LINE"), observation)
+          assert(!observation.contains("OMITTED-LINE"), observation)
+          """println\(execOutput\(\d+, \d+, 20\)\)""".r.findFirstIn(observation)
+            .getOrElse(fail("no command output read in the preview"))
+        }
+        Files.delete(file)
+        val again = sessionModel(policy("read saved output", Some(read)), policy("done again", None))
+        withHost(root, Models.withModel(again)(WorkRuntime.forWork(env, limits))) { host =>
+          val handle = opened(host, id(1), None)
+          assertEquals(handle.send(message("again")), Right(()))
+          assert(eventually(60)(outcomes(handle).size == 2), entries(handle).toString)
+          assert(outputs(handle).last.contains("OMITTED-LINE"), outputs(handle).last)
+          val calls = entries(handle).collect { case Entry.EffectStarted(_, op, _) => op }
+          assertEquals(calls, Vector("exec", "execOutput"))
+        }
+      }
+    finally place.close()
+  }
+
   test("Work: each activation records the limits and the sandbox of its runtime, also after a reopen") {
     val model                                   = sessionModel(policy("FAKE-DONE", None))
     val place                                   = Place()

@@ -43,6 +43,7 @@ class ReferenceLaws extends munit.FunSuite:
     "edit"            -> """edit("a.txt", "a", "b")""",
     "httpGet"         -> """httpGet("http://fake.test")""",
     "exec"            -> """exec("true")""",
+    "execOutput"      -> "execOutput(1, 1, 20)",
     "spawn"           -> """spawn("true")""",
     "jobOutput"       -> "jobOutput(JobId(0, 0))",
     "waitJob"         -> "waitJob(JobId(0, 0), 1)",

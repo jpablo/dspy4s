@@ -21,10 +21,16 @@ final case class PolicyInput[T](
     task        : T,
     apiReference: ApiText,
     memory      : String,
+    userRequest : String = "",
     status      : String,
     observation : String,
     history     : History
 )
+
+object PolicyInput:
+  /** An input with no message from the person, as in a program call. */
+  def apply[T](task: T, apiReference: ApiText, memory: String, status: String, observation: String, history: History)
+      : PolicyInput[T] = PolicyInput(task, apiReference, memory, "", status, observation, history)
 
 /** The output of the policy leaf (9): the thought, a text, and the code of a cell, if any. A step with no code answers.
   *
@@ -45,7 +51,7 @@ final case class PolicyStep(reasoning: Reasoning, text: String, code: Option[Cod
     */
   def cell: Option[String] = code.map(_.text).filter(_.nonEmpty)
 
-/** What a strategy gives for one step (7): the status section, the last observation, and the earlier steps.
+/** What a strategy gives for one step (7): the current user request, the status, the last observation, and the history.
   *
   * A proposal for the review: the design gives `project` the result `PolicyInput`. The task and the API reference do
   * not come from the journal, so the harness adds them.
@@ -55,11 +61,14 @@ final case class Projection(
     observation: String,
     history    : History,
     memory     : String                 = "",
-    memoryNodes: Option[Vector[NodeId]] = None
+    memoryNodes: Option[Vector[NodeId]] = None,
+    userRequest: String                 = ""
 ) derives CanEqual:
 
-  /** The characters that a budget counts: the status, the observation, each string in the history, and the memory. */
-  def size: Int = status.length + observation.length + history.messages.map(Projection.text).sum + memory.length
+  /** The characters that the context budget counts across the fields. */
+  def size: Int =
+    userRequest.length + status.length + observation.length + history.messages.map(Projection.text).sum +
+      memory.length
 
 object Projection:
 

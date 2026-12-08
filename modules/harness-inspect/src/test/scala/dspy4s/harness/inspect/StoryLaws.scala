@@ -673,6 +673,16 @@ class StoryLaws extends ScalaCheckSuite:
     assertEquals(Chat.policyObservation(exchange("next", 8L, "policy", requestBody = body)), Some(value))
   }
 
+  test("Story L23: expanded output marks the middle cut and keeps the tail") {
+    val note    = "[90 characters were cut from the middle. Read saved command output with println(execOutput(4, 2, 20)).]"
+    val entries = turn.map {
+      case Entry.Observed(_, outcome, writes) => Entry.Observed(s"first\n$note\nlast", outcome, writes)
+      case e                                  => e
+    }
+    val panel = outputPanel(entries, calls.take(2))
+    assert(panel.contains(s"first\n<mark>$note</mark>\nlast"), panel)
+  }
+
   test("Story L23: expanded output identifies the journal when the next step has no recorded observation") {
     val current =
       """{"messages":[{"role":"user","content":"[[ ## observation ## ]]\nold history"},{"role":"user","content":"current input"}]}"""

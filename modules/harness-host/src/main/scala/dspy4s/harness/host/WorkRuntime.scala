@@ -51,7 +51,11 @@ object WorkEnv:
     "Work with the person in the folder of the session, with Scala 3 code in a REPL. At each step, give a short text " +
       "and the code of one cell, or only a text. The cell runs, and the next step sees its output. Use the functions " +
       "of the API reference. Keep a value for a later cell or turn in a val or in the store. A step with no code " +
-      "ends the turn, and its text is the reply to the person. If a call needs an approval, end the turn and ask."
+      "ends the turn, and its text is the reply to the person. For questions about using a project, search across " +
+      "the project for examples of the requested behavior, including its guides. Keep the matching lines with their " +
+      "paths and line numbers. Read the relevant section on its own. When the person asks what a component accepts, " +
+      "check the receiving code or a test that exercises it. A mock can show what its caller sends. " +
+      "If a call needs an approval, end the turn and ask."
 
   /** The name of the variable of the summary options: a JSON object, the option bag of the provider. */
   val SummaryOptions = "DSPY_SUMMARY_OPTIONS"

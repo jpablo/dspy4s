@@ -47,12 +47,12 @@ import zio.blocks.schema.json.Json
   *   - `runCell` starts the calls of the cell in `recorder`, takes the snapshot of the store, and runs the code in the
   *     current REPL. The writes of the store go into the result only when the cell completes. The output in the journal
   *     is `CellRun.text`, the text that the MCP server also shows (6): the hints of a compile error, and a note of a
-  *     failure, a timeout or a submit. It has at most `limits.maxObservation` characters, with a note of the rest. The
-  *     hints of a compile error are at the end of the text, so each hint that the cut removed comes after the cut text.
-  *     When the thread of the cell still runs, or the heap guard closed the REPL (6), `runCell` closes `recorder` and
-  *     stops the turn (9). After the cell, `host` joins the trace of the queries and the children of the cell into the
-  *     trace of this thread. Only the top session has `host`. A child gives its trace to the queue and does not join,
-  *     so the top session gets the trace of the whole tree in the order of the timestamps (`HostThreads.join`).
+  *     failure, a timeout or a submit. The preview keeps both ends within `limits.maxObservation` and shows how to read
+  *     any saved command results. Each compile hint that the cut removed comes after the preview. When the thread of
+  *     the cell still runs, or the heap guard closed the REPL (6), `runCell` closes `recorder` and stops the turn (9).
+  *     After the cell, `host` joins the trace of the queries and the children of the cell into the trace of this
+  *     thread. Only the top session has `host`. A child gives its trace to the queue and does not join, so the top
+  *     session gets the trace of the whole tree in the order of the timestamps (`HostThreads.join`).
   *   - When another cell can come after this cell, and the compiler cannot go on after the error of the cell
   *     (`ScalaRepl.needsRestart`) or the REPL is full (`ScalaRepl.full`), `runCell` closes the REPL and starts a new
   *     one from `newRepl`, with the same mode, bindings, preamble and limits (6). The store, the files and the journal
@@ -138,7 +138,8 @@ final class HarnessEffects[T](
     val log = journal.log
     project(log).flatMap { view =>
       progress.projected(view.size, strategy.maxSize(limits.budget))
-      val input = PolicyInput(task(log), reference, view.memory, view.status, view.observation, view.history)
+      val input =
+        PolicyInput(task(log), reference, view.memory, view.userRequest, view.status, view.observation, view.history)
       HarnessEffects.recordedFields(policy.signature, input).left.map(_.message).flatMap { fields =>
         if fields.nonEmpty then record(fields)
         ask(input, mustAnswer)
@@ -209,9 +210,10 @@ final class HarnessEffects[T](
       case CellOutcome.Ok | CellOutcome.Submitted(_) => store.writes
       case _                                         => Map.empty
     // A turn that stops, a cell that submitted and the cell of the last step have no next cell, so no new REPL (6).
-    val next = stop.isEmpty && !last && !HarnessEffects.submitted(run.outcome)
-    val note = if next then HarnessEffects.restartReason(repl).map(restart(code, run, _)) else None
-    CellResult((HarnessEffects.observation(run, limits.maxObservation) ++ note).mkString("\n"), run.outcome, writes)
+    val next        = stop.isEmpty && !last && !HarnessEffects.submitted(run.outcome)
+    val note        = if next then HarnessEffects.restartReason(repl).map(restart(code, run, _)) else None
+    val observation = HarnessEffects.observation(run, limits.maxObservation, cell, recorder)
+    CellResult((observation ++ note).mkString("\n"), run.outcome, writes)
 
   /** Closes the current REPL. */
   def close(): Unit = repl.close()
@@ -287,14 +289,14 @@ object HarnessEffects:
     val shown = if start.length <= ReplyStart then start else s"${textPrefix(start, ReplyStart)} [cut]"
     UnparsedReply(error.message, shown)
 
-  /** The text of a cell, cut to `max` characters (6). The hints of a compile error are at the end of the text, so each
-    * hint that the cut removed comes after the cut text.
-    */
-  private def observation(run: CellRun, max: Int): Vector[String] =
-    val shown = Window.cut(run.text, max)
+  /** The preview of a cell, then any compile hint that the cut removed. */
+  private def observation(run: CellRun, max: Int, cell: Long, recorder: Recorder): Vector[String] =
+    val text  = recorder.maskOutput(run.text)
+    val shown = if text.length <= max then text else Window.cellPreview(text, max, cell, recorder.savedCommands(cell))
     val hints = run.outcome match
-      case CellOutcome.CompileError(lines) => lines.filter(_.startsWith("Hint:")).filterNot(shown.contains)
-      case _                               => Vector.empty
+      case CellOutcome.CompileError(lines) =>
+        lines.filter(_.startsWith("Hint:")).map(recorder.maskOutput).filterNot(shown.contains)
+      case _ => Vector.empty
     shown +: hints
 
   /** True when the open cell of `journal` is in the last step that can run a cell (4.3). A program turn ends after the

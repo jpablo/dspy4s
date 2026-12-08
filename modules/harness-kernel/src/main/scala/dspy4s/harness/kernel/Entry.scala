@@ -370,6 +370,7 @@ val readOnlyOps: Set[String] = Set(
   "fileSize",
   "readLines",
   "grep",
+  "execOutput",
   "keys",
   "load",
   "sessions",

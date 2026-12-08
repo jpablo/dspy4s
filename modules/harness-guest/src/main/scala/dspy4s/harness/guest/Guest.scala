@@ -34,6 +34,10 @@ import caps.assumeSafe
 @assumeSafe trait Shell extends caps.ExclusiveCapability:
   def exec(command: String)(using Files^): String
 
+  /** The lines of a saved command result in this session. */
+  def execOutput(cell: Long, from: Int, count: Int, command: Int): String =
+    throw UnsupportedOperationException("execOutput: this shell has no saved command output")
+
   /** Starts a job. With `report`, the end of the job sends a message to the session. */
   def spawn(command: String, report: Boolean = false)(using Files^): JobId
   def jobOutput(job: JobId): String
@@ -214,6 +218,13 @@ final case class NeedsApproval(op: String, argument: String)
     * long command.
     */
   def exec(command: String)(using s: Shell^, f: Files^): String                    = s.exec(command)
+
+  /** At most `count` lines of saved `exec` output from line `from`. The cut notice gives the cell number.
+    * Line numbers start at 1. If the cell saved more than one command result, `command` selects one in call order,
+    * starting at 1. Print the lines you need, or take a smaller part of a long line before printing.
+    */
+  def execOutput(cell: Long, from: Int, count: Int, command: Int = 1)(using s: Shell): String =
+    s.execOutput(cell, from, count, command)
 
   /** Starts `command` as a job, and gives its id at once. The job continues after the cell ends. With `report`, the end
     * of the job sends a message to the session. Use the id with `jobOutput`, `waitJob` and `stopJob`.

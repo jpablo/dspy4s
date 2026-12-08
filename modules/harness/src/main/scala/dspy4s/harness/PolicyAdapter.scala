@@ -39,8 +39,8 @@ private[harness] final case class PolicyAdapter(delegate: Adapter) extends Deleg
     * of its system message, after `FixedHeader` (docs/code-harness/PROMPT_PARTS.md, 4.4).
     *
     * The chat adapter leaves out an input field that the values do not have, when the field has no default value, and
-    * the fields of `PolicyInput` have none. The messages of the history hold no fixed field. So no message but the
-    * system message has a fixed field, and the system message and the steps of a turn are the same start of each
+    * the fixed fields of `PolicyInput` have none. The messages of the history hold no fixed field. So no message but
+    * the system message has a fixed field, and the system message and the steps of a turn are the same start of each
     * request of the turn. The endpoint can reuse that start from its cache. The system message still lists each field
     * of the signature, because the layout stays whole.
     *
@@ -52,7 +52,11 @@ private[harness] final case class PolicyAdapter(delegate: Adapter) extends Deleg
   override def format(invocation: AdapterInvocation)(using RuntimeContext): Either[DspyError, FormattedPrompt] =
     val fixed = PolicyAdapter.Fixed.flatMap(name => invocation.inputs.get(name).map(name -> _))
     val shown = fixed.filterNot((_, value) => DynamicValues.asString(value).contains(""))
-    val rest  = invocation.copy(inputs = invocation.inputs.without(PolicyAdapter.Fixed.toSet))
+    // A program call or an automatic turn can have no user request. Omit the field and its placeholder in that case.
+    val layout =
+      if invocation.inputs.get("userRequest").flatMap(DynamicValues.asString).exists(_.nonEmpty) then invocation.layout
+      else invocation.layout.withInputFields(invocation.layout.inputFields.filterNot(_.name == "userRequest"))
+    val rest = invocation.copy(layout = layout, inputs = invocation.inputs.without(PolicyAdapter.Fixed.toSet))
     delegate.format(rest).map(prompt => PolicyAdapter.withFixed(prompt, marked(invocation, shown)))
 
   /** The marker form of the input fields `fields` of `invocation`, or an empty text for no field. */

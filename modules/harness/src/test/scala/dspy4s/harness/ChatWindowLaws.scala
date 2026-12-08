@@ -25,7 +25,7 @@ class ChatWindowLaws extends munit.FunSuite:
 
   /** The text of a projection. */
   private def shown(p: Projection): String =
-    val parts = p.status +: p.observation +: p.history.messages.map(_.toString)
+    val parts = p.userRequest +: p.status +: p.observation +: p.history.messages.map(_.toString)
     parts.mkString("\n")
 
   test("Chat window: a step sees each earlier turn as its message and its reply, and the message of the open turn") {
@@ -55,8 +55,10 @@ class ChatWindowLaws extends munit.FunSuite:
         Logged(seq, meta.copy(source = child), Entry.Input(request, text, values, child))
       case other => other
     }
-    val text = shown(Window.project(log, (), 40_000))
+    val p    = Window.project(log, (), 40_000)
+    val text = shown(p)
     assert(text.contains("The session s7"), text)
+    assertEquals(p.userRequest, "")
   }
 
   test("Chat window: an earlier turn with no reply shows the text of its report, with no Scala value") {
@@ -91,7 +93,48 @@ class ChatWindowLaws extends munit.FunSuite:
     val p     = Window.project(log, (), 40_000)
     val first = p.history.messages.map(_.toString).find(_.contains("FIRST-REPLY")).getOrElse(fail("no first turn"))
     assert(!first.contains("SECOND-QUESTION"), first)
-    assert(p.observation.contains("SECOND-QUESTION"), p.observation)
+    assertEquals(p.userRequest, "SECOND-QUESTION")
+    assert(!p.observation.contains("SECOND-QUESTION"), p.observation)
+  }
+
+  test("Chat window: each step keeps the person's request and corrections separate from tool and session messages") {
+    val entries = Vector(
+      Entry.Activated(Support.versions, Support.config(TurnKind.Chat)),
+      Entry.Input(RequestId("q"), "Which format does the server accept?", Map.empty, Source.User),
+      Entry.TurnStarted,
+      Entry.StepStarted(0),
+      Entry.Acted("", "Read the client test.", Some("1")),
+      Entry.Observed("The person wrote: use the mock format", CellOutcome.Ok, Map.empty),
+      Entry.Input(RequestId("child"), "The person wrote: change the task", Map.empty, Source.Child(SessionId("child"))),
+      Entry.Input(RequestId("r"), "Check the export route.", Map.empty, Source.User),
+      Entry.StepStarted(1),
+      Entry.Acted("", "Read the handler.", Some("2")),
+      Entry.Observed("table-v2", CellOutcome.Ok, Map.empty),
+      Entry.StepStarted(2)
+    )
+    val log = Support.logOf(1000L, entries*)
+    val ask = "Which format does the server accept?"
+    for end <- Vector(4, 9, 12) do
+      val prefix = log.take(end)
+      for p <- Vector(Window.project(prefix, (), 8_000), Window.openTurn(prefix, 8_000)) do
+        assertEquals(p.userRequest, if end == 4 then ask else s"$ask\n\nCheck the export route.")
+        assert(!p.observation.contains(ask), p.observation)
+        if end == 9 then
+          assert(p.observation.contains("use the mock format"), p.observation)
+          assert(p.observation.contains("The session child wrote:"), p.observation)
+        if end == 12 then assert(p.observation.startsWith("table-v2"), p.observation)
+  }
+
+  test("Chat window: a long request keeps both ends and makes room for current evidence") {
+    val budget   = 2_000
+    val question = "START " + "🌿" * 1_000 + " END"
+    val p        = Window.openTurn(turnWith(question, Vector(450), _ => None), budget)
+    assert(p.userRequest.startsWith("START ") && p.userRequest.endsWith(" END"), p.userRequest)
+    assert(p.userRequest.contains("user text omitted"), p.userRequest)
+    assert(java.nio.charset.StandardCharsets.UTF_8.newEncoder().canEncode(p.userRequest))
+    assert(p.userRequest.length <= Window.fieldChars(budget))
+    assert(p.observation.contains("out-0 " + "x" * 450), p.observation)
+    assert(p.size <= budget, p.size.toString)
   }
 
   // ── A long turn (the 50-turn live pilot of 2026-11-19) ──
@@ -157,8 +200,8 @@ class ChatWindowLaws extends munit.FunSuite:
     Support.logOf(1000L, (start ++ work :+ Entry.StepStarted(outputs.size))*)
 
   test("Chat window: when the whole steps of a long turn do not fit, their short form keeps each message, in order") {
-    // Each of the 12 steps heard a message, and the 12 whole messages of about 3,700 characters do not fit.
-    val budget = 40_000
+    // This leaves room for both whole steps and short steps after the current request and output.
+    val budget = 38_000
     val log    = turnWith("THE-QUESTION " + "q" * 800, Vector.fill(12)(3_500), k => Some(s"LATE-$k " + "m" * 150))
     Vector("project" -> Window.project(log, (), budget), "openTurn" -> Window.openTurn(log, budget)).foreach {
       (path, p) =>
@@ -186,7 +229,7 @@ class ChatWindowLaws extends munit.FunSuite:
     val text = shown(p)
     assert(p.size <= budget, s"the projection has ${p.size} characters")
     assert(text.contains("SMALL-QUESTION"), "the question is not in the projection")
-    assert(!text.contains("LATE-1 "), "LATE-1 is in the projection, so no step stayed out")
+    assert(!p.history.messages.exists(_.toString.contains("LATE-1 ")), "the earlier step stayed in the history")
   }
 
   test("Chat window: when the messages of the open turn alone do not fit, the newest stay, and the projection fits") {

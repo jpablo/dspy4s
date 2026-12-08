@@ -29,6 +29,7 @@ a capability can only read. The type `T^` can also change something. For example
 | `write(path: String, content: String): Unit` | `Files^` | Replaces the whole file, and makes the folders of the path. A read-only part such as `.git` gives an error. |
 | `edit(path: String, oldText: String, newText: String): Unit` | `Files^` | Replaces the one place of `oldText`. No place, or more than one place, gives an error, and the file does not change. |
 | `exec(command: String): String` | `Shell^`, `Files^` | Runs the command with `/bin/sh -c` in the folder of the session, waits for its end, and gives stdout and stderr as one text. |
+| `execOutput(cell: Long, from: Int, count: Int, command: Int = 1): String` | `Shell` | Reads saved output from an `exec` call in this session. Line numbers and command numbers start at 1. |
 | `spawn(command: String, report: Boolean = false): JobId` | `Shell^`, `Files^` | Starts a job, and gives its id at once. With `report = true`, the end of the job sends a message to the session. |
 | `jobOutput(job: JobId): String` | `Shell^` | Gives the output of the job until now. A very long output keeps only its last part. |
 | `waitJob(job: JobId, maxSeconds: Int): JobStatus` | `Shell^` | Waits until the job ends or `maxSeconds` pass. The status is `Running`, `Exited(code)`, `Stopped` or `Lost`. |
@@ -270,7 +271,7 @@ cell that ends by `submit` defines no name.
 | The guest API calls of one cell | 10,000 | Each later call of the cell fails at once, and the error tells the model to do more work in each call. A refused call does not stop the clock of the cell, so the timeout still applies. |
 | The echo of a `val` | 400 characters | The echo gets the note `[The echo of this value has N more characters. Print the value, or a part of it, to see them.]`. The text of `println` stays whole. |
 | The output of a cell | 4 MiB | The REPL keeps the first 4 MiB of the output. |
-| The text that the model sees of a cell | 4,000 characters | The text gets the note `[N more characters were cut. Print a smaller part of the value to see them.]`. |
+| The output preview that the model sees of a cell | 4,000 characters | A long preview keeps the start and end. The cut notice gives an `execOutput` call when the cell has saved command output. |
 
 A new REPL does not have the names of the earlier cells. A new REPL starts, for example, after the cell limit, after a
 compile error that stops the compiler, and when a session opens again. The model then sees a note like this one:
