@@ -22,7 +22,7 @@ import scala.annotation.tailrec
   *     `observation`, the output before that step, and the output fields `text` and `code` of the step. Each of the
   *     three is cut to an eighth of the budget, so the last step fits when the status is short (9). The output field
   *     `reasoning` is empty.
-  *   - a step whose reply did not parse (`Unparsed`, 9): its message has the text `UnparsedNote.placeholder` and no
+  *   - a step whose reply did not parse (`Unparsed`, 9): its message has the text of `UnparsedNote.placeholder` and no
   *     code, and its output is the note of `UnparsedNote.text`, with no time note. So the next step sees that note in
   *     its observation, and a later step sees it in the history, as the output of a cell.
   *   - the choice of the messages: the messages that fit the rest of the budget stay, oldest first. The newest step
@@ -389,7 +389,8 @@ object Window extends ContextStrategy:
           w.copy(steps = w.steps.dropRight(1) :+ step, last = text)
         case Entry.Unparsed(error, start) if w.steps.nonEmpty =>
           val failed = Some(FailedReply(UnparsedNote.text(error, start)))
-          val step   = w.steps.last.copy(acted = true, text = UnparsedNote.placeholder, cell = failed, actedAt = at)
+          val step   =
+            w.steps.last.copy(acted = true, text = UnparsedNote.placeholder(error), cell = failed, actedAt = at)
           w.copy(steps = w.steps.dropRight(1) :+ step)
         case Entry.Observed(output, _, _) if w.steps.nonEmpty =>
           val step = w.steps.last
@@ -448,7 +449,7 @@ object Window extends ContextStrategy:
         case Entry.Acted(_, text, code)   => steps.dropRight(1) :+ Step(acted = true, text, code, None, at)
         case Entry.Unparsed(error, start) =>
           val failed = Some(FailedReply(UnparsedNote.text(error, start)))
-          steps.dropRight(1) :+ Step(acted = true, UnparsedNote.placeholder, None, failed, at)
+          steps.dropRight(1) :+ Step(acted = true, UnparsedNote.placeholder(error), None, failed, at)
         case Entry.Observed(output, _, _) if steps.nonEmpty =>
           steps.dropRight(1) :+ steps.last.copy(cell = Some(Cell(output, at - steps.last.actedAt)))
         case _ => steps

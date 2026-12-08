@@ -420,8 +420,8 @@ new = "def cell: Option[String] = code.map(_.text)"
 name = "Mutant: the policy sees only the output of a cell"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "Window.cut(run.text, max)"
-new = "Window.cut(run.output, max)"
+old = "val text  = recorder.maskOutput(run.text)"
+new = "val text  = recorder.maskOutput(run.output)"
 
 [[mutant]]
 name = "Mutant: the cut removes the hint of a compile error"
@@ -994,6 +994,20 @@ name = "Mutant: the policy parse reads a reply that the provider cut at its toke
 file = "PolicyAdapter.scala"
 old = "if MarkerAdapter.cut(output) then Left(ParseError(\"PolicyAdapter\", PolicyAdapter.CutMessage, Some(output.text)))"
 new = "if false then Left(ParseError(\"PolicyAdapter\", PolicyAdapter.CutMessage, Some(output.text)))"
+
+[[mutant]]
+name = "Mutant: a leaf reads a reply that the provider cut at its token limit"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "    if MarkerAdapter.cut(output) then\n      Left(ParseError(\"MarkerAdapter\","
+new = "    if false then\n      Left(ParseError(\"MarkerAdapter\","
+
+[[mutant]]
+name = "Mutant: a reply is cut when its finish reason is stop, not length"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = ".flatMap(DynamicValues.asString).contains(\"length\")"
+new = ".flatMap(DynamicValues.asString).contains(\"stop\")"
 
 [[mutant]]
 name = "Mutant: the parse gives the delegate the reply before apart"
@@ -1861,21 +1875,28 @@ new = "case Entry.Unparsed(error, start) => Entry.Unparsed(error, maskText(start
 name = "Mutant: (unparsed) the next step does not see the note of a failed reply"
 [[mutant.edit]]
 file = "Window.scala"
-old = "case Some(FailedReply(note))  => cut((note +: after).mkString(\"\\n\"), max)"
-new = "case Some(FailedReply(note))  => cut((note.take(0) +: after).mkString(\"\\n\").stripPrefix(\"\\n\"), max)"
+old = "case Some(FailedReply(note))     => cut((note +: after).mkString(\"\\n\"), max)"
+new = "case Some(FailedReply(note))     => cut((note.take(0) +: after).mkString(\"\\n\").stripPrefix(\"\\n\"), max)"
+
+[[mutant]]
+name = "Mutant: (unparsed) the note of a cut reply says that the reply did not follow the field format"
+[[mutant.edit]]
+file = "Context.scala"
+old = "private def cut(error: String): Boolean = error == PolicyAdapter.CutMessage"
+new = "private def cut(error: String): Boolean = error == PolicyAdapter.CutMessage.take(0)"
 
 [[mutant]]
 name = "Mutant: (unparsed) in a chat, a step whose reply did not parse has no note"
 [[mutant.edit]]
 file = "Window.scala"
-old = "w.steps.last.copy(acted = true, text = UnparsedNote.placeholder, cell = failed, actedAt = at)"
-new = "w.steps.last.copy(acted = true, text = UnparsedNote.placeholder, cell = failed.filter(_ => false), actedAt = at)"
+old = "w.steps.last.copy(acted = true, text = UnparsedNote.placeholder(error), cell = failed, actedAt = at)"
+new = "w.steps.last.copy(acted = true, text = UnparsedNote.placeholder(error), cell = failed.filter(_ => false), actedAt = at)"
 
 [[mutant]]
 name = "Mutant: (unparsed) the history shows the failed step with no fixed text"
 [[mutant.edit]]
 file = "Window.scala"
-old = "steps.dropRight(1) :+ Step(acted = true, UnparsedNote.placeholder, None, failed, at)"
+old = "steps.dropRight(1) :+ Step(acted = true, UnparsedNote.placeholder(error), None, failed, at)"
 new = "steps.dropRight(1) :+ Step(acted = true, \"\", None, failed, at)"
 
 [[mutant]]
@@ -1898,28 +1919,28 @@ new = "++ Option.when(start.isEmpty)(s\"The start of the reply: $start\")"
 name = "Mutant: (tail) the start of the tail stays only while the tail is at most the target"
 [[mutant.edit]]
 file = "Tail.scala"
-old = "if held(from) <= limit.chars then from"
-new = "if held(from) <= limit.target then from"
+old = "if held(state.first, state.cut) <= limit.chars then state"
+new = "if held(state.first, state.cut) <= limit.target then state"
 
 [[mutant]]
 name = "Mutant: (tail) a start that moves leaves the whole limit, not the target"
 [[mutant.edit]]
 file = "Tail.scala"
-old = "(from to newest).find(held(_) <= limit.target)"
-new = "(from to newest).find(held(_) <= limit.chars)"
+old = "val first = (state.first to newest).find(held(_, eligible) <= limit.target)"
+new = "val first = (state.first to newest).find(held(_, eligible) <= limit.chars)"
 
 [[mutant]]
 name = "Mutant: (tail) the newest turn leaves the tail when it is more than the target"
 [[mutant.edit]]
 file = "Tail.scala"
-old = ".getOrElse(if sizes(newest) <= limit.chars then newest else newest + 1)"
+old = ".getOrElse(if turns(newest).at(0) <= limit.chars then newest else newest + 1)"
 new = ".getOrElse(newest + 1)"
 
 [[mutant]]
 name = "Mutant: (tail) a turn of more than the limit stays in the tail"
 [[mutant.edit]]
 file = "Tail.scala"
-old = ".getOrElse(if sizes(newest) <= limit.chars then newest else newest + 1)"
+old = ".getOrElse(if turns(newest).at(0) <= limit.chars then newest else newest + 1)"
 new = ".getOrElse(newest)"
 
 [[mutant]]
@@ -1947,15 +1968,15 @@ new = "Option.unless(replied && late.nonEmpty)(text)"
 name = "Mutant: (tail) the closing message has no output of the last cell"
 [[mutant.edit]]
 file = "Window.scala"
-old = "message(seen(acted.lastOption.flatMap(_.cell), late, max), text, None, max)"
-new = "message(seen(None, late, max), text, None, max)"
+old = "closing.map(text => message(seen(short.lastOption.flatten, late, max), text, None, max))"
+new = "closing.map(text => message(seen(None, late, max), text, None, max))"
 
 [[mutant]]
 name = "Mutant: (tail) the closing message leaves out the message of a step that did not act"
 [[mutant.edit]]
 file = "Window.scala"
-old = "message(seen(acted.lastOption.flatMap(_.cell), late, max), text, None, max)"
-new = "message(seen(acted.lastOption.flatMap(_.cell), Vector.empty, max), text, None, max)"
+old = "closing.map(text => message(seen(short.lastOption.flatten, late, max), text, None, max))"
+new = "closing.map(text => message(seen(short.lastOption.flatten, Vector.empty, max), text, None, max))"
 
 [[mutant]]
 name = "Mutant: (tail) a step of a turn that ended leaves out the messages that it heard"
@@ -1970,24 +1991,22 @@ new = """    val steps  = acted.zipWithIndex.map { (step, k) =>
 name = "Mutant: (tail) a turn of the tail is one message with its reply, as in the window"
 [[mutant.edit]]
 file = "Window.scala"
-old = "chatTurns(journal)._1.drop(from).flatMap(fullTurn(_, max))"
-new = "chatTurns(journal)._1.drop(from).map(turn => message(seen(None, turn.heard, max), turn.reply, None, max))"
+old = "turns.indices.drop(from).toVector.flatMap(i => fullTurn(turns(i), max, (cut - before(i)).max(0)))"
+new = "turns.indices.drop(from).toVector.map(i => message(seen(None, turns(i).heard, max), turns(i).reply, None, max + (cut - before(i)).max(0) * 0))"
 
 [[mutant]]
 name = "Mutant: (tail) the sizes of the turns count a program call"
 [[mutant.edit]]
 file = "Window.scala"
-old = """    if !isChat(journal) then Vector.empty
-    else chatTurns(journal)._1.map(turn => fullTurn(turn, max).map(Projection.text).sum)"""
-new = """    if isChat(journal.take(0)) then Vector.empty
-    else chatTurns(journal)._1.map(turn => fullTurn(turn, max).map(Projection.text).sum)"""
+old = "    if !isChat(journal) then Vector.empty\n    else\n      chatTurns(journal)._1.map { turn =>"
+new = "    if isChat(journal.take(0)) then Vector.empty\n    else\n      chatTurns(journal)._1.map { turn =>"
 
 [[mutant]]
 name = "Mutant: (tail) the size of a turn counts only its first message"
 [[mutant.edit]]
 file = "Window.scala"
-old = "else chatTurns(journal)._1.map(turn => fullTurn(turn, max).map(Projection.text).sum)"
-new = "else chatTurns(journal)._1.map(turn => fullTurn(turn, max).take(1).map(Projection.text).sum)"
+old = "TurnSize((0 to outputs).toVector.map(cut => fullTurn(turn, max, cut).map(Projection.text).sum))"
+new = "TurnSize((0 to outputs).toVector.map(cut => fullTurn(turn, max, cut).take(1).map(Projection.text).sum))"
 
 [[mutant]]
 name = "Mutant: (tail) the view covers each turn that ended, also with a tail"
@@ -2028,8 +2047,8 @@ new = "History(open.history.messages ++ ended)"
 name = "Mutant: (tail) the tail of a projection starts at the first turn of the session"
 [[mutant.edit]]
 file = "MemoryTree.scala"
-old = "else Window.turnMessages(journal, covered, Window.fieldChars(budget))"
-new = "else Window.turnMessages(journal, 0, Window.fieldChars(budget))"
+old = "Window.turnMessages(journal, covered, Window.fieldChars(budget), cut)"
+new = "Window.turnMessages(journal, 0, Window.fieldChars(budget), cut)"
 
 [[mutant]]
 name = "Mutant: (tail) maxSize leaves out the limit of the tail"

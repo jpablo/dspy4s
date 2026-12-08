@@ -257,18 +257,36 @@ object NewReplNote:
   */
 object UnparsedNote:
 
-  /** The text of the failed step in the history, in place of the text of a reply. */
-  val placeholder: String = "[This reply did not follow the field format, so no cell ran.]"
+  /** The text of the failed step in the history, in place of the text of a reply. A reply that the provider cut at its
+    * token limit (`cut`) has its own text, because such a reply can follow the field format.
+    */
+  def placeholder(error: String): String =
+    if cut(error) then "[The provider cut this reply at its token limit, so no cell ran.]"
+    else "[This reply did not follow the field format, so no cell ran.]"
 
   /** The note with the parse error `error` and the start of the reply `start`. An empty start, for example of an empty
-    * reply, gives no line of the start.
+    * reply, gives no line of the start. For a reply that the provider cut at its token limit (`cut`), the first line
+    * names the cut and asks for a shorter reply, and the note has no line of the parse error, because that line says
+    * the same.
     */
   def text(error: String, start: String): String =
-    val lines = Vector(
-      "Your last reply did not follow the field format, so no cell ran. Write the next reply in the field format.",
-      s"The parse error: $error"
-    ) ++ Option.when(start.nonEmpty)(s"The start of the reply: $start")
-    lines.mkString("\n")
+    val head =
+      if cut(error) then
+        Vector(
+          "The provider cut your last reply at its token limit, so the reply is not complete and no cell ran. " +
+            "Write a shorter reply in the field format: a shorter text, and a shorter cell."
+        )
+      else
+        Vector(
+          "Your last reply did not follow the field format, so no cell ran. Write the next reply in the field format.",
+          s"The parse error: $error"
+        )
+    (head ++ Option.when(start.nonEmpty)(s"The start of the reply: $start")).mkString("\n")
+
+  /** True when `error` is the parse error of a policy reply that the provider cut at its token limit
+    * (`PolicyAdapter.CutMessage`).
+    */
+  private def cut(error: String): Boolean = error == PolicyAdapter.CutMessage
 
 /** The note after a message that refused one or more pending calls (5.5). Each message starts a new turn, and the start
   * of a turn clears the pending calls (`SessionState`). In a live run of 2026-11-16, the model got no sign of this: it

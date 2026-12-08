@@ -202,10 +202,10 @@ class WindowLaws extends ScalaCheckSuite:
   /** A turn of the kind `kind` with one cell, and then a reply that did not parse with the start `start`. The call to
     * the model of step 1 takes 2.0 s, and a message comes during that call.
     */
-  private def failedStep(kind: TurnKind, start: String): Vector[(Long, Entry)] =
+  private def failedStep(kind: TurnKind, start: String, error: String = "FAKE-ERROR."): Vector[(Long, Entry)] =
     twoCells(kind, "out-0", "out-1").take(7) ++ Vector(
       7_000L -> Entry.Input(RequestId("m2"), "FAKE-MESSAGE", Map.empty, Source.Harness),
-      8_500L -> Entry.Unparsed("FAKE-ERROR.", start),
+      8_500L -> Entry.Unparsed(error, start),
       8_500L -> Entry.StepStarted(2)
     )
 
@@ -219,6 +219,22 @@ class WindowLaws extends ScalaCheckSuite:
       assertEquals(empty.observation, unparsedNote("") + heard, kind.toString)
       // The last call to the model is the call of the failed step: 2.0 s.
       assert(p.status.endsWith("The turn has run for 7.5 s, and the last call to the model took 2.0 s."), p.status)
+    }
+  }
+
+  test("Window: after a reply that the provider cut at its token limit, the note and the history name the cut") {
+    Vector(TurnKind.Program, TurnKind.Chat).foreach { kind =>
+      val p = Window.project(timed(failedStep(kind, "FAKE-START", PolicyAdapter.CutMessage)*), (), 40_000)
+      assert(p.observation.startsWith("The provider cut your last reply at its token limit"), p.observation)
+      assert(p.observation.contains("Write a shorter reply in the field format"), p.observation)
+      assert(p.observation.contains("The start of the reply: FAKE-START"), p.observation)
+      assert(!p.observation.contains("did not follow the field format"), p.observation)
+      val last = p.history.messages.lastOption.getOrElse(fail("no message"))
+      assertEquals(
+        DynamicValues.recordGet(last, "text"),
+        Some(DynamicValues.string("[The provider cut this reply at its token limit, so no cell ran.]")),
+        kind.toString
+      )
     }
   }
 

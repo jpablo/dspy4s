@@ -442,7 +442,7 @@ calls and the time of a turn. The numbers decide whether the next step is necess
 | 1 | The token budget, and the full text while it fits, for the work session and for the controller | built on 2026-12-05 |
 | 2 | The cut of old cell outputs to a note with a reference, with no model call (rule 3) | built on 2026-12-08; case 2 of 8.3 passed 5 of 5 |
 | 3 | One summary call, the prefix summary (rules 4 and 5), if the sessions reach the trigger | built on 2026-12-08; case 3 of 8.3 passed 5 of 5 |
-| 4 | A search of the journal ([memory study](CODE_HARNESS_MEMORY.md)) | built on 2026-12-08; with `Window`, 3 of 5 |
+| 4 | A search of the journal ([memory study](CODE_HARNESS_MEMORY.md)) | built on 2026-12-08; with `Window`, 4 of 5; with `PrefixSummary` and no reference, 5 of 5 |
 
 **Step 1 as built.** [CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md#73-the-tail-choice-22), 7.3, choice 22, has
 the rules. The user made three choices on 2026-12-05:
