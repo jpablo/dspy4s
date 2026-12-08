@@ -105,7 +105,7 @@ final class PrefixSummary(
       else
         progress.summaries(0, 1)
         val reply =
-          val leaf = MarkerAdapter.leafContext(summon[RuntimeContext], whole = true)
+          val leaf = MarkerAdapter.leafContext(summon[RuntimeContext])
           try
             leafRunner.run(() =>
               summarize(PrefixInput(previous, source), options())(using leaf).left.map(_.message)

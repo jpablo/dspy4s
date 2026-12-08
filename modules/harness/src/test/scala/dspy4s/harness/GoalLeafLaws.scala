@@ -1,6 +1,6 @@
 package dspy4s.harness
 
-import dspy4s.core.contracts.{DspyError, RuntimeContext}
+import dspy4s.core.contracts.{DspyError, DynamicValues, RuntimeContext}
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.harness.guest.{Access, Mode}
 import dspy4s.harness.kernel.*
@@ -10,6 +10,7 @@ import dspy4s.programs.strategies.Predict
 import dspy4s.signatures.Signature
 import munit.FunSuite
 import zio.blocks.schema.json.Json
+import zio.blocks.schema.{DynamicValue, PrimitiveValue}
 
 import java.util.concurrent.ConcurrentLinkedQueue
 import scala.collection.mutable.ArrayBuffer
@@ -29,13 +30,14 @@ class GoalLeafLaws extends FunSuite:
   private val none = Mode(Access.None, Access.None, Access.None, Access.None, Access.None, Access.None, Access.None)
 
   /** A model that keeps each request and gives `reply`. */
-  private final class KeptLm(reply: String) extends LanguageModel:
+  private final class KeptLm(reply: String, metadata: DynamicValue.Record = DynamicValue.Record.empty)
+      extends LanguageModel:
     val requests: ConcurrentLinkedQueue[LmRequest]                                             = ConcurrentLinkedQueue()
     override val id: String                                                                    = "kept"
     override val mode: LmMode                                                                  = LmMode.Chat
     override def call(request: LmRequest)(using RuntimeContext): Either[DspyError, LmResponse] =
       requests.add(request): Unit
-      Right(LmResponse(outputs = Vector(LmOutput(text = reply))))
+      Right(LmResponse(outputs = Vector(LmOutput(text = reply, metadata = metadata))))
 
   /** The effects of a harness on `journal`, with the goal leaf when `leaf` is true. */
   private def effectsOf(journal: MemoryJournal, leaf: Boolean)(using RuntimeContext): HarnessEffects[String] =
@@ -227,6 +229,29 @@ class GoalLeafLaws extends FunSuite:
           Right(GoalCheck(met = true, "FAKE-REASON", "FAKE-NEW", same = false))
         )
         assertEquals(model.requests.size, 1)
+      finally effects.close()
+    }
+  }
+
+  test("Goal leaf: a reply cut at its token limit gives a failed check, not the check of the cut fields") {
+    val reply = "[[ ## met ## ]]\ntrue\n\n[[ ## reason ## ]]\nFAKE-CUT\n\n[[ ## blocker ## ]]\n\n" +
+      "[[ ## same ## ]]\nfalse\n\n[[ ## completed ## ]]"
+    val cut = DynamicValues.recordFromEntries(
+      Vector("finish_reason" -> DynamicValue.Primitive(PrimitiveValue.String("length")))
+    )
+    val model = KeptLm(reply, cut)
+    val j     = journal()
+    open(j, config(kind = TurnKind.Chat), "FAKE-MESSAGE")
+    j.commitEntries(
+      Entry.StepStarted(0),
+      Entry.Acted("", "FAKE-STEP-TEXT", None),
+      Entry.TurnEnded(TurnOutcome.Replied("x"))
+    ): Unit
+    Models.withModel(model) {
+      val effects = effectsOf(j, leaf = true)
+      try
+        val check = effects.checkGoal("FAKE-GOAL", "FAKE-BLOCKER")
+        assert(check.isLeft, check.toString)
       finally effects.close()
     }
   }

@@ -147,6 +147,23 @@ class RlmLaws extends ScalaCheckSuite:
     }
   }
 
+  test("LLM: an answer of the subQuery leaf cut at its token limit fails the query, and the cut text is no answer") {
+    val sub   = (request: String) => request.contains(Harness.subQueryInstructions)
+    val model = RequestLm(
+      request =>
+        Right(
+          if sub(request) then answer("FAKE-CUT")
+          else if request.contains(Harness.finisherInstructions) then answer("FAKE-FINAL")
+          else policy("ask", Some("""submit(llmQuery("FAKE-QUESTION"))"""))
+        ),
+      finish = request => Option.when(sub(request))("length")
+    )
+    call(model) { (_, result, journals) =>
+      assertNotEquals(result, Right(Answer("FAKE-CUT")))
+      assert(failedWith(top(journals), "llmQuery: the model call failed"), cells(top(journals)).mkString("\n"))
+    }
+  }
+
   test("LLM: the trace of a query on the thread of the cell reaches the trace of the program call") {
     val model = ScriptLm(policy("ask", Some("""submit(llmQuery("FAKE-QUESTION"))""")), answer("FAKE-ANSWER"))
     val place = Place()

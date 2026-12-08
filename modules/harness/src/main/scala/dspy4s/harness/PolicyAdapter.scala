@@ -404,21 +404,21 @@ private[harness] object PolicyAdapter:
   * The chat format finds only the exact marker, so that near-marker became a part of three lines of the memory, and
   * each later prompt showed them. This adapter does not read a reply with the rules of `PolicyAdapter.values`.
   *
-  * When `whole` is true, the parse refuses a reply that the provider cut at its token limit. The metadata of such a
-  * reply has the `finish_reason` "length". The summary leaves set `whole`: the `summarize` leaf of the prefix summary,
-  * and `compress`, `merge` and `shorten` of the memory tree. The other leaves keep the default, false.
+  * The parse refuses a reply that the provider cut at its token limit. The metadata of such a reply has the
+  * `finish_reason` "length". A cut reply can have all its fields and the end marker, but the text of a field can stop
+  * too early. Thus each leaf gets a failed call, and the leaf keeps its rule for a failed call.
   */
-private[harness] final case class MarkerAdapter(delegate: Adapter, whole: Boolean = false) extends DelegatingAdapter:
+private[harness] final case class MarkerAdapter(delegate: Adapter) extends DelegatingAdapter:
 
-  override protected def wrap(next: Adapter): Adapter = MarkerAdapter(next, whole)
+  override protected def wrap(next: Adapter): Adapter = MarkerAdapter(next)
 
-  /** The parse of `delegate`, with the reply after `PolicyAdapter.apart` (`MarkerAdapter.marked`). When `whole` is
-    * true, a reply that the provider cut at its token limit gives a `ParseError`.
+  /** The parse of `delegate`, with the reply after `PolicyAdapter.apart` (`MarkerAdapter.marked`). A reply that the
+    * provider cut at its token limit gives a `ParseError`.
     */
   override def parse(invocation: AdapterInvocation, output: LmOutput)(using
       RuntimeContext
   ): Either[DspyError, ParsedOutput] =
-    if whole && MarkerAdapter.cut(output) then
+    if MarkerAdapter.cut(output) then
       Left(ParseError("MarkerAdapter", "The provider cut the reply at its token limit.", Some(output.text)))
     else delegate.parse(invocation, MarkerAdapter.marked(invocation, output))
 
@@ -436,9 +436,9 @@ private[harness] object MarkerAdapter:
   def cut(output: LmOutput): Boolean =
     DynamicValues.recordGet(output.metadata, "finish_reason").flatMap(DynamicValues.asString).contains("length")
 
-  /** The context of a leaf call: `context` with its adapter in a `MarkerAdapter` with `whole`. The adapter is the
-    * adapter of `context`, else a chat adapter, as a predictor gets it (`SettingsProgramRuntime`).
+  /** The context of a leaf call: `context` with its adapter in a `MarkerAdapter`. The adapter is the adapter of
+    * `context`, else a chat adapter, as a predictor gets it (`SettingsProgramRuntime`).
     */
-  def leafContext(context: RuntimeContext, whole: Boolean = false): RuntimeContext =
-    val adapter = MarkerAdapter(SettingsProgramRuntime.adapterOrChat(context), whole)
+  def leafContext(context: RuntimeContext): RuntimeContext =
+    val adapter = MarkerAdapter(SettingsProgramRuntime.adapterOrChat(context))
     context.withServices(context.services.copy(adapter = Some(adapter)))

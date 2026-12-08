@@ -729,6 +729,17 @@ class HarnessLaws extends FunSuite:
     }
   }
 
+  test("Harness: a reply of the finisher cut at its token limit gives a failed call, not the cut output") {
+    val finisher = (request: String) => request.contains(Harness.finisherInstructions)
+    val model    = RequestLm(
+      request => Right(if finisher(request) then answer("FAKE-CUT") else policy("It is 42.", None)),
+      finish = request => Option.when(finisher(request))("length")
+    )
+    call(model) { (_, result, journal) =>
+      assert(result.isLeft, s"$result\n${journal.mkString("\n")}")
+    }
+  }
+
   test("Harness: a step with no field markers and no fence is a text with no code, so the finisher runs") {
     val model = ThinkingLm("a native fake thought", "It is 42.", answer("42"))
     call(model) { (_, result, journal) =>
