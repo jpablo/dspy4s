@@ -134,6 +134,22 @@ class PrefixSummaryLaws extends FunSuite:
     }
   }
 
+  test("Prefix summary: a reply cut at its token limit is refused, and the field memory names the references") {
+    val cut = RequestLm(
+      _ => Right("[[ ## summary ## ]]\nThe person's earlier request began \u201cex"),
+      finish = _ => Some("length")
+    )
+    Models.withModel(cut) {
+      val s            = strategy()
+      val (journal, d) = run(s, 30).last
+      assertEquals(d.summary, "")
+      assert(d.dropped.nonEmpty)
+      val p = s.project(journal, d, 40_000)
+      assert(p.memory.contains("left with no summary"), p.memory)
+      assert(!p.memory.contains("earlier request began"), p.memory)
+    }
+  }
+
   test("Prefix summary: a failed call drops the turns with a note, and the next move tries again") {
     val fails = RequestLm(_ => Left("the provider failed"))
     Models.withModel(fails) {

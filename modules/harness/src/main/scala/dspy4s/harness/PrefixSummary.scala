@@ -56,8 +56,9 @@ final case class PrefixState(
   *     messages of the turns that leave, each with its reference, and writes one new summary. So the summary gets the
   *     goal and the corrections of the person from the summary before.
   *   - The harness uses the new summary only when it has at most `summaryChars` characters, and it is shorter than its
-  *     source (rule 5). After a refusal, a failed or a stopped call, or a spent budget, the summary stays as it was,
-  *     and the field memory names the references of the turns that left with no summary.
+  *     source (rule 5). The harness also refuses a reply that the provider cut at its token limit
+  *     (`MarkerAdapter.whole`). After a refusal, a failed or a stopped call, or a spent budget, the summary stays as it
+  *     was, and the field memory names the references of the turns that left with no summary.
   *   - `project` puts the summary in the field memory, the full messages of the turns that did not leave in the history
   *     (`Window.turnMessages`), and then the steps of the open turn. The prompt changes before the open turn only when
   *     the tail passes its limit, so the prompt cache holds between two changes.
@@ -104,7 +105,11 @@ final class PrefixSummary(
       else
         progress.summaries(0, 1)
         val reply =
-          try leafRunner.run(() => summarize(PrefixInput(previous, source), options()).left.map(_.message))
+          val leaf = MarkerAdapter.leafContext(summon[RuntimeContext], whole = true)
+          try
+            leafRunner.run(() =>
+              summarize(PrefixInput(previous, source), options())(using leaf).left.map(_.message)
+            )
           finally
             progress.summaries(1, 1)
             progress.summariesEnded()

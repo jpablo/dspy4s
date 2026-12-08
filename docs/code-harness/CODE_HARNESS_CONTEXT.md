@@ -573,8 +573,8 @@ works when the model uses it, and the texts do not yet make the model use it eac
 
 In the `PrefixSummary` runs, the summary call had `max_completion_tokens` 16, so the summary was a cut fragment
 with no reference. Each run called `search` and then `zoom`, in about 17 seconds. The harness used the cut fragment as
-the summary. Rule 5 refuses a long summary, but not a cut one. A summary call that stops at its token limit must be a
-refusal. This is open.
+the summary. Rule 5 refuses a long summary, but not a cut one. Since the fix after these runs, the summary call refuses a reply
+with the finish reason `length`, and the field memory names the dropped references.
 
 The replay of the memory study had the lines and one `zoom` call: 16,171 input tokens in two policy calls, and 5.58
 seconds. That replay had another question, which named `zoom`. The baseline with the question of 8.3 is open.

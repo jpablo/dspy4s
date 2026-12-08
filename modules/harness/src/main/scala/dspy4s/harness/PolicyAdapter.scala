@@ -403,16 +403,24 @@ private[harness] object PolicyAdapter:
   * 2026-12-03 gave it: the replies of the summary leaves ended with `[[ ## completed ##]]`, with no space before `]]`.
   * The chat format finds only the exact marker, so that near-marker became a part of three lines of the memory, and
   * each later prompt showed them. This adapter does not read a reply with the rules of `PolicyAdapter.values`.
+  *
+  * When `whole` is true, the parse refuses a reply that the provider cut at its token limit. The metadata of such a
+  * reply has the `finish_reason` "length". A leaf that needs the whole reply sets `whole`, for example the `summarize`
+  * leaf of the prefix summary. The other leaves keep the default, false.
   */
-private[harness] final case class MarkerAdapter(delegate: Adapter) extends DelegatingAdapter:
+private[harness] final case class MarkerAdapter(delegate: Adapter, whole: Boolean = false) extends DelegatingAdapter:
 
-  override protected def wrap(next: Adapter): Adapter = MarkerAdapter(next)
+  override protected def wrap(next: Adapter): Adapter = MarkerAdapter(next, whole)
 
-  /** The parse of `delegate`, with the reply after `PolicyAdapter.apart` (`MarkerAdapter.marked`). */
+  /** The parse of `delegate`, with the reply after `PolicyAdapter.apart` (`MarkerAdapter.marked`). When `whole` is
+    * true, a reply that the provider cut at its token limit gives a `ParseError`.
+    */
   override def parse(invocation: AdapterInvocation, output: LmOutput)(using
       RuntimeContext
   ): Either[DspyError, ParsedOutput] =
-    delegate.parse(invocation, MarkerAdapter.marked(invocation, output))
+    if whole && MarkerAdapter.cut(output) then
+      Left(ParseError("MarkerAdapter", "The provider cut the reply at its token limit.", Some(output.text)))
+    else delegate.parse(invocation, MarkerAdapter.marked(invocation, output))
 
 private[harness] object MarkerAdapter:
 
@@ -424,9 +432,13 @@ private[harness] object MarkerAdapter:
     val names = invocation.fullLayout.outputFields.map(_.name).toSet + PolicyAdapter.EndField
     output.copy(text = PolicyAdapter.apart(output.text, names))
 
-  /** The context of a leaf call: `context` with its adapter in a `MarkerAdapter`. The adapter is the adapter of
-    * `context`, else a chat adapter, as a predictor gets it (`SettingsProgramRuntime`).
+  /** True when the provider cut `output` at its token limit: its metadata has the `finish_reason` "length". */
+  def cut(output: LmOutput): Boolean =
+    DynamicValues.recordGet(output.metadata, "finish_reason").flatMap(DynamicValues.asString).contains("length")
+
+  /** The context of a leaf call: `context` with its adapter in a `MarkerAdapter` with `whole`. The adapter is the
+    * adapter of `context`, else a chat adapter, as a predictor gets it (`SettingsProgramRuntime`).
     */
-  def leafContext(context: RuntimeContext): RuntimeContext =
-    val adapter = MarkerAdapter(SettingsProgramRuntime.adapterOrChat(context))
+  def leafContext(context: RuntimeContext, whole: Boolean = false): RuntimeContext =
+    val adapter = MarkerAdapter(SettingsProgramRuntime.adapterOrChat(context), whole)
     context.withServices(context.services.copy(adapter = Some(adapter)))

@@ -1,11 +1,11 @@
 package dspy4s.harness
 
 import dspy4s.adapters.ChatAdapter
-import dspy4s.core.contracts.{DspyError, LmUsage, RuntimeContext, RuntimeError}
+import dspy4s.core.contracts.{DspyError, DynamicValues, LmUsage, RuntimeContext, RuntimeError}
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.lm.contracts.{LanguageModel, LmChunk, LmMode, LmOutput, LmRequest, LmResponse, StreamingLanguageModel}
 import dspy4s.signatures.Signature
-import zio.blocks.schema.Schema
+import zio.blocks.schema.{DynamicValue, PrimitiveValue, Schema}
 
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
@@ -49,9 +49,10 @@ final class ThinkingLm(thought: String, replies: String*) extends LanguageModel:
   * the most calls that ran at the same time. A `Left` reply is a failed call. `usage` gives the usage of a reply.
   */
 final class RequestLm(
-    reply: String => Either[String, String],
-    pause: String => Long            = _ => 0L,
-    usage: String => Option[LmUsage] = _ => None
+    reply : String => Either[String, String],
+    pause : String => Long            = _ => 0L,
+    usage : String => Option[LmUsage] = _ => None,
+    finish: String => Option[String]  = _ => None
 ) extends LanguageModel:
   override val id: String                        = "request"
   override val mode: LmMode                      = LmMode.Chat
@@ -66,7 +67,13 @@ final class RequestLm(
       val text = request.messages.flatMap(_.text).mkString("\n")
       Thread.sleep(pause(text))
       reply(text).left.map(RuntimeError("request", _))
-        .map(t => LmResponse(outputs = Vector(LmOutput(text = t)), usage = usage(text)))
+        .map { t =>
+          val metadata = finish(text).fold(DynamicValue.Record.empty)(reason =>
+            DynamicValues.recordFromEntries(Vector("finish_reason" ->
+              DynamicValue.Primitive(PrimitiveValue.String(reason))))
+          )
+          LmResponse(outputs = Vector(LmOutput(text = t, metadata = metadata)), usage = usage(text))
+        }
     finally running.decrementAndGet(): Unit
 
 /** A model that streams (CLI_SCREEN.md, 13). The reply of a call is `reply` of the text of its request, as in

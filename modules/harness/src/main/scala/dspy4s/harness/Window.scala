@@ -209,8 +209,8 @@ object Window extends ContextStrategy:
       textPrefix(text, room / 2) + gap + textSuffix(text, room - room / 2)
 
   /** The note of an earlier turn of the window that ran cells: the window shows only its messages and its reply. The
-    * note names the reference of each cell with an output, so the model can read it at once, as with the short form
-    * of an output (`outputNote`). In the live check of 2026-12-08, a note with no reference gave 3 of 5 right answers.
+    * note names the reference of each cell with an output, so the model can read it at once, as with the short form of
+    * an output (`outputNote`). In the live check of 2026-12-08, a note with no reference gave 3 of 5 right answers.
     */
   private def leftOutCells(turn: ChatTurn): String =
     val refs = turn.steps.flatMap(_.cell).collect { case Cell(_, _, Some(ref)) => s"zoom(\"0.$ref\")" }
