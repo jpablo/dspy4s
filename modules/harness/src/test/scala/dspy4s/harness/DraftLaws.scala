@@ -333,6 +333,16 @@ class DraftLaws extends ScalaCheckSuite:
     assert(seen.asScala.toVector.flatten.forall(d => reply.startsWith(d.reply)), seen.toString)
   }
 
+  test("Draft: a streamed policy reply that the provider cut at its token limit does not parse") {
+    // The output of a stream keeps the finish reason of its last chunk, so the policy sees that the provider cut it.
+    val step  = thinking("FAKE-CUT", Some("submit(\"FAKE-CUT\")"))
+    val model = StreamLm(_ => Right(step), size = 6, finish = "length")
+    policyReply(model, Some(Drafts())) match
+      case Left(UnparsedReply(error, _)) => assert(error.contains("token limit"), error)
+      case other                         => fail(s"a cut reply parsed: $other")
+    assertEquals(model.streams.get, 1)
+  }
+
   test("Draft: callPolicy with drafts and a model that does not stream gives the same step and no draft") {
     val drafts = Drafts()
     val step   = policy("FAKE-DONE", None)

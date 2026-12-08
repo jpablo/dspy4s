@@ -80,14 +80,15 @@ final class RequestLm(
   * `RequestLm`. A stream gives the native reasoning `thought` first in one chunk, if any, then the reply in parts of
   * `size` characters, and the last part has the finish reason. `gate(i)` runs before the chunk `i` of a stream, from 0,
   * so a law can see the state after each chunk or hold a stream. A `call` gives the whole reply, and `calls` counts the
-  * calls and the streams. The last chunk of a stream has the usage `usage`.
+  * calls and the streams. The last chunk of a stream has the usage `usage` and the finish reason `finish`.
   */
 final class StreamLm(
     reply  : String => Either[String, String],
     thought: String          = "",
     size   : Int             = 7,
     gate   : Int => Unit     = _ => (),
-    usage  : Option[LmUsage] = None
+    usage  : Option[LmUsage] = None,
+    finish : String          = "stop"
 ) extends StreamingLanguageModel:
   override val id: String                 = "streaming"
   override val mode: LmMode               = LmMode.Chat
@@ -108,10 +109,10 @@ final class StreamLm(
         val parts  = text.grouped(size).toVector
         val last   = parts.size - 1
         val chunks = Option.when(thought.nonEmpty)(LmChunk(reasoning = thought)).toVector ++
-          (if parts.isEmpty then Vector(LmChunk(finishReason = Some("stop"), usage = usage))
+          (if parts.isEmpty then Vector(LmChunk(finishReason = Some(finish), usage = usage))
            else
              parts.zipWithIndex.map((part, i) =>
-               LmChunk(text = part, finishReason = Option.when(i == last)("stop"), usage = usage.filter(_ => i == last))
+               LmChunk(text = part, finishReason = Option.when(i == last)(finish), usage = usage.filter(_ => i == last))
              ))
         chunks.iterator.zipWithIndex.map { (chunk, i) =>
           gate(i)

@@ -740,6 +740,35 @@ class HarnessLaws extends FunSuite:
     }
   }
 
+  // A policy reply that the provider cut at its token limit is a reply that does not parse, also when its code looks
+  // complete. Its code does not run, and the next step tells the model that the provider cut the reply.
+  Vector(
+    "field markers" -> policy("It is 42.", Some("submit(\"FAKE-CUT\")")),
+    "a scala fence" -> "It is 42.\n\n```scala\nsubmit(\"FAKE-CUT\")\n```"
+  ).foreach { (name, cut) =>
+    test(s"Harness: a policy reply with $name cut at its token limit runs no cell, and the next step tells the model") {
+      val finisher = (request: String) => request.contains(Harness.finisherInstructions)
+      val policies = java.util.concurrent.atomic.AtomicInteger(0)
+      val first    = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
+      val model    = RequestLm(
+        request =>
+          Right(
+            if finisher(request) then answer("42")
+            else if policies.getAndIncrement() == 0 then
+              first.add(request): Unit; cut
+            else policy("compute", Some("submit(\"42\")"))
+          ),
+        finish = request => Option.when(first.contains(request))("length")
+      )
+      call(model) { (_, result, journal) =>
+        assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+        assertEquals(stepsOf(journal), 2, journal.mkString("\n"))
+        val second = model.requests.asScala.toVector.map(_.messages.flatMap(_.text).mkString("\n")).last
+        assert(second.contains("token limit"), second.takeRight(3_000))
+      }
+    }
+  }
+
   test("Harness: a step with no field markers and no fence is a text with no code, so the finisher runs") {
     val model = ThinkingLm("a native fake thought", "It is 42.", answer("42"))
     call(model) { (_, result, journal) =>

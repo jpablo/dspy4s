@@ -989,6 +989,13 @@ new = "if false then (parts :+ Vector.empty, Some(language))"
 # ── A marker at the end of a line, after other text (CODE_HARNESS_DESIGN.md, 9, and CLI_SCREEN.md, 13) ──
 
 [[mutant]]
+name = "Mutant: the policy parse reads a reply that the provider cut at its token limit"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "if MarkerAdapter.cut(output) then Left(ParseError(\"PolicyAdapter\", PolicyAdapter.CutMessage, Some(output.text)))"
+new = "if false then Left(ParseError(\"PolicyAdapter\", PolicyAdapter.CutMessage, Some(output.text)))"
+
+[[mutant]]
 name = "Mutant: the parse gives the delegate the reply before apart"
 [[mutant.edit]]
 file = "PolicyAdapter.scala"

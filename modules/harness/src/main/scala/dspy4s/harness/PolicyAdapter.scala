@@ -67,17 +67,30 @@ private[harness] final case class PolicyAdapter(delegate: Adapter) extends Deleg
   /** The parse of `delegate`, with the reply after `PolicyAdapter.apart` (`MarkerAdapter.marked`). The names of `apart`
     * are the output fields of the whole layout and the end. The whole layout also has the reasoning field that a prompt
     * with native reasoning does not show, so the names are the names of a draft (`StepNames`).
+    *
+    * A reply that the provider cut at its token limit (`MarkerAdapter.cut`) gives a `ParseError`, also when its code
+    * looks complete. The rules of `PolicyAdapter.values` do not read such a reply. The reply is the result of its step,
+    * so its code does not run (CODE_HARNESS_DESIGN.md, 9). The error tells the model to write a shorter reply.
     */
   override def parse(invocation: AdapterInvocation, output: LmOutput)(using
       RuntimeContext
   ): Either[DspyError, ParsedOutput] =
-    val reply = MarkerAdapter.marked(invocation, output)
-    delegate.parse(invocation, reply) match
-      case Left(error: ParseError) =>
-        PolicyAdapter.values(invocation.layout, reply.text).map(ParsedOutput(_)).toRight(error)
-      case result => result
+    if MarkerAdapter.cut(output) then Left(ParseError("PolicyAdapter", PolicyAdapter.CutMessage, Some(output.text)))
+    else
+      val reply = MarkerAdapter.marked(invocation, output)
+      delegate.parse(invocation, reply) match
+        case Left(error: ParseError) =>
+          PolicyAdapter.values(invocation.layout, reply.text).map(ParsedOutput(_)).toRight(error)
+        case result => result
 
 private[harness] object PolicyAdapter:
+
+  /** The message of the parse error of a policy reply that the provider cut at its token limit. The model sees it at
+    * the next step (`UnparsedNote`).
+    */
+  val CutMessage: String =
+    "The provider cut this reply at its token limit, so the reply is not complete and its code did not run. " +
+      "Write a shorter reply: a shorter text, and a shorter cell."
 
   /** The input fields that stay the same at each step: `task` and `apiReference` in a session, and `memory` in a turn.
     * They come one time, at the end of the system message (`format`).
