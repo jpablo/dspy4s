@@ -118,6 +118,27 @@ object ContextStrategy:
   /** The error of `zoom` in a session with no memory tree (7.1). */
   val NoMemory = "this session has no memory tree, so zoom has nothing to read"
 
+/** The context strategies that the effects of a session can use (CODE_HARNESS_CONTEXT.md, 8.1, rule 9). A person can
+  * change the strategy of a live session, so the effects take the strategy of the name in the configuration of the
+  * session at each call to the policy.
+  */
+trait Strategies:
+
+  /** The strategy with the name `name`, or the reason that the session cannot use it. Each call with one name gives the
+    * same strategy.
+    */
+  def of(name: StrategyName): Either[String, ContextStrategy]
+
+object Strategies:
+
+  /** The strategy `strategy` alone. Each other name gives an error with the two names. A session that no person can
+    * change, for example a child of `rlm`, uses it.
+    */
+  def only(strategy: ContextStrategy): Strategies =
+    name =>
+      if name == strategy.name then Right(strategy)
+      else Left(s"this session can use only the context strategy ${strategy.name}, not $name")
+
 /** The status section (7): the step and the step limit, the keys of the store, the kind of the turn, and the times of
   * the open turn. It is typed, so it can render only its changes later.
   *

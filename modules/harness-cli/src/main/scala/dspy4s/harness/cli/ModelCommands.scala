@@ -78,12 +78,13 @@ final class ModelCommands(
       case Line.Jobs                => shown(jobsText(state, jobStarts(handle.read(-1)), handle.jobStatus))
       case Line.Effort(None)        => shown(effortText(state, factsNow().choices))
       case Line.Goal(GoalLine.Show) => shown(loopText(state))
+      case Line.Strategy(None)      => shown(strategyText(state))
       case Line.Inspect(on)         => shown(inspect(handle.id, on))
       // A change that would change nothing reports it, and sends nothing (`noChange`).
-      case change @ (Line.Effort(Some(_)) | Line.Goal(GoalLine.Change(_)) | Line.Goal(GoalLine.Off))
-          if noChange(change, state).nonEmpty => shown(noChange(change, state).mkString)
-      // `commandsFor` finds a level that the model does not have, so the check finds it too.
-      case Line.Effort(Some(_)) | Line.Goal(GoalLine.Change(_)) | Line.Goal(GoalLine.Off) =>
+      case change @ (Line.Effort(Some(_)) | Line.Goal(GoalLine.Change(_)) | Line.Goal(GoalLine.Off) |
+          Line.Strategy(Some(_))) if noChange(change, state).nonEmpty => shown(noChange(change, state).mkString)
+      // `commandsFor` finds a level that the model does not have, and a name of no strategy, so the check finds it too.
+      case Line.Effort(Some(_)) | Line.Goal(GoalLine.Change(_)) | Line.Goal(GoalLine.Off) | Line.Strategy(Some(_)) =>
         commandsFor(parsed, state, RequestId(UUID.randomUUID().toString), _ => None, factsNow().choices)
           .flatMap(sent(_, doneText(parsed)))
       case _ => Left(s"$line is not a command that a cell can run.")
@@ -102,4 +103,6 @@ final class ModelCommands(
       case Line.Effort(Some(level))         => s"The reasoning effort of the next steps is now $level."
       case Line.Goal(GoalLine.Change(text)) => s"The goal of the session is now: $text"
       case Line.Goal(GoalLine.Off)          => "The goal loop is off."
-      case _                                => "The session took the command."
+      case Line.Strategy(Some(word))        =>
+        strategyNamed(word).fold(identity, name => s"The context strategy of the next steps is now $name.")
+      case _ => "The session took the command."

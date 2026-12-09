@@ -4,7 +4,7 @@ import dspy4s.adapters.ChatAdapter
 import dspy4s.core.contracts.{DspyError, RuntimeContext, RuntimeError}
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.harness.Secrets
-import dspy4s.harness.guest.JobStatus
+import dspy4s.harness.guest.{JobStatus, StrategyName}
 import dspy4s.harness.inspect.{Inspector, Served}
 import dspy4s.harness.host.{
   Behind,
@@ -232,7 +232,7 @@ object Cli:
                           start.options,
                           defaults.mode,
                           defaults.workAccess,
-                          defaults.workStrategy
+                          newStrategy(cli, defaults)
                         ).copy(model = start))
                       ))
                     // The journal files, not the catalog, give the sessions, so a session with no row still opens. A
@@ -258,6 +258,10 @@ object Cli:
                   // `--model` with a session that opens again: the same change as `/model NAME`.
                   if cli.session.nonEmpty || cli.controller then
                     cli.model.foreach(name => console.print(printable(switchTo(models, handle, name))))
+                    // `--strategy` with a session that opens again: the same change as `/strategy NAME`.
+                    cli.strategy.foreach(name =>
+                      strategyTo(handle, name).foreach(text => console.print(printable(text)))
+                    )
                   val client                                 = ClientFacts(cli.root, endpointOf(resolver), exchanges, cli.port, cli.noInspect)
                   def register(registered: Registered): Unit =
                     shown.set(() => registered.shown().state.config.model)
@@ -331,6 +335,20 @@ object Cli:
           case Some(None) => print(if now.model.isEmpty then "The session still has no model."
             else s"The session keeps ${now.fullName}.")
           case Some(Some(chosen)) => change(chosen.fullName)
+
+  /** The context strategy of a new session (CODE_HARNESS_CONTEXT.md, 8.1, rule 9): the strategy of `--strategy`, else
+    * the strategy of the settings.
+    */
+  private[cli] def newStrategy(cli: CliArgs, defaults: SessionDefaults): StrategyName =
+    cli.strategy.getOrElse(defaults.workStrategy)
+
+  /** `--strategy NAME` with a session that opens again (rule 9): the same change as `/strategy NAME`. The entry
+    * `StrategyChanged` shows the change, so this gives a text only for the strategy of the session or a refusal.
+    */
+  private[cli] def strategyTo(handle: SessionHandle, name: StrategyName): Option[String] =
+    noChange(Line.Strategy(Some(name.toString)), handle.state).orElse(
+      handle.run(Command.ChangeStrategy(name)).left.toOption.map(e => s"The session refused the command: ${e.words}")
+    )
 
   private[cli] def switchTo(models: ModelDesk, handle: SessionHandle, name: String): String =
     models.switch(name, handle.state.config.model) match
@@ -599,6 +617,7 @@ object Cli:
         case Line.Inspect(on)         => print(inspector.setEnabled(current.id, on))
         case Line.Effort(None)        => print(effortText(current.state, factsNow().choices))
         case Line.Goal(GoalLine.Show) => print(loopText(current.state))
+        case Line.Strategy(None)      => print(strategyText(current.state))
         // The model and the provider files (docs/code-harness/PROVIDERS.md, 6).
         case Line.Model(name)     => models.fold(print(NoFiles))(modelLine(_, current, name, console, print))
         case Line.Models(line)    => print(models.toRight(NoFiles).flatMap(_.models(line)).merge)
@@ -621,11 +640,13 @@ object Cli:
             case Left(error) => print(error)
             case Right(rows) => console.printRows(rows)
         case _ =>
-          // The person must see a refusal of `Close`, `Allow`, `StopJob`, `Effort` and `Goal`, so these wait for the commit.
+          // The person must see a refusal of `Close`, `Allow`, `StopJob`, `Effort`, `Goal` and `Strategy`, so these wait
+          // for the commit.
           val waits = script ||
             (parsed match
-              case Line.Close(_, _) | Line.Allow(_, _) | Line.StopJob(_) | Line.Effort(_) | Line.Goal(_) => true
-              case _                                                                                     => false)
+              case Line.Close(_, _) | Line.Allow(_, _) | Line.StopJob(_) | Line.Effort(_) | Line.Goal(_) |
+                  Line.Strategy(_) => true
+              case _ => false)
           // A command that would change nothing says so, and sends nothing (`noChange`).
           noChange(parsed, current.state) match
             case Some(text) => print(text)

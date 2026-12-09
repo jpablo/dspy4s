@@ -1073,6 +1073,71 @@ class WorkLaws extends munit.FunSuite:
     finally place.close()
   }
 
+  test(
+    "Work: a StrategyChanged applies to the next turn of a live session, and the builder of the memory tree makes " +
+      "summaries only while the session uses the tree"
+  ) {
+    // CODE_HARNESS_CONTEXT.md, 8.1, rule 9. A cell output of 700 characters gets a summary in the memory tree.
+    val long  = "y" * 700
+    val model = sessionModel(
+      policy("one", Some(s"""println("FAKE-OUT-ONE $long")""")),
+      policy("FAKE-ONE", None),
+      policy("FAKE-TWO", None),
+      policy("three", Some(s"""println("FAKE-OUT-THREE $long")""")),
+      policy("FAKE-THREE", None),
+      policy("FAKE-FOUR", None)
+    )
+    def summarized(mark: String): Boolean = summaryRequests(model).exists(_.contains(mark))
+    val place                             = Place()
+    try withRoot { root =>
+        val env = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, noTail))) { host =>
+          val handle = opened(
+            host,
+            id(1),
+            Some(WorkRuntime.config(place.root, "fake-model", noTail, strategy = StrategyName.Window))
+          )
+          // The memory reads of each turn, in order.
+          def reads: Vector[Vector[DerivationName]] =
+            val log    = entries(handle)
+            val starts = log.indices.filter(i => log(i) == Entry.TurnStarted) :+ log.size
+            starts.zip(starts.drop(1)).map((start, end) =>
+              log.slice(start, end).collect { case Entry.DerivedRead(derivation, _, _) => derivation }
+            ).toVector
+          def turn(request: String, count: Int): Unit =
+            assertEquals(handle.send(message(request)), Right(()))
+            assert(eventually(60)(outcomes(handle).size == count), entries(handle).toString)
+          def change(name: StrategyName): Unit =
+            assert(handle.run(Command.ChangeStrategy(name)).isRight)
+            assertEquals(handle.state.config.strategy, name)
+          turn("m1", 1)
+          change(StrategyName.MemoryTree)
+          turn("m2", 2)
+          // The builder of the tree starts at the first turn with the tree, and it makes the summary of turn 1.
+          assert(eventually(60)(summarized("FAKE-OUT-ONE")), summaryRequests(model).toString)
+          change(StrategyName.Window)
+          turn("m3", 3)
+          // A short wait gives a builder that does not stop the time to make the summary of turn 3.
+          Thread.sleep(500)
+          assert(!summarized("FAKE-OUT-THREE"), summaryRequests(model).toString)
+          change(StrategyName.MemoryTree)
+          turn("m4", 4)
+          assert(eventually(60)(summarized("FAKE-OUT-THREE")), summaryRequests(model).toString)
+          val memory = Vector(DerivationName.Memory)
+          assertEquals(reads, Vector(Vector.empty, memory, Vector.empty, memory))
+          assertEquals(
+            entries(handle).collect { case Entry.StrategyChanged(name) => name },
+            Vector(StrategyName.MemoryTree, StrategyName.Window, StrategyName.MemoryTree)
+          )
+        }
+        // A reopen keeps the strategy of the last change.
+        withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, noTail))) { host =>
+          assertEquals(opened(host, id(1), None).state.config.strategy, StrategyName.MemoryTree)
+        }
+      }
+    finally place.close()
+  }
+
   /** The checks of the law of `DerivedRead` for the session of `handle`, whose journals are in `root`. */
   private def checkReads(root: Path, model: RequestLm, handle: SessionHandle): Unit =
     assertEquals(handle.send(message("m1")), Right(()))
@@ -1633,6 +1698,34 @@ class WorkLaws extends munit.FunSuite:
             Vector((true, false), (false, true))
           )
         }
+      }
+    finally place.close()
+  }
+
+  test("Work: a reopen of a session with an override keeps a StrategyChanged, and an override of the strategy wins") {
+    // CODE_HARNESS_CONTEXT.md, 8.1, rule 9. An override of the steps gives the configuration a base (`inherited`).
+    val model = sessionModel()
+    val place = Place()
+    try withRoot { root =>
+        val env                                 = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        val base                                = WorkRuntime.config(place.root, "fake-model", limits, strategy = StrategyName.Window)
+        val store                               = SessionOverrideStore(root)
+        val steps                               = SessionOverrides(limits = Map("steps" -> 5))
+        def run(check: LocalHost => Unit): Unit =
+          withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, limits)))(check)
+        run { host =>
+          opened(host, id(1), Some(base)): Unit
+          assertEquals(store.save(id(1), "", steps), Right(()))
+        }
+        run { host =>
+          val handle = opened(host, id(1), None)
+          assert(handle.state.config.inherited.nonEmpty, handle.state.config.toString)
+          assert(handle.run(Command.ChangeStrategy(StrategyName.MemoryTree)).isRight)
+        }
+        run(host => assertEquals(opened(host, id(1), None).state.config.strategy, StrategyName.MemoryTree))
+        val revision = store.read(id(1)).fold(fail(_), identity).revision
+        assertEquals(store.save(id(1), revision, steps.copy(strategy = Some(StrategyName.PrefixSummary))), Right(()))
+        run(host => assertEquals(opened(host, id(1), None).state.config.strategy, StrategyName.PrefixSummary))
       }
     finally place.close()
   }

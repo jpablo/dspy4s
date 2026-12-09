@@ -910,7 +910,7 @@ class HarnessLaws extends FunSuite:
         _ => "FAKE-TASK",
         ApiText.of(none),
         Predict(leaf, name = Some("policy")),
-        Window,
+        Strategies.only(Window),
         journal,
         () => ScalaRepl(none, Bindings(JournalTurn(journal, () => 0L, zooms))),
         Recorder(journal),
@@ -946,7 +946,8 @@ class HarnessLaws extends FunSuite:
       def project(journal: Vector[Logged], d: Unit, budget: Int): Projection = Window.project(journal, (), budget)
       override def reads: Vector[(DerivationName, Long)]                     = Vector(DerivationName.Memory -> build.get)
     val journal = Support.journal()
-    Support.open(journal, Support.config(TurnKind.Chat))
+    // The configuration names the strategy, so the effects take it (CODE_HARNESS_CONTEXT.md, 8.1, rule 9).
+    Support.open(journal, Support.config(TurnKind.Chat).copy(strategy = StrategyName.MemoryTree))
     val zooms = ZoomSource()
     val none  = Mode(Access.None, Access.None, Access.None, Access.None, Access.None, Access.None, Access.None)
     val leaf  = Signature.derived[PolicyInput[String], PolicyStep]("policy", Harness.policyInstructions)
@@ -956,7 +957,7 @@ class HarnessLaws extends FunSuite:
         _ => "FAKE-TASK",
         ApiText.of(none),
         Predict(leaf, name = Some("policy")),
-        counting,
+        Strategies.only(counting),
         journal,
         () => ScalaRepl(none, Bindings(JournalTurn(journal, () => 0L, zooms))),
         Recorder(journal),
@@ -1014,7 +1015,7 @@ class HarnessLaws extends FunSuite:
         _ => current.get,
         ApiText.of(none),
         Predict(leaf, name = Some("policy")),
-        Window,
+        Strategies.only(Window),
         journal,
         () => ScalaRepl(none, Bindings(JournalTurn(journal, () => 0L, zooms))),
         Recorder(journal),

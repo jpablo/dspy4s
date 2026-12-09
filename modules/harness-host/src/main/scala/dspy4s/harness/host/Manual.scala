@@ -28,8 +28,8 @@ object Manual:
     */
   val usage
       : String = "Usage: dspy4s-harness [--root DIR] [--session ID | --controller | --resume [--all]] [--script]\n" +
-    "                      [--model NAME] [--no-memory-calls] [--cell-wall-minutes N] [--unattended-turns N]\n" +
-    "                      [--no-inspect] [--port N] [FOLDER]\n" +
+    "                      [--model NAME] [--strategy NAME] [--no-memory-calls] [--cell-wall-minutes N]\n" +
+    "                      [--unattended-turns N] [--no-inspect] [--port N] [FOLDER]\n" +
     "       dspy4s-harness [--root DIR] --list [--all] [FOLDER]\n" +
     "       dspy4s-harness [--root DIR] --inspect [--port N]\n" +
     "  --root DIR     the root of the host, by default ~/.dspy4s/harness\n" +
@@ -46,6 +46,9 @@ object Manual:
     "                 free port. When /inspect finds the port taken, it takes a free port\n" +
     "  --model NAME   the model of a new session for this run: a full name PROVIDER/MODEL or the id of an\n" +
     "                 enabled model. With --session or --resume, the client sends /model NAME after the open\n" +
+    "  --strategy NAME\n" +
+    "                 the context strategy of a new session for this run: Window, PrefixSummary or\n" +
+    "                 MemoryTree. With --session or --resume, the client sends /strategy NAME after the open\n" +
     "  --script       run one line at a time: each line waits for the end of the turn before it, and the end of\n" +
     "                 the input waits for the open turn\n" +
     "  --no-memory-calls\n" +
@@ -129,6 +132,8 @@ object Manual:
       "/show ID shows the cell ID or the call ID of the session in full.\n" +
       "/model shows the model of the session and the enabled models. /model NAME changes the model of the next steps " +
       "of the session. NAME is a full name PROVIDER/MODEL, or a model id that only one enabled model has.\n" +
+      "/strategy shows the context strategy of the session and what each strategy keeps. /strategy NAME changes " +
+      "the context strategy of the next steps: Window, PrefixSummary or MemoryTree.\n" +
       "/models lists the enabled models of each provider, and /models --all each known model with its state. " +
       "/models enable NAME... and /models disable NAME... change which models the person can pick. /models add " +
       "PROVIDER ID adds a model that the endpoint does not list. /models refresh [PROVIDER] reads the list of models " +
@@ -153,8 +158,9 @@ object Manual:
       "controller never ends.\n" +
       "/quit ends the client. The sessions stay open.\n" +
       "A cell runs some of these commands with command(line), and gets the text that the client shows. /status, " +
-      "/config, /jobs, /reasoning, /goal, /model, /models, /models --all and /providers show a state at once, for " +
-      "example println(command(\"/status\")). /reasoning LEVEL, /goal set TEXT, /goal off, /inspect [on|off], /model NAME and " +
+      "/config, /jobs, /reasoning, /goal, /model, /strategy, /models, /models --all and /providers show a state at " +
+      "once, for example println(command(\"/status\")). /reasoning LEVEL, /goal set TEXT, /goal off, " +
+      "/inspect [on|off], /model NAME, /strategy NAME and " +
       "/models with a word change something, so the call waits for the approval of the person: end the turn, and ask " +
       "the person to type /allow. The client checks a change first, so a change with an error, for example a name " +
       "that no provider knows, fails at once with the error, and the person does not approve it. Only the person " +

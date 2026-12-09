@@ -1470,8 +1470,8 @@ new = "Entry.GoalChecked(c)"
 name = "Mutant: the effects update the derived data at each step"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "if turn.isDefined && updatedFor == turn then"
-new = "if turn.isDefined && updatedFor == turn && updatedFor.isEmpty then"
+old = "case Some(last) if turn.isDefined && last.turn == turn =>"
+new = "case Some(last) if turn.isDefined && last.turn == turn && last.turn.isEmpty =>"
 
 [[mutant]]
 name = "Mutant: the first step of a turn records no read"
@@ -2153,3 +2153,33 @@ name = "Mutant: (files) the grep of LocalFiles searches the whole file"
 file = "Handlers.scala"
 old = "FileParts.grep(readable(path), path, pattern, max, from, to)"
 new = "FileParts.grep(readable(path), path, pattern, max, 1L, Long.MaxValue)"
+
+# ── The change of the context strategy (CODE_HARNESS_CONTEXT.md, 8.1, rule 9) ──
+
+[[mutant]]
+name = "Mutant: the effects keep the strategy of their last update"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "derived.filter(_.strategy.name == strategy.name) match"
+new = "derived match"
+
+[[mutant]]
+name = "Mutant: the effects use the strategy Window at each call"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "strategies.of(journal.state.config.strategy)"
+new = "strategies.of(dspy4s.harness.guest.StrategyName.Window)"
+
+[[mutant]]
+name = "Mutant: Strategies.only gives its strategy for each name"
+[[mutant.edit]]
+file = "Context.scala"
+old = "if name == strategy.name then Right(strategy)"
+new = "if strategy.name == strategy.name then Right(strategy)"
+
+[[mutant]]
+name = "Mutant: /strategy NAME is a view, so the model changes its strategy with no approval"
+[[mutant.edit]]
+file = "ClientCommand.scala"
+old = 'case List("/strategy", _)                                                                   => Kind.Change'
+new = 'case List("/strategy", _)                                                                   => Kind.View'

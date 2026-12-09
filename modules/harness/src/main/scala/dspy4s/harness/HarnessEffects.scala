@@ -16,34 +16,36 @@ import zio.blocks.schema.json.Json
 
 /** The effects of a turn of a harness (CODE_HARNESS_DESIGN.md, 4.6 and 9).
   *
-  *   - `callPolicy` updates the derived data of `strategy` at the first call of each turn (`project`, 7.2, choices 2
-  *     and 3), projects the log of `journal` into the budget of `limits`, spends one call of the budget that `budget`
-  *     gives (the budget of the program call, or of the turn of a work session), and calls `policy` with the task and
-  *     the API reference. The task is `task` of the same log, a typed value, so the task of a work session can change
-  *     with the debt of a report (8.6). The first call of the effects, and each call whose recorded fields differ from
-  *     the last record, commits a `PromptRecorded` first, with the text and the labeled parts of each formed field of
-  *     the policy input (docs/code-harness/PROMPT_PARTS.md, 4.3). These come from the view of the policy signature
-  *     (`recordedFields`), as the text of the request does (docs/signatures/PROMPT_FORMS.md, 7.8, H2), so the effects
-  *     never render the task themselves. A spent budget fails the call with a plain error, so the turn ends `Failed`
-  *     (8.2). With `top`, the call is a call of the top session (`Budget.spend`), and after it the budget keeps the
-  *     calls of the next steps of the turn (`Budget.keep`, `stepsAfter`). Else it is a call of a child
-  *     (`Budget.spendShared`). The status says when a step is the last one, and the code of a step that must answer
-  *     does not run. The call has the adapter of the context in a `PolicyAdapter`, so a reply with no text field gets a
-  *     step from the rules of `PolicyAdapter.values`. A marker at the end of a line, after other text, starts its
-  *     field, and a near-marker, for example `[[ ## completed ##]]`, counts as the exact marker of its name
-  *     (`PolicyAdapter.apart`). The `PolicyAdapter` has no fallback, so a call makes one model call. A reply that did
-  *     not parse after these rules gives an `UnparsedReply`: the message of the parse error and the start of the reply
-  *     (`unparsed`, 9). The code of a step is a `Code["scala"]` (docs/signatures/PROMPT_FORMS.md, 7.9): its read takes
-  *     the body of a fence, and a null text is no code. An empty code, for example an empty fence, is no cell
-  *     (`PolicyStep.cell`). So `Acted` holds the code with no fence. The trace of the call goes to the
-  *     `RuntimeContext`, so an optimizer sees it. The call of `policy` runs through `runner`, so a work session can cut
-  *     it (10.3). After the update, `zooms` gets the reader `strategy.zoom` of the new derived data, so `zoom` of a
-  *     cell reads it (7.1). After the projection, `progress` gets its size and the budget, so a client shows them
-  *     (10.6). With `drafts`, the call streams: each model call of the policy writes its draft there while it runs, and
-  *     the draft goes away at the end of the call (CLI_SCREEN.md, 13). The stream is a preview, so the step is the same
-  *     as with no `drafts`. Each call has the options of the model of the session in the state of the journal, so a
-  *     `ModelChanged` of this activation applies to the next call (CLI_SCREEN.md, 14.4). At the end of the call,
-  *     `progress` gets the prompt and completion tokens of its last model call, when the reply had a usage.
+  *   - `callPolicy` takes from `strategies` the strategy of the configuration of the session in the state of `journal`.
+  *     It updates the derived data of the strategy at the first call of each turn (`project`, 7.2, choices 2 and 3),
+  *     and at the first call after a `StrategyChanged` (CODE_HARNESS_CONTEXT.md, 8.1, rule 9). It projects the log of
+  *     `journal` into the budget of `limits`, spends one call of the budget that `budget` gives (the budget of the
+  *     program call, or of the turn of a work session), and calls `policy` with the task and the API reference. The
+  *     task is `task` of the same log, a typed value, so the task of a work session can change with the debt of a
+  *     report (8.6). The first call of the effects, and each call whose recorded fields differ from the last record,
+  *     commits a `PromptRecorded` first, with the text and the labeled parts of each formed field of the policy input
+  *     (docs/code-harness/PROMPT_PARTS.md, 4.3). These come from the view of the policy signature (`recordedFields`),
+  *     as the text of the request does (docs/signatures/PROMPT_FORMS.md, 7.8, H2), so the effects never render the task
+  *     themselves. A spent budget fails the call with a plain error, so the turn ends `Failed` (8.2). With `top`, the
+  *     call is a call of the top session (`Budget.spend`), and after it the budget keeps the calls of the next steps of
+  *     the turn (`Budget.keep`, `stepsAfter`). Else it is a call of a child (`Budget.spendShared`). The status says
+  *     when a step is the last one, and the code of a step that must answer does not run. The call has the adapter of
+  *     the context in a `PolicyAdapter`, so a reply with no text field gets a step from the rules of
+  *     `PolicyAdapter.values`. A marker at the end of a line, after other text, starts its field, and a near-marker,
+  *     for example `[[ ## completed ##]]`, counts as the exact marker of its name (`PolicyAdapter.apart`). The
+  *     `PolicyAdapter` has no fallback, so a call makes one model call. A reply that did not parse after these rules
+  *     gives an `UnparsedReply`: the message of the parse error and the start of the reply (`unparsed`, 9). The code of
+  *     a step is a `Code["scala"]` (docs/signatures/PROMPT_FORMS.md, 7.9): its read takes the body of a fence, and a
+  *     null text is no code. An empty code, for example an empty fence, is no cell (`PolicyStep.cell`). So `Acted`
+  *     holds the code with no fence. The trace of the call goes to the `RuntimeContext`, so an optimizer sees it. The
+  *     call of `policy` runs through `runner`, so a work session can cut it (10.3). After the update, `zooms` gets the
+  *     reader `strategy.zoom` of the new derived data, so `zoom` of a cell reads it (7.1). After the projection,
+  *     `progress` gets its size and the budget, so a client shows them (10.6). With `drafts`, the call streams: each
+  *     model call of the policy writes its draft there while it runs, and the draft goes away at the end of the call
+  *     (CLI_SCREEN.md, 13). The stream is a preview, so the step is the same as with no `drafts`. Each call has the
+  *     options of the model of the session in the state of the journal, so a `ModelChanged` of this activation applies
+  *     to the next call (CLI_SCREEN.md, 14.4). At the end of the call, `progress` gets the prompt and completion tokens
+  *     of its last model call, when the reply had a usage.
   *   - `runCell` starts the calls of the cell in `recorder`, takes the snapshot of the store, and runs the code in the
   *     current REPL. The writes of the store go into the result only when the cell completes. The output in the journal
   *     is `CellRun.text`, the text that the MCP server also shows (6): the hints of a compile error, and a note of a
@@ -64,28 +66,31 @@ import zio.blocks.schema.json.Json
   * new REPL cannot start, its exception goes on to the caller.
   */
 final class HarnessEffects[T](
-    task     : Vector[Logged] => T,
-    reference: ApiText,
-    policy   : Predict[PolicyInput[T], PolicyStep],
-    strategy : ContextStrategy,
-    journal  : Journal,
-    newRepl  : () => ScalaRepl,
-    recorder : Recorder,
-    store    : SnapshotStore,
-    limits   : HarnessLimits,
-    budget   : () => Budget,
-    host     : Option[HostThreads],
-    runner   : PolicyRunner                              = PolicyRunner.Direct,
-    zooms    : ZoomSource                                = ZoomSource(),
-    progress : MemoryProgress                            = MemoryProgress.none,
-    drafts   : Option[Drafts]                            = None,
-    goalLeaf : Option[Predict[GoalQuestion, GoalAnswer]] = None,
-    top      : Boolean                                   = true
+    task      : Vector[Logged] => T,
+    reference : ApiText,
+    policy    : Predict[PolicyInput[T], PolicyStep],
+    strategies: Strategies,
+    journal   : Journal,
+    newRepl   : () => ScalaRepl,
+    recorder  : Recorder,
+    store     : SnapshotStore,
+    limits    : HarnessLimits,
+    budget    : () => Budget,
+    host      : Option[HostThreads],
+    runner    : PolicyRunner                              = PolicyRunner.Direct,
+    zooms     : ZoomSource                                = ZoomSource(),
+    progress  : MemoryProgress                            = MemoryProgress.none,
+    drafts    : Option[Drafts]                            = None,
+    goalLeaf  : Option[Predict[GoalQuestion, GoalAnswer]] = None,
+    top       : Boolean                                   = true
 )(using RuntimeContext)
     extends TurnEffects:
 
-  private var derived: strategy.D = strategy.empty
-  private var repl: ScalaRepl     = newRepl()
+  /** The derived data of the strategy of the last update, or none before the first update. A change of the strategy
+    * starts the data of the new strategy from its empty value.
+    */
+  private var derived: Option[Derived] = None
+  private var repl: ScalaRepl          = newRepl()
 
   /** The fields of the last `PromptRecorded` that these effects committed, or none before the first one. */
   private var recorded: Option[Vector[PromptField]] = None
@@ -106,38 +111,42 @@ final class HarnessEffects[T](
   /** The context of a call of the goal leaf: the context of the effects, with the adapter in a `MarkerAdapter` (9). */
   private val goalContext: RuntimeContext = MarkerAdapter.leafContext(summon[RuntimeContext])
 
-  /** The seq of the `TurnStarted` of the turn of the last update, so the derived data stays the same for the whole turn
-    * (7.2, choice 2).
+  /** The projection for this step, with its strategy. The first step of a turn updates the derived data and records the
+    * build and the nodes selected for the memory field. The later steps project from the same derived data, so it stays
+    * the same for the whole turn (7.2, choice 2). A step after a `StrategyChanged` updates the data of the new strategy
+    * (CODE_HARNESS_CONTEXT.md, 8.1, rule 9).
     */
-  private var updatedFor: Option[Long] = None
-
-  /** The projection for this step. The first step updates the derived data and records the build and the nodes selected
-    * for the memory field. The later steps project from the same derived data.
-    */
-  private def project(log: Vector[Logged]): Either[String, Projection] =
+  private def project(log: Vector[Logged]): Either[String, (ContextStrategy, Projection)] =
     val turn = HarnessEffects.turnStart(log)
-    if turn.isDefined && updatedFor == turn then Right(strategy.project(log, derived, limits.budget))
-    else
-      strategy.update(log, derived).left.map(_.message).map { data =>
-        derived = data
-        updatedFor = turn
-        zooms.setReader(ref => strategy.zoom(data, ref))
-        zooms.setLog(MemoryLog.messages(log))
-        val view  = strategy.project(log, data, limits.budget)
-        val reads = strategy.reads.map { (derivation, build) =>
-          val refs = if derivation == DerivationName.Memory then view.memoryNodes.map(_.map(_.ref)) else None
-          Entry.DerivedRead(derivation, build, refs): Entry.DerivedRead
-        }
-        if reads.nonEmpty then
-          journal.state.asPolicy.flatMap(t => Running.of(t)).foreach(policy =>
-            journal.commit(notes(policy, reads)*): Unit
-          )
-        view
+    strategies.of(journal.state.config.strategy).flatMap { strategy =>
+      derived.filter(_.strategy.name == strategy.name) match
+        case Some(last) if turn.isDefined && last.turn == turn =>
+          Right((last.strategy, last.strategy.project(log, last.data, limits.budget)))
+        case last => update(log, turn, last.getOrElse(Derived(strategy))).map(view => (strategy, view))
+    }
+
+  /** Updates the data of `last` for the turn `turn`, and gives the projection of the new data. */
+  private def update(log: Vector[Logged], turn: Option[Long], last: Derived): Either[String, Projection] =
+    val strategy: last.strategy.type = last.strategy
+    strategy.update(log, last.data).left.map(_.message).map { data =>
+      derived = Some(last.next(data, turn))
+      zooms.setReader(ref => strategy.zoom(data, ref))
+      zooms.setLog(MemoryLog.messages(log))
+      val view  = strategy.project(log, data, limits.budget)
+      val reads = strategy.reads.map { (derivation, build) =>
+        val refs = if derivation == DerivationName.Memory then view.memoryNodes.map(_.map(_.ref)) else None
+        Entry.DerivedRead(derivation, build, refs): Entry.DerivedRead
       }
+      if reads.nonEmpty then
+        journal.state.asPolicy.flatMap(t => Running.of(t)).foreach(policy =>
+          journal.commit(notes(policy, reads)*): Unit
+        )
+      view
+    }
 
   def callPolicy(mustAnswer: Boolean): Either[String | UnparsedReply, PolicyReply] =
     val log = journal.log
-    project(log).flatMap { view =>
+    project(log).flatMap { (strategy, view) =>
       progress.projected(view.size, strategy.maxSize(limits.budget))
       val input =
         PolicyInput(task(log), reference, view.memory, view.userRequest, view.status, view.observation, view.history)
@@ -235,6 +244,28 @@ final class HarnessEffects[T](
     val defined = if run.outcome == CellOutcome.Ok then topLevelNames(code).distinct else Vector.empty
     val earlier = lostNames(journal.log).map(_._1).distinct.filterNot(defined.contains)
     HarnessEffects.restartNote(reason, earlier ++ defined, run.outcome)
+
+/** The derived data `data` of `strategy`, with `turn`, the seq of the `TurnStarted` of the turn of its last update. The
+  * type of `data` is the type of the data of `strategy`, so the effects give each strategy only its own data.
+  */
+private[harness] sealed trait Derived:
+  val strategy: ContextStrategy
+  val data: strategy.D
+  val turn: Option[Long]
+
+  /** The data `fresh` of the same strategy, after an update for the turn `at`. */
+  def next(fresh: strategy.D, at: Option[Long]): Derived = Derived.of(strategy)(fresh, at)
+
+private[harness] object Derived:
+
+  /** The empty data of `strategy`, before its first update. */
+  def apply(strategy: ContextStrategy): Derived = of(strategy)(strategy.empty, None)
+
+  def of(s: ContextStrategy)(d: s.D, at: Option[Long]): Derived =
+    new Derived:
+      val strategy: s.type = s
+      val data: s.D        = d
+      val turn             = at
 
 object HarnessEffects:
 

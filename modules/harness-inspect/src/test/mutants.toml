@@ -1998,3 +1998,12 @@ name = "Mutant: (children) a policy call of a child is a model part of the step 
 file = "Prompt.scala"
 old = "x.predictor.contains(\"policy\") && x.probe.isEmpty && x.child.isEmpty"
 new = "x.predictor.contains(\"policy\") && x.probe.isEmpty"
+
+# ── The context strategy (CODE_HARNESS_CONTEXT.md, 8.1, rule 9) ──
+
+[[mutant]]
+name = "Mutant: the configuration page reads no StrategyChanged"
+[[mutant.edit]]
+file = "SessionConfigPage.scala"
+old = "Vector(\"ModelChanged\", \"StrategyChanged\", \"GoalChanged\")"
+new = "Vector(\"ModelChanged\", \"GoalChanged\")"

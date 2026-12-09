@@ -6,6 +6,7 @@ import munit.ScalaCheckSuite
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 import zio.blocks.schema.Schema
+import dspy4s.harness.guest.StrategyName
 import zio.blocks.schema.json.Json
 
 import Fixtures.*
@@ -26,6 +27,24 @@ class StateLaws extends ScalaCheckSuite:
       val after = evolved(s, Logged(s.nextSeq, meta, Entry.ModelChanged(model)))
       assertEquals(after, s.edit(nextSeq = s.nextSeq + 1, config = s.config.copy(model = model)))
     }
+  }
+
+  property("Strategy: a StrategyChanged changes only the strategy of the configuration, at each place of a run") {
+    // The next update of the projection uses this strategy (CODE_HARNESS_CONTEXT.md, 8.1, rule 9).
+    forAll(states.suchThat(!_.closed), Gen.oneOf(StrategyName.values.toSeq)) { (s, strategy) =>
+      val after = evolved(s, Logged(s.nextSeq, meta, Entry.StrategyChanged(strategy)))
+      assertEquals(after, s.edit(nextSeq = s.nextSeq + 1, config = s.config.copy(strategy = strategy)))
+    }
+  }
+
+  test("Strategy: a StrategyChanged also changes the strategy of the base of the overrides, so the baseline keeps it") {
+    // A reopen starts from `baseline`, so a session with an override keeps the change, as after a `ModelChanged`.
+    val inherited = SessionBase(idle.config.steps, idle.config.mode, StrategyName.Window, idle.config.model)
+    val s         = idle.edit(config = idle.config.copy(strategy = StrategyName.Window, inherited = Some(inherited)))
+    val after     = evolved(s, Logged(s.nextSeq, meta, Entry.StrategyChanged(StrategyName.MemoryTree)))
+    assertEquals(after.config.strategy, StrategyName.MemoryTree)
+    assertEquals(after.config.baseline.strategy, StrategyName.MemoryTree)
+    assertEquals(after.config.inherited.map(_.copy(strategy = StrategyName.Window)), Some(inherited))
   }
 
   property("Fold: state is the fold of evolve from the initial state") {

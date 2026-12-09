@@ -1,5 +1,7 @@
 package dspy4s.harness.kernel
 
+import dspy4s.harness.guest.SessionSchemas.given
+import dspy4s.harness.guest.StrategyName
 import zio.blocks.schema.Schema
 import zio.blocks.schema.json.Json
 
@@ -192,9 +194,10 @@ enum LoopEnd derives Schema, CanEqual:
   * Step ::= StepStarted ( DerivedRead | PromptRecorded )* [ Acted [ Cell ] | Unparsed ]
   * Cell ::= ( EffectStarted | EffectDone )* Observed
   * }}}
-  * `Input`, `StopRequested`, `JobsStopRequested`, `JobEnded`, `Granted`, `ScopeRecorded`, `ModelChanged` and the
-  * entries of the goal loop (`GoalChanged`, `GoalLoopStarted`, `GoalChecked` and `GoalLoopEnded`, 8.5) can occur at any
-  * place. `Releasing` occurs only with no open turn, and each `Released` comes after it (8.7):
+  * `Input`, `StopRequested`, `JobsStopRequested`, `JobEnded`, `Granted`, `ScopeRecorded`, `ModelChanged`,
+  * `StrategyChanged` and the entries of the goal loop (`GoalChanged`, `GoalLoopStarted`, `GoalChecked` and
+  * `GoalLoopEnded`, 8.5) can occur at any place. `Releasing` occurs only with no open turn, and each `Released` comes
+  * after it (8.7):
   * {{{
   * Release ::= Releasing JobsStopRequested? Released* Ended
   * }}}
@@ -256,6 +259,12 @@ enum Entry derives Schema, CanEqual:
     * it in the configuration, so the next call to the policy and a reopen use it.
     */
   case ModelChanged(model: ModelChoice)
+
+  /** A person changed the context strategy of the session (CODE_HARNESS_CONTEXT.md, 8.1, rule 9). The fold puts it in
+    * the configuration, as `ModelChanged` does with the model, so the next update of the projection and a reopen use
+    * it. Each strategy derives its data from the journal, so the change loses no text.
+    */
+  case StrategyChanged(strategy: StrategyName)
 
   /** The end of a job (10.3). The host commits it at the end of each job, also with no `report`, so a later host gives
     * the status of the job and not `Lost`. The fold puts the end in the record of the job.

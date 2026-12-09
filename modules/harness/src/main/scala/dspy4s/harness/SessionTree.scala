@@ -153,7 +153,7 @@ final class SessionTree(
         _ => task,
         ApiText.of(config.mode),
         policy,
-        strategyAt(depth),
+        Strategies.only(strategyAt(depth)),
         journal,
         newRepl,
         recorder,

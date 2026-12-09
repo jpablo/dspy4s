@@ -150,6 +150,7 @@ private def rawText(logged: Logged, reasoning: ReasoningView): Option[String] =
     case Entry.Ended(outcome, reason)                         => Some(outcome.report(reason))
     case Entry.ModelChanged(model)                            => Some(changedText(model))
     case Entry.GoalChanged(goal)                              => Some(s"The goal of the session: $goal")
+    case Entry.StrategyChanged(name)                          => Some(strategyChangedText(name))
     case Entry.GoalLoopStarted(limit)                         => Some(loopStartText(limit))
     case Entry.GoalLoopEnded(why)                             => Some(why.report)
     case Entry.ReasoningProved(proof)                         => Some(proof.words)

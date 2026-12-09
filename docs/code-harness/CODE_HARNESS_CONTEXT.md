@@ -365,7 +365,8 @@ prefix summary makes no summary call before the trigger.
    same journal, so a change loses no text. The choice of 2026-12-08 gives the names, in the form of `--model` and
    `/model`: the flag `--strategy NAME`, the command `/strategy NAME` and the entry `StrategyChanged`. The settings
    of the client and the override file of a session (the inspector, 8640fdaa) already give the strategy of a new
-   session and of a session at its next activation. The flag, the command and the entry are not built.
+   session and of a session at its next activation. The flag, the command and the entry are built (2026-12-08, see
+   "The build of rule 9" at the end of 8.4).
 
 The size of the tail has a cost on each side. A larger tail keeps more detail in the prompt and costs more input
 tokens. A smaller tail gives the next turns more room and can cause more `zoom` calls. The tests measure the right
@@ -530,6 +531,7 @@ These points differ from the rules of 8.1:
 - The limit of the tail still keeps the room of the view of the memory tree (100,117 characters), which this
   strategy does not use.
 - The retry after an overflow error (rule 8), and a change of the strategy in a live session (rule 9), are not built.
+  Rule 9 was built later, on 2026-12-08 ("The build of rule 9" below).
 
 **The live check of step 3 (2026-12-08).** Case 3 of 8.3 ran 5 times with `openai/gpt-6.1-terra` at low reasoning
 effort, from the same copy of the journal, with the strategy of entry 0 set to `PrefixSummary`. A window of 75,090
@@ -601,7 +603,34 @@ has the same token limit, so the provider cuts it too. After this check, `Marker
    `WorkRuntime.config` are `PrefixSummary`. The settings of the person changed from `Window` to `PrefixSummary` too.
    The laws of the memory tree name the memory tree in their configuration.
 2. Rule 9 gets the flag `--strategy NAME`, the command `/strategy NAME` and the entry `StrategyChanged`, as `--model`,
-   `/model` and `ModelChanged` do for the model. These are not built.
+   `/model` and `ModelChanged` do for the model. These are built.
 
 The replay of the memory study had the lines and one `zoom` call: 16,171 input tokens in two policy calls, and 5.58
 seconds. That replay had another question, which named `zoom`. The baseline with the question of 8.3 is open.
+
+**The build of rule 9 (2026-12-08).** The parts of the build:
+
+- The kernel has the command `ChangeStrategy` and the entry `StrategyChanged`. Their rule is the rule of the model:
+  the command gives the entry in an open session, also during a turn and a release. The strategy of the session gives
+  no entry, and a session that has ended gives `SessionClosed`. A `Commit` of the entry is refused. The fold puts the
+  strategy in the configuration and in the base of the overrides (`SessionConfig.withStrategy`), so a reopen keeps
+  it, also in a session with an override.
+- `HarnessEffects` takes a `Strategies`, the strategy of each name, and not one strategy. At each policy call it uses
+  the strategy of the configuration of the session in the state of the journal. A step after a `StrategyChanged`
+  updates the data of the new strategy, also in the middle of a turn. With no change, the data stays the same for the
+  whole turn (7.2, choice 2). A change starts the new strategy from its empty data, and the update derives it from the
+  journal. The summaries of the prefix summary stay in the store of the strategy, so a change back finds them.
+- A work session starts each strategy at its first use (`ActivationStrategies`). The memory tree starts its builder
+  then, and the builder makes summaries only while the configuration names the memory tree. The close of the
+  activation ends the builders and closes the store of the lines that a strategy opened. A child of `rlm` has one
+  strategy (`Strategies.only`), and another name fails the call with a plain error.
+- The flag `--strategy NAME` gives the strategy of a new session in place of the settings. With `--session`,
+  `--resume` or `--controller`, the client sends `/strategy NAME` after the open. The names are `Window`,
+  `PrefixSummary` and `MemoryTree`, in any case.
+- `/strategy` shows the strategy of the session and what each strategy keeps. `/strategy NAME` sends
+  `ChangeStrategy`, and the line of the entry says that the next step uses the new strategy. A cell can run
+  `/strategy` as a view and `/strategy NAME` as a change, so the guard of a work session asks the person first, as for
+  `/model NAME`.
+- The inspector shows the entry, and the configuration page folds it with `ModelChanged` and `GoalChanged`.
+- The override file of a session still applies at the next activation. When it names a strategy, that strategy wins
+  over the last `StrategyChanged` at a reopen, as an override of the model does.

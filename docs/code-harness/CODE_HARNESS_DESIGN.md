@@ -120,6 +120,7 @@ enum Entry derives Schema:
   case TurnEnded(outcome: TurnOutcome)
   case Ended(outcome: SessionOutcome, reason: String)
   case ModelChanged(model: ModelChoice)                        // a person changed the model (CLI_SCREEN.md, 14)
+  case StrategyChanged(strategy: StrategyName)                 // a person changed the context strategy (CONTEXT, 8.1)
   case JobEnded(job: EffectId, end: JobEnd)                    // the end of a job, from its host (10.3)
   case Unparsed(error: String, start: String)                  // a reply that did not parse: the LM outcome (9)
 
@@ -139,7 +140,7 @@ enum TurnOutcome derives Schema:
 ```
 
 The entries of one turn form a small language. `Input`, `StopRequested`, `JobsStopRequested`, `JobEnded`, `Granted`,
-`ScopeRecorded` and `ModelChanged` can occur at any place:
+`ScopeRecorded`, `ModelChanged` and `StrategyChanged` can occur at any place:
 
 ```text
 Turn  ::= TurnStarted Step* TurnEnded
@@ -328,6 +329,7 @@ def react(s: SessionState): Vector[Move[Life]]   // the end of a loop at its lim
 | `Grant` with no pending call | `Granted` |
 | `Close` | `Ended`, only with no open turn |
 | `ChangeModel` | `ModelChanged`, also in a turn. With the model of the session, nothing. A session that has ended gives the rejection `SessionClosed`. The fold puts the model in the configuration, so the next call to the policy and a reopen use it (CLI_SCREEN.md, 14.4). |
+| `ChangeStrategy` | `StrategyChanged`, also in a turn. With the strategy of the session, nothing. A session that has ended gives the rejection `SessionClosed`. The fold puts the strategy in the configuration and in the base of the overrides, so the next call to the policy and a reopen use it (CODE_HARNESS_CONTEXT.md, 8.1, rule 9). |
 | `RecordJobEnd` | `JobEnded`, also with no open turn and in a release (10.3). For a job with an end, or a job that the session does not have, nothing. A session that has ended gives the rejection `SessionClosed`. |
 
 After the entries of each command, `decide` adds the moves of `react`: the state alone asks for them. With no open
@@ -338,8 +340,8 @@ and no command adds `TurnStarted` by itself.
 The rules for `Commit`:
 
 - A writer makes its moves with the public transitions of `Moves`. A `Commit` gives only the entries of the work of a
-  turn and of a release, and `ScopeRecorded`. `ModelChanged` and `JobEnded`, for example, come only from `ChangeModel`
-  and `RecordJobEnd`.
+  turn and of a release, and `ScopeRecorded`. `ModelChanged`, `StrategyChanged` and `JobEnded`, for example, come only
+  from `ChangeModel`, `ChangeStrategy` and `RecordJobEnd`.
 - A move was legal at the state that its writer read. The journal checks each entry again at its state now, because a
   message or a stop can come after the read.
 - After `StopRequested`, only outcomes can commit: `EffectDone`, `Observed` and `TurnEnded`.

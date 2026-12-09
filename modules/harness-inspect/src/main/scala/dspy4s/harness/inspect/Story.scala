@@ -561,7 +561,9 @@ object Story:
           case Entry.Activated(_, config) =>
             val title = if row.seq == 0L then "Session started" else "Session opened again"
             Some((title, s"$minute · ${model(config.model)} · ${modeName(config.mode)} · ${config.steps} steps a turn"))
-          case Entry.ModelChanged(choice)   => Some(("Model", s"$minute · ${model(choice)}"))
+          case Entry.ModelChanged(choice)  => Some(("Model", s"$minute · ${model(choice)}"))
+          case Entry.StrategyChanged(name) =>
+            Some(("Context strategy", s"$minute · ${ConfigFields.strategyLabel(name)}"))
           case Entry.GoalChanged(goal)      => Some(("Goal", s"$minute · $goal"))
           case Entry.GoalLoopStarted(limit) => Some(("Goal loop", s"$minute · at most $limit turns with no person"))
           case Entry.GoalChecked(check)     =>

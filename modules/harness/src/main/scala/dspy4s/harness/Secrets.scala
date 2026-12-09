@@ -89,10 +89,12 @@ final class Secrets private (initial: Map[String, String]) derives CanEqual:
         case Entry.Ended(outcome, reason)             => Entry.Ended(session(outcome), maskText(reason))
         case Entry.TurnStarted | Entry.StepStarted(_) => entry
         case Entry.JobEnded(_, _)                     => entry
-        case Entry.ModelChanged(model)                => Entry.ModelChanged(model.copy(options = fields(model.options)))
-        case Entry.GoalChanged(goal)                  => Entry.GoalChanged(maskText(goal))
-        case Entry.GoalLoopStarted(_)                 => entry
-        case Entry.GoalChecked(c)                     =>
+        // The name of a strategy holds no secret.
+        case Entry.StrategyChanged(_)  => entry
+        case Entry.ModelChanged(model) => Entry.ModelChanged(model.copy(options = fields(model.options)))
+        case Entry.GoalChanged(goal)   => Entry.GoalChanged(maskText(goal))
+        case Entry.GoalLoopStarted(_)  => entry
+        case Entry.GoalChecked(c)      =>
           Entry.GoalChecked(c.copy(reason = maskText(c.reason), blocker = maskText(c.blocker)))
         case Entry.GoalLoopEnded(why) => Entry.GoalLoopEnded(loopEnd(why))
         // The memory references are node numbers.

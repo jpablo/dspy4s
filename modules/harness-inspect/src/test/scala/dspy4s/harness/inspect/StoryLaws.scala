@@ -299,7 +299,11 @@ class StoryLaws extends ScalaCheckSuite:
   ) {
     val effort  = Map("reasoning_effort" -> Json.String("high"))
     val entries = turn ++
-      Vector(Entry.ScopeRecorded("FAKE-HEAD", clean = true), Entry.ModelChanged(ModelChoice("FAKE-MODEL", effort)))
+      Vector(
+        Entry.ScopeRecorded("FAKE-HEAD", clean = true),
+        Entry.ModelChanged(ModelChoice("FAKE-MODEL", effort)),
+        Entry.StrategyChanged(dspy4s.harness.guest.StrategyName.PrefixSummary)
+      )
     val html    = Story.html(SessionId("fake-session-1"), Story.of(rowsOf(entries), calls), Start)
     val started = sectionOf(html, 0L)
     assert(started.contains("""<div class="ev c-only"><span><b>Session started</b> """), started)
@@ -310,6 +314,11 @@ class StoryLaws extends ScalaCheckSuite:
     assert(scope.startsWith("""<section class="item other quiet""""), scope)
     assert(!scope.contains("c-only"), scope)
     assert(sectionOf(html, 12L).contains("<b>Model</b> ") && html.contains(" · FAKE-MODEL · effort high</span>"), html)
+    val strategy = sectionOf(html, 13L)
+    assert(
+      strategy.contains("<b>Context strategy</b> ") && strategy.contains(" · Recent turns and one summary"),
+      strategy
+    )
   }
 
   test("Story L26: the code of a cell in the trajectory has the colors of Scala") {

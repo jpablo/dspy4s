@@ -762,10 +762,13 @@ class InspectorLaws extends ScalaCheckSuite:
 
   test("Inspect: the session configuration shows journal settings and saves only session overrides") {
     withRoot { root =>
-      val id     = SessionId("session-config")
-      val choice = ModelChoice("newer-model", Map("reasoning_effort" -> Json.String("low")), "fixture")
-      val entry  = Entry.Activated(Versions("3.10.0", "1"), Support.config(TurnKind.Chat, 3))
-      journal(root, id, Vector(entry, Entry.ModelChanged(choice), Entry.GoalChanged("Latest goal."))): Unit
+      val id      = SessionId("session-config")
+      val choice  = ModelChoice("newer-model", Map("reasoning_effort" -> Json.String("low")), "fixture")
+      val entry   = Entry.Activated(Versions("3.10.0", "1"), Support.config(TurnKind.Chat, 3))
+      val changes = Vector(Entry.ModelChanged(choice), Entry.GoalChanged("Latest goal."))
+      // The strategy of the configuration is Window, so the page must show the strategy of the change.
+      val strategy = Entry.StrategyChanged(StrategyName.MemoryTree)
+      journal(root, id, (entry +: changes) :+ strategy): Unit
       val before    = Files.readAllBytes(SessionFile.pathOf(root, id))
       val home      = root.resolve("home")
       val providers = ProviderStore.of(home)
@@ -780,6 +783,7 @@ class InspectorLaws extends ScalaCheckSuite:
         val (status, page) = get(inspector, path)
         assertEquals(status, 200)
         assert(page.contains("fixture/newer-model") && page.contains("Latest goal."), page)
+        assert(page.contains("Use session strategy (Memory tree)"), page)
         assert(get(inspector, s"/s/${id.value}")._2.contains(s"""href="$path">Configuration"""))
         val defaults = RuntimeLimit.values.map(limit => limit.key -> "").toMap
         val form     = formFields(page) ++ defaults ++ Map(
@@ -1391,6 +1395,7 @@ object InspectorLaws:
       for m <- text; v <- json(text) yield Entry.ModelChanged(ModelChoice(m, Map("reasoning_effort" -> v))),
       Gen.oneOf(Gen.choose(0, 255).map(JobEnd.Exited(_)), Gen.const(JobEnd.Stopped)).map(Entry.JobEnded(id, _)),
       text.map(Entry.GoalChanged(_)),
+      Gen.oneOf(StrategyName.values.toIndexedSeq).map(Entry.StrategyChanged(_)),
       Gen.choose(1, 500).map(Entry.GoalLoopStarted(_)),
       for r <- text; b <- text; m <- Gen.oneOf(true, false) yield Entry.GoalChecked(GoalCheck(m, r, b, same = !m)),
       Gen.oneOf(

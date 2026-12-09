@@ -50,6 +50,15 @@ class ClientCommandLaws extends munit.FunSuite:
       .foreach(personOnly)
   }
 
+  test(
+    "Commands: /strategy is a view, and /strategy NAME is a change, so the guard of a work session asks the person"
+  ) {
+    // CODE_HARNESS_CONTEXT.md, 8.1, rule 9.
+    assertEquals(ClientCommand.kindOf("/strategy"), Kind.View)
+    assertEquals(ClientCommand.kindOf("/strategy MemoryTree"), Kind.Change)
+    assertEquals(ClientCommand.kindOf("/strategy a b"), Kind.Unknown)
+  }
+
   test("Commands: the views, the changes, the commands of the person and the other lines") {
     Vector("/status", " /config ", "/jobs", "/reasoning", "/goal").foreach(line =>
       assertEquals(ClientCommand.kindOf(line), Kind.View, line)

@@ -44,7 +44,8 @@ object EntryViews:
           ) |
           Entry.Releasing(_) | Entry.Released(_) => 0
       case Entry.StepStarted(_) | Entry.StopRequested(_) | Entry.JobsStopRequested(_, _) | Entry.Granted(_, _, _) |
-          Entry.ScopeRecorded(_, _) | Entry.ModelChanged(_) | Entry.JobEnded(_, _) | Entry.GoalChanged(_) |
+          Entry.ScopeRecorded(_, _) | Entry.ModelChanged(_) | Entry.StrategyChanged(_) | Entry.JobEnded(_, _) |
+          Entry.GoalChanged(_) |
           Entry.GoalLoopStarted(_) | Entry.GoalChecked(_) | Entry.GoalLoopEnded(_) | Entry.ReasoningProved(_) => 1
       case Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | Entry.EffectDone(_, _) | Entry.Observed(_, _, _) |
           Entry.DerivedRead(_, _, _) | Entry.PromptRecorded(_) => 2
@@ -104,6 +105,9 @@ object EntryViews:
         paragraph(s"The scope is at $head, ${if clean then "with no change" else "with changes"}.")
       case Entry.ModelChanged(model) => paragraph("The model of the session changed. The next step uses it.") +
           facts(("model" -> model.fullName) +: model.options.toVector.sortBy(_._1).map((k, v) => k -> v.print)*)
+      case Entry.StrategyChanged(strategy) =>
+        paragraph("The context strategy of the session changed. The next step uses it.") +
+          facts("strategy" -> ConfigFields.strategyLabel(strategy))
       case Entry.Releasing(plan) => "<p>The release plan:</p><ul>" +
           plan.map(item => s"<li>${escape(ScalaText.line(item))}</li>").mkString + "</ul>"
       case Entry.Released(step)         => paragraph(ScalaText.line(step))
@@ -233,6 +237,7 @@ object EntryViews:
       case Entry.ScopeRecorded(sha, clean)        =>
         text(s"git head ${sha.take(12)} · ${if clean then "no change" else "with changes"}")
       case Entry.ModelChanged(model)                  => text(modelWords(model))
+      case Entry.StrategyChanged(strategy)            => text(ConfigFields.strategyLabel(strategy))
       case Entry.Releasing(plan)                      => text(Story.plural(plan.size.toLong, "step"))
       case Entry.Released(step)                       => text(ScalaText.line(step))
       case Entry.TurnEnded(outcome)                   => text(outcome.report)

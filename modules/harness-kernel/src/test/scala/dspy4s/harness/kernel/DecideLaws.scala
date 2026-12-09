@@ -5,6 +5,7 @@ import Moves.{recordProof, startCall}
 
 import munit.ScalaCheckSuite
 import org.scalacheck.Prop.forAll
+import dspy4s.harness.guest.StrategyName
 import zio.blocks.schema.json.Json
 
 import Fixtures.*
@@ -263,6 +264,31 @@ class DecideLaws extends ScalaCheckSuite:
   test("Decide table: a Commit of a ModelChanged is refused, because only ChangeModel gives it") {
     // A worker commits through `Commit`, and only a client changes the model.
     val changed = Entry.ModelChanged(withEffort("high"))
+    for s <- Vector(idle, inTurn) do assertEquals(checkedMove(s, changed).left.map(_.entry), Left(changed))
+  }
+
+  // The rule of the strategy (CODE_HARNESS_CONTEXT.md, 8.1, rule 9): a person changes it as the model.
+  private def other: StrategyName = StrategyName.PrefixSummary
+
+  test("Decide table: ChangeStrategy commits StrategyChanged with no turn, in a turn and in a cell") {
+    for s <- Vector(idle, inTurn, inCell) do
+      assertNotEquals(s.config.strategy, other)
+      assertEquals(decide(Command.ChangeStrategy(other), s), Right(Vector(Entry.StrategyChanged(other))))
+  }
+
+  test("Decide table: ChangeStrategy to a session that has ended commits nothing and gets SessionClosed") {
+    assertEquals(decide(Command.ChangeStrategy(other), ended), Left(Rejection.SessionClosed))
+  }
+
+  test("Decide table: ChangeStrategy with the strategy of the session commits nothing") {
+    assertEquals(decide(Command.ChangeStrategy(idle.config.strategy), idle), Right(Vector.empty))
+    val same = commit(idle, Vector(Entry.StrategyChanged(other)))
+    assertEquals(same.config.strategy, other)
+    assertEquals(decide(Command.ChangeStrategy(other), same), Right(Vector.empty))
+  }
+
+  test("Decide table: a Commit of a StrategyChanged is refused, because only ChangeStrategy gives it") {
+    val changed = Entry.StrategyChanged(other)
     for s <- Vector(idle, inTurn) do assertEquals(checkedMove(s, changed).left.map(_.entry), Left(changed))
   }
 

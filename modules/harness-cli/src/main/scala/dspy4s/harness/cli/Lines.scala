@@ -1,6 +1,7 @@
 package dspy4s.harness.cli
 
 import dspy4s.harness.host.jobName
+import dspy4s.harness.guest.StrategyName
 import dspy4s.harness.kernel.{Command, EffectId, GrantLifetime, GuardRule, JobSelector, RequestId, SessionId}
 import dspy4s.harness.kernel.{Position, SessionOutcome, SessionState}
 
@@ -57,6 +58,12 @@ enum Line derives CanEqual:
     * search finds, and the next step uses it.
     */
   case Model(name: Option[String])
+
+  /** `/strategy` and `/strategy NAME`: the context strategy of the session (CODE_HARNESS_CONTEXT.md, 8.1, rule 9). With
+    * no name, the client shows the strategy and what each strategy keeps (`strategyText`). With a name, it sends
+    * `ChangeStrategy` with the strategy of the name (`strategyNamed`), and the next step uses it.
+    */
+  case Strategy(name: Option[String])
 
   /** `/models` and its words: the lists of the models and the edits of the models in the provider files (6.2). */
   case Models(line: ModelsLine)
@@ -215,6 +222,8 @@ private def command(words: List[String]): Option[Line] =
     case List("/reasoning", level) => Some(Line.Effort(Some(level)))
     case List("/model")            => Some(Line.Model(None))
     case List("/model", name)      => Some(Line.Model(Some(name)))
+    case List("/strategy")         => Some(Line.Strategy(None))
+    case List("/strategy", name)   => Some(Line.Strategy(Some(name)))
     case "/models" :: rest         => models(rest).map(Line.Models(_))
     case "/providers" :: rest      => providers(rest).map(Line.Providers(_))
     case "/close" :: rest          => close(rest)
@@ -313,17 +322,19 @@ private def jobOf(word: String): Option[EffectId] =
   * this list parses.
   */
 val commandHelp: Vector[(String, String)] = Vector(
-  "/stop"                                               -> "stop the turn (Ctrl-C on an empty line does the same during a turn)",
-  "/stopall"                                            -> "stop the turn and each job of the turn",
-  "/allow [N] [once|turn|session]"                      -> "allow each pending call, or only the call N of the prompt and of /status",
-  "/jobs"                                               -> "list the jobs of the session",
-  "/stopjob ID"                                         -> "stop the job ID of /jobs, for example 12.0",
-  "/status"                                             -> "show the folder, the turn, the pending calls, the grants and the jobs",
-  "/config"                                             -> "show the settings: the model, the mode, the guard, the limits and the sandbox",
-  "/reasoning-display [off|line|short|full]"            -> "show or set how much of the reasoning of a step the client shows",
-  "/reasoning [LEVEL]"                                  -> "show the reasoning effort and its levels, or set the reasoning effort of the next steps",
-  "/show ID"                                            -> "show the cell ID or the call ID of the session in full, for example 12 or 12.0",
-  "/model [NAME]"                                       -> "show the model of the session and the enabled models, or change the model of the next steps",
+  "/stop"                                    -> "stop the turn (Ctrl-C on an empty line does the same during a turn)",
+  "/stopall"                                 -> "stop the turn and each job of the turn",
+  "/allow [N] [once|turn|session]"           -> "allow each pending call, or only the call N of the prompt and of /status",
+  "/jobs"                                    -> "list the jobs of the session",
+  "/stopjob ID"                              -> "stop the job ID of /jobs, for example 12.0",
+  "/status"                                  -> "show the folder, the turn, the pending calls, the grants and the jobs",
+  "/config"                                  -> "show the settings: the model, the mode, the guard, the limits and the sandbox",
+  "/reasoning-display [off|line|short|full]" -> "show or set how much of the reasoning of a step the client shows",
+  "/reasoning [LEVEL]"                       -> "show the reasoning effort and its levels, or set the reasoning effort of the next steps",
+  "/show ID"                                 -> "show the cell ID or the call ID of the session in full, for example 12 or 12.0",
+  "/model [NAME]"                            -> "show the model of the session and the enabled models, or change the model of the next steps",
+  "/strategy [NAME]"                         ->
+    "show the context strategy of the session and the strategies, or change the strategy of the next steps",
   "/models [--all]"                                     -> "list the enabled models of each provider, or each known model with its state",
   "/models enable NAME..."                              -> "let the person pick each named model",
   "/models disable NAME..."                             -> "hide each named model from /model; a session that uses one keeps it",
@@ -384,7 +395,9 @@ def jobOrder(state: SessionState): Vector[EffectId] = state.jobs.keys.toVector.s
   *   - `Effort` with a level of `choices`, the levels of the model, gives `ChangeModel` with the model of `current` and
   *     that effort (CLI_SCREEN.md, 14.4). Another level gives an error with the levels.
   *   - `Goal` gives `StartLoop` for `/goal on`, `StopLoop` for `/goal off` and `ChangeGoal` for `/goal set` (8.5).
-  *     `/goal` with no word gives no command, because it only shows the loop.
+  *   - `Strategy` with a name gives `ChangeStrategy` with the strategy of the name (CODE_HARNESS_CONTEXT.md, 8.1, rule
+  *     9). Another name gives an error with the names. `/strategy` with no name gives no command. `/goal` with no word
+  *     gives no command, because it only shows the loop.
   *   - `Jobs`, `Status`, `Reasoning`, `Show`, `Help`, `Inspect`, `Quit`, `Wait`, `Sessions`, `Open`, `Reopen`,
   *     `Controller` and `Effort` with no level give no command, because they change only the client. The client runs
   *     `Sessions`, `Open`, `Reopen` and `Controller` through its desk. `Unknown` gives an error that points to `/help`.
@@ -435,6 +448,7 @@ def commandsFor(
     case Line.Goal(GoalLine.On(limit))  => Right(Vector(Command.StartLoop(limit)))
     case Line.Goal(GoalLine.Off)        => Right(Vector(Command.StopLoop))
     case Line.Goal(GoalLine.Change(go)) => Right(Vector(Command.ChangeGoal(go)))
+    case Line.Strategy(Some(word))      => strategyNamed(word).map(name => Vector(Command.ChangeStrategy(name)))
     case Line.Unknown(text)             => Left(renamed(text).getOrElse(s"$text is not a command. /help lists the commands."))
     // These lines change only the client.
     case Line.Jobs | Line.Status | Line.Config | Line.Reasoning(_) | Line.Show(_) | Line.Help | Line.Inspect(_) |
@@ -442,7 +456,7 @@ def commandsFor(
           _
         ) |
         Line.Sessions | Line.Open(_) | Line.Controller | Line.Reopen(_) | Line.Effort(None) |
-        Line.Goal(GoalLine.Show) => Right(Vector.empty)
+        Line.Goal(GoalLine.Show) | Line.Strategy(None) => Right(Vector.empty)
     // The client runs these lines with the provider files (`ModelDesk`), so they give no command here.
     case Line.Model(_) | Line.Models(_) | Line.Providers(_) => Right(Vector.empty)
 
@@ -474,11 +488,38 @@ def noChange(line: Line, current: SessionState): Option[String] =
       Some(s"The reasoning effort is already $level.")
     case Line.Goal(GoalLine.Change(goal)) if current.config.goal.contains(goal) =>
       Some(s"The goal of the session is already: $goal")
-    case Line.Goal(GoalLine.Off) if current.loop.isEmpty                    => Some("No goal loop is on, so /goal off changes nothing.")
+    case Line.Goal(GoalLine.Off) if current.loop.isEmpty                                    => Some("No goal loop is on, so /goal off changes nothing.")
+    case Line.Strategy(Some(word)) if strategyNamed(word).contains(current.config.strategy) =>
+      Some(s"The context strategy of the session is already ${current.config.strategy}.")
     case Line.Stop if idle                                                  => Some("No turn is open, so /stop has nothing to stop.")
     case Line.StopAll if idle && current.jobs.values.forall(_.end.nonEmpty) =>
       Some("No turn is open and no job runs, so /stopall has nothing to stop.")
     case _ => None
+
+/** The strategy whose name is `word` in any case (CODE_HARNESS_CONTEXT.md, 8.1, rule 9), for `--strategy NAME` and
+  * `/strategy NAME`. Another word gives an error with the names.
+  */
+def strategyNamed(word: String): Either[String, StrategyName] =
+  StrategyName.values.find(_.toString.equalsIgnoreCase(word)).toRight(
+    s"No context strategy has the name $word. The strategies are ${listWords(StrategyName.values.toVector.map(_.toString))}."
+  )
+
+/** The text of `/strategy` with no name: the strategy of the session `current`, and what each strategy keeps. */
+def strategyText(current: SessionState): String =
+  (s"The context strategy of the session is ${current.config.strategy}." +: "The strategies:" +:
+    StrategyName.values.toVector.map(name => s"  $name: ${strategyKeeps(name)}") :+
+    "Type /strategy NAME to change the context strategy of the next steps.").mkString("\n")
+
+/** What the strategy `name` keeps of the earlier turns (site/docs/harness/memory.md). */
+private def strategyKeeps(name: StrategyName): String =
+  name match
+    case StrategyName.Window        => "the newest turns that fit the budget, with no summary"
+    case StrategyName.PrefixSummary => "the newest turns in full, and one summary of the older turns"
+    case StrategyName.MemoryTree    => "the newest turns in full, and a view of summary lines of the older turns"
+
+/** The words of a `StrategyChanged` with `name` (CODE_HARNESS_CONTEXT.md, 8.1, rule 9). */
+def strategyChangedText(name: StrategyName): String =
+  s"The context strategy of the session is now $name. The next step uses it."
 
 /** The words of `items`, as `a, b and c`. */
 private def listWords(items: Vector[String]): String =

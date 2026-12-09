@@ -64,7 +64,7 @@ class PolicyOptionsLaws extends munit.FunSuite:
         _ => "FAKE-TASK",
         ApiText.of(none),
         Predict(leaf, name = Some("policy")),
-        Window,
+        Strategies.only(Window),
         journal,
         () => ScalaRepl(none, Bindings(JournalTurn(journal, () => 0L, zooms))),
         Recorder(journal),

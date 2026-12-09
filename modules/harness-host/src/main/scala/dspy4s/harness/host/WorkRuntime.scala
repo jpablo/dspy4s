@@ -231,6 +231,7 @@ final class WorkRuntime(
       var layout  = Option.empty[Layout]
       var shell   = Option.empty[SandboxedShell]
       var lines   = Option.empty[FileLines]
+      var owned   = Option.empty[ActivationStrategies]
       var started = false
       try
         val scope = Layout.real(Path.of(SandboxedShell.pathOf(config.scope)))
@@ -260,24 +261,39 @@ final class WorkRuntime(
         // The builder of the memory tree (7.2, choice 5). Its summary calls have a runner of their own, so a stop of a
         // turn does not cut them, and each one waits at the gate while a policy call waits for its reply (choice 4).
         // With no summary call in the budget of a turn, no builder starts (choice 6).
-        val gate                   = PolicyGate()
-        val background             = StoppablePolicy(inSession, () => false)
-        val leaves                 = GatedRunner(gate, background)
-        val (strategy, derivation) = WorkRuntime.strategyOf(
-          config,
-          file,
-          calls,
-          () => summary.current,
-          used.batch,
-          summaryOptions,
-          meter,
-          used.viewChars,
-          Option.when(used.summaryCalls > 0)((leaves, zooms)),
-          // The tail of the memory tree for the model of the session now (7.3, choice 22): a `ModelChanged` of this
-          // activation applies to the next update, and a model with a small context window gets a small tail. The
-          // limits of the session give the budget and the room of the view.
-          () => used.tail(env.models.flatMap(_.window(chosen())))
-        ).fold(error => throw IllegalStateException(error), identity)
+        val gate       = PolicyGate()
+        val background = StoppablePolicy(inSession, () => false)
+        val leaves     = GatedRunner(gate, background)
+        // The close of the builder stops its new calls, opens the gate, and cuts the calls that run.
+        val stopCalls = () =>
+          leaves.close()
+          gate.close()
+          background.stop()
+        // The strategies of the activation (CODE_HARNESS_CONTEXT.md, 8.1, rule 9): each one starts at its first use, so
+        // a `StrategyChanged` of this activation applies to the next call to the policy.
+        val strategies = ActivationStrategies(
+          name =>
+            WorkRuntime.strategyOf(
+              name,
+              file,
+              calls,
+              () => summary.current,
+              used.batch,
+              summaryOptions,
+              meter,
+              used.viewChars,
+              Option.when(used.summaryCalls > 0)((leaves, zooms)),
+              // The tail of the memory tree for the model of the session now (7.3, choice 22): a `ModelChanged` of
+              // this activation applies to the next update, and a model with a small context window gets a small tail.
+              // The limits of the session give the budget and the room of the view.
+              () => used.tail(env.models.flatMap(_.window(chosen())))
+            ),
+          () => journal.state.config.strategy,
+          derivation => Builder(derivation, () => journal.log, inSession, stopCalls, session.value)
+        )
+        owned = Some(strategies)
+        // The strategy of the start starts now, with its builder, so a start whose strategy cannot start fails.
+        strategies.of(config.strategy).left.foreach(error => throw IllegalStateException(error))
         val gated = new PolicyRunner:
           def run[A](call: () => Either[String, A]): Either[String, A] = gate.during(calls.run(call))
         val probe = HarnessProbe(env.journals, env.home, env.secrets, used, Harness.programPolicy(policy), subQuery)
@@ -372,7 +388,7 @@ final class WorkRuntime(
             ),
           ApiText.of(config.mode),
           sessionPolicy,
-          strategy,
+          strategies,
           journal,
           newRepl,
           recorder,
@@ -389,22 +405,16 @@ final class WorkRuntime(
         val forget = () =>
           meters.remove(session, meter): Unit
           drafts.remove(session, written): Unit
-        // The close of the builder stops its new calls, opens the gate, and cuts the calls that run.
-        val stopCalls = () =>
-          leaves.close()
-          gate.close()
-          background.stop()
-        val builder    = derivation.map(d => Builder(d, () => journal.log, inSession, stopCalls, session.value))
         val activation = WorkActivation(
           effects,
           commands,
           calls,
           Vector(turns, summary),
-          lines,
+          () => lines,
           made,
           inSession,
           forget,
-          builder,
+          strategies,
           background
         )
         // The last step of the start, so a failed start keeps no meter. A later activation of the session puts its own.
@@ -415,25 +425,29 @@ final class WorkRuntime(
       finally
         // Each throwable of a start leaves no shell proxy and no temporary folder.
         if !started then
+          // The builders close before the store of the lines (7.2, choice 5).
+          owned.foreach(s => Try(s.close()): Unit)
           shell.foreach(s => Try(s.close()): Unit)
           lines.foreach(l => Try(l.close()): Unit)
           layout.foreach(l => WorkRuntime.remove(l.temp))
     }
 
 /** The live part of one activation of a work session. Each call of the effects runs in the context of the runtime. The
-  * close removes the meter of the memory of the activation from the runtime (`forget`). The builder of the memory tree
-  * wakes after each commit, and it closes first, before the store of the lines (7.2, choice 5).
+  * close removes the meter of the memory of the activation from the runtime (`forget`). The builders of the strategies
+  * wake after each commit, and they close first, before the store of the lines (7.2, choice 5). A strategy can open the
+  * store of the lines after the start (CODE_HARNESS_CONTEXT.md, 8.1, rule 9), so the close reads `lines` after the
+  * close of `strategies`, and then no strategy starts.
   */
 private final class WorkActivation(
     inner                  : HarnessEffects[WorkTask],
     private[host] val shell: SandboxedShell,
     calls                  : StoppablePolicy,
     turns                  : Vector[TurnBudget],
-    lines                  : Option[FileLines],
+    lines                  : () => Option[FileLines],
     layout                 : Layout,
     context                : RuntimeContext,
     forget                 : () => Unit,
-    builder                : Option[Builder],
+    strategies             : ActivationStrategies,
     background             : StoppablePolicy
 ) extends Activation:
 
@@ -453,16 +467,16 @@ private final class WorkActivation(
 
   def unclean: Boolean = inner.unclean
 
-  override def committed(): Unit = builder.foreach(_.wake())
+  override def committed(): Unit = strategies.wake()
 
   def close(): Unit =
-    builder.foreach(b => Try(b.close()): Unit)
+    Try(strategies.close()): Unit
     background.close()
     forget()
     turns.foreach(_.close())
     calls.close()
     Try(inner.close()): Unit
-    lines.foreach(l => Try(l.close()): Unit)
+    lines().foreach(l => Try(l.close()): Unit)
     Try(shell.close()): Unit
     WorkRuntime.remove(layout.temp)
 
@@ -807,11 +821,12 @@ object WorkRuntime:
       env = Set.empty
     )
 
-  /** The strategy of an activation from `config.strategy` (7.1): the window, or the memory tree with `lines`, a view of
-    * at most `viewChars` characters, at most `width` summaries at a time with the option bag `options`, the runner of
-    * the activation, the budget of the summaries of the turn, and the progress of the activation for a client. `lines`
-    * is the table `memory` of the session file, and the activation opens it only for the memory tree, and closes it in
-    * its `close`. `PrefixSummary` gets the tail and one summary of the turns that leave it (`PrefixSummary`).
+  /** The strategy of the name `name` for an activation (7.1, CODE_HARNESS_CONTEXT.md, 8.1, rule 9): the window, or the
+    * memory tree with `lines`, a view of at most `viewChars` characters, at most `width` summaries at a time with the
+    * option bag `options`, the runner of the activation, the budget of the summaries of the turn, and the progress of
+    * the activation for a client. `lines` is the table `memory` of the session file, and the activation opens it only
+    * for the memory tree, and closes it in its `close`. `PrefixSummary` gets the tail and one summary of the turns that
+    * leave it (`PrefixSummary`).
     *
     * With `background`, the runner of the builder and the source of `zoom`, the memory tree of the turn only reads, and
     * the second value is its builder (7.2, choice 5): a tree with the leaves, `background._1` as its runner, and the
@@ -822,7 +837,7 @@ object WorkRuntime:
     * no tail.
     */
   def strategyOf(
-      config    : SessionConfig,
+      name      : StrategyName,
       lines     : () => Either[String, LineStore],
       leafRunner: PolicyRunner,
       summaries : () => Budget,
@@ -833,7 +848,7 @@ object WorkRuntime:
       background: Option[(PolicyRunner, ZoomSource)] = None,
       tail      : () => TailLimit                    = () => TailLimit.none
   ): Either[String, (ContextStrategy, Option[BuiltDerivation])] =
-    config.strategy match
+    name match
       case StrategyName.Window     => Right((Window, None))
       case StrategyName.MemoryTree => lines().map { store =>
           background match

@@ -94,6 +94,12 @@ final case class SessionConfig(
     }
     copy(model = chosen, inherited = base)
 
+  /** Applies a change of the context strategy (CODE_HARNESS_CONTEXT.md, 8.1, rule 9). The base of the overrides gets
+    * the strategy too, so `baseline` keeps the change at a reopen, as `withModel` does for the model.
+    */
+  def withStrategy(chosen: StrategyName): SessionConfig =
+    copy(strategy = chosen, inherited = inherited.map(_.copy(strategy = chosen)))
+
   /** The limit of the turns in a row that no message of the person starts (8.7): the limit of the facts of the host. An
     * activation with no facts, or with the facts of an older host, has `TurnLimit.DefaultTurns` (8), because that host
     * held a message after 8 turns.

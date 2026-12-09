@@ -46,6 +46,7 @@ private[kernel] def routed(s: SessionState, logged: Logged): Either[EntryRefused
     case (l: Accepting, Entry.GoalLoopStarted(limit))       => Some(At[Accepting](c, l).startLoop(limit))
     case (l: Life.Idle, Entry.GoalChecked(check))           => At(c, l).checkGoal(check)
     case (l: OpenLife, Entry.ModelChanged(model))           => Some(At[OpenLife](c, l).changeModel(model))
+    case (l: OpenLife, Entry.StrategyChanged(strategy))     => Some(At[OpenLife](c, l).changeStrategy(strategy))
     case (l: OpenLife, Entry.GoalChanged(goal))             => Some(At[OpenLife](c, l).changeGoal(goal))
     case (l: OpenLife, Entry.JobEnded(job, end))            => Some(At[OpenLife](c, l).endJob(job, end))
     case (l: OpenLife, Entry.JobsStopRequested(which, why)) => Some(At[OpenLife](c, l).stopJobs(which, why))

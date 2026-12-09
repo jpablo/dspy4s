@@ -54,10 +54,12 @@ object ClientCommand:
     line.trim.split("\\s+").toList match
       case List("/status") | List("/config") | List("/jobs") | List("/reasoning") | List("/goal") => Kind.View
       case List("/model") | List("/models") | List("/models", "--all") | List("/providers")       => Kind.View
+      case List("/strategy")                                                                      => Kind.View
       case List("/reasoning", _) | List("/goal", "off") | List("/inspect")                        => Kind.Change
       case List("/inspect", "on" | "off")                                                         => Kind.Change
       case "/goal" :: "set" :: text if text.nonEmpty                                              => Kind.Change
       case List("/model", _)                                                                      => Kind.Change
+      case List("/strategy", _)                                                                   => Kind.Change
       case "/models" :: word :: _ if ModelWords.contains(word)                                    => Kind.Change
       case "/providers" :: _ :: _                                                                 =>
         Kind.PersonOnly("only the person changes a provider. Tell the person to type the /providers line.")
@@ -91,7 +93,7 @@ object ClientCommand:
           case _                 => None
         Some(renamed.getOrElse(
           s"${line.trim} is not a command that a cell can run. A cell can run /status, /config, /jobs, /reasoning, " +
-            "/goal, /model, /models, /models --all, /providers, /reasoning LEVEL, /goal set TEXT, /goal off, /inspect [on|off], " +
-            "/model NAME and /models with enable, disable, add, refresh or default."
+            "/goal, /model, /strategy, /models, /models --all, /providers, /reasoning LEVEL, /goal set TEXT, /goal off, " +
+            "/inspect [on|off], /model NAME, /strategy NAME and /models with enable, disable, add, refresh or default."
         ))
       case Kind.View | Kind.Change => None

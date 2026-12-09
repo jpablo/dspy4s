@@ -551,6 +551,8 @@ class ViewLaws extends munit.FunSuite:
       "/quit",
       "/model",
       "/model fake/fake-model",
+      "/strategy",
+      "/strategy MemoryTree",
       "/models",
       "/models --all",
       "/models enable fake-model",
@@ -575,6 +577,7 @@ class ViewLaws extends munit.FunSuite:
         case ClientCommand.Kind.View => assert(
             parsed match
               case Line.Status | Line.Config | Line.Jobs | Line.Effort(None) | Line.Goal(GoalLine.Show) => true
+              case Line.Strategy(None)                                                                  => true
               case Line.Model(None) | Line.Models(ModelsLine.Visible) | Line.Models(ModelsLine.All)     => true
               case Line.Providers(ProvidersLine.Show)                                                   => true
               case _                                                                                    => false,
@@ -584,9 +587,10 @@ class ViewLaws extends munit.FunSuite:
             parsed match
               case Line.Effort(Some(_)) | Line.Goal(GoalLine.Change(_)) | Line.Goal(GoalLine.Off) | Line.Inspect(_) =>
                 true
-              case Line.Model(Some(_)) => true
-              case Line.Models(m)      => m != ModelsLine.Visible && m != ModelsLine.All
-              case _                   => false,
+              case Line.Model(Some(_))    => true
+              case Line.Strategy(Some(_)) => true
+              case Line.Models(m)         => m != ModelsLine.Visible && m != ModelsLine.All
+              case _                      => false,
             s"$line is a change, and the client parses $parsed"
           )
         case ClientCommand.Kind.PersonOnly(_) => parsed match
@@ -618,9 +622,20 @@ class ViewLaws extends munit.FunSuite:
     assertEquals(run("/inspect off"), Right("FAKE-OFF"))
     assertEquals(run("/reasoning high"), Right("The reasoning effort of the next steps is now high."))
     assertEquals(run("/goal set Fix the build"), Right("The goal of the session is now: Fix the build"))
+    // The context strategy (CODE_HARNESS_CONTEXT.md, 8.1, rule 9): a view, and a change.
+    assertEquals(run("/strategy"), Right(strategyText(handle.state)))
+    val other = dspy4s.harness.guest.StrategyName.values.find(_ != handle.state.config.strategy)
+      .getOrElse(fail("only one strategy"))
+    assertEquals(run(s"/strategy $other"), Right(s"The context strategy of the next steps is now $other."))
+    assert(run("/strategy tree").left.exists(_.contains("MemoryTree")), run("/strategy tree").toString)
+    assertEquals(
+      run(s"/strategy ${handle.state.config.strategy}"),
+      Right(s"The context strategy of the session is already ${handle.state.config.strategy}.")
+    )
     val sent = handle.ran.asScala.toVector
     assert(sent.exists { case Command.ChangeModel(_) => true; case _ => false }, sent.toString)
     assert(sent.contains(Command.ChangeGoal("Fix the build")), sent.toString)
+    assert(sent.contains(Command.ChangeStrategy(other)), sent.toString)
     assert(run("/reasoning huge").left.exists(_.contains("huge")), run("/reasoning huge").toString)
     // A change that would change nothing reports it, and sends no command (the request of 2026-12-02).
     val before = handle.ran.size

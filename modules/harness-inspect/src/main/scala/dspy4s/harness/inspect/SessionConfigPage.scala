@@ -55,11 +55,12 @@ private[inspect] object SessionConfigPage:
           row.flatMap(_.logged.toOption) match
             case Some(Logged(seq, meta, Entry.Activated(_, config))) =>
               var used = config
-              file.eachOfKinds(Vector("ModelChanged", "GoalChanged"), seq, end) { change =>
+              file.eachOfKinds(Vector("ModelChanged", "StrategyChanged", "GoalChanged"), seq, end) { change =>
                 change.logged match
-                  case Right(Logged(_, _, Entry.ModelChanged(choice))) => used = used.withModel(choice)
-                  case Right(Logged(_, _, Entry.GoalChanged(goal)))    => used = used.copy(goal = Some(goal))
-                  case _                                               => ()
+                  case Right(Logged(_, _, Entry.ModelChanged(choice)))  => used = used.withModel(choice)
+                  case Right(Logged(_, _, Entry.StrategyChanged(name))) => used = used.copy(strategy = name)
+                  case Right(Logged(_, _, Entry.GoalChanged(goal)))     => used = used.copy(goal = Some(goal))
+                  case _                                                => ()
               }.map(_ => Some((seq, meta.atMillis, used)))
             case _ => Right(None)
         }

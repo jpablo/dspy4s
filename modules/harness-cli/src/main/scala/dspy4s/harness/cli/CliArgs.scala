@@ -1,6 +1,7 @@
 package dspy4s.harness.cli
 
 import dspy4s.harness.HarnessLimits
+import dspy4s.harness.guest.StrategyName
 import dspy4s.harness.host.{Manual, SessionDefaults}
 import dspy4s.harness.inspect.Inspector
 import dspy4s.harness.kernel.SessionId
@@ -52,23 +53,28 @@ import scala.annotation.tailrec
   *   session after the open.
   * @param noInspect
   *   `--no-inspect`: turn off automatic inspector startup for this root
+  * @param strategy
+  *   `--strategy NAME`: the context strategy of a new session for one run (CODE_HARNESS_CONTEXT.md, 8.1, rule 9), in
+  *   place of the strategy of the settings. The parse takes the name in any case (`strategyNamed`). With `--session`,
+  *   `--resume` or `--controller`, the client sends `/strategy NAME` to the session after the open.
   */
 final case class CliArgs(
     scope          : Path,
     root           : Path,
     session        : Option[String],
-    script         : Boolean        = false,
-    list           : Boolean        = false,
-    controller     : Boolean        = false,
-    inspect        : Boolean        = false,
-    port           : Int            = Inspector.DefaultPort,
-    memoryCalls    : Boolean        = true,
-    cellWallMinutes: Option[Int]    = None,
-    unattendedTurns: Option[Int]    = None,
-    all            : Boolean        = false,
-    resume         : Boolean        = false,
-    model          : Option[String] = None,
-    noInspect      : Boolean        = false
+    script         : Boolean              = false,
+    list           : Boolean              = false,
+    controller     : Boolean              = false,
+    inspect        : Boolean              = false,
+    port           : Int                  = Inspector.DefaultPort,
+    memoryCalls    : Boolean              = true,
+    cellWallMinutes: Option[Int]          = None,
+    unattendedTurns: Option[Int]          = None,
+    all            : Boolean              = false,
+    resume         : Boolean              = false,
+    model          : Option[String]       = None,
+    noInspect      : Boolean              = false,
+    strategy       : Option[StrategyName] = None
 ) derives CanEqual:
 
   /** The limits of the sessions of the host: the default limits, with no summary call of the memory tree (7.1) when
@@ -140,11 +146,13 @@ object CliArgs:
         case Nil
             if got.inspect &&
               (got.session.nonEmpty || got.controller || got.list || got.script || !got.memoryCalls || got.all ||
-                got.resume || got.model.nonEmpty || got.noInspect ||
+                got.resume || got.model.nonEmpty || got.strategy.nonEmpty || got.noInspect ||
                 got.cellWallMinutes.nonEmpty || got.unattendedTurns.nonEmpty || folder.nonEmpty) =>
           Left(s"Give --inspect with only --root and --port.\n$usage")
-        case Nil if got.list && got.model.nonEmpty                                    => Left(s"Give --model with a session, not with --list.\n$usage")
-        case Nil if got.list && got.noInspect                                         => Left(s"Give --no-inspect with a session.\n$usage")
+        case Nil if got.list && got.model.nonEmpty    => Left(s"Give --model with a session, not with --list.\n$usage")
+        case Nil if got.list && got.noInspect         => Left(s"Give --no-inspect with a session.\n$usage")
+        case Nil if got.list && got.strategy.nonEmpty =>
+          Left(s"Give --strategy with a session, not with --list.\n$usage")
         case Nil                                                                      => Right(folder.fold(got)(f => got.copy(scope = f)))
         case "--inspect" :: more                                                      => walk(more, got.copy(inspect = true), folder, port)
         case "--no-inspect" :: more                                                   => walk(more, got.copy(noInspect = true), folder, port)
@@ -167,6 +175,10 @@ object CliArgs:
         case "--controller" :: more                              => walk(more, got.copy(controller = true), folder, port)
         case "--model" :: name :: more if !name.startsWith("--") =>
           walk(more, got.copy(model = Some(name)), folder, port)
+        case "--strategy" :: name :: more if !name.startsWith("--") =>
+          strategyNamed(name) match
+            case Right(strategy) => walk(more, got.copy(strategy = Some(strategy)), folder, port)
+            case Left(error)     => Left(s"$error\n$usage")
         case flag :: _ if flag.startsWith("--") => Left(s"The argument $flag is not right.\n$usage")
         case path :: more if folder.isEmpty     => walk(more, got, Some(at(path)), port)
         case path :: _                          => Left(s"Give one folder, not also $path.\n$usage")

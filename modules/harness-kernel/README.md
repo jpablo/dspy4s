@@ -15,8 +15,8 @@ LM, and reads no file. It uses [`harness-guest`](../harness-guest/README.md) and
   Cell ::= ( EffectStarted | EffectDone )* Observed
   ```
 
-  `Input`, `StopRequested`, `JobsStopRequested`, `JobEnded`, `Granted`, `ScopeRecorded`, and `ModelChanged` can occur
-  at any place.
+  `Input`, `StopRequested`, `JobsStopRequested`, `JobEnded`, `Granted`, `ScopeRecorded`, `ModelChanged`, and
+  `StrategyChanged` can occur at any place.
 - **The state is a fold.** `evolve(state, logged)` is the only place where the state changes. It is total and pure.
   `state(journal)` is `journal.foldLeft(SessionState.initial)(evolve)`.
 - **The next piece of work is an unfold.** `next(state)` reads only the state. It gives the next piece of work: wait,
@@ -40,7 +40,7 @@ decide(Command.Send(RequestId("r1"), "Fix the test", Map.empty), s0) match
 
 | Type | Description |
 |------|-------------|
-| `Entry` | The entries of a journal: `Activated`, `Input`, `TurnStarted`, `StepStarted`, `Acted`, `EffectStarted`, `EffectDone`, `Observed`, `StopRequested`, `JobsStopRequested`, `Granted`, `ScopeRecorded`, `Releasing`, `Released`, `TurnEnded`, `Ended`, `ModelChanged`, and `JobEnded`. |
+| `Entry` | The entries of a journal: `Activated`, `Input`, `TurnStarted`, `StepStarted`, `Acted`, `EffectStarted`, `EffectDone`, `Observed`, `StopRequested`, `JobsStopRequested`, `Granted`, `ScopeRecorded`, `Releasing`, `Released`, `TurnEnded`, `Ended`, `ModelChanged`, `StrategyChanged`, and `JobEnded`. |
 | `Logged` | One line of the journal: an entry with its `seq` and its `Meta`. |
 | `Meta` | The data that the model never sees: the time, the `Source`, the `Taint`, and `required`. `required` tells a reader what to do with an entry that it cannot decode: stop the rebuild, or skip the entry. |
 | `Source` / `Taint` | The sender of an entry (`User`, `Controller`, `Harness`, `Policy`, or `Child`), and `External` for a value from outside the session. |

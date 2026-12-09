@@ -35,6 +35,11 @@ package dspy4s.harness.kernel
   * a session that has ended gives `Rejection.SessionClosed`. Only this command gives `ModelChanged`, so a `Commit` of
   * it is refused.
   *
+  * The rule of the strategy (CODE_HARNESS_CONTEXT.md, 8.1, rule 9) is the rule of the model: `ChangeStrategy` gives
+  * `StrategyChanged` in an open session, also during a turn and a release. The strategy of the session gives no entry,
+  * and a session that has ended gives `Rejection.SessionClosed`. Only this command gives `StrategyChanged`, so a
+  * `Commit` of it is refused.
+  *
   * The rule of the end of a job (10.3): `RecordJobEnd` gives `JobEnded` for a job of the state with no end, also with
   * no open turn and during a release. A job with an end, or a job that the state does not have, gives no entry, so a
   * job has one end in the journal. A session that has ended gives `Rejection.SessionClosed`. Only this command gives
@@ -113,11 +118,14 @@ private def proposed(command: Command, s: SessionState, sender: Source): Either[
       if s.closed then Right(Vector.empty)
       else if s.position != Position.NoTurn then Left(Rejection.TurnOpen)
       else Right(Vector(Entry.Ended(outcome, reason)))
-    case Command.ChangeModel(_) if s.closed                    => Left(Rejection.SessionClosed)
-    case Command.ChangeModel(model) if model == s.config.model => Right(Vector.empty)
-    case Command.ChangeModel(model)                            => Right(Vector(Entry.ModelChanged(model)))
-    case Command.RecordJobEnd(_, _) if s.closed                => Left(Rejection.SessionClosed)
-    case Command.RecordJobEnd(job, end)                        =>
+    case Command.ChangeModel(_) if s.closed                                => Left(Rejection.SessionClosed)
+    case Command.ChangeModel(model) if model == s.config.model             => Right(Vector.empty)
+    case Command.ChangeModel(model)                                        => Right(Vector(Entry.ModelChanged(model)))
+    case Command.ChangeStrategy(_) if s.closed                             => Left(Rejection.SessionClosed)
+    case Command.ChangeStrategy(strategy) if strategy == s.config.strategy => Right(Vector.empty)
+    case Command.ChangeStrategy(strategy)                                  => Right(Vector(Entry.StrategyChanged(strategy)))
+    case Command.RecordJobEnd(_, _) if s.closed                            => Left(Rejection.SessionClosed)
+    case Command.RecordJobEnd(job, end)                                    =>
       Right(if s.jobs.get(job).exists(_.end.isEmpty) then Vector(Entry.JobEnded(job, end)) else Vector.empty)
     case Command.ChangeGoal(_) if s.closed                        => Left(Rejection.SessionClosed)
     case Command.ChangeGoal(goal) if s.config.goal.contains(goal) => Right(Vector.empty)

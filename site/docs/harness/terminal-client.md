@@ -182,6 +182,7 @@ gets the same text.
 | `/reasoning-display [off|line|short|full]` | show or set how much of the reasoning of a step the client shows | It changes only the screen. The history keeps the rows that it printed. |
 | `/reasoning [LEVEL]` | show the reasoning effort and its levels, or set the reasoning effort of the next steps | The level must be one of the levels of the model. |
 | `/model [NAME]` | show the model of the session and the enabled models, or change the model of the next steps | In the line editor, `/model` shows a picker. [Providers and models](providers.md#model) tells more. |
+| `/strategy [NAME]` | show the context strategy of the session and the strategies, or change the strategy of the next steps | The names are `Window`, `PrefixSummary` and `MemoryTree`, in any case. A reopen keeps the change. [Memory](memory.md) tells more. |
 | `/models [--all]` | list the enabled models of each provider, or each known model with its state | `/models enable`, `disable`, `add`, `refresh` and `default` change the files. [Providers and models](providers.md#models) tells more. |
 | `/providers` | list the providers, with no key and no value of a header | `/providers add`, `key`, `url`, `header`, `enable`, `disable`, `remove` and `import` change the files. [Providers and models](providers.md#providers) tells more. |
 | `/show ID` | show the cell ID or the call ID of the session in full, for example 12 or 12.0 | A cell shows its full form. A call shows all of its result. |

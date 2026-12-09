@@ -49,7 +49,7 @@ class GoalLeafLaws extends FunSuite:
         Signature.derived[PolicyInput[String], PolicyStep]("policy", Harness.policyInstructions),
         name = Some("policy")
       ),
-      Window,
+      Strategies.only(Window),
       journal,
       () => ScalaRepl(none, Bindings(JournalTurn(journal, () => 0L, zooms))),
       Recorder(journal),

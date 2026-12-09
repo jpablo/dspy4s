@@ -146,7 +146,8 @@ class TypedStateLaws extends ScalaCheckSuite:
       case Entry.TurnEnded(_)                                                          => inPhase(!isInCell(_), intent = false)
       case Entry.Input(_, _, _, _) | Entry.Granted(_, _, _) | Entry.GoalLoopStarted(_) => idle || inTurn
       case Entry.GoalChecked(_)                                                        => idle
-      case Entry.ModelChanged(_) | Entry.GoalChanged(_) | Entry.JobEnded(_, _) | Entry.JobsStopRequested(_, _) |
+      case Entry.ModelChanged(_) | Entry.StrategyChanged(_) | Entry.GoalChanged(_) | Entry.JobEnded(_, _) |
+          Entry.JobsStopRequested(_, _) |
           Entry.ScopeRecorded(_, _) | Entry.GoalLoopEnded(_) | Entry.ReasoningProved(_) => !closed
 
   /** One entry of each kind, with data that fits the state `s` where data can fit. */
@@ -175,6 +176,7 @@ class TypedStateLaws extends ScalaCheckSuite:
       Entry.TurnEnded(TurnOutcome.Aborted),
       Entry.Ended(SessionOutcome.Parked, "probe"),
       Entry.ModelChanged(ModelChoice("probe", Map.empty)),
+      Entry.StrategyChanged(dspy4s.harness.guest.StrategyName.Window),
       Entry.JobEnded(EffectId(0L, 0), JobEnd.Exited(0)),
       Entry.GoalChanged("probe"),
       Entry.GoalLoopStarted(3),

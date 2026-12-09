@@ -256,15 +256,15 @@ new = "val common = stepped(s.common)"
 name = "Mutant: a session that has ended takes a ChangeModel"
 [[mutant.edit]]
 file = "Decide.scala"
-old = "case Command.ChangeModel(_) if s.closed                    => Left(Rejection.SessionClosed)"
-new = "case Command.ChangeModel(_) if s.closed && s.releasing    => Left(Rejection.SessionClosed)"
+old = "Command.ChangeModel(_) if s.closed"
+new = "Command.ChangeModel(_) if s.closed && s.releasing"
 
 [[mutant]]
 name = "Mutant: the model of the session gives a ModelChanged again"
 [[mutant.edit]]
 file = "Decide.scala"
-old = "case Command.ChangeModel(model) if model == s.config.model => Right(Vector.empty)"
-new = "case Command.ChangeModel(model) if model.model.isEmpty     => Right(Vector.empty)"
+old = "Command.ChangeModel(model) if model == s.config.model"
+new = "Command.ChangeModel(model) if model.model.isEmpty"
 
 # ── The end of a job (10.3) ──
 
@@ -300,8 +300,8 @@ new = "Right(if s.jobs.get(job).forall(_.end.isEmpty) then Vector(Entry.JobEnded
 name = "Mutant: a session that has ended takes the end of a job"
 [[mutant.edit]]
 file = "Decide.scala"
-old = "case Command.RecordJobEnd(_, _) if s.closed                => Left(Rejection.SessionClosed)"
-new = "case Command.RecordJobEnd(_, _) if s.closed && s.releasing  => Left(Rejection.SessionClosed)"
+old = "Command.RecordJobEnd(_, _) if s.closed"
+new = "Command.RecordJobEnd(_, _) if s.closed && s.releasing"
 
 [[mutant]]
 name = "Mutant: a Commit of a JobEnded commits"
@@ -580,3 +580,33 @@ name = "Mutant: a Commit cannot give a reply that did not parse"
 file = "Evolve.scala"
 old = "    case Entry.Unparsed(_, _) => true"
 new = "    case Entry.Unparsed(_, _) => false"
+
+# ── The context strategy (CODE_HARNESS_CONTEXT.md, 8.1, rule 9) ──
+
+[[mutant]]
+name = "Mutant: a StrategyChanged keeps the old strategy"
+[[mutant.edit]]
+file = "Moves.scala"
+old = "val common = stepped(s.common).copy(config = s.common.config.withStrategy(strategy))"
+new = "val common = stepped(s.common)"
+
+[[mutant]]
+name = "Mutant: a session that has ended takes a ChangeStrategy"
+[[mutant.edit]]
+file = "Decide.scala"
+old = "Command.ChangeStrategy(_) if s.closed"
+new = "Command.ChangeStrategy(_) if s.closed && s.releasing"
+
+[[mutant]]
+name = "Mutant: the strategy of the session gives a StrategyChanged again"
+[[mutant.edit]]
+file = "Decide.scala"
+old = "Command.ChangeStrategy(strategy) if strategy == s.config.strategy"
+new = "Command.ChangeStrategy(strategy) if strategy == s.config.strategy && s.nextSeq < 0"
+
+[[mutant]]
+name = "Mutant: a StrategyChanged keeps the old strategy in the base of the overrides"
+[[mutant.edit]]
+file = "SessionConfig.scala"
+old = "copy(strategy = chosen, inherited = inherited.map(_.copy(strategy = chosen)))"
+new = "copy(strategy = chosen)"

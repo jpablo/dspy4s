@@ -119,7 +119,8 @@ client masks each key and each value of a header in the journal, in the exchange
 
 ```text
 dspy4s-harness [--root DIR] [--session ID | --controller | --resume [--all]] [--script] [--model NAME]
-               [--no-memory-calls] [--cell-wall-minutes N] [--unattended-turns N] [--no-inspect] [--port N] [FOLDER]
+               [--strategy NAME] [--no-memory-calls] [--cell-wall-minutes N] [--unattended-turns N] [--no-inspect]
+               [--port N] [FOLDER]
 dspy4s-harness [--root DIR] --list [--all] [FOLDER]
 dspy4s-harness [--root DIR] --inspect [--port N]
 ```
@@ -137,13 +138,14 @@ dspy4s-harness [--root DIR] --inspect [--port N]
 | `--no-inspect` | Turns off automatic inspector startup for this root, including future CLI sessions. Use `/inspect on` to enable it again. | the saved setting, initially off |
 | `--port N` | The port of the inspector of `--inspect`, and the first port of `/inspect` in a session. `0` takes a free port. | `7411` |
 | `--model NAME` | The model of a new session for this run: a full name or an id of an enabled model. With `--session` or `--resume`, the client sends `/model NAME` to the session after the open. A name that finds no enabled model stops the client with the exit code 2. | the default model |
+| `--strategy NAME` | The context strategy of a new session for this run: `Window`, `PrefixSummary` or `MemoryTree`, in any case. With `--session` or `--resume`, the client sends `/strategy NAME` to the session after the open. Another name prints the usage, and the client ends with the exit code 2. | the strategy of the settings |
 | `--script` | Reads plain lines from the standard input. Each line waits for the end of the turn before it. | off |
 | `--no-memory-calls` | The memory makes no summary call (`compress`, `merge` or `shorten`). Each message of the memory shows its first 512 bytes. | the calls run |
 | `--cell-wall-minutes N` | The wall time of one cell in minutes, with its guest API calls. `0` gives no limit. Long work goes in a job (`spawn` and `waitJob`). | `15` |
 | `--unattended-turns N` | The turns in a row that a session runs with no message of yours. After them, a message of another session, of the harness or of a job waits for your next message. `0` gives no limit. | `8` |
 
 `--session`, `--controller` and `--resume` do not go together, and `--resume` does not go with `--script`. `--all`
-needs `--list` or `--resume`. `--port` and `--model` do not go with `--list`, and `--inspect` takes only
+needs `--list` or `--resume`. `--port`, `--model` and `--strategy` do not go with `--list`, and `--inspect` takes only
 `--root` and `--port`. An unknown flag, for example `--help`, prints the usage, and the client ends with the exit code 2.
 `--list` and `--inspect` do not read the provider files.
 

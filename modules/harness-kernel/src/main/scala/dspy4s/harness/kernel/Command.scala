@@ -1,5 +1,6 @@
 package dspy4s.harness.kernel
 
+import dspy4s.harness.guest.StrategyName
 import zio.blocks.schema.json.Json
 
 /** What a client, a worker or a person asks of a session (4.5). Only `decide` turns a command into entries. */
@@ -19,6 +20,9 @@ enum Command derives CanEqual:
   case Grant(request: RequestId, rule: GuardRule, lifetime: GrantLifetime)
   case Close(outcome: SessionOutcome, reason: String)
   case ChangeModel(model: ModelChoice)
+
+  /** `/strategy NAME`: the new context strategy of the session (CODE_HARNESS_CONTEXT.md, 8.1, rule 9). */
+  case ChangeStrategy(strategy: StrategyName)
 
   /** The end of a job that the host saw (10.3). The host sends it at the end of each job, and `decide` gives one
     * `JobEnded` for it.

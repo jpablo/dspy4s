@@ -1,5 +1,6 @@
 package dspy4s.harness.kernel
 
+import dspy4s.harness.guest.StrategyName
 import zio.blocks.schema.json.Json
 
 /** The transitions of the session state (SESSION_STATE.md, 4.3 and 4.4). Each one is a function on the state that
@@ -255,6 +256,10 @@ object Moves:
     private[kernel] def changeModel(model: ModelChoice): Move[L] =
       val common = stepped(s.common).copy(config = s.common.config.withModel(model))
       Move.of(s, Entry.ModelChanged(model), At(common, s.life))
+
+    private[kernel] def changeStrategy(strategy: StrategyName): Move[L] =
+      val common = stepped(s.common).copy(config = s.common.config.withStrategy(strategy))
+      Move.of(s, Entry.StrategyChanged(strategy), At(common, s.life))
 
     private[kernel] def changeGoal(goal: String): Move[L] =
       val common = stepped(s.common).copy(config = s.common.config.copy(goal = Some(goal)))

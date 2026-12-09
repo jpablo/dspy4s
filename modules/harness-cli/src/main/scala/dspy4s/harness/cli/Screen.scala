@@ -221,6 +221,8 @@ object Screen:
         (screen, Vector(Row.of(s"  ${g.arrow} ${printable(changedText(model))}", Tone.Dim)))
       case Entry.GoalChanged(goal) =>
         (screen, Vector(Row.of(s"  ${g.arrow} ${printable(s"The goal of the session: $goal")}", Tone.Dim)))
+      case Entry.StrategyChanged(name) =>
+        (screen, Vector(Row.of(s"  ${g.arrow} ${printable(strategyChangedText(name))}", Tone.Dim)))
       case Entry.GoalLoopStarted(limit) =>
         (screen, Vector(Row.of(s"  ${g.arrow} ${printable(loopStartText(limit))}", Tone.Dim)))
       case Entry.GoalLoopEnded(why)     => (screen, marked(g.reply, Tone.Accent, why.report))

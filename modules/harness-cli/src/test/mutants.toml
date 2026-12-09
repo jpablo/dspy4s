@@ -986,3 +986,33 @@ name = "Mutant: (files) the line of a grep of the whole file names a range"
 file = "Screen.scala"
 old = "case (Some(from), Some(to)) if to < BigDecimal(Long.MaxValue) =>"
 new = "case (Some(from), Some(to)) =>"
+
+# ── The context strategy (CODE_HARNESS_CONTEXT.md, 8.1, rule 9) ──
+
+[[mutant]]
+name = "Mutant: a name of a strategy must have the case of the enum"
+[[mutant.edit]]
+file = "Lines.scala"
+old = "StrategyName.values.find(_.toString.equalsIgnoreCase(word))"
+new = "StrategyName.values.find(_.toString.equals(word))"
+
+[[mutant]]
+name = "Mutant: the strategy of the session is not a no-change"
+[[mutant.edit]]
+file = "Lines.scala"
+old = "strategyNamed(word).contains(current.config.strategy)"
+new = "strategyNamed(word).contains(StrategyName.MemoryTree)"
+
+[[mutant]]
+name = "Mutant: --strategy keeps the strategy of the settings"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "cli.strategy.getOrElse(defaults.workStrategy)"
+new = "cli.strategy.filter(_ => false).getOrElse(defaults.workStrategy)"
+
+[[mutant]]
+name = "Mutant: /strategy NAME gives no command"
+[[mutant.edit]]
+file = "Lines.scala"
+old = "strategyNamed(word).map(name => Vector(Command.ChangeStrategy(name)))"
+new = "strategyNamed(word).map(_ => Vector.empty)"

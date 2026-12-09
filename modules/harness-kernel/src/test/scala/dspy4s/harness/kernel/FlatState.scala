@@ -171,7 +171,9 @@ def flatEvolve(s: FlatState, logged: Logged): FlatState =
     case Entry.JobEnded(job, end)  =>
       // The end of a job that the state does not have changes no job. A stop mark stays with the end.
       base.copy(jobs = s.jobs.updatedWith(job)(_.map(_.copy(end = Some(end)))))
-    case Entry.GoalChanged(goal)      => base.copy(config = s.config.copy(goal = Some(goal)))
+    case Entry.GoalChanged(goal)     => base.copy(config = s.config.copy(goal = Some(goal)))
+    case Entry.StrategyChanged(name) =>
+      base.copy(config = s.config.copy(strategy = name, inherited = s.config.inherited.map(_.copy(strategy = name))))
     case Entry.GoalLoopStarted(limit) =>
       base.copy(loop = Some(GoalLoop.start(limit)), unattended = 0, afterLoop = false)
     case Entry.GoalChecked(check) => base.copy(loop = s.loop.map(afterCheck(_, check)))

@@ -12,12 +12,14 @@
 # 10.2 that the close is a crash for the open turn, and the laws of GoalHostLaws and CloseLaws kill them. The mutants of
 # the task of a work session break the rule that the task tells how the person answers an approval only when a rule of
 # the guard can ask (10.6 of the same file), and the laws of WorkLaws kill them. The mutants of the task as typed parts
-# break a rule of `WorkTask` (docs/signatures/PROMPT_FORMS.md), and the laws of WorkTaskLaws kill them.
+# break a rule of `WorkTask` (docs/signatures/PROMPT_FORMS.md), and the laws of WorkTaskLaws kill them. The mutants of
+# the strategies of an activation break a rule of rule 9 of 8.1 of docs/code-harness/CODE_HARNESS_CONTEXT.md, and the
+# laws of ActivationStrategiesLaws and WorkLaws kill them.
 
 module = "harness-host"
 project = "harnessHost"
 sources = "modules/harness-host/src/main/scala/dspy4s/harness/host"
-tests = "dspy4s.harness.host.ProviderLaws dspy4s.harness.host.ModelResolverLaws dspy4s.harness.host.ExchangeFileLaws dspy4s.harness.host.SessionFileLaws dspy4s.harness.host.ScopesLaws dspy4s.harness.host.JobLaws dspy4s.harness.host.ControllerLaws dspy4s.harness.host.GoalHostLaws dspy4s.harness.host.CloseLaws dspy4s.harness.host.WorkLaws dspy4s.harness.host.WorkTaskLaws dspy4s.harness.host.NativeReasoningLaws"
+tests = "dspy4s.harness.host.ProviderLaws dspy4s.harness.host.ModelResolverLaws dspy4s.harness.host.ExchangeFileLaws dspy4s.harness.host.SessionFileLaws dspy4s.harness.host.ScopesLaws dspy4s.harness.host.JobLaws dspy4s.harness.host.ControllerLaws dspy4s.harness.host.GoalHostLaws dspy4s.harness.host.CloseLaws dspy4s.harness.host.WorkLaws dspy4s.harness.host.WorkTaskLaws dspy4s.harness.host.NativeReasoningLaws dspy4s.harness.host.ActivationStrategiesLaws"
 
 # ── The labels (4.2) ──
 
@@ -949,3 +951,26 @@ name = "Mutant: (children) the exchanges of a child have no child key"
 file = "WorkRuntime.scala"
 old = "(child, context) => WorkRuntime.childContext(context, session, child)"
 new = "(_, context) => context"
+
+# ── The strategies of an activation (CODE_HARNESS_CONTEXT.md, 8.1, rule 9) ──
+
+[[mutant]]
+name = "Mutant: the builder of a strategy builds while the session uses another strategy"
+[[mutant.edit]]
+file = "ActivationStrategies.scala"
+old = "if used() then inner.build(journal)"
+new = "if used() || true then inner.build(journal)"
+
+[[mutant]]
+name = "Mutant: a closed activation starts a new strategy"
+[[mutant.edit]]
+file = "ActivationStrategies.scala"
+old = "case None if closed => Left(ActivationStrategies.Closed)"
+new = "case None if closed && made.isEmpty => Left(ActivationStrategies.Closed)"
+
+[[mutant]]
+name = "Mutant: each use starts its strategy again"
+[[mutant.edit]]
+file = "ActivationStrategies.scala"
+old = "made = made.updated(name, strategy)"
+new = "made = made.updated(name, strategy).empty"

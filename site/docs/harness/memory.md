@@ -28,7 +28,18 @@ and marks the cut. A new turn starts with its own request.
 The strategy is a field of the configuration of the session, so a session keeps it when it opens again. The settings of
 the client give the strategy of a new work session: the inspector page `/config`, tab Modes and limits, changes it. A session that
 the controller starts with `start(goal, scope, strategy)` gets the strategy of that call (see
-[Sessions and the controller](sessions.md)). `StrategyName.PrefixSummary` keeps the same tail, and puts one summary
+[Sessions and the controller](sessions.md)).
+
+To give one new session another strategy, start the client with `--strategy NAME`. To change the strategy of a session
+that is open, type `/strategy NAME`. The names are `Window`, `PrefixSummary` and `MemoryTree`. The change is the
+journal entry `StrategyChanged`, and the next step uses the new strategy, also in the middle of a turn. Each strategy
+makes its data from the same journal, so a change loses no text. `/strategy` with no name shows the strategy of the
+session and what each strategy keeps.
+
+```text
+› /strategy MemoryTree
+  → The context strategy of the session is now MemoryTree. The next step uses it.
+``` `StrategyName.PrefixSummary` keeps the same tail, and puts one summary
 of the older turns in the field memory in place of the lines.
 
 ## The tail

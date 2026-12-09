@@ -99,7 +99,8 @@ object Schedules:
       Gen.const(Command.Close(SessionOutcome.Parked, "park")),
       Gen.oneOf("none", "low", "high").map(level =>
         Command.ChangeModel(ModelChoice("model", Map("reasoning_effort" -> Json.String(level))))
-      )
+      ),
+      Gen.oneOf(StrategyName.values.toSeq).map(Command.ChangeStrategy(_))
     )
 
   /** Random guards with rules that overlap, so that two rules can match one call. */
@@ -410,6 +411,9 @@ object Schedules:
             // A person changes the effort of the model (CLI_SCREEN.md, 14.4), also during a turn.
             val level = Vector("none", "low", "high")(random.nextInt(3))
             host.send(Command.ChangeModel(config.model.copy(options = Map("reasoning_effort" -> Json.String(level)))))
+          case 94 =>
+            // A person changes the context strategy (CODE_HARNESS_CONTEXT.md, 8.1, rule 9), also during a turn.
+            host.send(Command.ChangeStrategy(StrategyName.values(random.nextInt(StrategyName.values.length))))
           case _ => work()
 
     for _ <- 1 to 20 + random.nextInt(120) do step()
