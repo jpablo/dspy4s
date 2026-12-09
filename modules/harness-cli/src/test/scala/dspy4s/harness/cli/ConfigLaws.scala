@@ -94,7 +94,7 @@ class ConfigLaws extends munit.FunSuite:
       "  id: abc",
       "  owner: the person",
       "  scope: Directory ~/shop",
-      "  strategy: MemoryTree",
+      "  strategy: PrefixSummary",
       "  name: example-model",
       "  endpoint: http://endpoint.example/v1/",
       "  option reasoning_effort: \"low\"",

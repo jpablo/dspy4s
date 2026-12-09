@@ -16,7 +16,7 @@ This page tells how the controller starts sessions, where their folders are, how
 | `scripts/dspy4s-harness --controller` | The controller of the root. |
 
 A work session that you open has the scope `Directory(FOLDER)`, the owner `the person`, and the context strategy
-`MemoryTree`. The controller has the fixed id `controller`, one for each root. It works in your home folder (the scope
+`PrefixSummary`, unless your settings name another strategy. The controller has the fixed id `controller`, one for each root. It works in your home folder (the scope
 `Home`). It can read files, ask the model, use its store and use the other sessions. It has no shell, so `write`,
 `edit` and `exec` do not compile in its cells.
 

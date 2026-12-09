@@ -777,9 +777,10 @@ object WorkRuntime:
       ))
 
   /** The configuration of a work session in the folder `scope` (8.1): a chat turn with `limits.steps` steps, the owner
-    * `User`, the capabilities of `preset` as the mode and the ceiling, the memory tree, the person's guard, the
-    * preamble of a session with no input fields, and the model `model` with the option bag `options` of its provider,
-    * for example the reasoning effort (CLI_SCREEN.md, 14.4).
+    * `User`, the capabilities of `preset` as the mode and the ceiling, the context strategy `strategy`, the person's
+    * guard, the preamble of a session with no input fields, and the model `model` with the option bag `options` of its
+    * provider, for example the reasoning effort (CLI_SCREEN.md, 14.4). The default strategy is the prefix summary
+    * (CODE_HARNESS_CONTEXT.md, 8.2, the choice of 2026-12-08).
     */
   def config(
       scope   : Path,
@@ -788,7 +789,7 @@ object WorkRuntime:
       options : Map[String, Json] = Map.empty,
       preset  : WorkMode          = WorkMode.Work,
       access  : Mode              = Mode.full,
-      strategy: StrategyName      = StrategyName.MemoryTree
+      strategy: StrategyName      = SessionDefaults().workStrategy
   ): SessionConfig =
     val mode = preset.capabilities.meet(access)
     SessionConfig(

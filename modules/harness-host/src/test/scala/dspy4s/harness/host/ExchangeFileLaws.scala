@@ -16,6 +16,7 @@ import dspy4s.harness.{
   SubQuery
 }
 import dspy4s.harness.Models.policy
+import dspy4s.harness.guest.StrategyName
 import dspy4s.harness.kernel.*
 import dspy4s.harness.host.HostSupport.*
 import dspy4s.harness.sandbox.{Backends, HostList}
@@ -61,7 +62,8 @@ class ExchangeFileLaws extends ScalaCheckSuite:
     try withRoot { root =>
         val env     = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root, exchanges = exchanges)
         val runtime = Models.withModel(modelOf(endpoint))(WorkRuntime.forWork(env, limits))
-        val base    = WorkRuntime.config(place.root, "fake-model", limits, preset = preset)
+        val base    =
+          WorkRuntime.config(place.root, "fake-model", limits, preset = preset, strategy = StrategyName.MemoryTree)
         withHost(root, runtime)(host => check(root, opened(host, id(1), Some(base))))
       }
     finally place.close()

@@ -22,14 +22,16 @@ enum WorkMode(val key: String, val label: String) derives Schema, CanEqual:
       case ReadOnly => WorkRuntime.workMode.meet(Mode.readOnly)
       case Children => WorkRuntime.childrenMode
 
-/** Preferences for a CLI launch. For the optional wall and unattended limits, zero removes the limit. */
+/** Preferences for a CLI launch. For the optional wall and unattended limits, zero removes the limit. The default
+  * context strategy of a work session is the prefix summary (CODE_HARNESS_CONTEXT.md, 8.2, the choice of 2026-12-08).
+  */
 final case class SessionDefaults(
     mode                  : WorkMode         = WorkMode.Work,
     memorySummaries       : Boolean          = true,
     cellWallMinutes       : Option[Int]      = None,
     unattendedTurns       : Option[Int]      = None,
     workAccess            : Mode             = Mode.full,
-    workStrategy          : StrategyName     = StrategyName.MemoryTree,
+    workStrategy          : StrategyName     = StrategyName.PrefixSummary,
     workInstructions      : Option[String]   = None,
     controllerInstructions: Option[String]   = None,
     exchangeLog           : Option[Boolean]  = None,

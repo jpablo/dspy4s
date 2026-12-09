@@ -362,7 +362,10 @@ prefix summary makes no summary call before the trigger.
 9. **The choice (question 2).** `SessionConfig.strategy` already holds the strategy of a session. A flag of the client
    gives the strategy of a new session, and a command changes it in a live session. The change is a journal entry, as
    `ModelChanged` is for the model, and it applies from the next policy call. Each strategy derives its data from the
-   same journal, so a change loses no text. The names of the flag and of the command are open.
+   same journal, so a change loses no text. The choice of 2026-12-08 gives the names, in the form of `--model` and
+   `/model`: the flag `--strategy NAME`, the command `/strategy NAME` and the entry `StrategyChanged`. The settings
+   of the client and the override file of a session (the inspector, 8640fdaa) already give the strategy of a new
+   session and of a session at its next activation. The flag, the command and the entry are not built.
 
 The size of the tail has a cost on each side. A larger tail keeps more detail in the prompt and costs more input
 tokens. A smaller tail gives the next turns more room and can cause more `zoom` calls. The tests measure the right
@@ -388,8 +391,10 @@ this change, the two strategies show the same text before the trigger. They diff
   messages to lines in groups, as a compaction does.
 
 So a work session gets the prefix summary, because its next step depends on the goal and on the recent turns. The
-controller gets the change of question 8: its view shows a message in full while it has room. Step 3 of 8.4 builds
-the prefix summary. Until then, a work session keeps the memory tree with its tail.
+controller gets the change of question 8: its view shows a message in full while it has room. Step 3 of 8.4 built
+the prefix summary, and since the choice of 2026-12-08 it is the default strategy of a new work session
+(`SessionDefaults.workStrategy`). The settings of the client can name another strategy. The controller keeps the
+memory tree.
 
 Step 1 of 8.4 built the change of question 8 for each session of the memory tree. The full messages leave in groups,
 so the prompt cache holds between two changes.
@@ -589,6 +594,14 @@ and `openai/gpt-6.1-terra`. Each call of the harness now refuses a reply with th
 A cut leaf call makes two calls: the call of the chat format, and the JSON fallback of the chat adapter. The fallback
 has the same token limit, so the provider cuts it too. After this check, `MarkerAdapter` gives a cut reply a
 `RuntimeError` and not a `ParseError`, so a cut leaf call makes one call.
+
+**The choices of 2026-12-08.** After steps 1 to 4 and the live checks, the person made two choices:
+
+1. A new work session gets the prefix summary by default. `SessionDefaults.workStrategy` and the default of
+   `WorkRuntime.config` are `PrefixSummary`. The settings of the person changed from `Window` to `PrefixSummary` too.
+   The laws of the memory tree name the memory tree in their configuration.
+2. Rule 9 gets the flag `--strategy NAME`, the command `/strategy NAME` and the entry `StrategyChanged`, as `--model`,
+   `/model` and `ModelChanged` do for the model. These are not built.
 
 The replay of the memory study had the lines and one `zoom` call: 16,171 input tokens in two policy calls, and 5.58
 seconds. That replay had another question, which named `zoom`. The baseline with the question of 8.3 is open.

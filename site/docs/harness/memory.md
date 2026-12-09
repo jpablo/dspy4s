@@ -9,14 +9,15 @@ tail, which is the newest turns in full, and its view of summary lines, in at mo
 This page tells how the memory tree keeps the earlier turns of a long session. It also tells how a cell reads a full
 text with `zoom`, and what the summary calls cost.
 
-## The two strategies
+## The strategies
 
 | Strategy | Sessions | The earlier turns in the projection |
 |---|---|---|
 | Window | a program call (by default), a child of `rlm`, and a session whose configuration has the strategy `Window` | one message for each earlier turn, with its messages and its reply. The newest messages that fit the budget stay, but the steps of the open turn that heard a message come first, so a long turn keeps its question. |
-| Memory tree | each new session of the terminal client, and the controller | the newest turns in full (the tail). Before them, a view of summary lines, oldest first. `zoom(ref)` gives the full text of a part. |
+| Prefix summary | each new work session of the terminal client (by default) | the newest turns in full (the tail). Before them, one summary of the older turns. `zoom("0.i")` gives the full text of a message. |
+| Memory tree | the controller, and a session whose configuration has the strategy `MemoryTree` | the newest turns in full (the tail). Before them, a view of summary lines, oldest first. `zoom(ref)` gives the full text of a part. |
 
-Both strategies cut a long output, text or code with no model call. They add a note with the number of characters
+Each strategy cuts a long output, text or code with no model call. It adds a note with the number of characters
 that the cut removed. The open turn is the same in both: the steps of the turn that fit the budget.
 
 At each step of a chat, the model gets your request and any later messages you sent in that turn in the
@@ -24,7 +25,8 @@ At each step of a chat, the model gets your request and any later messages you s
 Both fields count toward the context budget. If your messages exceed their share, the field keeps the start and end
 and marks the cut. A new turn starts with its own request.
 
-The strategy is a field of the configuration of the session, so a session keeps it when it opens again. A session that
+The strategy is a field of the configuration of the session, so a session keeps it when it opens again. The settings of
+the client give the strategy of a new work session: the inspector page `/config`, tab Modes and limits, changes it. A session that
 the controller starts with `start(goal, scope, strategy)` gets the strategy of that call (see
 [Sessions and the controller](sessions.md)). `StrategyName.PrefixSummary` keeps the same tail, and puts one summary
 of the older turns in the field memory in place of the lines.

@@ -4,6 +4,7 @@ import dspy4s.core.contracts.{ConfigurationError, DspyError, RuntimeContext}
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.harness.{HarnessLimits, MemoryTree, Models, Place, Secrets}
 import dspy4s.harness.Models.policy
+import dspy4s.harness.guest.StrategyName
 import dspy4s.harness.kernel.*
 import dspy4s.harness.host.ExchangeFileLaws.{ChatEndpoint, answers, linesOf, promptOf, text}
 import dspy4s.harness.host.HostSupport.*
@@ -215,7 +216,9 @@ class ModelResolverLaws extends ScalaCheckSuite:
         val runtime = Models.withModel(ExchangeFileLaws.modelOf(ChatEndpoint(_ => Left("the context model")))) {
           WorkRuntime.forWork(env, limits)
         }
-        val base = WorkRuntime.config(place.root, "fake-model", limits).copy(model = A.choice(Map.empty))
+        val base = WorkRuntime.config(place.root, "fake-model", limits, strategy = StrategyName.MemoryTree).copy(model =
+          A.choice(Map.empty)
+        )
         withHost(store.folder, runtime) { host =>
           val handle = opened(host, id(1), Some(base))
           assertEquals(handle.send(message("m1", "a first fake message " + "x" * 700)), Right(()))
@@ -276,7 +279,9 @@ class ModelResolverLaws extends ScalaCheckSuite:
         val runtime = Models.withModel(ExchangeFileLaws.modelOf(ChatEndpoint(_ => Left("the context model")))) {
           WorkRuntime.forWork(env, limits)
         }
-        val base = WorkRuntime.config(place.root, "fake-model", limits).copy(model = A.choice(Map.empty))
+        val base = WorkRuntime.config(place.root, "fake-model", limits, strategy = StrategyName.MemoryTree).copy(model =
+          A.choice(Map.empty)
+        )
         withHost(store.folder, runtime) { host =>
           val handle = opened(host, id(1), Some(base))
           val room   = limits.budget + MemoryTree.room(limits.viewChars)

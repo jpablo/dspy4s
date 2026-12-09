@@ -52,7 +52,9 @@ class WorkLaws extends munit.FunSuite:
 
   private def command(text: String): Json = Json.Object(Chunk(("command", Json.String(text))))
 
-  /** Runs a work session in a new place with `model`, and gives the folder of the scope and the handle to `check`. */
+  /** Runs a work session in a new place with `model`, and gives the folder of the scope and the handle to `check`. The
+    * session has the memory tree, because the laws of the builder and of the memory field use this helper.
+    */
   private def work(model: LanguageModel, guard: Option[Guard] = None, settings: HarnessLimits = limits)(
       check: (Path, SessionHandle) => Unit
   ): Unit =
@@ -60,7 +62,7 @@ class WorkLaws extends munit.FunSuite:
     try withRoot { root =>
         val env     = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
         val runtime = Models.withModel(model)(WorkRuntime.forWork(env, settings))
-        val base    = WorkRuntime.config(place.root, "fake-model", settings)
+        val base    = WorkRuntime.config(place.root, "fake-model", settings, strategy = StrategyName.MemoryTree)
         withHost(root, runtime) { host =>
           check(place.root, opened(host, id(1), Some(guard.fold(base)(g => base.copy(guard = g)))))
         }
@@ -271,7 +273,7 @@ class WorkLaws extends munit.FunSuite:
     finally place.close()
   }
 
-  test("Work: config gives a chat turn of the user in workMode, the memory tree and the guard of the person") {
+  test("Work: config gives a chat turn of the user in workMode, the prefix summary and the guard of the person") {
     val scope  = Path.of("/tmp/fake-scope")
     val config = WorkRuntime.config(scope, "fake-model", limits)
     assertEquals(config.kind, TurnKind.Chat)
@@ -281,7 +283,8 @@ class WorkLaws extends munit.FunSuite:
     assertEquals(config.scope, Scope.Directory(scope.toString))
     assertEquals(config.guard, WorkRuntime.personGuard(WorkRuntime.workMode))
     assertEquals(config.model.model, "fake-model")
-    assertEquals(config.strategy, StrategyName.MemoryTree)
+    assertEquals(config.strategy, StrategyName.PrefixSummary)
+    assertEquals(config.strategy, SessionDefaults().workStrategy)
   }
 
   test("Work: workMode is local mode with no Sessions^ and no Children^") {
@@ -1023,7 +1026,7 @@ class WorkLaws extends munit.FunSuite:
     val place = Place()
     try withRoot { root =>
         val env    = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
-        val config = WorkRuntime.config(place.root, "fake-model", noTail)
+        val config = WorkRuntime.config(place.root, "fake-model", noTail, strategy = StrategyName.MemoryTree)
         withHost(root, Models.withModel(first)(WorkRuntime.forWork(env, noTail))) { host =>
           val handle = opened(host, id(1), Some(config))
           assertEquals(handle.send(message("m1")), Right(()))
@@ -1059,7 +1062,11 @@ class WorkLaws extends munit.FunSuite:
     try withRoot { root =>
         val env = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
         withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, noTail))) { host =>
-          val handle = opened(host, id(1), Some(WorkRuntime.config(place.root, "fake-model", noTail)))
+          val handle = opened(
+            host,
+            id(1),
+            Some(WorkRuntime.config(place.root, "fake-model", noTail, strategy = StrategyName.MemoryTree))
+          )
           checkReads(root, model, handle)
         }
       }
@@ -1202,7 +1209,7 @@ class WorkLaws extends munit.FunSuite:
     try
       withRoot { root =>
         val env    = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
-        val config = WorkRuntime.config(place.root, "fake-model", noTail)
+        val config = WorkRuntime.config(place.root, "fake-model", noTail, strategy = StrategyName.MemoryTree)
         withHost(root, Models.withModel(first)(WorkRuntime.forWork(env, noTail))) { host =>
           val handle = opened(host, id(1), Some(config))
           assertEquals(handle.send(message("m1", "FAKE-FIRST " + "y" * 700)), Right(()))
@@ -1358,7 +1365,11 @@ class WorkLaws extends munit.FunSuite:
     try withRoot { root =>
         val env = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
         withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, noTail))) { host =>
-          val handle = opened(host, id(1), Some(WorkRuntime.config(place.root, "fake-model", noTail, high)))
+          val handle = opened(
+            host,
+            id(1),
+            Some(WorkRuntime.config(place.root, "fake-model", noTail, high, strategy = StrategyName.MemoryTree))
+          )
           assertEquals(handle.contextUse, None)
           assertEquals(handle.send(message("m1", long)), Right(()))
           assert(eventually(60)(outcomes(handle) == Vector(TurnOutcome.Replied("FAKE-DONE"))), entries(handle).toString)
@@ -1648,7 +1659,7 @@ class WorkLaws extends munit.FunSuite:
           val handle = opened(host, id(1), Some(base))
           assertEquals(overrideStore.save(id(1), "", chosen), Right(()))
           assertEquals(handle.state.config.steps, base.steps)
-          assertEquals(handle.state.config.strategy, StrategyName.MemoryTree)
+          assertEquals(handle.state.config.strategy, StrategyName.PrefixSummary)
         }
         val revision = overrideStore.read(id(1)).fold(fail(_), identity).revision
         run { host =>
