@@ -1,7 +1,7 @@
 package dspy4s.harness
 
 import dspy4s.adapters.contracts.{Adapter, AdapterInvocation, DelegatingAdapter, FormattedPrompt, ParsedOutput}
-import dspy4s.core.contracts.{DspyError, DynamicValues, ParseError, RuntimeContext, SignatureLayout}
+import dspy4s.core.contracts.{DspyError, DynamicValues, ParseError, RuntimeContext, RuntimeError, SignatureLayout}
 import dspy4s.lm.contracts.{LmOutput, MessageRole}
 import dspy4s.programs.runtime.SettingsProgramRuntime
 import zio.blocks.schema.DynamicValue
@@ -419,20 +419,23 @@ private[harness] object PolicyAdapter:
   *
   * The parse refuses a reply that the provider cut at its token limit. The metadata of such a reply has the
   * `finish_reason` "length". A cut reply can have all its fields and the end marker, but the text of a field can stop
-  * too early. Thus each leaf gets a failed call, and the leaf keeps its rule for a failed call.
+  * too early. Thus each leaf gets a failed call, and the leaf keeps its rule for a failed call. The error is a
+  * `RuntimeError` and not a `ParseError`, because a `ParseError` starts the JSON fallback call of the chat adapter
+  * (`AdapterCall.run`). That call has the same token limit, so the provider cuts it too: in the live check of
+  * 2026-12-08, each cut leaf call made two calls, and the provider cut both.
   */
 private[harness] final case class MarkerAdapter(delegate: Adapter) extends DelegatingAdapter:
 
   override protected def wrap(next: Adapter): Adapter = MarkerAdapter(next)
 
   /** The parse of `delegate`, with the reply after `PolicyAdapter.apart` (`MarkerAdapter.marked`). A reply that the
-    * provider cut at its token limit gives a `ParseError`.
+    * provider cut at its token limit gives a `RuntimeError`, so the call makes no fallback call.
     */
   override def parse(invocation: AdapterInvocation, output: LmOutput)(using
       RuntimeContext
   ): Either[DspyError, ParsedOutput] =
     if MarkerAdapter.cut(output) then
-      Left(ParseError("MarkerAdapter", "The provider cut the reply at its token limit.", Some(output.text)))
+      Left(RuntimeError("MarkerAdapter", "The provider cut the reply at its token limit."))
     else delegate.parse(invocation, MarkerAdapter.marked(invocation, output))
 
 private[harness] object MarkerAdapter:

@@ -576,5 +576,19 @@ with no reference. Each run called `search` and then `zoom`, in about 17 seconds
 the summary. Rule 5 refuses a long summary, but not a cut one. Since the fix after these runs, the summary call refuses a reply
 with the finish reason `length`, and the field memory names the dropped references.
 
+**The live check of the cut fixes (2026-12-08).** The checks used the CLI at `cd198bad`, the same copy of the journal
+and `openai/gpt-6.1-terra`. Each call of the harness now refuses a reply with the finish reason `length`:
+
+| Case | Limit | Runs | Result |
+|---|---|---|---|
+| `PrefixSummary`, `summarize` cut | 16 tokens | 2 | Each summary was refused. The field memory named the messages with no summary, and the cut text was not in the prompt. Each run called `search` and `zoom` and gave the right answer. |
+| Memory tree with no tail, `compress` cut | 16 tokens | 1 | The line of each cut message was the start of its source, not the cut text. The run gave the right answer. |
+| Policy, a cell of 144 `println` calls with no loop | 500 tokens | 2 | Each streamed reply was cut, and no cell ran. The next step showed the note of the cut. After 2 or 3 cuts, the model said that the limit stopped it, and it gave no false result. |
+| Policy, a bank account cell | 200 tokens | 2 | In one run the provider cut the second reply. The next reply had a shorter cell, and the turn gave the right balance. The other run had no cut. |
+
+A cut leaf call makes two calls: the call of the chat format, and the JSON fallback of the chat adapter. The fallback
+has the same token limit, so the provider cuts it too. After this check, `MarkerAdapter` gives a cut reply a
+`RuntimeError` and not a `ParseError`, so a cut leaf call makes one call.
+
 The replay of the memory study had the lines and one `zoom` call: 16,171 input tokens in two policy calls, and 5.58
 seconds. That replay had another question, which named `zoom`. The baseline with the question of 8.3 is open.

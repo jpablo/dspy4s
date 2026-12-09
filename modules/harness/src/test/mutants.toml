@@ -999,8 +999,15 @@ new = "if false then Left(ParseError(\"PolicyAdapter\", PolicyAdapter.CutMessage
 name = "Mutant: a leaf reads a reply that the provider cut at its token limit"
 [[mutant.edit]]
 file = "PolicyAdapter.scala"
-old = "    if MarkerAdapter.cut(output) then\n      Left(ParseError(\"MarkerAdapter\","
-new = "    if false then\n      Left(ParseError(\"MarkerAdapter\","
+old = "    if MarkerAdapter.cut(output) then\n      Left(RuntimeError(\"MarkerAdapter\","
+new = "    if false then\n      Left(RuntimeError(\"MarkerAdapter\","
+
+[[mutant]]
+name = "Mutant: a cut leaf reply is a parse error, so the call makes the JSON fallback call"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "Left(RuntimeError(\"MarkerAdapter\", \"The provider cut the reply at its token limit.\"))"
+new = "Left(ParseError(\"MarkerAdapter\", RuntimeError(\"\", \"The provider cut the reply at its token limit.\").message))"
 
 [[mutant]]
 name = "Mutant: a reply is cut when its finish reason is stop, not length"

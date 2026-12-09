@@ -150,6 +150,17 @@ class PrefixSummaryLaws extends FunSuite:
     }
   }
 
+  test("Prefix summary: a reply cut at its token limit makes one call, with no JSON fallback call") {
+    val cut = RequestLm(_ => Right("[[ ## summary ## ]]\nFAKE-CUT"), finish = _ => Some("length"))
+    Models.withModel(cut) {
+      val (_, d) = run(strategy(), 30).last
+      assert(d.dropped.nonEmpty)
+      // Each move with no summary is one range of `dropped`, and the move made one call.
+      assertEquals(cut.requests.size, d.dropped.size)
+      assert(inputs(cut).forall(!_.contains("JSON")), inputs(cut).mkString("\n---\n"))
+    }
+  }
+
   test("Prefix summary: a failed call drops the turns with a note, and the next move tries again") {
     val fails = RequestLm(_ => Left("the provider failed"))
     Models.withModel(fails) {
