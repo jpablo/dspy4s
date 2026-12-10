@@ -297,6 +297,32 @@ class InspectorLaws extends ScalaCheckSuite:
     assertEquals(Story.words(row), Some(("Reply not parsed", s"${Html.minute(Start)} · $error")))
   }
 
+  test("Inspect: an Overflowed gives its words in its card, its summary and the story, as a part of a step") {
+    // The live check of 2026-12-09 (gap B, CODE_HARNESS_CONTEXT.md, 8.1, rule 8): the story of the session shows an
+    // overflow of a policy call, what the estimate learned, and what the step did.
+    val facts = OverflowFacts(
+      "deepseek/deepseek-chat",
+      Some(OverflowCounts(131_072L, 140_000L)),
+      OverflowLesson.ContextWindow(131_072L),
+      OverflowResult.CalledAgain,
+      "FAKE-ERROR: the request <is> too long"
+    )
+    val words = "The provider refused a request to deepseek/deepseek-chat as too long: the request had 140,000 " +
+      "tokens, and the window has 131,072. The tail of this model now uses a window of at most 131,072 tokens. The " +
+      "step sent a smaller request."
+    val logged = Logged(7L, Meta(Start, Source.Harness, Taint.Trusted, true), Entry.Overflowed(facts))
+    val card   = EntryViews.card(logged)
+    assert(card.startsWith(s"<p>${Html.escape(words)}</p>"), card)
+    assert(card.contains("deepseek/deepseek-chat") && card.contains("131,072"), card)
+    // The text of the error is in the card, escaped.
+    assert(card.contains("FAKE-ERROR: the request &lt;is&gt; too long"), card)
+    assertEquals(EntryViews.depth(logged.entry), 2)
+    // The summary is a line, so it has the start of the words, as each long line.
+    assert(EntryViews.summary(logged.entry).startsWith(Html.escape(words.take(150))), EntryViews.summary(logged.entry))
+    val row = SessionFile.Row(7L, true, "", Right(logged))
+    assertEquals(Story.words(row), Some(("Overflow", s"${Html.minute(Start)} · $words")))
+  }
+
   test("Inspect: the card of an Activated gives the mode, the guard, the limits and the sandbox of the activation") {
     val facts = HostFacts(
       Limits(30_000L, Some(900_000L), 10_000, 300, 600, 4_000, 40_000, 60, 0, 4, 2, Some(TurnLimit.AtMost(8)), None),
@@ -1414,6 +1440,16 @@ object InspectorLaws:
         wrote <- Gen.oneOf(true, false)
       yield Entry.ReasoningProved(ReasoningProof("fake", m, sign, f, wrote)),
       for e <- text; s <- text yield Entry.Unparsed(e, s),
+      for
+        m       <- text
+        counts  <- Gen.option(Gen.choose(1L, 1_000_000L).map(w => OverflowCounts(w, w + 1)))
+        learned <- Gen.oneOf(
+                     Gen.choose(1L, 1_000_000L).map(OverflowLesson.ContextWindow(_)),
+                     Gen.const(OverflowLesson.Part(0.5))
+                   )
+        result <- Gen.oneOf(OverflowResult.values.toSeq)
+        error  <- text
+      yield Entry.Overflowed(OverflowFacts(m, counts, learned, result, error)),
       text.map(t => Entry.Releasing(Vector(ReleaseItem.Keep(t, "fake")))),
       text.map(t => Entry.Released(ReleaseStep(ReleaseItem.Keep(t, "fake"), ReleaseResult.Failed(t)))),
       Gen.oneOf(

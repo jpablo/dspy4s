@@ -196,6 +196,32 @@ class SessionFileLaws extends munit.FunSuite:
     }
   }
 
+  test("File: a row of the table estimate of version 1 gives no value, because its ratio counts a part of a request") {
+    // The live check of 2026-12-09 (gap A). Version 1 stored the characters of the instructions and the input texts
+    // for each prompt token, and not the characters of each message of the request. So a row of version 1 has another
+    // meaning, and a reopen must not read it.
+    withRoot { root =>
+      val path   = SessionFile.pathOf(root, id(1))
+      val file   = open(path)
+      val stored = TokenEstimate.stored(2.26, None, 1.0).fold(e => fail(e), identity)
+      try
+        assertEquals(file.append(inputs(1), flush = true), Right(()))
+        val first = FileEstimates.open(path, id(1)).fold(e => fail(e), identity)
+        try first.put("fake-a", stored)
+        finally first.close()
+      finally file.close()
+      val connection = DriverManager.getConnection(s"jdbc:sqlite:$path")
+      try
+        val statement = connection.createStatement()
+        try statement.execute("update estimate set version = 1 where model = 'fake-a'"): Unit
+        finally statement.close()
+      finally connection.close()
+      val again = FileEstimates.open(path, id(1)).fold(e => fail(e), identity)
+      try assertEquals(again.get("fake-a"), None, "the value of a row of version 1")
+      finally again.close()
+    }
+  }
+
   test("File: each write of new lines gets the next build number, and get reads only the lines up to a number") {
     val key = (k: Int) => LineKey(NodeId(0, k.toLong), s"FAKE-DIGEST-$k")
     withRoot { root =>

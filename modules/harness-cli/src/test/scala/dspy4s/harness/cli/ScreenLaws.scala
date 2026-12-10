@@ -337,6 +337,50 @@ class ScreenLaws extends munit.FunSuite:
     )
   }
 
+  test("Screen: an overflow of a policy call prints one line, in the plain lines and on the screen") {
+    // The live check of 2026-12-09 (gap B, CODE_HARNESS_CONTEXT.md, 8.1, rule 8). DeepSeek refused a request as too
+    // long, and the step sent a smaller request. The client printed nothing about it. The line does not show the text
+    // of the error: the inspector shows it.
+    val model = "deepseek/deepseek-chat"
+    val head  = s"The provider refused a request to $model as too long"
+    val error = "FAKE-ERROR-TEXT: the request is too long"
+    val cases = Vector(
+      OverflowFacts(
+        model,
+        Some(OverflowCounts(131_072L, 140_000L)),
+        OverflowLesson.ContextWindow(131_072L),
+        OverflowResult.CalledAgain,
+        error
+      ) ->
+        (s"$head: the request had 140,000 tokens, and the window has 131,072. The tail of this model now uses a " +
+          "window of at most 131,072 tokens. The step sent a smaller request."),
+      OverflowFacts(model, None, OverflowLesson.Part(0.5), OverflowResult.NotSmaller, error) ->
+        (s"$head, with no counts in the error. The tail of this model now takes 50% of its tokens. The request did " +
+          "not get smaller, so the step ended with the error."),
+      OverflowFacts(
+        model,
+        Some(OverflowCounts(65_536L, 70_000L)),
+        OverflowLesson.ContextWindow(65_536L),
+        OverflowResult.RefusedAgain,
+        error
+      ) ->
+        (s"$head: the request had 70,000 tokens, and the window has 65,536. The tail of this model now uses a " +
+          "window of at most 65,536 tokens. The smaller request got this error too, so the step ended with it."),
+      OverflowFacts(model, None, OverflowLesson.Part(0.25), OverflowResult.NoRequest, error) ->
+        (s"$head, with no counts in the error. The tail of this model now takes 25% of its tokens. The step could " +
+          "not make a new request, so it ended with the error of that request.")
+    )
+    cases.foreach { (facts, words) =>
+      val log = Vector(at(1, 0, Entry.TurnStarted), at(2, 0, Entry.StepStarted(0)), at(3, 0, Entry.Overflowed(facts)))
+      assertEquals(entryText(log.last), Some(words))
+      // A call again is a repair, so its line is a note. An overflow that ended the step is a warning.
+      val (glyph, tone) = if facts.result == OverflowResult.CalledAgain then ("↳", Tone.Dim) else ("⚠", Tone.Warn)
+      assertEquals(printed(log), Vector(s"  $glyph $words"))
+      val rows = Screen.after(screenOf(log.take(2)), log.last, look)._2
+      assertEquals(rows.flatMap(_.spans.map(_.tone)).toSet, Set(tone), words)
+    }
+  }
+
   test("Screen: the end of a job prints no line, because /jobs shows it and a job with report sends a message") {
     val log = Vector(
       at(1, 0, Entry.JobEnded(EffectId(3, 0), JobEnd.Exited(0))),

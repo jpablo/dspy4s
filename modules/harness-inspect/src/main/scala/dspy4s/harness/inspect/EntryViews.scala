@@ -2,7 +2,7 @@ package dspy4s.harness.inspect
 
 import dspy4s.harness.host.{SessionFile, jobName, jobStatusOf, jobStatusWords}
 import dspy4s.harness.kernel.{DerivationName, EffectResult, Entry, Logged, PromptField, SessionId, Source, Taint}
-import dspy4s.harness.kernel.{EffectId, ModelChoice, limitLines, modeWords, sandboxLines}
+import dspy4s.harness.kernel.{EffectId, ModelChoice, grouped, limitLines, modeWords, sandboxLines}
 import zio.blocks.schema.json.Json
 
 import Html.escape
@@ -49,7 +49,7 @@ object EntryViews:
           Entry.GoalLoopStarted(_) | Entry.GoalChecked(_) | Entry.GoalLoopEnded(_) | Entry.ReasoningProved(_) => 1
       case Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | Entry.EffectDone(_, _) | Entry.Observed(_, _, _) |
           Entry.DerivedRead(_, _, _) | Entry.PromptRecorded(_) => 2
-      case Entry.Unparsed(_, _) => 2
+      case Entry.Unparsed(_, _) | Entry.Overflowed(_) => 2
 
   /** The card of an entry. The `match` covers each case of `Entry`, so a new case does not compile until it has a card.
     */
@@ -132,6 +132,17 @@ object EntryViews:
           facts("model" -> proof.fullName, "sign" -> proof.sign.words, "file" -> proof.file)
       case Entry.Unparsed(error, start) => paragraph(s"$UnparsedWords, so no cell ran.") +
           s"""<p class="error">${escape(error)}</p>""" + (if start.isEmpty then "" else s"<pre>${escape(start)}</pre>")
+      // The record of an overflow error of a policy call (CODE_HARNESS_CONTEXT.md, 8.1, rule 8): its words, its facts,
+      // and the start of the text of the error, which is the only proof for an error with no counts.
+      case Entry.Overflowed(o) => paragraph(o.words) +
+          facts(
+            "model"  -> o.model,
+            "counts" -> o.counts.fold("none in the error") { c =>
+              s"the request had ${grouped(c.requested)} tokens, and the window has ${grouped(c.window)}"
+            },
+            "learned" -> o.learned.words,
+            "result"  -> o.result.words
+          ) + s"""<p class="error">${escape(o.error)}</p>"""
 
   /** The words of a reply that did not parse (docs/code-harness/CODE_HARNESS_DESIGN.md, 9). The card, the line, the
     * MODEL row and the list of the steps use them.
@@ -253,6 +264,7 @@ object EntryViews:
       case Entry.PromptRecorded(fields) => text(fields.map(recordWords).mkString("; "))
       case Entry.ReasoningProved(proof) => text(proof.words)
       case Entry.Unparsed(error, _)     => text(s"$UnparsedWords · $error")
+      case Entry.Overflowed(o)          => text(o.words)
 
   /** The words of a call on its line, before the text that the line cuts. */
   private def call(id: EffectId): String = escape(s"call ${id.cell}.${id.n} · ")

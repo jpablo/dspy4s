@@ -150,9 +150,11 @@ def flatEvolve(s: FlatState, logged: Logged): FlatState =
     case Entry.ReasoningProved(_) => base
     // The read of the derived data and the record of a prompt change no part of the state (7.2, choice 3).
     case _: Entry.DerivedRead | Entry.PromptRecorded(_) => base
-    case Entry.Releasing(_)                             => base.copy(releasing = true)
-    case Entry.Released(_)                              => base
-    case Entry.TurnEnded(_)                             => base.copy(
+    // An overflow of a policy call changes no part of the state (CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
+    case Entry.Overflowed(_) => base
+    case Entry.Releasing(_)  => base.copy(releasing = true)
+    case Entry.Released(_)   => base
+    case Entry.TurnEnded(_)  => base.copy(
         position = Position.NoTurn,
         stopping = false,
         grants = s.grants.filterNot(_.lifetime == GrantLifetime.Turn)

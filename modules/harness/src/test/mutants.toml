@@ -1294,8 +1294,8 @@ new = "host.run(leaf(SubQuery(prompt), now)(using summon[RuntimeContext]))"
 name = "Mutant: the call to the policy sends no options of the model"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "val options = HarnessEffects.optionsOf(model.options)"
-new = "val options = HarnessEffects.optionsOf(Map.empty)"
+old = "HarnessEffects.optionsOf(model.options)"
+new = "HarnessEffects.optionsOf(Map.empty)"
 
 [[mutant]]
 name = "Mutant: the progress gets no tokens of the call to the policy"
@@ -1852,17 +1852,15 @@ new = "case Left(error: ParseError) => if true then Left(error.message) else Rig
 name = "Mutant: (unparsed) the start of a reply is not cut"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = """    val shown = if start.length <= ReplyStart then start else s"${textPrefix(start, ReplyStart)} [cut]"
-    UnparsedReply(error.message, shown)"""
-new = """    val shown = if start.length <= ReplyStart * 0 then start else start
-    UnparsedReply(error.message, shown)"""
+old = """    if masked.length <= ReplyStart then masked else s"${textPrefix(masked, ReplyStart)} [cut]""""
+new = """    if masked.length <= ReplyStart * 0 then masked else masked"""
 
 [[mutant]]
 name = "Mutant: (unparsed) the start of a reply keeps its white space"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "val start = mask(error.raw.fold(\"\")(_.strip))"
-new = "val start = mask(error.raw.fold(\"\")(identity))"
+old = "val masked = mask(text.strip)"
+new = "val masked = mask(text)"
 
 [[mutant]]
 name = "Mutant: (unparsed) the start of a reply gets the mask only after the cut"
@@ -2262,15 +2260,15 @@ new = "val next = recorded.filter(_ => false).filter(value =>"
 name = "Mutant: (estimate) an overflow with counts learns no window"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "case Some(limit) => copy(window = Some(window.fold(limit)(_.min(limit))))"
-new = "case Some(_) => this"
+old = "(copy(window = Some(smaller)), OverflowLesson.ContextWindow(smaller))"
+new = "(this, OverflowLesson.ContextWindow(smaller))"
 
 [[mutant]]
 name = "Mutant: (estimate) an overflow with no counts does not halve the part"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "case None        => copy(part = (part / 2).max(TokenEstimate.MinPart))"
-new = "case None        => this"
+old = "(copy(part = half), OverflowLesson.Part(half))"
+new = "(this, OverflowLesson.Part(half))"
 
 # ── A typed overflow and a proven call again (the review of 2026-12-09, findings 5 and 6) ──
 
@@ -2278,7 +2276,7 @@ new = "case None        => this"
 name = "Mutant: (overflow) a ContextWindowExceededError is not an overflow"
 [[mutant.edit]]
 file = "Overflow.scala"
-old = "case exceeded: ContextWindowExceededError => Some(Overflow(exceeded.message, window(exceeded.message)))"
+old = "case exceeded: ContextWindowExceededError => Some(Overflow(exceeded.message, counts(exceeded.message)))"
 new = "case exceeded: ContextWindowExceededError => Option.when(exceeded.message.isEmpty)(Overflow(\"\", None))"
 
 [[mutant]]
@@ -2383,8 +2381,8 @@ new = "Option.when(chars(retry) < chars(refused) && false)(new Smaller(retry))"
 name = "Mutant: (overflow) the first overflow teaches the estimate nothing"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "        estimate.overflowed(model.fullName, overflow)\n        // The data stays"
-new = "        // The data stays"
+old = "        val learned = estimate.overflowed(model.fullName, overflow)\n        // The data stays"
+new = "        val learned = OverflowLesson.Part(1.0)\n        // The data stays"
 
 [[mutant]]
 name = "Mutant: (overflow) the call again projects from the data of the refused request"
@@ -2397,8 +2395,8 @@ new = "derived = derived.map(last => last.next(last.data, last.turn))"
 name = "Mutant: (overflow) a second overflow teaches the estimate nothing"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "        estimate.overflowed(model.fullName, overflow)\n        Left(overflow.message)"
-new = "        Option(estimate).filter(_ => false).foreach(_.overflowed(model.fullName, overflow))\n        Left(overflow.message)"
+old = "overflowed(model, overflow, estimate.overflowed(model.fullName, overflow), OverflowResult.RefusedAgain)"
+new = "overflowed(model, overflow, Option(estimate).fold(OverflowLesson.Part(1.0))(_ => OverflowLesson.Part(1.0)), OverflowResult.RefusedAgain)"
 
 [[mutant]]
 name = "Mutant: (overflow) a second overflow makes one more call again"
@@ -2526,15 +2524,15 @@ new = "math.abs(value - ratio) > 0.0 * ratio"
 name = "Mutant: (estimate) a second overflow takes the larger window"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "window.fold(limit)(_.min(limit))"
-new = "window.fold(limit)(_.max(limit))"
+old = "window.fold(counts.window)(_.min(counts.window))"
+new = "window.fold(counts.window)(_.max(counts.window))"
 
 [[mutant]]
 name = "Mutant: (estimate) the part has no lower bound"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "copy(part = (part / 2).max(TokenEstimate.MinPart))"
-new = "copy(part = part / 2)"
+old = "val half = (part / 2).max(TokenEstimate.MinPart)"
+new = "val half = part / 2"
 
 [[mutant]]
 name = "Mutant: (estimate) the tail ignores the window of an overflow"
@@ -2575,8 +2573,8 @@ new = "copy(ratio = next)"
 name = "Mutant: (estimate) a call with no prompt tokens gives a record"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "if chars > 0 && tokens > 0 then"
-new = "if chars > 0 && tokens >= 0 then"
+old = "if size.chars > 0 && size.tokens > 0 then"
+new = "if size.chars > 0 && size.tokens >= 0 then"
 
 [[mutant]]
 name = "Mutant: (estimate) stored takes a ratio out of its bounds"
@@ -2992,3 +2990,98 @@ name = "Mutant: (demos) the policy takes demos, so the memory goes into the firs
 file = "PolicyAdapter.scala"
 old = "if invocation.demos.nonEmpty then Left(ConfigurationError(PolicyAdapter.demosRefused(invocation.demos.size)))"
 new = "if invocation.demos.nonEmpty && invocation.demos.isEmpty then Left(ConfigurationError(PolicyAdapter.demosRefused(invocation.demos.size)))"
+
+# ── The ratio of a whole request (the live check of 2026-12-09, gap A) ──
+
+[[mutant]]
+name = "Mutant: (gap A) the ratio counts only the last message of a request"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "RequestSize(request.messages.flatMap(_.text).map(_.length.toLong).sum, usage.promptTokens)"
+new = "RequestSize(request.messages.takeRight(1).flatMap(_.text).map(_.length.toLong).sum, usage.promptTokens)"
+
+[[mutant]]
+name = "Mutant: (gap A) the measure is inside the stream of the drafts"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "case Some(sink: StreamSink) => Measured(sink.wrap(model))"
+new = "case Some(sink: StreamSink) => sink.wrap(Measured(model))"
+
+[[mutant]]
+name = "Mutant: (gap A) the measure keeps the size of no request"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "size.set(Some(RequestSize.of(request, usage)))"
+new = "size.set(Some(RequestSize.of(request, usage)).filter(_.chars < 0))"
+
+# ── The record of an overflow of a policy call (the live check of 2026-12-09, gap B) ──
+
+[[mutant]]
+name = "Mutant: (gap B) an overflow commits no Overflowed"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "journal.commit(policy.note(Entry.Overflowed(facts))): Unit"
+new = "Option(policy.note(Entry.Overflowed(facts))): Unit"
+
+[[mutant]]
+name = "Mutant: (gap B) a second overflow records a call again"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "OverflowResult.RefusedAgain)"
+new = "OverflowResult.CalledAgain)"
+
+[[mutant]]
+name = "Mutant: (gap B) a failed new request records NotSmaller"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "overflowed(model, overflow, learned, OverflowResult.NoRequest)"
+new = "overflowed(model, overflow, learned, OverflowResult.NotSmaller)"
+
+[[mutant]]
+name = "Mutant: (gap B) a failed new request leaves no Overflowed"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "overflowed(model, overflow, learned, OverflowResult.NoRequest)"
+new = "Option(learned): Unit"
+
+[[mutant]]
+name = "Mutant: (gap B) the lesson gives the window of the counts, not the window of the estimate"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "(copy(window = Some(smaller)), OverflowLesson.ContextWindow(smaller))"
+new = "(copy(window = Some(smaller)), OverflowLesson.ContextWindow(counts.window))"
+
+[[mutant]]
+name = "Mutant: (gap B) the facts of an overflow have no counts"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "OverflowFacts(model.fullName, overflow.counts, learned, result, error)"
+new = "OverflowFacts(model.fullName, None, learned, result, error)"
+
+[[mutant]]
+name = "Mutant: (gap B) the error text of an overflow is not cut"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "val error = HarnessEffects.start(overflow.message, recorder.maskOutput)"
+new = "val error = recorder.maskOutput(overflow.message.strip)"
+
+[[mutant]]
+name = "Mutant: (gap B) the error text of an overflow gets the mask only after the cut"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "val error = HarnessEffects.start(overflow.message, recorder.maskOutput)"
+new = "val error = HarnessEffects.start(overflow.message, identity)"
+
+[[mutant]]
+name = "Mutant: (gap B) the mask skips the error text of an Overflowed"
+[[mutant.edit]]
+file = "Secrets.scala"
+old = "error = maskText(facts.error)"
+new = "error = facts.error"
+
+[[mutant]]
+name = "Mutant: (gap B) the mask skips the model of an Overflowed"
+[[mutant.edit]]
+file = "Secrets.scala"
+old = "model = maskText(facts.model)"
+new = "model = facts.model"

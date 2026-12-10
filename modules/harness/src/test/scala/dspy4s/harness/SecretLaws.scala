@@ -100,6 +100,24 @@ class SecretLaws extends ScalaCheckSuite:
     )
   }
 
+  test("Secret: the mask reaches the model and the error text of an overflow, and keeps its numbers") {
+    // The live check of 2026-12-09 (gap B, CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
+    val v     = "fake-secret-value-7"
+    val known = Secrets(Map("FAKE_KEY" -> v))
+    val m     = Secrets.mark("FAKE_KEY")
+    val facts = OverflowFacts(
+      s"p/m-$v",
+      Some(OverflowCounts(1_000L, 2_000L)),
+      OverflowLesson.ContextWindow(1_000L),
+      OverflowResult.NotSmaller,
+      s"error $v"
+    )
+    assertEquals(
+      known.mask(Entry.Overflowed(facts)),
+      Entry.Overflowed(facts.copy(model = s"p/m-$m", error = s"error $m"))
+    )
+  }
+
   test("Secret: the mask reaches the parse error and the start of a reply that did not parse (9)") {
     val v     = "fake-secret-value-6"
     val known = Secrets(Map("FAKE_KEY" -> v))

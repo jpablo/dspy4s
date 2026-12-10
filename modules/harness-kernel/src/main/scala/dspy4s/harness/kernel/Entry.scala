@@ -191,7 +191,7 @@ enum LoopEnd derives Schema, CanEqual:
 /** The entries of a journal (4.1). The entries of one turn form a small language:
   * {{{
   * Turn ::= TurnStarted Step* TurnEnded
-  * Step ::= StepStarted ( DerivedRead | PromptRecorded )* [ Acted [ Cell ] | Unparsed ]
+  * Step ::= StepStarted ( DerivedRead | PromptRecorded | Overflowed )* [ Acted [ Cell ] | Unparsed ]
   * Cell ::= ( EffectStarted | EffectDone )* Observed
   * }}}
   * `Input`, `StopRequested`, `JobsStopRequested`, `JobEnded`, `Granted`, `ScopeRecorded`, `ModelChanged`,
@@ -311,6 +311,84 @@ enum Entry derives Schema, CanEqual:
     * runs, and the turn goes to the next step. This case is the last one, so the earlier cases keep their places.
     */
   case Unparsed(error: String, start: String)
+
+  /** An overflow error of the policy call of a step, from which the estimate of the tokens of the model learned
+    * (CODE_HARNESS_CONTEXT.md, 8.1, rule 8; the live check of 2026-12-09). The effects write it in the step of the
+    * refused call, when the step knows its result: after the reads of the refused request, and before the reads of a
+    * call again. It comes after `StepStarted` and before `Acted`, as a `DerivedRead`, and the fold ignores it. Only a
+    * work session writes it (`OverflowRule.Learn`). With `OverflowRule.NoRetry`, the error of the step or of the turn
+    * already names the refusal, and the estimate learns nothing. This case is the last one, so the earlier cases keep
+    * their places.
+    */
+  case Overflowed(facts: OverflowFacts)
+
+/** The facts of an overflow error of a policy call (CODE_HARNESS_CONTEXT.md, 8.1, rule 8): the model of the call
+  * (`ModelChoice.fullName`), the counts of the error when it has them, what the estimate of the tokens learned, what
+  * the step did, and the start of the text of the error. For an error with no counts, that text is the only proof of
+  * the reason that the harness called the error an overflow.
+  */
+final case class OverflowFacts(
+    model  : String,
+    counts : Option[OverflowCounts],
+    learned: OverflowLesson,
+    result : OverflowResult,
+    error  : String
+) derives Schema, CanEqual:
+
+  /** The line of the client and of the story of the inspector: the refusal, what the tail of the model uses now, and
+    * what the step did.
+    */
+  def words: String =
+    val head    = s"The provider refused a request to $model as too long"
+    val refusal = counts.fold(s"$head, with no counts in the error.") { c =>
+      s"$head: the request had ${grouped(c.requested)} tokens, and the window has ${grouped(c.window)}."
+    }
+    s"$refusal ${learned.words} ${result.words}"
+
+/** The counts in the text of an overflow error (CODE_HARNESS_CONTEXT.md, 8.1, rule 8): the context window of the model
+  * and the tokens of the request that the provider refused, both in tokens.
+  */
+final case class OverflowCounts(window: Long, requested: Long) derives Schema, CanEqual
+
+/** What the estimate of the tokens of a model learned from an overflow error (CODE_HARNESS_CONTEXT.md, 8.1, rule 8). */
+enum OverflowLesson derives Schema, CanEqual:
+
+  /** The context window of the model in tokens, from the counts of the error. */
+  case ContextWindow(tokens: Long)
+
+  /** The part of its tokens that the tail takes, after an error with no counts. */
+  case Part(part: Double)
+
+  /** The lesson in words, for example `The tail of this model now takes 50% of its tokens.` */
+  def words: String =
+    this match
+      case ContextWindow(tokens) => s"The tail of this model now uses a window of at most ${grouped(tokens)} tokens."
+      case Part(part)            => s"The tail of this model now takes ${math.round(part * 100)}% of its tokens."
+
+/** What a step did after an overflow error of its policy call (CODE_HARNESS_CONTEXT.md, 8.1, rule 8). */
+enum OverflowResult derives Schema, CanEqual:
+
+  /** The step called the policy again, with a smaller request. */
+  case CalledAgain
+
+  /** The step ended with the error, because the new request was not smaller. */
+  case NotSmaller
+
+  /** The error came from the call again, so the step ended with it, with no third call. */
+  case RefusedAgain
+
+  /** The step could not make a new request, for example because the update of the derived data failed. The step ended
+    * with the error of the new request.
+    */
+  case NoRequest
+
+  /** What the step did, in words. */
+  def words: String =
+    this match
+      case CalledAgain  => "The step sent a smaller request."
+      case NotSmaller   => "The request did not get smaller, so the step ended with the error."
+      case RefusedAgain => "The smaller request got this error too, so the step ended with it."
+      case NoRequest    => "The step could not make a new request, so it ended with the error of that request."
 
 /** The sign of native reasoning in a reply (docs/code-harness/PROVIDERS.md, 15.2). */
 enum ReasoningSign derives Schema, CanEqual:

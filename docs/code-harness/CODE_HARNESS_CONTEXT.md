@@ -335,8 +335,8 @@ prefix summary makes no summary call before the trigger.
    The builder built after the end of a turn with the old value, and the next turn pinned a new one. So the tail of
    the turn was not the tail of the builder, and each turn showed "their summary is not ready". Now a work session
    pins at the commit that ends a turn, before its builder wakes. Also, a pin keeps the value when the new one
-   differs by at most 10 % (`TokenEstimate.Tolerance`). The calls of one session gave 3.79 to 4.05 characters for each
-   token, and each such change can move the start of the tail. The review of 2026-12-09 (finding 1) found that each
+   differs by at most 10 % (`TokenEstimate.Tolerance`). The calls of one session gave 3.79 to 4.05 characters of the
+   body of the HTTP request for each token, and each such change can move the start of the tail. The review of 2026-12-09 (finding 1) found that each
    activation started at 3 again, so a reopen got another tail, no stored summary matched, and the builder made the
    whole chain again. Now the scope of the estimate is the session: one owner (`SessionEstimate`) holds a value for
    each model, and the table `estimate` of the session file (`FileEstimates`) keeps the ratio, the window and the
@@ -344,6 +344,18 @@ prefix summary makes no summary call before the trigger.
    `ModelChanged` gets the value of the new model, or 3 for a model with no value. The commit that ends a turn is the
    only pin, and the pin and an overflow store each value that changed. A row has a version (`FileEstimates.Version`).
    A file of an older build has no table, and a row of another version gives no value: then the model starts at 3.
+   A second live check of 2026-12-09 found that the estimate counted only the instructions and the input texts of
+   the policy signature, but the provider counts each message of the request. So a request of 40,759 characters of
+   body and 10,448 prompt tokens gave 2.26 characters for each token, not about 3.9. Also, `HarnessLimits.tail`
+   subtracts the fixed parts (`HarnessLimits.FixedChars`) from the tokens times the ratio, so these parts counted two
+   times, and the largest request used only about 38 % of the room of the tail. Now the numerator is the characters
+   of the text of each message of the request, and the denominator is the prompt tokens of the same model call: one
+   value, `RequestSize`. A measure is the stream sink of each policy call (`RequestMeasure`). It sees the request
+   that the provider gets, also with the drafts of a stream, and the last call with a usage gives the record. The
+   table has version 2 (`FileEstimates.Version`): a row of version 1 holds the old ratio, so a reopen does not read
+   it. A law of the host measures the fixed parts of a policy request for each mode of the client, with no project
+   files and with two long ones: 28,270 to 51,742 characters. The value before, 30,000, was too small, so
+   `FixedChars` is now 54,000. The law fails when a mode passes the constant.
 2. **The trigger and the target (questions 3 and 7).** A compaction starts when the count passes 85% of the budget. It ends
    when the count is at or below 50% of the budget (the choice of 2026-12-05). Between two compactions, the prompt
    changes only at its end, so the prompt cache holds. The standing instructions do not change between two
@@ -402,6 +414,19 @@ prefix summary makes no summary call before the trigger.
    ends at once with the error, and it spends no second call. A parameter of the effects gives the rule
    (`OverflowRule`): a work session learns and calls again (`Learn`). A program call and a child give the error at
    once (`NoRetry`), because their window has no tail. An update commits its reads only when its request goes out.
+   The live check of 2026-12-09 found that an overflow and its call again left no record: only the exchange file
+   showed them, and a person can turn that file off. Now a work session commits an `Overflowed` for each overflow of
+   a policy call (`OverflowFacts`): the model, the counts of the error when it has them, what the estimate learned
+   (the window that the tail uses now, or the new part), what the step did, and the start of the text of the error.
+   That text has the known secrets masked and at most 200 characters, as the start of a reply that did not parse.
+   For an error with no counts, it is the only proof of the reason that the harness called the error an overflow.
+   The step commits the entry when it knows its result: `CalledAgain` before the reads of the call again,
+   `NotSmaller` or `NoRequest` (the update of the call again failed) before it ends, and `RefusedAgain` after a
+   second overflow. The fold ignores the entry, and the kernel accepts it only during a policy call, as a
+   `DerivedRead`. `NoRetry` commits no entry: the error of the step or of the turn already names the refusal, and
+   the estimate learns nothing. The client prints one line for the entry (`OverflowFacts.words`): a note with `↳`
+   for a call again, else a warning with `⚠`. The inspector shows it as a part of its step, with the text of the
+   error in its card (the story title `Overflow`). The projections of the model leave it out.
 9. **The choice (question 2).** `SessionConfig.strategy` already holds the strategy of a session. A flag of the client
    gives the strategy of a new session, and a command changes it in a live session. The change is a journal entry, as
    `ModelChanged` is for the model, and it applies from the next policy call. Each strategy derives its data from the
@@ -508,7 +533,8 @@ Step 1 differs from the rules of 8.1 in these points:
 
 - The count is an estimate of 3 characters for each token, with no factor from `ContextUse` (rule 1).
 - The limit applies to the full text. The open turn, the view and the fixed parts keep their own room, and the full
-  text gets the rest: 129,883 characters with the default numbers.
+  text gets the rest: 129,883 characters with the default numbers of that time (105,883 since `FixedChars` became
+  54,000 on 2026-12-09).
 - The full text changes when it passes its limit, not at 85%. Then it goes down to half of its limit (rule 2).
 - A work session keeps the memory tree. The prefix summary, the retry after an overflow error (rule 8) and the choice
   of a strategy (rule 9) are not built.
@@ -738,7 +764,9 @@ recommended option of each question. The parts of the build:
   the step again with a smaller tail. Since 2026-12-09 `SessionEstimate` owns the value of each model of a session,
   the table `estimate` of the session file keeps it for a reopen, and the window or the part of an overflow error
   stays after the next record and pin. An overflow is a typed fact of the error (`Overflow`), and the call again goes
-  out only with a smaller request (`Smaller`, `OverflowRule`).
+  out only with a smaller request (`Smaller`, `OverflowRule`). Since the live check of 2026-12-09 the ratio counts
+  each message of the request (`RequestSize`, version 2 of the table), `FixedChars` is 54,000, and the journal
+  records each overflow of a work session (`Overflowed`).
 - **The setting of the tokens of a request.** The limit `contextTokens` is on the configuration pages, with the
   other limits (`RuntimeLimit.ContextTokens`). The flag `--context-tokens N` sets it for each session of a host. The
   review of 2026-12-09 (finding 7) found that the override of one session had no effect: the activation copied the

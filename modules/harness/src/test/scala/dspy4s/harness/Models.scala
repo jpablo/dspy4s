@@ -127,6 +127,34 @@ object StreamLm:
   /** The text of the messages of `request`. */
   def textOf(request: LmRequest): String = request.messages.flatMap(_.text).mkString("\n")
 
+/** A model whose usage has one prompt token for each `charsPerToken` characters of the text of the messages of its
+  * request, as a provider counts each message of a request (CODE_HARNESS_CONTEXT.md, 8.1, rule 1). Each reply is
+  * `reply`. A `call` gives the reply, and a stream gives it in one chunk with the usage. `calls` and `streams` count
+  * them, so a law knows which path a call took.
+  */
+final class CountingLm(reply: String, charsPerToken: Long) extends StreamingLanguageModel:
+  override val id: String    = "counting"
+  override val mode: LmMode  = LmMode.Chat
+  val calls: AtomicInteger   = AtomicInteger(0)
+  val streams: AtomicInteger = AtomicInteger(0)
+
+  /** The usage of a reply to `request`. */
+  private def usage(request: LmRequest): LmUsage =
+    LmUsage(promptTokens = CountingLm.chars(request) / charsPerToken, completionTokens = 1L)
+
+  override def call(request: LmRequest)(using RuntimeContext): Either[DspyError, LmResponse] =
+    calls.incrementAndGet(): Unit
+    Right(LmResponse(outputs = Vector(LmOutput(text = reply)), usage = Some(usage(request))))
+
+  override def stream(request: LmRequest)(using RuntimeContext): Iterator[LmChunk] =
+    streams.incrementAndGet(): Unit
+    Iterator.single(LmChunk(text = reply, finishReason = Some("stop"), usage = Some(usage(request))))
+
+object CountingLm:
+
+  /** The characters of the text of each message of `request`. */
+  def chars(request: LmRequest): Long = request.messages.flatMap(_.text).map(_.length.toLong).sum
+
 /** The helpers of the tests that call a model. */
 object Models:
 

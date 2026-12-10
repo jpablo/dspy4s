@@ -180,11 +180,17 @@ object HarnessLimits:
   /** The tokens of a context window that stay free for a reply, with its reasoning (7.3, choice 22). */
   val ReplyTokens = 16_384
 
-  /** The most characters of the fixed parts of a policy request that the tail leaves free (7.3, choice 22): the
+  /** The most characters of the fixed parts of a policy request that the tail leaves free (7.3, choice 22): each part
+    * of the messages of a request but the projection and the field memory. These are the system message with the
     * instructions, the task with at most two project files of 8,000 characters each (`ProjectFiles`), and the API
-    * reference of about 9,000 characters.
+    * reference, and the names and the markers of the fields. A law of the host measures them for each mode of the
+    * client, with no project files and with two long project files (`WorkLaws`, the live check of 2026-12-09). It
+    * measured 28,270 to 35,253 characters with no files, and 44,758 to 51,742 with two long files (the most: the mode
+    * with children). The live system message of that check had 33,164 characters. The value before, 30,000, came from
+    * an API reference of about 9,000 characters, so the tail had too little room for these parts. A goal of the session
+    * adds its text, and the law has no goal.
     */
-  val FixedChars = 30_000
+  val FixedChars = 54_000
 
 /** The input of the finisher leaf (9): the task, and the steps of the call as text. */
 final case class FinishInput(task: String, transcript: String) derives Schema

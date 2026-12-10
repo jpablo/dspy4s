@@ -1,5 +1,11 @@
 package dspy4s.harness
 
+import dspy4s.core.contracts.{DspyError, LmUsage, RuntimeContext, StreamSinkRef}
+import dspy4s.harness.kernel.OverflowLesson
+import dspy4s.lm.contracts.{ForwardingLanguageModel, LanguageModel, LmMode, LmRequest, LmResponse, StreamSink}
+
+import java.util.concurrent.atomic.AtomicReference
+
 /** The estimate of the tokens of a policy request for one model, from its characters (CODE_HARNESS_CONTEXT.md, 8.1,
   * rules 1 and 8). An immutable value: `SessionEstimate` holds the value of each model of a session, and it makes each
   * change. The tail of the context strategy reads the estimate to get its limit (`tail`).
@@ -7,12 +13,15 @@ package dspy4s.harness
   * The value has two kinds of facts:
   *
   *   - The measured ratio. `ratio` starts at `HarnessLimits.CharsPerToken`. After each policy call with a usage, the
-  *     effects record the characters of the request and its prompt tokens (`observed`), as atc does with its
-  *     `ContextUse`. The recorded value applies only at the end of a turn (`pinned`), so the limit of the tail, and so
-  *     the prompt before the open turn, stay the same during a turn (7.2, choice 2). `pinned` keeps the ratio when the
-  *     recorded value differs from it by at most `Tolerance`. The calls of one session give values that differ by some
-  *     percent (3.79 to 4.05 in the live check of 2026-12-09), and each change of the limit can move the start of the
-  *     tail. So the tail and its summaries stay the same until the value really changes.
+  *     effects record the size of the request (`observed`, `RequestSize`): the characters of the text of each message
+  *     of the request, and its prompt tokens, as atc does with its `ContextUse`. The provider counts each message, so
+  *     the characters of each message are the numerator (the live check of 2026-12-09: a count of only the instructions
+  *     and the input texts gave 2.26 in place of about 3.9). The recorded value applies only at the end of a turn
+  *     (`pinned`), so the limit of the tail, and so the prompt before the open turn, stay the same during a turn (7.2,
+  *     choice 2). `pinned` keeps the ratio when the recorded value differs from it by at most `Tolerance`. The calls of
+  *     one session give values that differ by some percent (the length of the body of each HTTP request gave 3.79 to
+  *     4.05 characters for each prompt token in the live check of 2026-12-09), and each change of the limit can move
+  *     the start of the tail. So the tail and its summaries stay the same until the value really changes.
   *   - What the overflow errors of the model taught (rule 8). An error with counts gives the context window of the
   *     model in tokens (`window`), and the tail uses the smaller of the known window and this one. An error with no
   *     counts halves `part`, the part of its tokens that the tail takes. `observed` and `pinned` never change these
@@ -41,9 +50,11 @@ final case class TokenEstimate private (
     val smaller = (known.toVector ++ window.toVector).minOption
     limits.tail(smaller, room, charsPerToken)
 
-  /** Records a call whose request had `chars` characters and `tokens` prompt tokens. A count of 0 records nothing. */
-  def observed(chars: Long, tokens: Long): TokenEstimate =
-    if chars > 0 && tokens > 0 then copy(recorded = Some(TokenEstimate.bounded(chars.toDouble / tokens))) else this
+  /** Records a call whose request had the size `size`. A count of 0 records nothing. */
+  def observed(size: RequestSize): TokenEstimate =
+    if size.chars > 0 && size.tokens > 0 then
+      copy(recorded = Some(TokenEstimate.bounded(size.chars.toDouble / size.tokens)))
+    else this
 
   /** The value at the end of a turn: the ratio of the last recorded call when it differs from the ratio now by more
     * than `Tolerance`, else the ratio now. The record goes away.
@@ -52,13 +63,21 @@ final case class TokenEstimate private (
     val next = recorded.filter(value => math.abs(value - ratio) > TokenEstimate.Tolerance * ratio).getOrElse(ratio)
     copy(ratio = next, recorded = None)
 
-  /** The value after the overflow error `overflow`, at once: the smaller of the window before and the window of its
-    * counts, else half of the part.
+  /** The value after the overflow error `overflow`, at once (`learn`). */
+  def overflowed(overflow: Overflow): TokenEstimate = learn(overflow)._1
+
+  /** The value after the overflow error `overflow`, and what it learned: the smaller of the window before and the
+    * window of the counts of the error, else half of the part. The lesson comes from the same values as the new value,
+    * so the record of the overflow (`Entry.Overflowed`) gives what the tail uses now.
     */
-  def overflowed(overflow: Overflow): TokenEstimate =
-    overflow.window match
-      case Some(limit) => copy(window = Some(window.fold(limit)(_.min(limit))))
-      case None        => copy(part = (part / 2).max(TokenEstimate.MinPart))
+  def learn(overflow: Overflow): (TokenEstimate, OverflowLesson) =
+    overflow.counts match
+      case Some(counts) =>
+        val smaller = window.fold(counts.window)(_.min(counts.window))
+        (copy(window = Some(smaller)), OverflowLesson.ContextWindow(smaller))
+      case None =>
+        val half = (part / 2).max(TokenEstimate.MinPart)
+        (copy(part = half), OverflowLesson.Part(half))
 
   /** True when this value has other stored facts than `other`: the ratio, the window or the part. */
   def storedDiffers(other: TokenEstimate): Boolean =
@@ -135,12 +154,18 @@ final class SessionEstimate(store: EstimateStore):
     of(model).tail(limits, known, room)
 
   /** Records a call of the model `model` (`TokenEstimate.observed`). It stores nothing: the record applies at `pin`. */
-  def observed(model: String, chars: Long, tokens: Long): Unit =
-    synchronized { values = values.updated(model, current(model).observed(chars, tokens)) }
+  def observed(model: String, size: RequestSize): Unit =
+    synchronized { values = values.updated(model, current(model).observed(size)) }
 
-  /** Applies the overflow error `overflow` of the model `model` at once, and stores the new value. */
-  def overflowed(model: String, overflow: Overflow): Unit =
-    synchronized(change(model, current(model).overflowed(overflow)))
+  /** Applies the overflow error `overflow` of the model `model` at once, stores the new value, and gives what it
+    * learned (`TokenEstimate.learn`).
+    */
+  def overflowed(model: String, overflow: Overflow): OverflowLesson =
+    synchronized {
+      val (newer, lesson) = current(model).learn(overflow)
+      change(model, newer)
+      lesson
+    }
 
   /** Applies the recorded call of each model, at the end of a turn, and stores each value that changed. */
   def pin(): Unit = synchronized(values.foreach((model, value) => change(model, value.pinned)))
@@ -159,3 +184,57 @@ final class SessionEstimate(store: EstimateStore):
   private def change(model: String, newer: TokenEstimate): Unit =
     if newer.storedDiffers(current(model)) then store.put(model, newer)
     values = values.updated(model, newer)
+
+/** The size of one policy request (CODE_HARNESS_CONTEXT.md, 8.1, rule 1): the characters of the text of each message of
+  * the request, and the prompt tokens of the usage of the reply to it. `of` takes the two numbers from one model call,
+  * so a record of the estimate never mixes the characters of one request with the tokens of another (the live check of
+  * 2026-12-09). The harness makes a value only with `of`; its laws also make one from two numbers.
+  */
+final case class RequestSize private[harness] (chars: Long, tokens: Long) derives CanEqual
+
+object RequestSize:
+
+  /** The size of `request`, with the prompt tokens of `usage`, the usage of the reply to it. */
+  def of(request: LmRequest, usage: LmUsage): RequestSize =
+    RequestSize(request.messages.flatMap(_.text).map(_.length.toLong).sum, usage.promptTokens)
+
+/** The measure of the model calls of one policy call (CODE_HARNESS_CONTEXT.md, 8.1, rule 1). It is the stream sink of
+  * the call, and it wraps the model that the sink `inner` gives (`PolicyStream` of the drafts, or none). So a model
+  * call of the framework (`LanguageModel.callAndRecordUsage`) goes through the measure with the request that the
+  * provider gets, and a stream of the drafts stays a stream. Each reply with a usage gives the size of its own request
+  * (`RequestSize.of`), and `last` gives the size of the last one: the call of the step, also after a second model call
+  * of one step. The runner of a work session can run the call on another thread, so the value is atomic.
+  */
+private[harness] final class RequestMeasure(inner: Option[StreamSinkRef]) extends StreamSink:
+  private val size = AtomicReference(Option.empty[RequestSize])
+
+  /** The size of the request of the last reply with a usage, or none. */
+  def last: Option[RequestSize] = size.get()
+
+  override def wrap(model: LanguageModel): LanguageModel =
+    inner match
+      case Some(sink: StreamSink) => Measured(sink.wrap(model))
+      case _                      => Measured(model)
+
+  /** `context` with this measure as its stream sink. */
+  def around(context: RuntimeContext): RuntimeContext =
+    context.withServices(context.services.copy(streamSink = Some(this)))
+
+  /** `delegate`, with the size of the request of each reply with a usage. The measure does not own the model, so
+    * `close` does nothing.
+    */
+  private final class Measured(val delegate: LanguageModel) extends ForwardingLanguageModel:
+    def id: String                                                                    = delegate.id
+    def mode: LmMode                                                                  = delegate.mode
+    override def close(): Unit                                                        = ()
+    def call(request: LmRequest)(using RuntimeContext): Either[DspyError, LmResponse] =
+      val result = delegate.call(request)
+      result.foreach(_.usage.foreach(usage => size.set(Some(RequestSize.of(request, usage)))))
+      result
+
+private[harness] object RequestMeasure:
+
+  /** A measure around the stream sink of `context`, and `context` with the measure. */
+  def of(context: RuntimeContext): (RequestMeasure, RuntimeContext) =
+    val measure = RequestMeasure(context.streamSink)
+    (measure, measure.around(context))

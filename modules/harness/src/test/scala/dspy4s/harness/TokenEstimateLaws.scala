@@ -4,6 +4,7 @@ import dspy4s.core.contracts.{
   ContextWindowExceededError, DspyError, LmErrorDetails, LmInvalidRequestError, LmRateLimitError, LmServerError,
   LmTransportError, ParseError, RuntimeError
 }
+import dspy4s.harness.kernel.{OverflowCounts, OverflowLesson}
 
 /** The laws of the estimate of the tokens of a request (CODE_HARNESS_CONTEXT.md, 8.1, rules 1 and 8). */
 class TokenEstimateLaws extends munit.FunSuite:
@@ -29,13 +30,13 @@ class TokenEstimateLaws extends munit.FunSuite:
   test("Estimate: a recorded call applies only after pin, so the tail stays the same during a turn") {
     val estimate = TokenEstimate.start()
     assertEquals(estimate.charsPerToken, HarnessLimits.CharsPerToken.toDouble)
-    val recorded = estimate.observed(chars = 35_000, tokens = 10_000)
+    val recorded = estimate.observed(RequestSize(35_000, 10_000))
     assertEquals(recorded.charsPerToken, HarnessLimits.CharsPerToken.toDouble)
     assertEquals(recorded.pinned.charsPerToken, 3.5)
     // A count of 0 records nothing, and each value stays in its bounds.
-    assertEquals(recorded.pinned.observed(chars = 35_000, tokens = 0).pinned.charsPerToken, 3.5)
-    assertEquals(recorded.pinned.observed(chars = 900_000, tokens = 10_000).pinned.charsPerToken, TokenEstimate.Max)
-    assertEquals(recorded.pinned.observed(chars = 1, tokens = 10_000).pinned.charsPerToken, TokenEstimate.Min)
+    assertEquals(recorded.pinned.observed(RequestSize(35_000, 0)).pinned.charsPerToken, 3.5)
+    assertEquals(recorded.pinned.observed(RequestSize(900_000, 10_000)).pinned.charsPerToken, TokenEstimate.Max)
+    assertEquals(recorded.pinned.observed(RequestSize(1, 10_000)).pinned.charsPerToken, TokenEstimate.Min)
     // The pin uses the record, so the record goes away, and a second pin keeps the value.
     assertEquals(recorded.pinned.recorded, None)
     assertEquals(recorded.pinned.pinned, recorded.pinned)
@@ -44,17 +45,17 @@ class TokenEstimateLaws extends munit.FunSuite:
   test("Estimate: pin keeps the value when the new one differs by at most 10 percent, so the tail stays the same") {
     // The live check of 2026-12-09: the calls of one session gave 3.79 to 4.05 characters for each token. A tail that
     // moves with each such change moves the start of the tail, so the summaries of the builder do not match the turn.
-    val first = TokenEstimate.start().observed(chars = 38_200, tokens = 10_000).pinned
+    val first = TokenEstimate.start().observed(RequestSize(38_200, 10_000)).pinned
     assertEquals(first.charsPerToken, 3.82)
     val kept = Vector(40_500L, 37_900L, 34_400L, 42_000L).foldLeft(first) { (estimate, chars) =>
-      val next = estimate.observed(chars = chars, tokens = 10_000).pinned
+      val next = estimate.observed(RequestSize(chars, 10_000)).pinned
       assertEquals(next.charsPerToken, 3.82, s"$chars characters")
       next
     }
     // A change of more than 10 percent applies, in each direction.
-    val down = kept.observed(chars = 34_300, tokens = 10_000).pinned
+    val down = kept.observed(RequestSize(34_300, 10_000)).pinned
     assertEquals(down.charsPerToken, 3.43)
-    assertEquals(down.observed(chars = 37_800, tokens = 10_000).pinned.charsPerToken, 3.78)
+    assertEquals(down.observed(RequestSize(37_800, 10_000)).pinned.charsPerToken, 3.78)
   }
 
   test(
@@ -73,7 +74,7 @@ class TokenEstimateLaws extends munit.FunSuite:
       counted.overflowed(overflowOf("maximum context length is 70000 tokens. However, you requested 90000 tokens"))
     assertEquals(again.window, Some(65_536L))
     val other = TokenEstimate.start(3.0)
-      .observed(chars = 40_000, tokens = 10_000)
+      .observed(RequestSize(40_000, 10_000))
       .overflowed(overflowOf("the request is too long for the context window"))
     assertEquals(other.charsPerToken, 1.5)
     // The pin applies the value of the call before the overflow, and the part of the overflow stays.
@@ -98,7 +99,7 @@ class TokenEstimateLaws extends munit.FunSuite:
       .overflowed(
         overflowOf("This model's maximum context length is 65536 tokens. However, you requested 70000 tokens.")
       )
-      .observed(chars = 39_000, tokens = 10_000)
+      .observed(RequestSize(39_000, 10_000))
       .pinned
     // The error gives the window of the model: 65,536 tokens. At the real 3.9 characters for each token, the tail of
     // a request in that window has at most these characters.
@@ -116,7 +117,7 @@ class TokenEstimateLaws extends munit.FunSuite:
     val before   = start.tail(unknown, None, room)
     val estimate = start
       .overflowed(overflowOf("the request is too long for the context window"))
-      .observed(chars = 39_000, tokens = 10_000)
+      .observed(RequestSize(39_000, 10_000))
       .pinned
     val next = estimate.tail(unknown, None, room)
     assert(
@@ -152,9 +153,10 @@ class TokenEstimateLaws extends munit.FunSuite:
 
   test("Estimate: the value of a model does not apply to another model, so a model change gets its own value") {
     val estimates = SessionEstimate(EstimateStore.none)
-    estimates.observed("fake-a", chars = 39_000, tokens = 10_000)
+    estimates.observed("fake-a", RequestSize(39_000, 10_000))
     estimates.pin()
-    estimates.overflowed("fake-a", overflow)
+    // The lesson is the window that the tail uses now (`Entry.Overflowed`).
+    assertEquals(estimates.overflowed("fake-a", overflow), OverflowLesson.ContextWindow(65_536L))
     assertEquals(estimates.of("fake-a").charsPerToken, 3.9)
     assertEquals(estimates.of("fake-a").window, Some(65_536L))
     // The other model has no record, no window and no part of the first model.
@@ -162,8 +164,8 @@ class TokenEstimateLaws extends munit.FunSuite:
     assertEquals(estimates.tail("fake-b", unknown, None, room), unknown.tail(None, room))
     assertEquals(estimates.tail("fake-a", unknown, None, room), unknown.tail(Some(65_536L), room, 3.9))
     // A record of the other model and its pin do not change the first model.
-    estimates.observed("fake-b", chars = 20_000, tokens = 10_000)
-    estimates.overflowed("fake-b", overflowOf("the context window is full"))
+    estimates.observed("fake-b", RequestSize(20_000, 10_000))
+    assertEquals(estimates.overflowed("fake-b", overflowOf("the context window is full")), OverflowLesson.Part(0.5))
     estimates.pin()
     assertEquals(estimates.of("fake-b").charsPerToken, 1.0)
     assertEquals(estimates.of("fake-a").charsPerToken, 3.9)
@@ -173,12 +175,12 @@ class TokenEstimateLaws extends munit.FunSuite:
   test("Estimate: a new owner with the same store starts from the stored ratio, window and part of each model") {
     val store = Stored()
     val first = SessionEstimate(store)
-    first.observed("fake-a", chars = 39_000, tokens = 10_000)
+    first.observed("fake-a", RequestSize(39_000, 10_000))
     first.pin()
-    first.overflowed("fake-a", overflow)
-    first.overflowed("fake-b", overflowOf("the context window is full"))
+    first.overflowed("fake-a", overflow): Unit
+    first.overflowed("fake-b", overflowOf("the context window is full")): Unit
     // A record that no pin applied is not a stored fact.
-    first.observed("fake-a", chars = 20_000, tokens = 10_000)
+    first.observed("fake-a", RequestSize(20_000, 10_000))
     val again = SessionEstimate(store)
     assertEquals(facts(again.of("fake-a")), facts(first.of("fake-a")))
     assertEquals(again.of("fake-a").recorded, None)
@@ -193,16 +195,16 @@ class TokenEstimateLaws extends munit.FunSuite:
     val estimates = SessionEstimate(store)
     // A pin with no record, and a record in the tolerance, store nothing.
     estimates.pin()
-    estimates.observed("fake-a", chars = 31_000, tokens = 10_000)
+    estimates.observed("fake-a", RequestSize(31_000, 10_000))
     estimates.pin()
     assertEquals(store.writes.get, 0)
-    estimates.observed("fake-a", chars = 39_000, tokens = 10_000)
+    estimates.observed("fake-a", RequestSize(39_000, 10_000))
     estimates.pin()
     assertEquals(store.writes.get, 1)
-    estimates.overflowed("fake-a", overflow)
+    estimates.overflowed("fake-a", overflow): Unit
     assertEquals(store.writes.get, 2)
     // The same window again is no change.
-    estimates.overflowed("fake-a", overflow)
+    estimates.overflowed("fake-a", overflow): Unit
     assertEquals(store.writes.get, 2)
     assertEquals(store.values.get("fake-a").map(_.window), Some(Some(65_536L)))
   }
@@ -257,11 +259,11 @@ class TokenEstimateLaws extends munit.FunSuite:
   test("Overflow: the counts of OpenAI and of Gemini give the window, and other texts give none") {
     assertEquals(
       Overflow.counts("maximum context length is 65,536 tokens. However, you requested 70,000 tokens"),
-      Some(65_536L -> 70_000L)
+      Some(OverflowCounts(65_536L, 70_000L))
     )
     assertEquals(
       Overflow.counts("The input token count (1,200,000) exceeds the maximum number of tokens allowed (1048576)."),
-      Some(1_048_576L -> 1_200_000L)
+      Some(OverflowCounts(1_048_576L, 1_200_000L))
     )
     assertEquals(
       overflowOf("The input token count (1200000) exceeds the maximum number of tokens allowed (1048576)").window,

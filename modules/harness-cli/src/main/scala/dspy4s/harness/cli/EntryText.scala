@@ -46,6 +46,8 @@ private val CommandChars = 160
   *     file (`ReasoningProof.words`).
   *   - `Unparsed`: the parse error of a reply that did not follow the field format, and the start of that reply on the
   *     next lines (CODE_HARNESS_DESIGN.md, 9).
+  *   - `Overflowed`: the refusal of a request as too long, what the tail of the model uses now, and what the step did
+  *     (`OverflowFacts.words`, CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
   *   - An `Input` from a source that is not `User`, for example the message at the end of a job: its text after the
   *     sender in words (`sourceWords`), for example `[the session s9] text`.
   *   - The other entries give none. A `StepStarted` gives none too: the status line of the editor shows the step while
@@ -195,6 +197,7 @@ private def rawText(logged: Logged, reasoning: ReasoningView): Option[String] =
     case Entry.GoalLoopStarted(limit)                         => Some(loopStartText(limit))
     case Entry.GoalLoopEnded(why)                             => Some(why.report)
     case Entry.ReasoningProved(proof)                         => Some(proof.words)
+    case Entry.Overflowed(facts)                              => Some(facts.words)
     case Entry.Input(_, text, _, from) if from != Source.User => Some(s"[${sourceWords(from)}] $text")
     case _                                                    => None
 

@@ -1092,3 +1092,26 @@ name = "Mutant: (model refresh) a refresh that leaves no cache entry gives no no
 file = "ModelDesk.scala"
 old = "val note   = refreshed.filter(_ => listed.isEmpty).map { text =>"
 new = "val note   = refreshed.filter(_ => listed.isDefined).map { text =>"
+
+# ── The line of an overflow of a policy call (the live check of 2026-12-09, gap B) ──
+
+[[mutant]]
+name = "Mutant: (overflow) an Overflowed gives no plain line"
+[[mutant.edit]]
+file = "EntryText.scala"
+old = "case Entry.Overflowed(facts)                              => Some(facts.words)"
+new = "case Entry.Overflowed(facts)                              => Option.when(facts.model.isEmpty)(facts.words)"
+
+[[mutant]]
+name = "Mutant: (overflow) a call again after an overflow is a warning"
+[[mutant.edit]]
+file = "Screen.scala"
+old = "case OverflowResult.CalledAgain                                                         => (g.arrow, Tone.Dim)"
+new = "case OverflowResult.CalledAgain                                                         => (g.warn, Tone.Warn)"
+
+[[mutant]]
+name = "Mutant: (overflow) an overflow that ended the step is a note"
+[[mutant.edit]]
+file = "Screen.scala"
+old = "case OverflowResult.NotSmaller | OverflowResult.RefusedAgain | OverflowResult.NoRequest => (g.warn, Tone.Warn)"
+new = "case OverflowResult.NotSmaller | OverflowResult.RefusedAgain | OverflowResult.NoRequest => (g.arrow, Tone.Dim)"

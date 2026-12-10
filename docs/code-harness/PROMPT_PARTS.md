@@ -124,7 +124,8 @@ case PromptRecorded(fields: Vector[PromptField])
 - `HarnessEffects` commits the entry at the first policy call of each activation, and again before a call whose
   recorded fields differ from the last record of the activation. It comes in the step, after the `StepStarted`, with
   the `DerivedRead` entries, and before the `Acted`. The grammar of a step becomes
-  `Step ::= StepStarted (DerivedRead | PromptRecorded)* [ Acted [ Cell ] ]`.
+  `Step ::= StepStarted (DerivedRead | PromptRecorded)* [ Acted [ Cell ] ]`. Since the live check of 2026-12-09 a
+  step can also hold an `Overflowed` in that place (CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
 - The fold of the state ignores the entry, as it ignores `DerivedRead` (P4).
 - The mask of the journal (5.6) can change the length of the text, and then the spans would point at the wrong
   characters. So the mask cuts the text at each start and each end of a part, masks each piece, and moves each start

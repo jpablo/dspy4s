@@ -123,6 +123,7 @@ enum Entry derives Schema:
   case StrategyChanged(strategy: StrategyName)                 // a person changed the context strategy (CONTEXT, 8.1)
   case JobEnded(job: EffectId, end: JobEnd)                    // the end of a job, from its host (10.3)
   case Unparsed(error: String, start: String)                  // a reply that did not parse: the LM outcome (9)
+  case Overflowed(facts: OverflowFacts)                        // an overflow error of a policy call (CONTEXT, 8.1)
 
 final case class EffectId(cell: Long, n: Int)                  // `cell` is the `seq` of the `Acted` entry
 
@@ -1816,6 +1817,9 @@ new words:
      the text and the labeled parts of the task of its policy call. The effects commit it at the first policy call of
      an activation, and again when the task changes. The fold ignores it, and the kernel accepts it only during a
      policy call, as a `DerivedRead`. Then the `after` of the policy exchange is the seq of the last of these records.
+   - A step of a work session can also hold an `Overflowed` (the live check of 2026-12-09): the record of an overflow
+     error of its policy call, after the reads of the refused request and before the reads of the call again
+     (CODE_HARNESS_CONTEXT.md, 8.1, rule 8). The fold ignores it, and the kernel accepts it only during a policy call.
 4. **The policy call comes first.** The summary calls and the policy calls go to the same endpoint. The builder runs at
    most `HarnessLimits.batch` leaf calls at the same time. It starts no new leaf call while a policy call of its session
    waits for its reply, and the calls that already run go on to their end.
@@ -2053,22 +2057,25 @@ nearly full. This harness made a line of each message at once.
    | The characters of these tokens, at 3 characters for each token | 300,000 |
    | Minus the open turn (`budget`) | 40,000 |
    | Minus the room of the field memory of the memory tree (`MemoryTree.room(viewChars)`) | 100,117 |
-   | Minus the fixed parts: the instructions, the task with its project files, the API reference | 30,000 |
-   | The limit of the tail | 129,883 |
+   | Minus the fixed parts: the instructions, the task with its project files, the API reference | 54,000 |
+   | The limit of the tail | 105,883 |
 
-   The harness counts characters, as before. The recorded summary requests of 2026-12 had 3.1 to 3.8 characters for
-   each prompt token, so 3 keeps a request below its limit of tokens. Since 2026-12-08 a work session uses the value
-   of its last policy call in place of 3 (`TokenEstimate`, from 1 to 4). The value applies at the end of a turn,
-   before the builder wakes, and only when it changes by more than 10 % (2026-12-09). Since the review of 2026-12-09
-   the value belongs to the model and to the session (`SessionEstimate`): the table `estimate` of the session file
-   keeps it (`FileEstimates`), so a reopen gets the tail of the activation before, and the window or the part of an
-   overflow error stays after the next pin (CODE_HARNESS_CONTEXT.md, 8.1, rules 1 and 8). Only a work session reads the
-   estimate (`OverflowRule.Learn`). A program call and a child use the window with no tail, so an overflow gives the
-   error at once (`OverflowRule.NoRetry`). The room of the field memory comes from
-   the strategy: `PrefixSummary.room(summaryChars)` for the prefix summary, and none for the window. A model with a window of 73,089 tokens or less
-   gets no tail. The window comes from the provider files (`ModelResolver.window`): the `window` of the model entry,
-   else the window of the listed model. A session with limits of its own (the session settings of the configuration
-   pages) gets its tail from those limits: a larger budget or a larger view gives a smaller tail.
+   The harness counts characters, as before. The recorded summary requests of 2026-12 had 3.1 to 3.8 characters for each
+   prompt token, so 3 keeps a request below its limit of tokens. Since 2026-12-08 a work session uses the value of its
+   last policy call in place of 3 (`TokenEstimate`, from 1 to 4). Since the live check of 2026-12-09, that value is the
+   characters of the text of each message of the request for each prompt token (`RequestSize`). That check also measured
+   the fixed parts of a request: 28,270 to 51,742 characters, so `FixedChars` is 54,000 (it was 30,000). The value
+   applies at the end of a turn, before the builder wakes, and only when it changes by more than 10 % (2026-12-09).
+   Since the review of 2026-12-09 the value belongs to the model and to the session (`SessionEstimate`): the table
+   `estimate` of the session file keeps it (`FileEstimates`), so a reopen gets the tail of the activation before, and
+   the window or the part of an overflow error stays after the next pin (CODE_HARNESS_CONTEXT.md, 8.1, rules 1 and 8).
+   Only a work session reads the estimate (`OverflowRule.Learn`). A program call and a child use the window with no
+   tail, so an overflow gives the error at once (`OverflowRule.NoRetry`). The room of the field memory comes from the
+   strategy: `PrefixSummary.room(summaryChars)` for the prefix summary, and none for the window. A model with a window
+   of 81,089 tokens or less gets no tail. The window comes from the provider files (`ModelResolver.window`): the
+   `window` of the model entry, else the window of the listed model. A session with limits of its own (the session
+   settings of the configuration pages) gets its tail from those limits: a larger budget or a larger view gives a
+   smaller tail.
 5. **The start of the tail.** `Tail.start` gives the first turn of the tail from the sizes of the turns:
    - While the tail and the new turn take at most the limit, the start stays.
    - Else the oldest turns leave the tail until it takes at most the target, which is half of the limit. The fewest

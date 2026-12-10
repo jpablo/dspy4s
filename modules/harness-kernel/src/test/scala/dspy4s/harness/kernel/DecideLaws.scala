@@ -101,6 +101,32 @@ class DecideLaws extends ScalaCheckSuite:
     assertEquals(field.copy(text = "The").texts, Vector.empty)
   }
 
+  test("Decide table: an Overflowed is valid only during a policy call, and it changes no part of the state") {
+    // The live check of 2026-12-09 (gap B): the effects record an overflow error of the policy call of a step, what
+    // the estimate learned, and what the step did (CODE_HARNESS_CONTEXT.md, 8.1, rule 8). The call again of the step
+    // then commits the reads of its update, so the entries of a step can follow the overflow.
+    val overflowed = Entry.Overflowed(
+      OverflowFacts(
+        "fake-provider/fake-model",
+        Some(OverflowCounts(90_000L, 95_000L)),
+        OverflowLesson.ContextWindow(90_000L),
+        OverflowResult.CalledAgain,
+        "FAKE-OVERFLOW: the request is too long"
+      )
+    )
+    val inPolicy = commit(inTurn, Vector(Entry.StepStarted(0)))
+    assertEquals(
+      checkedMove(inPolicy, overflowed).map(_.after),
+      Right(inPolicy.edit(nextSeq = inPolicy.nextSeq + 1)),
+      "an Overflowed after the StepStarted of a step"
+    )
+    val after = Vector(overflowed, Entry.DerivedRead(DerivationName.Memory, 7L), Entry.PromptRecorded(Vector.empty))
+    assertEquals(checkedMoves(inPolicy, after).map(_.size), Right(3))
+    Vector(inTurn, inCell, afterTurn, releasing).foreach { s =>
+      assertEquals(checkedMove(s, overflowed).left.map(_.entry), Left(overflowed))
+    }
+  }
+
   test(
     "Decide table: a ReasoningProved is valid at each place of an open session, and it changes no part of the state"
   ) {

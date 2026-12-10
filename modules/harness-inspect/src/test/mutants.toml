@@ -1933,8 +1933,9 @@ new = "Entry.DerivedRead(_, _, _) | Entry.PromptRecorded(_) | Entry.ReasoningPro
 name = "Mutant: (unparsed) an Unparsed is not a part of a step in the tree"
 [[mutant.edit]]
 file = "EntryViews.scala"
-old = "case Entry.Unparsed(_, _) => 2"
-new = "case Entry.Unparsed(_, _) => 1"
+old = "case Entry.Unparsed(_, _) | Entry.Overflowed(_) => 2"
+new = """case Entry.Unparsed(_, _) => 1
+      case Entry.Overflowed(_)  => 2"""
 
 [[mutant]]
 name = "Mutant: (unparsed) the card of an Unparsed has no start of the reply"
@@ -2028,3 +2029,34 @@ name = "Mutant: the configuration page reads no StrategyChanged"
 file = "SessionConfigPage.scala"
 old = "Vector(\"ModelChanged\", \"StrategyChanged\", \"GoalChanged\")"
 new = "Vector(\"ModelChanged\", \"GoalChanged\")"
+
+# ── The record of an overflow of a policy call (the live check of 2026-12-09, gap B) ──
+
+[[mutant]]
+name = "Mutant: (overflow) an Overflowed is not a part of a step in the tree"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "case Entry.Unparsed(_, _) | Entry.Overflowed(_) => 2"
+new = """case Entry.Unparsed(_, _) => 2
+      case Entry.Overflowed(_)  => 1"""
+
+[[mutant]]
+name = "Mutant: (overflow) the story has no line for an Overflowed"
+[[mutant.edit]]
+file = "Story.scala"
+old = 'case Entry.Overflowed(o)           => Some(("Overflow", s"$minute · ${o.words}"))'
+new = 'case Entry.Overflowed(o)           => Option.when(o.model.isEmpty)(("Overflow", s"$minute · ${o.words}"))'
+
+[[mutant]]
+name = "Mutant: (overflow) the card of an Overflowed shows no error text"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "escape(o.error)"
+new = "escape(o.error.take(0))"
+
+[[mutant]]
+name = "Mutant: (overflow) the error text in the card of an Overflowed is not escaped"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "escape(o.error)"
+new = "o.error"

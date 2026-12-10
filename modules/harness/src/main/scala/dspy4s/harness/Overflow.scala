@@ -6,14 +6,20 @@ import dspy4s.core.contracts.{
   LmTransportError, LmUnexpectedError, LmUnsupportedModelError, NotFoundError, ParseError, RuntimeError, ValidationError
 }
 
+import dspy4s.harness.kernel.OverflowCounts
+
 import java.util.Locale
 
 /** An overflow error of a provider: the provider refused a request because it has more tokens than the context window
   * of the model (CODE_HARNESS_CONTEXT.md, 8.1, rule 8). Only `of` makes a value, from the typed error of the LM layer,
   * before the error becomes a text (the review of 2026-12-09, finding 6). `message` is the text of the error, and
-  * `window` is the context window of the model in tokens from the counts of the text (`counts`), or none.
+  * `counts` are the counts of the text (`Overflow.counts`), or none. The journal keeps the counts in the record of the
+  * overflow (`Entry.Overflowed`, the live check of 2026-12-09).
   */
-final case class Overflow private (message: String, window: Option[Long]) derives CanEqual
+final case class Overflow private (message: String, counts: Option[OverflowCounts]) derives CanEqual:
+
+  /** The context window of the model in tokens, from the counts of the error, or none. */
+  def window: Option[Long] = counts.map(_.window)
 
 object Overflow:
 
@@ -30,10 +36,10 @@ object Overflow:
     */
   def of(error: DspyError): Option[Overflow] =
     error match
-      case exceeded: ContextWindowExceededError => Some(Overflow(exceeded.message, window(exceeded.message)))
+      case exceeded: ContextWindowExceededError => Some(Overflow(exceeded.message, counts(exceeded.message)))
       case invalid: LmInvalidRequestError       =>
         Option.when(invalid.details.status.exists(Statuses.contains) && isOverflowText(invalid.message))(
-          Overflow(invalid.message, window(invalid.message))
+          Overflow(invalid.message, counts(invalid.message))
         )
       case _: LmRateLimitError => None
       case _: (LmAuthError | LmBillingError | LmUnsupportedModelError | LmTimeoutError | LmServerError |
@@ -64,9 +70,6 @@ object Overflow:
     val lower = text.toLowerCase(Locale.ROOT)
     Words.exists(lower.contains)
 
-  /** The window in tokens of the counts of `text`, or none (`counts`). */
-  private def window(text: String): Option[Long] = counts(text).map(_._1)
-
   /** The counts of OpenAI: the first two numbers with the word "tokens" after them. */
   private val Tokens = """(\d[\d,]*)\s+tokens""".r
 
@@ -82,7 +85,7 @@ object Overflow:
     *   - Gemini: "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576)". The second
     *     number is the limit.
     */
-  private[harness] def counts(text: String): Option[(Long, Long)] =
+  private[harness] def counts(text: String): Option[OverflowCounts] =
     def number(digits: String): Option[Long] = digits.replace(",", "").toLongOption
     val gemini                               = InputCount.findFirstMatchIn(text).flatMap { found =>
       number(found.group(2)).zip(number(found.group(1)))
@@ -91,4 +94,4 @@ object Overflow:
       case limit +: sent +: _ => Some(limit -> sent)
       case _                  => None
     def valid(found: (Long, Long)): Boolean = 0 < found._1 && found._1 < found._2
-    gemini.filter(valid).orElse(openAi.filter(valid))
+    gemini.filter(valid).orElse(openAi.filter(valid)).map(OverflowCounts(_, _))

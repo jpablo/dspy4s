@@ -41,6 +41,27 @@ class WindowLaws extends ScalaCheckSuite:
     assertEquals(Window.project(logOf(1L, entries*), (), 10_000), Window.project(logOf(999L, entries*), (), 10_000))
   }
 
+  test("Window: the projection, the messages of the memory and the transcript leave out an Overflowed") {
+    // The live check of 2026-12-09 (gap B, CODE_HARNESS_CONTEXT.md, 8.1, rule 8): the record of an overflow is for a
+    // person and for the inspector, and the model does not see it.
+    val facts = OverflowFacts(
+      "fake-provider/fake-model",
+      Some(OverflowCounts(90_000L, 95_000L)),
+      OverflowLesson.ContextWindow(90_000L),
+      OverflowResult.CalledAgain,
+      "FAKE-OVERFLOW-TEXT"
+    )
+    val plain = steps(Vector("a", "b", "c"))
+    val noted = plain.flatMap {
+      case started: Entry.StepStarted => Vector(started, Entry.Overflowed(facts))
+      case other                      => Vector(other)
+    }
+    val (without, withOverflow) = (logOf(1L, plain*), logOf(1L, noted*))
+    assertEquals(Window.project(withOverflow, (), 10_000), Window.project(without, (), 10_000))
+    assertEquals(MemoryLog.messages(withOverflow), MemoryLog.messages(without))
+    assertEquals(Harness.transcript(withOverflow, 10_000), Harness.transcript(without, 10_000))
+  }
+
   property("Window: the projection fits the budget") {
     forAllNoShrink(Gen.listOf(Gen.choose(0, 5_000).map("x" * _)), Gen.choose(4_000, 20_000)) { (outputs, budget) =>
       val p = Window.project(logOf(1L, steps(outputs.toVector)*), (), budget)

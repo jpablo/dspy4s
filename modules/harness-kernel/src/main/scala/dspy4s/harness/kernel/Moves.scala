@@ -90,8 +90,10 @@ object Moves:
       Move.of(t, Entry.StepStarted(step), turnState(now, t.life.live, Phase.InPolicy(step), false))
 
   extension (r: Running[Phase.InPolicy])
-    /** The read of the derived data and the record of a prompt change no part of the state (7.2, choice 3). */
-    def note(entry: Entry.DerivedRead | Entry.PromptRecorded): Move[Life.InTurn[Phase.InPolicy]] =
+    /** The read of the derived data, the record of a prompt and the record of an overflow change no part of the state
+      * (7.2, choice 3; CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
+      */
+    def note(entry: Entry.DerivedRead | Entry.PromptRecorded | Entry.Overflowed): Move[Life.InTurn[Phase.InPolicy]] =
       Move.of(r.turn, entry, At(stepped(r.turn.common), r.turn.life))
 
     /** Each cell counts its own calls, so `lastCall` starts again. */

@@ -4,14 +4,14 @@ import dspy4s.core.contracts.{DspyError, DynamicValues, LmUsage, ParseError, Run
 import dspy4s.core.runtime.{UsageScope, UsageTracker}
 import dspy4s.core.prompt.Doc
 import dspy4s.harness.kernel.{
-  CellOutcome, Command, DerivationName, Entry, GoalCheck, Logged, ModelChoice, Position, PromptField, PromptPart,
-  Running, Source, TurnKind
+  CellOutcome, Command, DerivationName, Entry, GoalCheck, Logged, ModelChoice, OverflowFacts, OverflowLesson,
+  OverflowResult, Position, PromptField, PromptPart, Running, Source, TurnKind
 }
 import dspy4s.harness.kernel.Moves.*
 import dspy4s.harness.repl.{CellRun, ScalaRepl, lostNames, topLevelNames}
 import dspy4s.programs.strategies.Predict
 import dspy4s.signatures.Signature
-import zio.blocks.schema.{DynamicValue, PrimitiveValue}
+import zio.blocks.schema.DynamicValue
 import zio.blocks.schema.json.Json
 
 /** The effects of a turn of a harness (CODE_HARNESS_DESIGN.md, 4.6 and 9).
@@ -49,9 +49,11 @@ import zio.blocks.schema.json.Json
   *     has the options of the model of the session in the state of the journal, so a `ModelChanged` of this activation
   *     applies to the next call (CLI_SCREEN.md, 14.4). At the end of the call, `progress` gets the prompt and
   *     completion tokens of its last model call, when the reply had a usage. With `OverflowRule.Learn`, the estimate
-  *     records the characters of the request and its prompt tokens for the model of the call (CODE_HARNESS_CONTEXT.md,
-  *     8.1, rule 1). The effects do not pin the estimate: the owner of the activation pins it at the end of a turn.
-  *     `onOverflow` gives what the step does after an overflow error of the provider (rule 8, `afterOverflow`).
+  *     records the size of the request of that call for the model of the call: the characters of the text of each
+  *     message of the request, and its prompt tokens (`RequestMeasure`, CODE_HARNESS_CONTEXT.md, 8.1, rule 1). The
+  *     effects do not pin the estimate: the owner of the activation pins it at the end of a turn. `onOverflow` gives
+  *     what the step does after an overflow error of the provider (rule 8, `afterOverflow`). With `OverflowRule.Learn`,
+  *     the step records each overflow, what the estimate learned and what the step did (`Entry.Overflowed`).
   *   - `runCell` starts the calls of the cell in `recorder`, takes the snapshot of the store, and runs the code in the
   *     current REPL. The writes of the store go into the result only when the cell completes. The output in the journal
   *     is `CellRun.text`, the text that the MCP server also shows (6): the hints of a compile error, and a note of a
@@ -212,7 +214,9 @@ final class HarnessEffects[T](
     * again one time, but only with the proof that the new projection has fewer characters than the projection of `sent`
     * (`Smaller`). Else the error ends the step with no second call, because the same request would get the same error
     * (the review of 2026-12-09, finding 5). Each error with no call again says so. The error comes before the cell of
-    * the step, so no cell runs again. The call again spends one more call of the budget.
+    * the step, so no cell runs again. The call again spends one more call of the budget. With `OverflowRule.Learn`, the
+    * step commits an `Overflowed` when it knows its result: before the reads of the call again, or before it ends
+    * (`overflowed`, the live check of 2026-12-09).
     */
   private def afterOverflow(
       sent      : Prepared,
@@ -223,14 +227,20 @@ final class HarnessEffects[T](
     onOverflow match
       case OverflowRule.NoRetry         => Left(HarnessEffects.noCallAgain(overflow, HarnessEffects.NoTail))
       case OverflowRule.Learn(estimate) =>
-        estimate.overflowed(model.fullName, overflow)
+        val learned = estimate.overflowed(model.fullName, overflow)
         // The data stays, and the next projection updates it with the smaller tail.
         derived = derived.map(last => last.next(last.data, None))
-        prepare().flatMap { retry =>
-          Smaller.below(sent, retry)(_.projected.size) match
-            case Some(smaller) => again(smaller, mustAnswer, model, estimate)
-            case None          => Left(HarnessEffects.noCallAgain(overflow, HarnessEffects.NotSmaller))
-        }
+        prepare() match
+          case Left(error) =>
+            overflowed(model, overflow, learned, OverflowResult.NoRequest)
+            Left(error)
+          case Right(retry) => Smaller.below(sent, retry)(_.projected.size) match
+              case Some(smaller) =>
+                overflowed(model, overflow, learned, OverflowResult.CalledAgain)
+                again(smaller, mustAnswer, model, estimate)
+              case None =>
+                overflowed(model, overflow, learned, OverflowResult.NotSmaller)
+                Left(HarnessEffects.noCallAgain(overflow, HarnessEffects.NotSmaller))
 
   /** The call again of a step after an overflow, with the proof that its request is smaller. A second overflow ends the
     * step: the estimate learns from it too, and no third call goes out.
@@ -243,28 +253,46 @@ final class HarnessEffects[T](
   ): Either[String | UnparsedReply, PolicyReply] =
     send(smaller.request, mustAnswer, model) match
       case Left(overflow: Overflow) =>
-        estimate.overflowed(model.fullName, overflow)
+        overflowed(model, overflow, estimate.overflowed(model.fullName, overflow), OverflowResult.RefusedAgain)
         Left(overflow.message)
       case Left(error: String)           => Left(error)
       case Left(unparsed: UnparsedReply) => Left(unparsed)
       case Right(reply)                  => Right(reply)
 
+  /** Commits the record of the overflow error `overflow` of a policy call to `model` (`Entry.Overflowed`), with what
+    * the estimate learned and the result of the step. The text of the error has the known secrets masked, and at most
+    * `ReplyStart` characters (`HarnessEffects.start`). A refused commit, for example after a stop, leaves no record, as
+    * with a read.
+    */
+  private def overflowed(
+      model   : ModelChoice,
+      overflow: Overflow,
+      learned : OverflowLesson,
+      result  : OverflowResult
+  ): Unit =
+    val error = HarnessEffects.start(overflow.message, recorder.maskOutput)
+    val facts = OverflowFacts(model.fullName, overflow.counts, learned, result, error)
+    journal.state.asPolicy.flatMap(t => Running.of(t)).foreach(policy =>
+      journal.commit(policy.note(Entry.Overflowed(facts))): Unit
+    )
+
   /** The call of `policy` with `input` and the options of `model`. A reply that did not parse is the result of its
     * step, so the call gives it in the place of an error, and a stop that cuts the call still gives the error of the
     * runner (9). The call decides from the typed error of the LM layer if it is an overflow (`Overflow.of`), before the
-    * error becomes a text (the review of 2026-12-09, finding 6). With `OverflowRule.Learn`, the usage of the call goes
-    * to the estimate of `model`.
+    * error becomes a text (the review of 2026-12-09, finding 6). With `OverflowRule.Learn`, the size of the request of
+    * the last model call with a usage goes to the estimate of `model` (`RequestMeasure`).
     */
   private def ask(
       input     : PolicyInput[T],
       mustAnswer: Boolean,
       model     : ModelChoice
   ): Either[String | UnparsedReply | Overflow, PolicyReply] =
-    val number  = drafts.map(d => d -> d.begin())
-    val context = number.fold(policyContext)((d, n) => PolicyStream.around(policyContext, d, n))
-    val options = HarnessEffects.optionsOf(model.options)
-    val tokens  = UsageTracker()
-    val call    = () =>
+    val number             = drafts.map(d => d -> d.begin())
+    val streamed           = number.fold(policyContext)((d, n) => PolicyStream.around(policyContext, d, n))
+    val (measure, context) = RequestMeasure.of(streamed)
+    val options            = HarnessEffects.optionsOf(model.options)
+    val tokens             = UsageTracker()
+    val call               = () =>
       UsageScope.track(tokens)(policy(input, options)(using context)) match
         case Left(error: ParseError) => Right(Left(HarnessEffects.unparsed(error, recorder.maskOutput)))
         case Left(error)             => Overflow.of(error).map(overflow => Right(Left(overflow))).getOrElse(Left(error.message))
@@ -279,13 +307,10 @@ final class HarnessEffects[T](
       }
     finally
       number.foreach((d, n) => d.end(n))
-      HarnessEffects.lastUsage(tokens).foreach { u =>
-        progress.used(u.promptTokens, u.completionTokens)
-        onOverflow match
-          case OverflowRule.Learn(estimate) =>
-            estimate.observed(model.fullName, HarnessEffects.requestChars(policy.signature, input), u.promptTokens)
-          case OverflowRule.NoRetry => ()
-      }
+      HarnessEffects.lastUsage(tokens).foreach(u => progress.used(u.promptTokens, u.completionTokens))
+      onOverflow match
+        case OverflowRule.Learn(estimate) => measure.last.foreach(size => estimate.observed(model.fullName, size))
+        case OverflowRule.NoRetry         => ()
 
   /** `view` with the calls that are left after the call of this step at the end of its status, for a step of the top
     * session (8.2, `CallsLeft`). `spendOne` spends that call, and then the budget keeps the calls of the next steps, so
@@ -464,26 +489,25 @@ object HarnessEffects:
   private[harness] def optionsOf(options: Map[String, Json]): DynamicValue.Record =
     DynamicValues.recordFromEntries(options.toVector.sortBy(_._1).map((key, value) => key -> value.toDynamicValue))
 
-  /** The characters of a policy request with `input`: the instructions of `signature` and each text of the input. The
-    * adapter adds the names of the fields and its markers, so the request has a few more characters (8.1, rule 1).
-    */
-  private[harness] def requestChars[I](signature: Signature[I, ?], input: I): Long =
-    def texts(value: DynamicValue): Long =
-      value match
-        case DynamicValue.Primitive(PrimitiveValue.String(text)) => text.length.toLong
-        case record: DynamicValue.Record                         => DynamicValues.recordEntries(record).map((_, v) => texts(v)).sum
-        case sequence: DynamicValue.Sequence                     => sequence.elements.toVector.map(texts).sum
-        case _                                                   => 0L
-    signature.instructions.fold(0L)(_.length.toLong) + texts(signature.inputShape.encode(input))
-
   /** The usage of the last model call of `tokens`, or none. The policy has no fallback adapter since 2026-12-03, so a
     * step makes one model call (9). When a call makes more, the prompt of the last call is the context of the step.
     */
   private def lastUsage(tokens: UsageTracker): Option[LmUsage] =
     tokens.usageData.values.flatMap(_.lastOption).lastOption
 
-  /** The most characters of the start of a reply in the error of a policy call. */
+  /** The most characters of the start of a reply in the error of a policy call, and of the start of the text of an
+    * overflow error in its record.
+    */
   private val ReplyStart = 200
+
+  /** The start of `text` for a record: `mask` masks the known secrets of the whole text before the cut, so the cut
+    * cannot keep a part of a secret that the mask does not find (5.6). The start has at most `ReplyStart` characters,
+    * and a cut start ends with `[cut]`. A surrogate pair stays whole, because the writer of a session file refuses a
+    * surrogate with no pair.
+    */
+  private def start(text: String, mask: String => String): String =
+    val masked = mask(text.strip)
+    if masked.length <= ReplyStart then masked else s"${textPrefix(masked, ReplyStart)} [cut]"
 
   /** The reply of a policy call that did not parse (9): the message of the parse error, and the start of the reply. The
     * parse error of an adapter does not show the reply, so the start has at most `ReplyStart` characters of it, and the
@@ -492,10 +516,7 @@ object HarnessEffects:
     * journal masks the two texts again, as it does for each entry.
     */
   private def unparsed(error: ParseError, mask: String => String): UnparsedReply =
-    val start = mask(error.raw.fold("")(_.strip))
-    // A surrogate pair stays whole, because the writer of a session file refuses a surrogate with no pair.
-    val shown = if start.length <= ReplyStart then start else s"${textPrefix(start, ReplyStart)} [cut]"
-    UnparsedReply(error.message, shown)
+    UnparsedReply(error.message, start(error.raw.getOrElse(""), mask))
 
   /** The preview of a cell, then any compile hint that the cut removed. */
   private def observation(run: CellRun, max: Int, cell: Long, recorder: Recorder): Vector[String] =

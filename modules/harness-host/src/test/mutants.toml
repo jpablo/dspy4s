@@ -1159,8 +1159,8 @@ new = "estimate.observed(model.fullName + \"-other\","
 name = "Mutant: (estimates) an overflow error goes to another model"
 [[mutant.edit]]
 file = "../../../../../../../harness/src/main/scala/dspy4s/harness/HarnessEffects.scala"
-old = "        estimate.overflowed(model.fullName, overflow)\n        // The data stays"
-new = "        estimate.overflowed(model.fullName + \"-other\", overflow)\n        // The data stays"
+old = "val learned = estimate.overflowed(model.fullName, overflow)"
+new = "val learned = estimate.overflowed(model.fullName + \"-other\", overflow)"
 
 [[mutant]]
 name = "Mutant: (overflow) a work session makes no call again after an overflow"
@@ -1185,8 +1185,8 @@ new = "      val view  = withCalls(projected)\n      progress.projected(view.siz
 name = "Mutant: (overflow) a work session records no usage in its estimate"
 [[mutant.edit]]
 file = "../../../../../../../harness/src/main/scala/dspy4s/harness/HarnessEffects.scala"
-old = "estimate.observed(model.fullName, HarnessEffects.requestChars(policy.signature, input), u.promptTokens)"
-new = "estimate.observed(model.fullName, HarnessEffects.requestChars(policy.signature, input), 0L)"
+old = "measure.last.foreach(size => estimate.observed(model.fullName, size))"
+new = "measure.last.foreach(size => estimate.observed(model.fullName, size.copy(tokens = 0L)))"
 
 # ── The table chain of the prefix summary (the review of 2026-12-09, finding 3) ──
 
@@ -1286,3 +1286,19 @@ name = "Mutant: (search) the search of another session names the calls of the ow
 file = "HostSessions.scala"
 old = "val of  = SearchOf.Peer(SessionRef(row.session.value))"
 new = "val of  = SearchOf.Own"
+
+# ── The ratio of a whole request and the fixed parts (the live check of 2026-12-09, gap A) ──
+
+[[mutant]]
+name = "Mutant: (gap A) the table estimate keeps the version 1 of its rows"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "val Version = 2"
+new = "val Version = 1"
+
+[[mutant]]
+name = "Mutant: (gap A) the fixed parts of a request stay at 30,000 characters"
+[[mutant.edit]]
+file = "../../../../../../../harness/src/main/scala/dspy4s/harness/HarnessConfig.scala"
+old = "val FixedChars = 54_000"
+new = "val FixedChars = 30_000"

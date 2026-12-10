@@ -231,6 +231,13 @@ object Screen:
       case Entry.ReasoningProved(proof) =>
         val (glyph, tone) = if proof.wrote then (g.arrow, Tone.Dim) else (g.warn, Tone.Warn)
         (screen, Vector(Row.of(s"  $glyph ${printable(proof.words)}", tone)))
+      // A call again is a repair, so its line is a note. An overflow that ended the step is a warning
+      // (CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
+      case Entry.Overflowed(facts) =>
+        val (glyph, tone) = facts.result match
+          case OverflowResult.CalledAgain                                                         => (g.arrow, Tone.Dim)
+          case OverflowResult.NotSmaller | OverflowResult.RefusedAgain | OverflowResult.NoRequest => (g.warn, Tone.Warn)
+        (screen, Vector(Row.of(s"  $glyph ${printable(facts.words)}", tone)))
       case _ => (screen, Vector.empty)
 
   /** The rows of a message of the person in a replay. The first line starts with the prompt mark, and each other line

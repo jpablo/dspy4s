@@ -249,7 +249,7 @@ The types hold most of the table. Four rules about data stay as checks at runtim
 | `Ended` | `At[Life.Idle \| Life.Releasing]` | `end` | |
 | `TurnStarted` | `At[Life.Idle]` | `startTurn` | |
 | `StepStarted` | `Running[Phase.BeforeStep]` | `startStep` | |
-| `DerivedRead`, `PromptRecorded` | `Running[Phase.InPolicy]` | `note` | |
+| `DerivedRead`, `PromptRecorded`, `Overflowed` | `Running[Phase.InPolicy]` | `note` | |
 | `Acted` | `Running[Phase.InPolicy]` | `act` | |
 | `Unparsed` | `Running[Phase.InPolicy]` | `unparsed` | |
 | `EffectStarted` | `Running[Phase.InCell]` | `startCall` | |
@@ -460,7 +460,7 @@ enum Entry:
   case Config(e: ConfigEntry) // ModelChanged, GoalChanged
   case Loop(e: LoopEntry)     // GoalLoopStarted, GoalChecked, GoalLoopEnded
   case Jobs(e: JobEntry)      // JobsStopRequested, JobEnded
-  case Note(e: NoteEntry)     // ScopeRecorded, DerivedRead, PromptRecorded
+  case Note(e: NoteEntry)     // ScopeRecorded, DerivedRead, PromptRecorded, Overflowed
 ```
 
 A note changes no state. So one case of `evolve` covers all notes, and a writer can set `required = false` for a note.

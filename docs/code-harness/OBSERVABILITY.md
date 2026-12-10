@@ -596,6 +596,17 @@ Entries view use the whole width of the window (2026-11-28), and the chat view k
 - An `Unparsed` outside a turn is a `NOTE` row with the title `Reply not parsed`, and the chat view leaves it out, as
   it leaves out the other entries of a turn.
 
+**An overflow of a policy call (the live check of 2026-12-09).** A work session records each overflow error of a
+policy call in its step (`Overflowed`, CODE_HARNESS_CONTEXT.md, 8.1, rule 8). The views show it as a part of the step:
+
+- The trajectory shows a `NOTE` row with the title `Overflow` and the words of the entry (`OverflowFacts.words`): the
+  refusal with the counts of the error, what the tail of the model uses now, and what the step did. The row is a part
+  of the step of the refused call.
+- In the Entries view, the line of an `Overflowed` gives its words, and its card gives the words, the model, the
+  counts, what the estimate learned, the result of the step, and the start of the text of the error. Its depth is the
+  depth of a part of a step.
+- The chat view leaves it out, as it leaves out the other entries of a turn.
+
 An `HTTP` row has the time, the tokens in and out, the cached part of the prompt, and the tokens per second of the
 reply:
 

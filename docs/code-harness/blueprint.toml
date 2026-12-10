@@ -504,8 +504,8 @@ kind = "data"
 name = "Entry"
 ref = "4.1"
 spec = true
-uses = ["versions", "session-config", "request-id", "json", "effect-id", "effect-result", "cell-outcome", "job-selector", "guard-rule", "grant-lifetime", "turn-outcome", "session-outcome", "release-step", "job-end", "goal-check", "loop-end", "derivation-name", "source", "reasoning-proof"]
-text = "The 27 kinds of entry. The entries of one turn form the small language of 4.1. Releasing and Released come with phase 9 (8.7). ModelChanged changes the model of the configuration, for example its reasoning effort (CLI_SCREEN.md, 14.4). StrategyChanged changes the context strategy of the configuration (CODE_HARNESS_CONTEXT.md, 8.1, rule 9). JobEnded records the end of a job, so a later host gives its status and not Lost (10.3, 2026-11-15). DerivedRead records the derived data that the first step of a turn read, with its newest build number (7.2, choice 3). ReasoningProved records a reply that proved native reasoning, and whether the client wrote the provider file (PROVIDERS.md, 15.2). Unparsed, the last case, records a reply of the policy that did not parse: the parse error and the start of the reply. It takes the place of Acted, and it ends its step (9, 2026-12-03)."
+uses = ["versions", "session-config", "request-id", "json", "effect-id", "effect-result", "cell-outcome", "job-selector", "guard-rule", "grant-lifetime", "turn-outcome", "session-outcome", "release-step", "job-end", "goal-check", "loop-end", "derivation-name", "source", "reasoning-proof", "overflow-facts"]
+text = "The 28 kinds of entry. The entries of one turn form the small language of 4.1. Releasing and Released come with phase 9 (8.7). ModelChanged changes the model of the configuration, for example its reasoning effort (CLI_SCREEN.md, 14.4). StrategyChanged changes the context strategy of the configuration (CODE_HARNESS_CONTEXT.md, 8.1, rule 9). JobEnded records the end of a job, so a later host gives its status and not Lost (10.3, 2026-11-15). DerivedRead records the derived data that the first step of a turn read, with its newest build number (7.2, choice 3). ReasoningProved records a reply that proved native reasoning, and whether the client wrote the provider file (PROVIDERS.md, 15.2). Unparsed records a reply of the policy that did not parse: the parse error and the start of the reply. It takes the place of Acted, and it ends its step (9, 2026-12-03). Overflowed, the last case, records an overflow error of the policy call of a step of a work session, after the reads of the refused request (CODE_HARNESS_CONTEXT.md, 8.1, rule 8, the live check of 2026-12-09)."
 
 [[node]]
 id = "reasoning-sign"
@@ -526,6 +526,42 @@ ops = ["fullName", "words"]
 ref = "8.1"
 uses = ["reasoning-sign"]
 text = "A reply of provider/model that proved native reasoning: the sign, the provider file as a person types its path, and whether the client wrote true in it. words gives the line of the screen of 15.2: the write, or the false of the file to correct."
+
+[[node]]
+id = "overflow-counts"
+group = "journal"
+kind = "data"
+name = "OverflowCounts"
+ref = "8.1"
+uses = []
+text = "The counts in the text of an overflow error: the context window of the model and the tokens of the refused request (CODE_HARNESS_CONTEXT.md, 8.1, rule 8)."
+
+[[node]]
+id = "overflow-lesson"
+group = "journal"
+kind = "data"
+name = "OverflowLesson"
+ref = "8.1"
+uses = []
+text = "What the estimate of the tokens of a model learned from an overflow error: ContextWindow, the window that the tail uses now, or Part, the part of its tokens that the tail takes after an error with no counts. words gives the lesson in the words of the screen."
+
+[[node]]
+id = "overflow-result"
+group = "journal"
+kind = "data"
+name = "OverflowResult"
+ref = "8.1"
+uses = []
+text = "What a step did after an overflow error of its policy call: CalledAgain with a smaller request, NotSmaller, RefusedAgain after a second overflow, or NoRequest when the new request failed. words gives the result in the words of the screen."
+
+[[node]]
+id = "overflow-facts"
+group = "journal"
+kind = "data"
+name = "OverflowFacts"
+ref = "8.1"
+uses = ["overflow-counts", "overflow-lesson", "overflow-result"]
+text = "The facts of an overflow error of a policy call (the live check of 2026-12-09): the model, the counts of the error when it has them, what the estimate learned, what the step did, and the start of the text of the error, the only proof for an error with no counts. words gives the line of the client and of the story of the inspector."
 
 [[node]]
 id = "derivation-name"
@@ -1061,8 +1097,8 @@ kind = "law"
 name = "Decide table:"
 ref = "4.5"
 spec = true
-uses = ["decide", "state"]
-text = "Each row of the table of decide in 4.5 holds, for example: a Send to a session that has ended commits nothing and gets SessionClosed. A DerivedRead is valid only during a policy call, and it changes no part of the state. An Unparsed is valid only during the policy call of a turn that does not stop, and it takes the turn to the next step."
+uses = ["decide", "state", "overflow-facts"]
+text = "Each row of the table of decide in 4.5 holds, for example: a Send to a session that has ended commits nothing and gets SessionClosed. A DerivedRead is valid only during a policy call, and it changes no part of the state. An Unparsed is valid only during the policy call of a turn that does not stop, and it takes the turn to the next step. An Overflowed is valid only during a policy call, and it changes no part of the state."
 
 [[node]]
 id = "law-input"
@@ -2679,11 +2715,12 @@ ref = "4.6"
 uses = ["turn-effects", "predict", "policy-input", "policy-step", "context-strategy", "journal-trait", "scala-repl",
         "recorder", "snapshot-store", "harness-limits", "runtime-context", "session-state", "budget", "host-threads",
         "policy-runner", "zoom-source", "memory-progress", "drafts", "goal-answer", "goal-check", "goal-question", "token-estimate",
-        "session-estimate", "estimate-store", "model-choice", "overflow", "overflow-rule", "smaller"]
+        "session-estimate", "estimate-store", "model-choice", "overflow", "overflow-rule", "smaller", "overflow-facts",
+        "request-measure"]
 proof_uses = ["cell-result", "policy-reply", "window", "recorder", "snapshot-store", "lost-names", "budget",
               "host-threads", "zoom-source", "memory-progress", "policy-stream", "turn-text", "token-estimate", "session-estimate",
-              "overflow", "smaller", "harness-limits"]
-text = "callPolicy projects the log with the strategy, spends one call of the budget, and calls the policy leaf through the PolicyRunner, so the trace reaches the RuntimeContext. A spent budget fails the call, and the turn ends Failed. The policy call of a top session keeps the calls of its next steps (stepsAfter, Budget.keep), and the policy call of a child spends a shared call (8.2, 2026-12-07). runCell starts the calls of the cell, takes the snapshot of the store, runs the code in the REPL, and joins the trace of the host threads. After the error of the compiler defect, it starts a new REPL and adds the note of the lost names. With drafts, the call to the policy streams its draft through a PolicyStream, and the step does not change. Each call to the policy has the options of the model of the session in the state of the journal, so a ModelChanged of the activation applies to the next call, and the progress gets the tokens of its last model call (CLI_SCREEN.md, 14.4). The usage of each call and each overflow error go to the estimate of the model of the call (SessionEstimate), and the effects never pin it. The rule after an overflow is a parameter (OverflowRule): with Learn, the estimate learns from the error, and the call again goes out only with a request whose context is smaller (Smaller), else the step gives the error at once; a second overflow gives the error with no third call. With NoRetry, for a program call and a child, an overflow gives the error at once (the review of 2026-12-09, findings 5 and 6). callPolicy updates the derived data only at the first step of a turn, and that step commits a DerivedRead for each derivation that the strategy reads, when its request goes out (7.2, choices 2 and 3). A ParseError of the policy is the result of its step: callPolicy gives an UnparsedReply with the parse error and the start of the reply, with no white space at its ends and cut to 200 characters. The policy makes no fallback call (9, 2026-12-03)."
+              "overflow", "smaller", "harness-limits", "request-measure"]
+text = "callPolicy projects the log with the strategy, spends one call of the budget, and calls the policy leaf through the PolicyRunner, so the trace reaches the RuntimeContext. A spent budget fails the call, and the turn ends Failed. The policy call of a top session keeps the calls of its next steps (stepsAfter, Budget.keep), and the policy call of a child spends a shared call (8.2, 2026-12-07). runCell starts the calls of the cell, takes the snapshot of the store, runs the code in the REPL, and joins the trace of the host threads. After the error of the compiler defect, it starts a new REPL and adds the note of the lost names. With drafts, the call to the policy streams its draft through a PolicyStream, and the step does not change. Each call to the policy has the options of the model of the session in the state of the journal, so a ModelChanged of the activation applies to the next call, and the progress gets the tokens of its last model call (CLI_SCREEN.md, 14.4). The usage of each call and each overflow error go to the estimate of the model of the call (SessionEstimate), and the effects never pin it. The rule after an overflow is a parameter (OverflowRule): with Learn, the estimate learns from the error, and the call again goes out only with a request whose context is smaller (Smaller), else the step gives the error at once; a second overflow gives the error with no third call. With NoRetry, for a program call and a child, an overflow gives the error at once (the review of 2026-12-09, findings 5 and 6). With Learn, the step commits an Overflowed for each overflow when it knows its result, and the estimate records the size of the request of the last model call (RequestMeasure), the characters of each message (the live check of 2026-12-09). callPolicy updates the derived data only at the first step of a turn, and that step commits a DerivedRead for each derivation that the strategy reads, when its request goes out (7.2, choices 2 and 3). A ParseError of the policy is the result of its step: callPolicy gives an UnparsedReply with the parse error and the start of the reply, with no white space at its ends and cut to 200 characters. The policy makes no fallback call (9, 2026-12-03)."
 
 [[node]]
 id = "overflow-rule"
@@ -2731,7 +2768,7 @@ ops = ["tail", "turnTextChars", "facts"]
 ref = "9"
 uses = ["backend", "host-list", "layout", "session-state", "memory-tree", "tail-limit"]
 proof_uses = ["window", "memory-tree"]
-text = "The limits of a call: the steps, the budget of a projection (40,000), apart from the view of the memory tree, which takes at most viewChars (100,000) on top of it since 2026-11-20, the time of a cell and of a command, the size of an observation, the cell limit, and since phase 5 the model calls of the tree (60, and 200 since 2026-12-07, a proposal), the depth limit of rlm (2, and 1 since 2026-12-08) and the width of a batch (4). Since 2026-11-16 also the guest API calls of a cell (10,000), since 2026-11-17 the limit of the turns with no person (8), and the facts of an activation (HostFacts) with the backend, the host list and the secrets of the layout, which the host records in each Activate. Since 2026-12-05 also contextTokens (100,000): the tokens of a request. tail gives the limit of the tail of the memory tree (7.3): contextTokens, or the window of the model less 16,384 tokens for a reply if that is less, at 3 characters for each token, less the budget, the room of the view and 30,000 characters for the fixed parts. That is 129,883 characters by default, and 0 for a window of 73,089 tokens or less. Since the review of 2026-12-09 (findings 2, 7 and 13), each other size is a function of budget and maxObservation, and the doc of the type gives the relations: the observation has half of the budget, a field of the history an eighth, the text of a turn for a leaf turnTextChars (the budget, and at least two whole outputs), and a piece of manual HarnessManual.pieceChars(maxObservation). The facts hold contextTokens, so an override of a session reaches its tail."
+text = "The limits of a call: the steps, the budget of a projection (40,000), apart from the view of the memory tree, which takes at most viewChars (100,000) on top of it since 2026-11-20, the time of a cell and of a command, the size of an observation, the cell limit, and since phase 5 the model calls of the tree (60, and 200 since 2026-12-07, a proposal), the depth limit of rlm (2, and 1 since 2026-12-08) and the width of a batch (4). Since 2026-11-16 also the guest API calls of a cell (10,000), since 2026-11-17 the limit of the turns with no person (8), and the facts of an activation (HostFacts) with the backend, the host list and the secrets of the layout, which the host records in each Activate. Since 2026-12-05 also contextTokens (100,000): the tokens of a request. tail gives the limit of the tail of the memory tree (7.3): contextTokens, or the window of the model less 16,384 tokens for a reply if that is less, at 3 characters for each token, less the budget, the room of the view and 54,000 characters for the fixed parts (FixedChars, 30,000 before the live check of 2026-12-09, which measured up to 51,742). That is 105,883 characters by default, and 0 for a window of 81,089 tokens or less. Since the review of 2026-12-09 (findings 2, 7 and 13), each other size is a function of budget and maxObservation, and the doc of the type gives the relations: the observation has half of the budget, a field of the history an eighth, the text of a turn for a leaf turnTextChars (the budget, and at least two whole outputs), and a piece of manual HarnessManual.pieceChars(maxObservation). The facts hold contextTokens, so an override of a session reaches its tail."
 
 [[node]]
 id = "finish-input"
@@ -2836,8 +2873,8 @@ group = "secret-laws"
 kind = "law"
 name = "Secret:"
 ref = "4.7"
-uses = ["secrets"]
-text = "No known secret value is in a masked text or entry, and a second mask changes nothing. A longer value goes first. known takes only the secret-like variables and the headers. The mask reaches the parse error and the start of a reply that did not parse."
+uses = ["secrets", "overflow-facts"]
+text = "No known secret value is in a masked text or entry, and a second mask changes nothing. A longer value goes first. known takes only the secret-like variables and the headers. The mask reaches the parse error and the start of a reply that did not parse. The mask reaches the model and the text of the error of an Overflowed, and keeps its numbers."
 
 [[group]]
 id = "handler-laws"
@@ -2897,8 +2934,8 @@ group = "window-laws"
 kind = "law"
 name = "Window:"
 ref = "7"
-uses = ["window"]
-text = "project depends only on the entries, the time between them and the derived data, fits the budget, keeps the last observation and the newest steps, oldest first, keeps the last step also with a long text and code, gives each message an empty reasoning, and cuts a long value with a note. The output of each cell ends with its time, also after a cut, a cell with no Observed has no time, and a chat and a program call give the same times. A cut output keeps its start and its end. For each budget and output limit, the history and the tail keep a message that a step heard after a long output, and the end of the output, and the projection fits (the review of 2026-12-09, finding 2). The sizes of the window, of a turn text and of a manual piece come from the budget and the output limit, and the facts of an activation hold the tokens of a request. The first step after a message that refused a waiting call names the call, and a grant gives no note. After a reply that did not parse, the observation is its note with the start and no time note, and the history shows that step with a fixed text and no code. update gives no derived data."
+uses = ["window", "overflow-facts"]
+text = "project depends only on the entries, the time between them and the derived data, fits the budget, keeps the last observation and the newest steps, oldest first, keeps the last step also with a long text and code, gives each message an empty reasoning, and cuts a long value with a note. The output of each cell ends with its time, also after a cut, a cell with no Observed has no time, and a chat and a program call give the same times. A cut output keeps its start and its end. For each budget and output limit, the history and the tail keep a message that a step heard after a long output, and the end of the output, and the projection fits (the review of 2026-12-09, finding 2). The sizes of the window, of a turn text and of a manual piece come from the budget and the output limit, and the facts of an activation hold the tokens of a request. The first step after a message that refused a waiting call names the call, and a grant gives no note. After a reply that did not parse, the observation is its note with the start and no time note, and the history shows that step with a fixed text and no code. update gives no derived data. The projection, the messages of the memory and the transcript leave out an Overflowed."
 
 [[node]]
 id = "law-status"
@@ -2923,8 +2960,8 @@ group = "harness-laws"
 kind = "law"
 name = "Harness:"
 ref = "9"
-uses = ["harness"]
-text = "A policy that submits gives the output through Data, and in RawPrediction.values. A reply with no code and the step limit run the finisher. A marker at the end of a line, after other text, starts its field, so the step runs its code. A near-marker, for example [[ ## completed ##]] with no space before ]], counts as the exact marker of its name at the start and at the end of a line. A marker in the middle of a line, after other text, with ``` right after it, also starts its field (the live session de4b77a3 of 2026-12-03). A marker with more text after it on its line, or a marker of another name, stays in its field, exact or near. The finisher reads a near-marker of its reply as the exact marker, so its output has no marker and needs no fallback call. A reply that fits no rule goes back to the model at the next step, and the turn goes on. A turn whose replies all fit no rule fails at its last step with the start of the reply, which holds no known secret, cuts no surrogate pair in two, has no white space at its ends and has at most 200 characters. The call works in a copy of the workspace, exec runs in the sandbox, and a failed model call gives a DspyError. The store keeps only the writes of a cell that completed. A code of null or None is no code. The task of the policy shows the preamble, and the reasoning of a reply, native or written, goes into the Acted. After the heap guard closes the REPL, the turn stops. The policy sees the hint of a compile error and the note of a timeout. After a cell that confuses the compiler, a new REPL runs the next cells, and the policy learns the lost names; another compile error starts no new REPL. A full REPL leads to a new REPL, and the hint of a compile error stays in the observation after the cut. A workspace that cannot be copied gives a DspyError and leaves no copy, and the copy leaves out a named pipe. The journal of a call is one turn, and it holds no known secret. The REPL has only the givens of the task mode. callPolicy gives its progress the size of its projection and the budget. The strategy updates only at the first step of a turn, and that step commits a DerivedRead for each derivation that the strategy reads. After an overflow, the call again sends a smaller request when the smaller tail drops ended turns, and a call again that does not go out leaves no read. An overflow whose smaller tail holds each ended turn gives the error with one call, and a second overflow gives the error with no third call. An overflow of a program call gives the error at once. A rate limit with the words too many tokens, and an error that is no overflow, make no call again, and the Gemini text gives its window (the review of 2026-12-09, findings 5 and 6)."
+uses = ["harness", "overflow-facts", "request-measure"]
+text = "A policy that submits gives the output through Data, and in RawPrediction.values. A reply with no code and the step limit run the finisher. A marker at the end of a line, after other text, starts its field, so the step runs its code. A near-marker, for example [[ ## completed ##]] with no space before ]], counts as the exact marker of its name at the start and at the end of a line. A marker in the middle of a line, after other text, with ``` right after it, also starts its field (the live session de4b77a3 of 2026-12-03). A marker with more text after it on its line, or a marker of another name, stays in its field, exact or near. The finisher reads a near-marker of its reply as the exact marker, so its output has no marker and needs no fallback call. A reply that fits no rule goes back to the model at the next step, and the turn goes on. A turn whose replies all fit no rule fails at its last step with the start of the reply, which holds no known secret, cuts no surrogate pair in two, has no white space at its ends and has at most 200 characters. The call works in a copy of the workspace, exec runs in the sandbox, and a failed model call gives a DspyError. The store keeps only the writes of a cell that completed. A code of null or None is no code. The task of the policy shows the preamble, and the reasoning of a reply, native or written, goes into the Acted. After the heap guard closes the REPL, the turn stops. The policy sees the hint of a compile error and the note of a timeout. After a cell that confuses the compiler, a new REPL runs the next cells, and the policy learns the lost names; another compile error starts no new REPL. A full REPL leads to a new REPL, and the hint of a compile error stays in the observation after the cut. A workspace that cannot be copied gives a DspyError and leaves no copy, and the copy leaves out a named pipe. The journal of a call is one turn, and it holds no known secret. The REPL has only the givens of the task mode. callPolicy gives its progress the size of its projection and the budget. The strategy updates only at the first step of a turn, and that step commits a DerivedRead for each derivation that the strategy reads. After an overflow, the call again sends a smaller request when the smaller tail drops ended turns, and a call again that does not go out leaves no read. An overflow whose smaller tail holds each ended turn gives the error with one call, and a second overflow gives the error with no third call. An overflow of a program call gives the error at once. A rate limit with the words too many tokens, and an error that is no overflow, make no call again, and the Gemini text gives its window (the review of 2026-12-09, findings 5 and 6). After one turn, the estimate has the characters of the messages of a request for each prompt token, with and with no stream. With OverflowRule.Learn, each overflow writes an Overflowed with the counts, the window or the part that the estimate learned (the smaller window of the estimate), the result (CalledAgain, NotSmaller, RefusedAgain, NoRequest) and at most 200 characters of the text of the error (the live check of 2026-12-09)."
 
 [[group]]
 id = "structure-laws"
@@ -3743,7 +3780,7 @@ name = "entryText"
 ref = "10.1"
 uses = ["logged", "reasoning-view", "effort"]
 proof_uses = ["job-name", "text-prefix", "in-quotes", "session-outcome", "turn-outcome", "cell-outcome", "grant-lifetime"]
-text = "The reasoning of a step, the text and the code of a step, the command of an exec or a spawn in quotes when it starts, and the output of a cell after its outcome in words (CellOutcome.words). A pending call shows in quotes, with its number and the commands that answer it. The end of a turn with the text of its report (TurnOutcome.report), apart from a reply, the stops, a stopped job by its name, and a grant with its lifetime in words (GrantLifetime.words). A ReasoningProved gives the line of PROVIDERS.md, 15.2. The other entries give none. Each text loses its control characters."
+text = "The reasoning of a step, the text and the code of a step, the command of an exec or a spawn in quotes when it starts, and the output of a cell after its outcome in words (CellOutcome.words). A pending call shows in quotes, with its number and the commands that answer it. The end of a turn with the text of its report (TurnOutcome.report), apart from a reply, the stops, a stopped job by its name, and a grant with its lifetime in words (GrantLifetime.words). A ReasoningProved gives the line of PROVIDERS.md, 15.2, and an Overflowed the words of its facts. The other entries give none. Each text loses its control characters."
 
 [[group]]
 id = "lines"
@@ -4015,7 +4052,7 @@ kind = "law"
 name = "File:"
 ref = "10.2"
 uses = ["session-file", "file-estimates", "token-estimate", "file-summaries", "chain-place"]
-text = "The rows come back in the order of seq, also after a new open. A commit with a seq that the file has adds nothing. WAL and synchronous NORMAL stay after a flush. A copy holds the same journal only for its session. A row that does not decode is skipped when it is not required, and lastSeq counts it. A file that is not a journal gives an error. Each write of new lines of the table memory gets the next build number, get reads only the lines up to a number, and a file from before the column build opens with the build number 0 for each line. The table estimate keeps the last value of each model of a session, a reopen reads it, and a row of another version or with a value out of its bounds gives no value. The table summary keeps the first result of a key, a refusal too. The table chain keeps the first move of a place, a file with a table summary and no table chain opens with its results, a reopen reads the moves, and a row of another version gives no link."
+text = "The rows come back in the order of seq, also after a new open. A commit with a seq that the file has adds nothing. WAL and synchronous NORMAL stay after a flush. A copy holds the same journal only for its session. A row that does not decode is skipped when it is not required, and lastSeq counts it. A file that is not a journal gives an error. Each write of new lines of the table memory gets the next build number, get reads only the lines up to a number, and a file from before the column build opens with the build number 0 for each line. The table estimate keeps the last value of each model of a session, a reopen reads it, and a row of another version or with a value out of its bounds gives no value. The table summary keeps the first result of a key, a refusal too. The table chain keeps the first move of a place, a file with a table summary and no table chain opens with its results, a reopen reads the moves, and a row of another version gives no link. A row of the table estimate of version 1 gives no value, because its ratio counts only a part of a request."
 
 [[group]]
 id = "writer-laws"
@@ -4134,8 +4171,8 @@ group = "work-laws"
 kind = "law"
 name = "Work:"
 ref = "8.1"
-uses = ["work-runtime", "local-host", "session-tree", "session-estimate", "file-estimates"]
-text = "config and workMode, with no Sessions^ and no Children^, and defaultGuard. childrenMode is workMode with Children^: a child reads the files of the scope, cannot write, has no shell, no network and no sessions, and its journal goes to the children folder with the source Parent. The steps of a child spend the shared calls of the budget of the turn, and the session keeps its own. A stop cuts the policy call of a child, also a call that ignores the interrupt, the turn ends Aborted before the grace period, and the REPL stays (2026-12-07). A cell runs in the scope, a val stays for the next turn, and rlm does not compile. Each turn gets a new budget. An Ask call does not run, pending holds its rule, and a Grant lets the new turn run it. A catch does not hide it. Under the sandbox a job runs on after its cell, Abort during a cell stops no job, and StopJobs(OfLastTurn) stops it. A report starts a turn. stopJob stops the job, and stopJob of a job that has ended does nothing, so the cell goes on. jobStatus gives Running for a job that runs, and Stopped after StopJobs. A stop ends a long exec and its process. A stop during a long policy call ends the call, the turn ends Aborted before the grace period, and the REPL stays. The handle gives the summaries of the memory while they run, and memoryUse after the first policy call. The handle gives the draft of the policy while the model writes it, and none after the turn or after a stop, also when the thread of the cut call goes on. Each turn of a work session has one DerivedRead before its first Acted, with the newest build number of the store, and a cell output gets its compress call at the first step of the next turn. A policy call does not wait for a summary call, the builder starts no summary call while a policy call waits, makes at most summaryCalls calls for each turn, stops its calls at the close of the session, and a line that it stores during a turn does not change the memory field of a later step. With a tail (7.3), the next turn shows a long output of the turn before whole, with no summary call (session 3e49e531), and a turn that leaves the tail becomes lines of the memory, with a summary from the builder. A reopen starts from the estimate of the tokens of the activation before, so its first turn shows the stored summary of the prefix summary and makes no summary call. After an overflow error with counts, no later turn sends a request that the window of the error refuses. Each model keeps its own estimate and window, and a reopen reads the stored values of each model (the review of 2026-12-09, findings 1 and 4). A turn whose call again is not smaller ends with the error and with one call, and the turn after it uses the learned window (findings 5 and 6). After a change of the tail limit, a turn keeps the stored summaries of the prefix summary, and the builder calls only for the turns after them (finding 3). With summaryCalls 0, the prefix summary makes no call, and the turns that leave the tail have the note of no summary, never a note of a summary that is not ready (finding 10). The builder stops the failed summary calls for one input at MaxFailedCalls, and the next turn shows the note of no summary for those turns (finding 9). An override of each runtime limit of a session reaches the limits of its activation and changes no other limit, so an override of the tokens of a request gives the tail of that session, and the facts of an older host keep the tokens of the runtime (finding 7). manual gives pieces that fit the cell output of the session (finding 13)."
+uses = ["work-runtime", "local-host", "session-tree", "session-estimate", "file-estimates", "harness-limits"]
+text = "config and workMode, with no Sessions^ and no Children^, and defaultGuard. childrenMode is workMode with Children^: a child reads the files of the scope, cannot write, has no shell, no network and no sessions, and its journal goes to the children folder with the source Parent. The steps of a child spend the shared calls of the budget of the turn, and the session keeps its own. A stop cuts the policy call of a child, also a call that ignores the interrupt, the turn ends Aborted before the grace period, and the REPL stays (2026-12-07). A cell runs in the scope, a val stays for the next turn, and rlm does not compile. Each turn gets a new budget. An Ask call does not run, pending holds its rule, and a Grant lets the new turn run it. A catch does not hide it. Under the sandbox a job runs on after its cell, Abort during a cell stops no job, and StopJobs(OfLastTurn) stops it. A report starts a turn. stopJob stops the job, and stopJob of a job that has ended does nothing, so the cell goes on. jobStatus gives Running for a job that runs, and Stopped after StopJobs. A stop ends a long exec and its process. A stop during a long policy call ends the call, the turn ends Aborted before the grace period, and the REPL stays. The handle gives the summaries of the memory while they run, and memoryUse after the first policy call. The handle gives the draft of the policy while the model writes it, and none after the turn or after a stop, also when the thread of the cut call goes on. Each turn of a work session has one DerivedRead before its first Acted, with the newest build number of the store, and a cell output gets its compress call at the first step of the next turn. A policy call does not wait for a summary call, the builder starts no summary call while a policy call waits, makes at most summaryCalls calls for each turn, stops its calls at the close of the session, and a line that it stores during a turn does not change the memory field of a later step. With a tail (7.3), the next turn shows a long output of the turn before whole, with no summary call (session 3e49e531), and a turn that leaves the tail becomes lines of the memory, with a summary from the builder. A reopen starts from the estimate of the tokens of the activation before, so its first turn shows the stored summary of the prefix summary and makes no summary call. After an overflow error with counts, no later turn sends a request that the window of the error refuses. Each model keeps its own estimate and window, and a reopen reads the stored values of each model (the review of 2026-12-09, findings 1 and 4). A turn whose call again is not smaller ends with the error and with one call, and the turn after it uses the learned window (findings 5 and 6). After a change of the tail limit, a turn keeps the stored summaries of the prefix summary, and the builder calls only for the turns after them (finding 3). With summaryCalls 0, the prefix summary makes no call, and the turns that leave the tail have the note of no summary, never a note of a summary that is not ready (finding 10). The builder stops the failed summary calls for one input at MaxFailedCalls, and the next turn shows the note of no summary for those turns (finding 9). An override of each runtime limit of a session reaches the limits of its activation and changes no other limit, so an override of the tokens of a request gives the tail of that session, and the facts of an older host keep the tokens of the runtime (finding 7). manual gives pieces that fit the cell output of the session (finding 13). After one turn, the session file keeps about 4 characters of the messages of a request for each token. The fixed parts of a policy request take at most HarnessLimits.FixedChars in each mode of the client, also with two long project files (the live check of 2026-12-09)."
 
 [[group]]
 id = "crash-laws"
@@ -4255,8 +4292,8 @@ group = "screen-laws"
 kind = "law"
 name = "Screen:"
 ref = "10.6"
-uses = ["screen", "activity"]
-text = "A finished step prints its reasoning line, its text and the summary of its cell, and the reply prints in full. The summary names what the calls did, and each failed cell has its own words. The full detail prints the code, each call with its result, and the output. An approval prints its card, and the end of a turn names each outcome. A command shows each hidden character as an escape. The live block gives the status line, the memory summaries and the open cell. A step with no Acted shows its draft: the reasoning in the view of /reasoning, then the last lines of its text, and a step with its Acted shows no draft. The footer hides a part with no value, /show gives a cell or a call, and the ASCII glyphs give no other character. A cell with 150,000 calls draws in linear time. A reply that did not parse prints one line with the first line of its parse error, and the full detail adds the start of the reply."
+uses = ["screen", "activity", "overflow-facts"]
+text = "A finished step prints its reasoning line, its text and the summary of its cell, and the reply prints in full. The summary names what the calls did, and each failed cell has its own words. The full detail prints the code, each call with its result, and the output. An approval prints its card, and the end of a turn names each outcome. A command shows each hidden character as an escape. The live block gives the status line, the memory summaries and the open cell. A step with no Acted shows its draft: the reasoning in the view of /reasoning, then the last lines of its text, and a step with its Acted shows no draft. The footer hides a part with no value, /show gives a cell or a call, and the ASCII glyphs give no other character. A cell with 150,000 calls draws in linear time. A reply that did not parse prints one line with the first line of its parse error, and the full detail adds the start of the reply. An Overflowed prints one line with the words of its facts: a note for a call again, else a warning."
 
 [[node]]
 id = "law-cli-editor"
@@ -4584,7 +4621,7 @@ name = "FileEstimates"
 ops = ["get", "put", "close", "open"]
 ref = "7.3"
 uses = ["estimate-store", "token-estimate", "session-id"]
-text = "The table estimate of the session file, one row for each model of a session, with a connection of its own and a busy timeout, so a reopen starts from the ratio, the window and the part of the activation before (the review of 2026-12-09, findings 1 and 4). A new value of a model takes the place of the row before. A row has the version Version: a file of an older build has no table and the open makes it, and a row of another version, or with a value out of its bounds, gives no value, so the model starts at the start value. A failed read or write gives no value and ends no turn."
+text = "The table estimate of the session file, one row for each model of a session, with a connection of its own and a busy timeout, so a reopen starts from the ratio, the window and the part of the activation before (the review of 2026-12-09, findings 1 and 4). A new value of a model takes the place of the row before. A row has the version Version, 2 since the live check of 2026-12-09, when the ratio became the characters of each message of a request: a file of an older build has no table and the open makes it, and a row of another version, or with a value out of its bounds, gives no value, so the model starts at the start value. A failed read or write gives no value and ends no turn."
 
 [[group]]
 id = "file-summaries"
@@ -4743,11 +4780,11 @@ id = "token-estimate"
 group = "token-estimate"
 kind = "data"
 name = "TokenEstimate"
-ops = ["charsPerToken", "tail", "observed", "pinned", "overflowed", "storedDiffers", "start", "stored"]
+ops = ["charsPerToken", "tail", "observed", "pinned", "overflowed", "learn", "storedDiffers", "start", "stored"]
 ref = "7.3"
 spec = true
-uses = ["harness-limits", "tail-limit", "overflow"]
-text = "The estimate of the tokens of a request for one model, an immutable value. The ratio is 3 at the start, then the characters for each prompt token of the last policy call, from 1 to 4. A recorded call applies only at the end of a turn (pinned), so the tail stays the same during a turn, and pinned keeps the ratio when the new one differs by at most 10 percent (Tolerance). An overflow error of the provider teaches facts at once that a record and a pin never change (the review of 2026-12-09, finding 4): its counts give the window of the model, and the tail uses the smaller of the known window and this one; an error with no counts halves the part of the tokens that the tail takes, down to MinPart. charsPerToken is the ratio times the part, at least 1. Only start and stored make a value, and stored refuses a ratio, a window or a part out of its bounds."
+uses = ["harness-limits", "tail-limit", "overflow", "request-size", "overflow-lesson"]
+text = "The estimate of the tokens of a request for one model, an immutable value. The ratio is 3 at the start, then the characters of the text of each message of the last policy request for each of its prompt tokens (RequestSize, the live check of 2026-12-09), from 1 to 4. A recorded call applies only at the end of a turn (pinned), so the tail stays the same during a turn, and pinned keeps the ratio when the new one differs by at most 10 percent (Tolerance). An overflow error of the provider teaches facts at once that a record and a pin never change (the review of 2026-12-09, finding 4): its counts give the window of the model, and the tail uses the smaller of the known window and this one; an error with no counts halves the part of the tokens that the tail takes, down to MinPart. learn gives the new value and what it learned (OverflowLesson) from the same values. charsPerToken is the ratio times the part, at least 1. Only start and stored make a value, and stored refuses a ratio, a window or a part out of its bounds."
 
 [[node]]
 id = "estimate-store"
@@ -4767,9 +4804,28 @@ name = "SessionEstimate"
 ops = ["of", "tail", "observed", "overflowed", "pin"]
 ref = "7.3"
 spec = true
-uses = ["token-estimate", "estimate-store", "harness-limits", "tail-limit", "overflow"]
+uses = ["token-estimate", "estimate-store", "harness-limits", "tail-limit", "overflow", "request-size", "overflow-lesson"]
 proof_uses = ["token-estimate"]
-text = "The estimates of the tokens of one session, one for each model, and their only writer (the review of 2026-12-09, findings 1 and 4). The scope is the session: a model that the owner did not use yet starts from its stored value, else from the start. The value of a model never applies to another model, so a ModelChanged gets the value of the new model. The effects record each call and each overflow for the model of the call, a work session pins at the commit that ends a turn, and pin and overflowed store each value whose ratio, window or part changed."
+text = "The estimates of the tokens of one session, one for each model, and their only writer (the review of 2026-12-09, findings 1 and 4). The scope is the session: a model that the owner did not use yet starts from its stored value, else from the start. The value of a model never applies to another model, so a ModelChanged gets the value of the new model. The effects record the size of each request (RequestSize) and each overflow for the model of the call, overflowed gives what the estimate learned, a work session pins at the commit that ends a turn, and pin and overflowed store each value whose ratio, window or part changed."
+
+[[node]]
+id = "request-size"
+group = "token-estimate"
+kind = "data"
+name = "RequestSize"
+ref = "7.3"
+uses = []
+text = "The size of one policy request (the live check of 2026-12-09): the characters of the text of each message of the request, and the prompt tokens of the usage of the reply to it. of takes the two numbers from one model call, so a record of the estimate never mixes two requests."
+
+[[node]]
+id = "request-measure"
+group = "token-estimate"
+kind = "data"
+name = "RequestMeasure"
+ops = ["last"]
+ref = "7.3"
+uses = ["request-size", "runtime-context"]
+text = "The measure of the model calls of one policy call: the stream sink of the call, around the sink of the drafts (PolicyStream), so it sees the request that the provider gets and a stream stays a stream. last gives the size of the request of the last reply with a usage."
 
 [[group]]
 id = "overflow"
@@ -4786,8 +4842,8 @@ name = "Overflow"
 ops = ["of"]
 ref = "7.3"
 spec = true
-uses = ["dspy-error"]
-text = "The fact that a provider refused a request as too long for the context window of the model, with the window of its counts. of reads the typed error before it becomes a text (the review of 2026-12-09, finding 5): a ContextWindowExceededError, or an LmInvalidRequestError with the status 400 or 413 and an overflow word, in lower case with Locale.ROOT. A rate limit, a network error and the other errors are no overflow. The counts of OpenAI (the first two numbers before tokens) and of Gemini (the numbers in parentheses) give the window when the limit is below the tokens of the request."
+uses = ["dspy-error", "overflow-counts"]
+text = "The fact that a provider refused a request as too long for the context window of the model, with the counts of its text (OverflowCounts) and the window of these counts. of reads the typed error before it becomes a text (the review of 2026-12-09, finding 5): a ContextWindowExceededError, or an LmInvalidRequestError with the status 400 or 413 and an overflow word, in lower case with Locale.ROOT. A rate limit, a network error and the other errors are no overflow. The counts of OpenAI (the first two numbers before tokens) and of Gemini (the numbers in parentheses) give the window when the limit is below the tokens of the request."
 
 [[group]]
 id = "token-estimate-laws"
@@ -4803,8 +4859,8 @@ group = "token-estimate-laws"
 kind = "law"
 name = "Estimate:"
 ref = "7.3"
-uses = ["token-estimate", "session-estimate", "estimate-store", "harness-limits"]
-text = "A recorded call applies only after pin, the record goes away, and each value stays from 1 to 4. An overflow applies at once, as the window of its counts, else as half of the part, and pin keeps it. After an overflow, the call again and the pin keep the tail in the window of the error, or smaller than the tail that overflowed with no counts (the review of 2026-12-09, finding 4). stored refuses a value out of its bounds. The value of a model does not apply to another model, a new owner with the same store starts from the stored ratio, window and part of each model, and pin and overflowed store a value only when it changes. The window of an overflow comes from Overflow."
+uses = ["token-estimate", "session-estimate", "estimate-store", "harness-limits", "overflow-lesson", "request-size"]
+text = "A recorded call applies only after pin, the record goes away, and each value stays from 1 to 4. An overflow applies at once, as the window of its counts, else as half of the part, and pin keeps it. After an overflow, the call again and the pin keep the tail in the window of the error, or smaller than the tail that overflowed with no counts (the review of 2026-12-09, finding 4). stored refuses a value out of its bounds. The value of a model does not apply to another model, a new owner with the same store starts from the stored ratio, window and part of each model, and pin and overflowed store a value only when it changes. The window of an overflow comes from Overflow. overflowed gives what the estimate learned: the window that the tail uses now, or the new part."
 
 [[node]]
 id = "law-overflow"

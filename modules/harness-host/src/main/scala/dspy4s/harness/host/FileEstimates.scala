@@ -63,8 +63,16 @@ final class FileEstimates private (connection: Connection, val session: SessionI
 
 object FileEstimates:
 
-  /** The version of the format of a row. A row of another version gives no value. */
-  val Version = 1
+  /** The version of the format of a row. A row of another version gives no value.
+    *
+    *   - Version 1: the ratio is the characters of the instructions and of the input texts of the policy signature for
+    *     each prompt token. This is only a part of the request, so the ratio was too small (2.26 in place of about 3.9
+    *     in the live check of 2026-12-09).
+    *   - Version 2: the ratio is the characters of the text of each message of the request for each prompt token
+    *     (`RequestSize`, CODE_HARNESS_CONTEXT.md, 8.1, rule 1). A row of version 1 has another meaning, so a reopen
+    *     does not read it, and the model starts at `TokenEstimate.start`.
+    */
+  val Version = 2
 
   private val Table =
     "create table if not exists estimate (session text not null, model text not null, version integer not null, " +

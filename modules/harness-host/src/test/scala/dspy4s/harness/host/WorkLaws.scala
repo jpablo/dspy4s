@@ -3,8 +3,8 @@ package dspy4s.harness.host
 import dspy4s.core.contracts.{ContextWindowExceededError, DynamicValues, RuntimeContext, RuntimeError}
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.harness.{
-  ClientCommand, HarnessEffects, HarnessLimits, MemoryTree, Models, Place, PolicyRunner, PrefixSummary, ProjectFiles,
-  RequestLm,
+  ClientCommand, CountingLm, HarnessEffects, HarnessLimits, MemoryTree, Models, Place, PolicyRunner, PrefixSummary,
+  ProjectFiles, RequestLm,
   Secrets,
   StreamLm, Tail, TailLimit, TokenEstimate, Window
 }
@@ -1476,10 +1476,10 @@ class WorkLaws extends munit.FunSuite:
     val (madeFirst, madeAgain) = (ConcurrentLinkedQueue[(String, String)](), ConcurrentLinkedQueue[(String, String)]())
     val (first, again)         = (model(madeFirst), model(madeAgain))
     val room                   = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
-    // At the start value of the estimate (3), the tail has no room. At its upper bound (4), the tail has about 28,000
-    // characters.
+    // At its upper bound (4), the estimate gives a tail of 28,000 characters. At the start value (3), the tail has no
+    // room, because the rest of a request (HarnessLimits.tail) has more than 3 times 28,000 characters.
     val settings =
-      limits.copy(contextTokens = (limits.budget + room + HarnessLimits.FixedChars) / HarnessLimits.CharsPerToken)
+      limits.copy(contextTokens = (limits.budget + room + HarnessLimits.FixedChars + 28_000) / TokenEstimate.Max.toInt)
     val start                                                        = settings.tail(None, room)
     val pinned                                                       = settings.tail(None, room, TokenEstimate.Max)
     def moves(journal: Vector[Logged], tail: TailLimit): Vector[Int] =
@@ -1674,7 +1674,8 @@ class WorkLaws extends munit.FunSuite:
       failure = message =>
         if message == overflow then ContextWindowExceededError(message) else RuntimeError("request", message)
     )
-    work(model, settings = limits.copy(contextTokens = 30_000), strategy = StrategyName.Window) { (_, handle) =>
+    // At 3 characters for each token, the 40,000 tokens leave a tail of 26,000 characters (HarnessLimits.tail).
+    work(model, settings = limits.copy(contextTokens = 40_000), strategy = StrategyName.Window) { (_, handle) =>
       assertEquals(handle.send(message("m1")), Right(()))
       assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
       assertEquals(handle.send(message("m2")), Right(()))
@@ -1742,6 +1743,78 @@ class WorkLaws extends munit.FunSuite:
       // The window of the error applies to each later request, so the provider refuses no other request.
       assertEquals(refused.size, 1, "the number of the requests that the window of the model refused")
     }
+  }
+
+  // The live check of 2026-12-09, gap A (CODE_HARNESS_CONTEXT.md, 8.1, rule 1).
+
+  test("Work: after one turn, the session file keeps about 4 characters of the messages of a request for each token") {
+    // The fake model counts one prompt token for each 4 characters of the messages of its request, and it streams, as
+    // the model of a work session does (CLI_SCREEN.md, 13). The estimate counted only the instructions and the input
+    // texts of the policy signature, so the end of the turn stored a ratio far below the ratio of the provider.
+    val model = CountingLm(policy("FAKE-DONE", None), charsPerToken = 4L)
+    val place = Place()
+    try withRoot { root =>
+        val env    = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        val config = WorkRuntime.config(place.root, "fake-model", limits, strategy = StrategyName.Window)
+        withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, limits))) { host =>
+          val handle = opened(host, id(1), Some(config))
+          assertEquals(handle.send(message("m1")), Right(()))
+          assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+        }
+        assertEquals((model.calls.get, model.streams.get), (0, 1))
+        val stored = FileEstimates.open(SessionFile.pathOf(root, id(1)), id(1)).fold(e => fail(e), identity)
+        val ratio  =
+          try stored.get("fake-model").map(_.ratio)
+          finally stored.close()
+        assert(ratio.exists(r => math.abs(r - 4.0) < 0.05), s"the stored ratio after one turn: $ratio")
+      }
+    finally place.close()
+  }
+
+  test("Work: the fixed parts of a policy request of a work session take at most HarnessLimits.FixedChars") {
+    // With the ratio of the whole request, the tail takes the tokens of a request times the characters for each token,
+    // minus the projection (`budget`), the room of the field memory and HarnessLimits.FixedChars. So FixedChars must
+    // hold each other part of a request: the system message with the instructions, the task and the API reference,
+    // and the markers of the fields. The live system message of 2026-12-09 had 33,164 characters. The law measures a
+    // session of the person with no goal in each mode of the client, with no project files, and with AGENTS.md and a
+    // README of more than ProjectFiles.MaxChars characters each, so the task holds the most text of its files.
+    val long     = (1 to 400).map(i => s"Line $i of a long fake file for the task of the session.").mkString("\n")
+    val measured =
+      for
+        preset <- WorkMode.values.toVector
+        files  <- Vector(false, true)
+      yield
+        RuntimeEnvironment.resetForTests()
+        val model = RequestLm(_ => Right(policy("FAKE-DONE", None)))
+        val place = Place()
+        try
+          if files then
+            Files.writeString(place.root.resolve(ProjectFiles.Agents), long): Unit
+            Files.writeString(place.root.resolve("README.md"), long): Unit
+          withRoot { root =>
+            val env    = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+            val config = WorkRuntime.config(place.root, "fake-model", limits, preset = preset)
+            var fixed  = Option.empty[(Long, Long)]
+            withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, limits))) { host =>
+              val handle = opened(host, id(1), Some(config))
+              assertEquals(handle.send(message("m1")), Right(()))
+              assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+              val request    = model.requests.asScala.headOption.getOrElse(fail("no request"))
+              val projection = handle.memoryUse.map(_.chars).getOrElse(fail("no size of the projection"))
+              val system     = request.messages.filter(_.role == dspy4s.lm.contracts.MessageRole.System)
+                .flatMap(_.text).map(_.length.toLong).sum
+              fixed = Some((CountingLm.chars(request) - projection, system))
+            }
+            val (chars, system) = fixed.getOrElse(fail("no request"))
+            (s"${preset.key}, ${if files then "two long project files" else "no project files"}", chars, system)
+          }
+        finally place.close()
+    val text = measured.map((name, chars, system) => s"$name: $chars characters, of which the system message $system")
+    assert(
+      measured.forall((_, chars, _) => chars <= HarnessLimits.FixedChars),
+      s"FixedChars is ${HarnessLimits.FixedChars}, and the fixed parts of the requests are:\n${text.mkString("\n")}\n" +
+        s"Two project files after the cut have ${2 * ProjectFiles.cut(long).length} characters."
+    )
   }
 
   test("Work: each model keeps its own estimate and window, and a reopen reads the stored values of each model") {
