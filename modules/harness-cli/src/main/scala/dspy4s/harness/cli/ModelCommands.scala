@@ -61,11 +61,18 @@ final class ModelCommands(
     def sent(commands: Vector[Command], text: String): Either[String, Action] =
       Right(() => send(handle, commands).map(_ => text))
     parsed match
-      case Line.Model(None)       => desk.flatMap(d => shown(d.modelText(state.config.model)))
-      case Line.Model(Some(name)) => desk.flatMap(_.switch(name, state.config.model)).flatMap {
-          case (None, text)         => shown(text)
-          case (Some(choice), text) => sent(Vector(Command.ChangeModel(choice)), text)
-        }
+      case Line.Model(None) => desk.flatMap(d => shown(d.modelText(state.config.model)))
+      // The check finds the pair with no refresh. The action runs the refresh of a model with no cache entry first.
+      case Line.Model(Some(name)) => desk.flatMap(d =>
+          d.target(name, state.config.model).map(_ =>
+            () =>
+              d.switch(name, state.config.model).flatMap {
+                case ModelSwitch(None, text, _)            => Right(text)
+                case ModelSwitch(Some(choice), text, note) =>
+                  send(handle, Vector(Command.ChangeModel(choice))).map(_ => (text +: note.toVector).mkString(" "))
+              }
+          )
+        )
       case Line.Models(modelsLine)            => desk.flatMap(_.planned(modelsLine))
       case Line.Providers(ProvidersLine.Show) => desk.map(d => () => d.providers(ProvidersLine.Show, Answers.none))
       case Line.Providers(_)                  =>

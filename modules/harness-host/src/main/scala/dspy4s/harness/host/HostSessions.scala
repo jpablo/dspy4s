@@ -1,7 +1,7 @@
 package dspy4s.harness.host
 
 import dspy4s.core.contracts.RuntimeContext
-import dspy4s.harness.{Budget, Journal}
+import dspy4s.harness.{Budget, Journal, MemoryLog, MemorySearch, SearchOf}
 import dspy4s.harness.guest.{Delivery, Llm, Scope, SessionCard, SessionRef, Sessions, StrategyName}
 import dspy4s.harness.kernel.{Command, EffectId, RequestId, SessionConfig, SessionId, SessionState, TurnLimit}
 import dspy4s.harness.kernel.{loopLeft, unattendedLimit, unattendedUsed, waitsForPerson}
@@ -31,6 +31,8 @@ import java.util.UUID
   *     `caller`, the link of the open `observe` effect, and the context of the runtime. It changes nothing in that
   *     session.
   *   - `zoom` gives the part `ref` of the memory of that session (`Peers.zoomInto`).
+  *   - `search` gives the hits of the journal of that session (`MemorySearch`). Its texts name the calls of `Sessions`
+  *     for that session (`SearchOf.Peer`).
   */
 final class HostSessions(
     peers    : Peers,
@@ -75,6 +77,19 @@ final class HostSessions(
   def zoom(session: SessionRef, ref: String): String =
     peers.zoomInto(rowOf("zoom", session).session, ref)
       .fold(error => throw IllegalArgumentException(s"zoom: $error"), identity)
+
+  /** The hits of `query` in the messages of the journal of `session` (`MemorySearch`, CODE_HARNESS_CONTEXT.md, 8.4,
+    * step 4). The journal is the source of truth, so the search finds each message of the session, also with a context
+    * strategy that keeps no summary of it. The reader is `SearchOf.Peer` with the id of the row. So each text names
+    * `zoom(SessionRef("<id>"), "0.i")` and `search(SessionRef("<id>"), ...)`. The calls of the own journal of the
+    * caller would read the wrong session (the review of 2026-12-09, finding 8).
+    */
+  def search(session: SessionRef, query: String): String =
+    val row = rowOf("search", session)
+    val of  = SearchOf.Peer(SessionRef(row.session.value))
+    peers.journalOf(row.session)
+      .flatMap(journal => MemorySearch.search(MemoryLog.messages(journal), query, of))
+      .fold(error => throw IllegalArgumentException(s"search: $error"), identity)
 
   /** The row of `session` in the catalog. An id that is not valid, or that has no row, makes the call `op` fail. */
   private def rowOf(op: String, session: SessionRef): CatalogRow =

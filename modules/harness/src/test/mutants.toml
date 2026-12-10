@@ -208,29 +208,29 @@ new = "val first = turn >= 0 || !journal.iterator"
 name = "Mutant: the output of a cell has no time note"
 [[mutant.edit]]
 file = "Window.scala"
-old = "val note = cellNote(took)"
-new = "val note = cellNote(took).take(0)"
+old = "case Some(Cell(output, took, ref)) => (output, ref, Some(cellNote(took)))"
+new = "case Some(Cell(output, took, ref)) => (output, ref, None)"
 
 [[mutant]]
 name = "Mutant: the cut of an output removes its time note"
 [[mutant.edit]]
 file = "Window.scala"
-old = 'if output.length > max then s"$kept\n$note"'
-new = "if output.length > max then kept"
+old = "(Vector(kept) ++ time.toVector :+ cut(heard, heardRoom))"
+new = "(Vector(kept) ++ time.toVector.filter(_ => kept.length == output.length) :+ cut(heard, heardRoom))"
 
 [[mutant]]
 name = "Mutant: in a chat, the time note comes after the messages that came during the cell"
 [[mutant.edit]]
 file = "Window.scala"
-old = 'else Vector(output, note).filter(_.nonEmpty).mkString("\n") + kept.drop(output.length)'
-new = 'else Vector(kept, note).filter(_.nonEmpty).mkString("\n")'
+old = "(Vector(kept) ++ time.toVector :+ cut(heard, heardRoom))"
+new = "(Vector(kept, cut(heard, heardRoom)) ++ time.toVector)"
 
 [[mutant]]
 name = "Mutant: an empty output gives an empty line before its time note"
 [[mutant.edit]]
 file = "Window.scala"
-old = 'Vector(output, note).filter(_.nonEmpty).mkString("\n")'
-new = 'Vector(output, note).mkString("\n")'
+old = 'cut(heard, heardRoom)).filter(_.nonEmpty).mkString("\n")'
+new = 'cut(heard, heardRoom)).filter(_ => true).mkString("\n")'
 
 [[mutant]]
 name = "Mutant: a message of the history has no time note"
@@ -271,8 +271,8 @@ new = "code = code, actedAt = at, cell = Some(Cell(\"\", 0L)))"
 name = "Mutant: a chat gets no times in its status"
 [[mutant.edit]]
 file = "Window.scala"
-old = "then chat(journal, status, budget, earlier)"
-new = "then chat(journal, Status.of(now).render, budget, earlier)"
+old = "then chat(journal, status, budget, earlier, tail)"
+new = "then chat(journal, Status.of(now).render, budget, earlier, tail)"
 
 [[mutant]]
 name = "Mutant: the status has no times"
@@ -506,13 +506,6 @@ old = ".toLeft(results.collect { case Some(Right(value)) => value })"
 new = ".toLeft(results.collect { case Some(Right(value)) => value }.reverse)"
 
 [[mutant]]
-name = "Mutant: rlmBatched names the first task in its error"
-[[mutant.edit]]
-file = "ChildTurns.scala"
-old = "\\\"${tasks(i)._1}\\\", failed"
-new = "\\\"${tasks(0)._1}\\\", failed"
-
-[[mutant]]
 name = "Mutant: rlmBatched gives a child no inputs"
 [[mutant.edit]]
 file = "ChildTurns.scala"
@@ -523,7 +516,7 @@ new = "(task, _) => rlm[A](task, Map.empty)"
 name = "Mutant: env.journals does not get the journal of a child"
 [[mutant.edit]]
 file = "SessionTree.scala"
-old = "      finally parts.journals(id, journal.log)"
+old = "      finally sink.ended(journal.log)"
 new = "      finally journal.log.size: Unit"
 
 [[mutant]]
@@ -537,8 +530,8 @@ new = "budget().spent: Unit"
 name = "Mutant: a policy call spends no call of the budget"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "      now.spend().map(_ => now.keep("
-new = "      Right(now.spent).map(_ => now.keep("
+old = "if top then now.spend().map(_ => now.keep(keptAfter()))"
+new = "if top then Right(now.spent).map(_ => now.keep(keptAfter()))"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
 old = "    else now.spendShared()"
@@ -1006,8 +999,8 @@ new = "    if false then\n      Left(RuntimeError(\"MarkerAdapter\","
 name = "Mutant: a cut leaf reply is a parse error, so the call makes the JSON fallback call"
 [[mutant.edit]]
 file = "PolicyAdapter.scala"
-old = "Left(RuntimeError(\"MarkerAdapter\", \"The provider cut the reply at its token limit.\"))"
-new = "Left(ParseError(\"MarkerAdapter\", RuntimeError(\"\", \"The provider cut the reply at its token limit.\").message))"
+old = "Left(RuntimeError(\"MarkerAdapter\", MarkerAdapter.CutMessage))"
+new = "Left(ParseError(\"MarkerAdapter\", RuntimeError(\"\", MarkerAdapter.CutMessage).message))"
 
 [[mutant]]
 name = "Mutant: a reply is cut when its finish reason is stop, not length"
@@ -1292,8 +1285,8 @@ new = "finisher(finish)"
 name = "Mutant: the subQuery leaf reads the markers of a reply with no repair"
 [[mutant.edit]]
 file = "SubQueries.scala"
-old = "host.run(leaf(SubQuery(prompt))(using MarkerAdapter.leafContext(summon[RuntimeContext])))"
-new = "host.run(leaf(SubQuery(prompt))(using summon[RuntimeContext]))"
+old = "host.run(leaf(SubQuery(prompt), now)(using MarkerAdapter.leafContext(summon[RuntimeContext])))"
+new = "host.run(leaf(SubQuery(prompt), now)(using summon[RuntimeContext]))"
 
 # ── The model of a session (CLI_SCREEN.md, 14.4) ──
 
@@ -1301,15 +1294,15 @@ new = "host.run(leaf(SubQuery(prompt))(using summon[RuntimeContext]))"
 name = "Mutant: the call to the policy sends no options of the model"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "val options = HarnessEffects.optionsOf(journal.state.config.model.options)"
+old = "val options = HarnessEffects.optionsOf(model.options)"
 new = "val options = HarnessEffects.optionsOf(Map.empty)"
 
 [[mutant]]
 name = "Mutant: the progress gets no tokens of the call to the policy"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "HarnessEffects.lastUsage(tokens).foreach(u => progress.used(u.promptTokens, u.completionTokens))"
-new = "HarnessEffects.lastUsage(tokens).foreach(u => progress.used(u.completionTokens, u.promptTokens))"
+old = "progress.used(u.promptTokens, u.completionTokens)"
+new = "progress.used(u.completionTokens, u.promptTokens)"
 
 [[mutant]]
 name = "Mutant: the mask skips the options of a ModelChanged"
@@ -1396,22 +1389,57 @@ new = "invocation.inputs.without(PolicyAdapter.Fixed.toSet.take(0))"
 name = "Mutant: the fixed fields go to the start of the system message"
 [[mutant.edit]]
 file = "PolicyAdapter.scala"
-old = "Some(s\"$system\\n\\n$FixedHeader\\n\\n$shown\")"
-new = "Some(s\"$FixedHeader\\n\\n$shown\\n\\n$system\")"
+old = "Some(s\"$text\\n\\n$FixedHeader\\n\\n$session\")"
+new = "Some(s\"$FixedHeader\\n\\n$session\\n\\n$text\")"
 
 [[mutant]]
 name = "Mutant: with no system message, the fixed fields go into the first message"
 [[mutant.edit]]
 file = "PolicyAdapter.scala"
-old = "val first = prompt.messages.indexWhere(_.role == MessageRole.System)"
-new = "val first = prompt.messages.indexWhere(m => m.role == MessageRole.System || m.text.nonEmpty)"
+old = "val system = prompt.messages.indexWhere(_.role == MessageRole.System)"
+new = "val system = prompt.messages.indexWhere(m => m.role == MessageRole.System || m.text.nonEmpty)"
 
 [[mutant]]
-name = "Mutant: an empty memory comes in the system message"
+name = "Mutant: an empty memory comes in the first user message"
 [[mutant.edit]]
 file = "PolicyAdapter.scala"
 old = "val shown = fixed.filterNot((_, value) => DynamicValues.asString(value).contains(\"\"))"
 new = "val shown = fixed.filterNot((_, value) => DynamicValues.asString(value).contains(\"FAKE\"))"
+
+[[mutant]]
+name = "Mutant: the memory goes to the end of the system message, as before 2026-12-09"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "PolicyAdapter.withFixed(prompt, marked(invocation, session), marked(invocation, memory))"
+new = "PolicyAdapter.withFixed(prompt, marked(invocation, session ++ memory), \"\")"
+
+[[mutant]]
+name = "Mutant: the memory goes to the end of the first user message"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "s\"$memory\\n\\n$rest\""
+new = "s\"$rest\\n\\n$memory\""
+
+[[mutant]]
+name = "Mutant: the memory goes to the last user message"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "val user   = prompt.messages.indexWhere(_.role == MessageRole.User)"
+new = "val user   = prompt.messages.lastIndexWhere(_.role == MessageRole.User)"
+
+[[mutant]]
+name = "Mutant: a prompt with no user message is not checked before the memory goes in"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "if memory.isEmpty || user < 0 then first"
+new = "if memory.isEmpty then first"
+
+[[mutant]]
+name = "Mutant: a user message with no text gets no memory"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "first(user).text.filter(_.nonEmpty).fold(memory)"
+new = "first(user).text.filter(_.nonEmpty).fold(\"\")"
 
 [[mutant]]
 name = "Mutant: a call that an interrupt stops gets the name of the exception"
@@ -1454,8 +1482,8 @@ new = "s\"$TurnCut\\n${textPrefix(text, max)}\""
 name = "Mutant: the goal leaf gets no last blocker"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "val question = GoalQuestion(goal, turnText(journal.log), blocker)"
-new = "val question = GoalQuestion(goal, turnText(journal.log), \"\")"
+old = "val question = GoalQuestion(goal, turnText(journal.log, limits.turnTextChars), blocker)"
+new = "val question = GoalQuestion(goal, turnText(journal.log, limits.turnTextChars), \"\")"
 
 [[mutant]]
 name = "Mutant: the mask does not reach the check of a goal"
@@ -1477,8 +1505,8 @@ new = "case Some(last) if turn.isDefined && last.turn == turn && last.turn.isEmp
 name = "Mutant: the first step of a turn records no read"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "if reads.nonEmpty then"
-new = "if reads.isEmpty then"
+old = "if request.reads.nonEmpty then"
+new = "if request.reads.isEmpty then"
 
 [[mutant]]
 name = "Mutant: a read records the build number 0"
@@ -1644,8 +1672,8 @@ new = "signature.view.docs(signature.inputShape.encode(input)).map(_.map((name, 
 name = "Mutant: a policy call records nothing"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "if fields.nonEmpty then record(fields)"
-new = "if fields.isEmpty then record(fields)"
+old = "if request.fields.nonEmpty then record(request.fields)"
+new = "if request.fields.isEmpty then record(request.fields)"
 
 [[mutant]]
 name = "Mutant: the policy signature has no descriptions of its fields"
@@ -1732,7 +1760,7 @@ new = "part.fold(Right(outline(page) + page.text))"
 name = "Mutant: a long text of the manual comes in one answer and not in pieces"
 [[mutant.edit]]
 file = "HarnessManual.scala"
-old = "if text.length <= PieceChars then Vector(text)"
+old = "if text.length <= pieceChars then Vector(text)"
 new = "if text.length >= 0 then Vector(text)"
 
 # ── The commands of the client that a cell runs (phase 2 of the manual, the request of 2026-12-02) ──
@@ -1817,8 +1845,8 @@ new = "override def fallback: Option[Adapter] = delegate.fallback.map(wrap)"
 name = "Mutant: (unparsed) a reply that did not parse fails the call"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "case Left(error: ParseError) => Right(Left(HarnessEffects.unparsed(error)))"
-new = "case Left(error: ParseError) => if true then Left(error.message) else Right(Left(HarnessEffects.unparsed(error)))"
+old = "case Left(error: ParseError) => Right(Left(HarnessEffects.unparsed(error, recorder.maskOutput)))"
+new = "case Left(error: ParseError) => if true then Left(error.message) else Right(Left(HarnessEffects.unparsed(error, recorder.maskOutput)))"
 
 [[mutant]]
 name = "Mutant: (unparsed) the start of a reply is not cut"
@@ -1833,8 +1861,15 @@ new = """    val shown = if start.length <= ReplyStart * 0 then start else start
 name = "Mutant: (unparsed) the start of a reply keeps its white space"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "val start = error.raw.fold(\"\")(_.strip)"
-new = "val start = error.raw.fold(\"\")(identity)"
+old = "val start = mask(error.raw.fold(\"\")(_.strip))"
+new = "val start = mask(error.raw.fold(\"\")(identity))"
+
+[[mutant]]
+name = "Mutant: (unparsed) the start of a reply gets the mask only after the cut"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "HarnessEffects.unparsed(error, recorder.maskOutput)"
+new = "HarnessEffects.unparsed(error, identity)"
 
 [[mutant]]
 name = "Mutant: (unparsed) a reply that did not parse ends the turn at each step"
@@ -1882,8 +1917,8 @@ new = "case Entry.Unparsed(error, start) => Entry.Unparsed(error, maskText(start
 name = "Mutant: (unparsed) the next step does not see the note of a failed reply"
 [[mutant.edit]]
 file = "Window.scala"
-old = "case Some(FailedReply(note))     => cut((note +: after).mkString(\"\\n\"), max)"
-new = "case Some(FailedReply(note))     => cut((note.take(0) +: after).mkString(\"\\n\").stripPrefix(\"\\n\"), max)"
+old = "case Some(FailedReply(note))       => (note, None, None)"
+new = "case Some(FailedReply(note))       => (note.take(0), None, None)"
 
 [[mutant]]
 name = "Mutant: (unparsed) the note of a cut reply says that the reply did not follow the field format"
@@ -1891,6 +1926,36 @@ name = "Mutant: (unparsed) the note of a cut reply says that the reply did not f
 file = "Context.scala"
 old = "private def cut(error: String): Boolean = error == PolicyAdapter.CutMessage"
 new = "private def cut(error: String): Boolean = error == PolicyAdapter.CutMessage.take(0)"
+
+[[mutant]]
+name = "Mutant: (unparsed) the transcript of the finisher drops a failed step"
+[[mutant.edit]]
+file = "Harness.scala"
+old = "case Entry.Unparsed(error, start)       => UnparsedNote.step(error, start)"
+new = "case Entry.Unparsed(error, start)       => UnparsedNote.step(error, start).take(0)"
+
+[[mutant]]
+name = "Mutant: (unparsed) the memory log gets no message for a failed step"
+[[mutant.edit]]
+file = "Memory.scala"
+old = "case Entry.Unparsed(error, start) =>"
+new = "case Entry.Unparsed(error, start) if error.isEmpty =>"
+
+[[mutant]]
+name = "Mutant: (unparsed) turnText of a goal leaf drops a failed step"
+[[mutant.edit]]
+file = "GoalLeaf.scala"
+old = '''case Entry.Unparsed(error, start)       => Vector(s"A failed step: ${UnparsedNote.step(error, start)}")'''
+new = '''case Entry.Unparsed(error, start)       => Vector(s"A failed step: ${UnparsedNote.step(error, start)}").filter(_.isEmpty)'''
+
+[[mutant]]
+name = "Mutant: (unparsed) the step text of a failed step has no start of the reply"
+[[mutant.edit]]
+file = "Context.scala"
+old = '''++
+      Option.when(start.nonEmpty)(s"The start of the reply: $start")).mkString("\n")'''
+new = '''++
+      Option.when(start.isEmpty)(s"The start of the reply: $start")).mkString("\n")'''
 
 [[mutant]]
 name = "Mutant: (unparsed) in a chat, a step whose reply did not parse has no note"
@@ -1926,15 +1991,15 @@ new = "++ Option.when(start.isEmpty)(s\"The start of the reply: $start\")"
 name = "Mutant: (tail) the start of the tail stays only while the tail is at most the target"
 [[mutant.edit]]
 file = "Tail.scala"
-old = "if held(state.first, state.cut) <= limit.chars then state"
-new = "if held(state.first, state.cut) <= limit.target then state"
+old = "if held(at.first, at.cut) <= limit.chars then at"
+new = "if held(at.first, at.cut) <= limit.target then at"
 
 [[mutant]]
 name = "Mutant: (tail) a start that moves leaves the whole limit, not the target"
 [[mutant.edit]]
 file = "Tail.scala"
-old = "val first = (state.first to newest).find(held(_, eligible) <= limit.target)"
-new = "val first = (state.first to newest).find(held(_, eligible) <= limit.chars)"
+old = "val first = (at.first to newest).find(held(_, eligible) <= limit.target)"
+new = "val first = (at.first to newest).find(held(_, eligible) <= limit.chars)"
 
 [[mutant]]
 name = "Mutant: (tail) the newest turn leaves the tail when it is more than the target"
@@ -2082,8 +2147,8 @@ new = "window.fold(contextTokens.toLong * 2)"
 name = "Mutant: (tail) the limit of the tail leaves out the room of the view"
 [[mutant.edit]]
 file = "HarnessConfig.scala"
-old = "val rest   = budget.toLong + MemoryTree.room(viewChars) + HarnessLimits.FixedChars"
-new = "val rest   = budget.toLong + HarnessLimits.FixedChars"
+old = "val rest   = budget.toLong + room + HarnessLimits.FixedChars"
+new = "val rest   = budget.toLong + room.min(0) + HarnessLimits.FixedChars"
 
 [[mutant]]
 name = "Mutant: (tail) a window with no room gives a tail with a limit below 0"
@@ -2183,3 +2248,747 @@ name = "Mutant: /strategy NAME is a view, so the model changes its strategy with
 file = "ClientCommand.scala"
 old = 'case List("/strategy", _)                                                                   => Kind.Change'
 new = 'case List("/strategy", _)                                                                   => Kind.View'
+
+# ── The estimate of the tokens and the overflow error (CODE_HARNESS_CONTEXT.md, 8.1, rules 1 and 8) ──
+
+[[mutant]]
+name = "Mutant: a recorded call never applies to the estimate"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "val next = recorded.filter(value =>"
+new = "val next = recorded.filter(_ => false).filter(value =>"
+
+[[mutant]]
+name = "Mutant: (estimate) an overflow with counts learns no window"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "case Some(limit) => copy(window = Some(window.fold(limit)(_.min(limit))))"
+new = "case Some(_) => this"
+
+[[mutant]]
+name = "Mutant: (estimate) an overflow with no counts does not halve the part"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "case None        => copy(part = (part / 2).max(TokenEstimate.MinPart))"
+new = "case None        => this"
+
+# ── A typed overflow and a proven call again (the review of 2026-12-09, findings 5 and 6) ──
+
+[[mutant]]
+name = "Mutant: (overflow) a ContextWindowExceededError is not an overflow"
+[[mutant.edit]]
+file = "Overflow.scala"
+old = "case exceeded: ContextWindowExceededError => Some(Overflow(exceeded.message, window(exceeded.message)))"
+new = "case exceeded: ContextWindowExceededError => Option.when(exceeded.message.isEmpty)(Overflow(\"\", None))"
+
+[[mutant]]
+name = "Mutant: (overflow) an invalid request is never an overflow"
+[[mutant.edit]]
+file = "Overflow.scala"
+old = "Option.when(invalid.details.status.exists(Statuses.contains) && isOverflowText(invalid.message))("
+new = "Option.when(invalid.details.status.exists(Statuses.contains) && isOverflowText(invalid.message) && false)("
+
+[[mutant]]
+name = "Mutant: (overflow) an invalid request of each status is an overflow"
+[[mutant.edit]]
+file = "Overflow.scala"
+old = "Option.when(invalid.details.status.exists(Statuses.contains) && isOverflowText(invalid.message))("
+new = "Option.when(Statuses.nonEmpty && isOverflowText(invalid.message))("
+
+[[mutant]]
+name = "Mutant: (overflow) an invalid request with no overflow word is an overflow"
+[[mutant.edit]]
+file = "Overflow.scala"
+old = "Option.when(invalid.details.status.exists(Statuses.contains) && isOverflowText(invalid.message))("
+new = "Option.when(invalid.details.status.exists(Statuses.contains) || isOverflowText(invalid.message))("
+
+[[mutant]]
+name = "Mutant: (overflow) the status 413 is not an overflow"
+[[mutant.edit]]
+file = "Overflow.scala"
+old = "private val Statuses = Set(400, 413)"
+new = "private val Statuses = Set(400)"
+
+[[mutant]]
+name = "Mutant: (overflow) a rate limit with the words of an overflow is an overflow"
+[[mutant.edit]]
+file = "Overflow.scala"
+old = "case _: LmRateLimitError => None"
+new = "case limited: LmRateLimitError => Option.when(isOverflowText(limited.message))(Overflow(limited.message, None))"
+
+[[mutant]]
+name = "Mutant: (overflow) the words match with the default locale"
+[[mutant.edit]]
+file = "Overflow.scala"
+old = "val lower = text.toLowerCase(Locale.ROOT)"
+new = "val lower = text.toLowerCase(Locale.getDefault)"
+
+[[mutant]]
+name = "Mutant: (overflow) the code context_length_exceeded in an invalid request is no overflow word"
+[[mutant.edit]]
+file = "Overflow.scala"
+old = '"context_length_exceeded",'
+new = '"context_length_exceeded_",'
+
+[[mutant]]
+name = "Mutant: (overflow) the text of Gemini has no overflow word"
+[[mutant.edit]]
+file = "Overflow.scala"
+old = '"maximum number of tokens"'
+new = '"maximum number of tokens_"'
+
+[[mutant]]
+name = "Mutant: (overflow) the counts of Gemini take the tokens of the request as the limit"
+[[mutant.edit]]
+file = "Overflow.scala"
+old = "number(found.group(2)).zip(number(found.group(1)))"
+new = "number(found.group(1)).zip(number(found.group(2)))"
+
+[[mutant]]
+name = "Mutant: (overflow) a limit that is not below the tokens of the request is a count"
+[[mutant.edit]]
+file = "Overflow.scala"
+old = "0 < found._1 && found._1 < found._2"
+new = "0 < found._1"
+
+[[mutant]]
+name = "Mutant: (overflow) a session with no estimate calls again after an overflow"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "case OverflowRule.NoRetry         => Left(HarnessEffects.noCallAgain(overflow, HarnessEffects.NoTail))"
+new = "case OverflowRule.NoRetry         => callPolicy(mustAnswer)"
+
+[[mutant]]
+name = "Mutant: (overflow) the effects of a program call and of a child learn and call again"
+[[mutant.edit]]
+file = "SessionTree.scala"
+old = "        OverflowRule.NoRetry,"
+new = "        OverflowRule.Learn(SessionEstimate(EstimateStore.none)),"
+
+[[mutant]]
+name = "Mutant: (overflow) a call again goes out also with a request that is not smaller"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "Option.when(chars(retry) < chars(refused))(new Smaller(retry))"
+new = "Option.when(chars(retry) <= chars(refused))(new Smaller(retry))"
+
+[[mutant]]
+name = "Mutant: (overflow) a smaller request does not go out after an overflow"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "Option.when(chars(retry) < chars(refused))(new Smaller(retry))"
+new = "Option.when(chars(retry) < chars(refused) && false)(new Smaller(retry))"
+
+[[mutant]]
+name = "Mutant: (overflow) the first overflow teaches the estimate nothing"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "        estimate.overflowed(model.fullName, overflow)\n        // The data stays"
+new = "        // The data stays"
+
+[[mutant]]
+name = "Mutant: (overflow) the call again projects from the data of the refused request"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "derived = derived.map(last => last.next(last.data, None))"
+new = "derived = derived.map(last => last.next(last.data, last.turn))"
+
+[[mutant]]
+name = "Mutant: (overflow) a second overflow teaches the estimate nothing"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "        estimate.overflowed(model.fullName, overflow)\n        Left(overflow.message)"
+new = "        Option(estimate).filter(_ => false).foreach(_.overflowed(model.fullName, overflow))\n        Left(overflow.message)"
+
+[[mutant]]
+name = "Mutant: (overflow) a second overflow makes one more call again"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "        Left(overflow.message)\n"
+new = "        afterOverflow(smaller.request, overflow, mustAnswer, model)\n"
+
+[[mutant]]
+name = "Mutant: (overflow) the error with no call again does not say so"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = 's"${overflow.message} (The harness made no call again: $reason.)"'
+new = 's"${overflow.message}${reason.take(0)}"'
+
+[[mutant]]
+name = "Mutant: (overflow) the update of a request that does not go out commits its reads"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "      (view, reads)\n"
+new = "      journal.state.asPolicy.flatMap(t => Running.of(t)).foreach(p => journal.commit(notes(p, reads)*): Unit)\n      (view, Vector.empty)\n"
+
+# ── The window tail and the prefix summary in the background (the choices of 2026-12-08) ──
+
+[[mutant]]
+name = "Mutant: the window of a work session has no tail"
+[[mutant.edit]]
+file = "Window.scala"
+old = "projection(journal, budget, earlier = true, tail())"
+new = "projection(journal, budget, earlier = true, TailLimit.none)"
+
+[[mutant]]
+name = "Mutant: a read-only prefix summary waits for a key past the limit of the failed calls of its builder"
+# A read-only update has no runner (SummaryCalls.ReadOnly), so the type keeps it from a call. This mutant breaks what it
+# still decides (the review of 2026-12-09, finding 9).
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "if failures.failuresOf(key) >= PrefixSummary.MaxFailedCalls then Outcome.PastLimit else Outcome.NotBuilt"
+new = "if failures.failuresOf(key) >= Int.MaxValue then Outcome.PastLimit else Outcome.NotBuilt"
+
+[[mutant]]
+name = "Mutant: a cut summary reply is no refusal, so the summary calls again at each update"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "case Right(Left(error)) if error.message.contains(MarkerAdapter.CutMessage) => stored(Summarized.Refused)"
+new = "case Right(Left(error)) if error.message.contains(MarkerAdapter.CutMessage + \"FAKE\") => stored(Summarized.Refused)"
+
+# ── The batch, the count, the journal and the depth of the children (8.2, 2026-12-08) ──
+
+[[mutant]]
+name = "Mutant: (batch) a failed child of rlmBatched fails the whole batch"
+[[mutant.edit]]
+file = "Budget.scala"
+old = "    catch case e: Exception => Left(e)"
+new = "    catch case e: Exception => throw e"
+
+[[mutant]]
+name = "Mutant: (batch) a batch of each item gives the result of another item in the place of an item"
+[[mutant.edit]]
+file = "Budget.scala"
+old = "  batchOf(items, width) { item =>\n    try Right(task(item))"
+new = "  batchOf(items.reverse, width) { item =>\n    try Right(task(item))"
+
+[[mutant]]
+name = "Mutant: (batch) a failed child of rlmBatched gives no text of its error"
+[[mutant.edit]]
+file = "ChildTurns.scala"
+old = ".map(_.left.map(plainMessage))"
+new = ".map(_.left.map(_ => \"failed\"))"
+
+[[mutant]]
+name = "Mutant: (calls) the status of a step of the top session names no calls"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "    if !top then view"
+new = "    if true then view"
+
+[[mutant]]
+name = "Mutant: (calls) the status names the shared calls before the call of the step"
+[[mutant.edit]]
+file = "Budget.scala"
+old = "def leftAfterStep(calls: Int): Int = (limit - calls.max(0) - used.get() - 1).max(0)"
+new = "def leftAfterStep(calls: Int): Int = (limit - calls.max(0) - used.get()).max(0)"
+
+[[mutant]]
+name = "Mutant: (calls) the status names the kept calls before the keep of the step"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "CallsLeft(now.leftAfterStep(calls), calls, now.of)"
+new = "CallsLeft(now.leftAfterStep(calls), now.kept, now.of)"
+
+[[mutant]]
+name = "Mutant: (journal) a child gives its rows to its sink only at its end"
+[[mutant.edit]]
+file = "SessionTree.scala"
+old = "MemoryJournal(() => System.currentTimeMillis(), secrets, sink.committed)"
+new = "MemoryJournal(() => System.currentTimeMillis(), secrets)"
+
+[[mutant]]
+name = "Mutant: (journal) the memory journal gives no row to its sink"
+[[mutant.edit]]
+file = "MemoryJournal.scala"
+old = "if rows.nonEmpty then committed(rows)"
+new = "if rows.isEmpty then committed(rows)"
+
+[[mutant]]
+name = "Mutant: (depth) the default depth limit is 2, so a call has grandchildren"
+[[mutant.edit]]
+file = "HarnessConfig.scala"
+old = "    depth          : Int                    = 1,"
+new = "    depth          : Int                    = 2,"
+
+# ── The estimate keeps its value for a small change (the live check of 2026-12-09) ──
+
+[[mutant]]
+name = "Mutant: (estimate) pin applies each change of the value, also a small one"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "math.abs(value - ratio) > TokenEstimate.Tolerance * ratio"
+new = "math.abs(value - ratio) > 0.0 * ratio"
+
+# ── The estimate of a session: its facts, its owner and its scope (the review of 2026-12-09, findings 1 and 4) ──
+
+[[mutant]]
+name = "Mutant: (estimate) a second overflow takes the larger window"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "window.fold(limit)(_.min(limit))"
+new = "window.fold(limit)(_.max(limit))"
+
+[[mutant]]
+name = "Mutant: (estimate) the part has no lower bound"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "copy(part = (part / 2).max(TokenEstimate.MinPart))"
+new = "copy(part = part / 2)"
+
+[[mutant]]
+name = "Mutant: (estimate) the tail ignores the window of an overflow"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "val smaller = (known.toVector ++ window.toVector).minOption"
+new = "val smaller = known"
+
+[[mutant]]
+name = "Mutant: (estimate) the tail takes the larger of the known window and the window of an overflow"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "val smaller = (known.toVector ++ window.toVector).minOption"
+new = "val smaller = (known.toVector ++ window.toVector).maxOption"
+
+[[mutant]]
+name = "Mutant: (estimate) the tail ignores the part"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "def charsPerToken: Double = (ratio * part).max(TokenEstimate.Min)"
+new = "def charsPerToken: Double = ratio.max(TokenEstimate.Min)"
+
+[[mutant]]
+name = "Mutant: (estimate) the value for each token has no lower bound"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "def charsPerToken: Double = (ratio * part).max(TokenEstimate.Min)"
+new = "def charsPerToken: Double = ratio * part"
+
+[[mutant]]
+name = "Mutant: (estimate) the pin keeps the record"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "copy(ratio = next, recorded = None)"
+new = "copy(ratio = next)"
+
+[[mutant]]
+name = "Mutant: (estimate) a call with no prompt tokens gives a record"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "if chars > 0 && tokens > 0 then"
+new = "if chars > 0 && tokens >= 0 then"
+
+[[mutant]]
+name = "Mutant: (estimate) stored takes a ratio out of its bounds"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "if !(ratio >= Min && ratio <= Max) then"
+new = "if false then"
+
+[[mutant]]
+name = "Mutant: (estimate) stored takes a window of no tokens"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "else if window.exists(_ <= 0) then"
+new = "else if false then"
+
+[[mutant]]
+name = "Mutant: (estimate) stored takes a part out of its bounds"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "else if !(part >= MinPart && part <= 1.0) then"
+new = "else if false then"
+
+[[mutant]]
+name = "Mutant: (estimate) a change of the window is not a change of the stored facts"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "ratio != other.ratio || window != other.window || part != other.part"
+new = "ratio != other.ratio || part != other.part"
+
+[[mutant]]
+name = "Mutant: (estimate) a change of the part is not a change of the stored facts"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "ratio != other.ratio || window != other.window || part != other.part"
+new = "ratio != other.ratio || window != other.window"
+
+[[mutant]]
+name = "Mutant: (estimate) a change of the ratio is not a change of the stored facts"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "ratio != other.ratio || window != other.window || part != other.part"
+new = "window != other.window || part != other.part"
+
+[[mutant]]
+name = "Mutant: (estimates) the tail of a model reads the value of another model"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "    of(model).tail(limits, known, room)"
+new = "    synchronized(values.headOption.fold(current(model))(_._2)).tail(limits, known, room)"
+
+[[mutant]]
+name = "Mutant: (estimates) a new owner does not read the store"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "val first = store.get(model).getOrElse(TokenEstimate.start())"
+new = "val first = TokenEstimate.start()"
+
+[[mutant]]
+name = "Mutant: (estimates) the owner stores nothing"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "if newer.storedDiffers(current(model)) then store.put(model, newer)"
+new = "if false then store.put(model, newer)"
+
+[[mutant]]
+name = "Mutant: (estimates) the owner stores each value, also with no change"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "if newer.storedDiffers(current(model)) then store.put(model, newer)"
+new = "if true then store.put(model, newer)"
+
+[[mutant]]
+name = "Mutant: (estimates) pin applies no record"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "change(model, value.pinned)"
+new = "change(model, value)"
+
+# ── A chain of summaries that never goes back (the review of 2026-12-09, findings 3 and 15) ──
+
+[[mutant]]
+name = "Mutant: (chain) the walk does not follow the stored links"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "val linked = store.moveAfter(place).filter(first => first > covered && first <= at.ended)"
+new = "val linked = Option.empty[Int]"
+
+[[mutant]]
+name = "Mutant: (chain) a link back to its own place counts"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "val linked = store.moveAfter(place).filter(first => first > covered && first <= at.ended)"
+new = "val linked = store.moveAfter(place).filter(first => first >= covered && first <= at.ended)"
+
+[[mutant]]
+name = "Mutant: (chain) a link past the turns that ended counts"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "val linked = store.moveAfter(place).filter(first => first > covered && first <= at.ended)"
+new = "val linked = store.moveAfter(place).filter(first => first > covered)"
+
+[[mutant]]
+name = "Mutant: (chain) the place of a move does not hold its summary"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "def of(covered: Int, summary: String): ChainPlace = ChainPlace(covered, PrefixSummary.digest(summary))"
+new = "def of(covered: Int, summary: String): ChainPlace = ChainPlace(covered, PrefixSummary.digest(summary.take(0)))"
+
+[[mutant]]
+name = "Mutant: (chain) the walk adds no move of the limit after a stored move"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "linked.orElse(at.moves.find(_ > covered)) match"
+new = "linked.orElse(at.moves.find(_ > covered).filter(_ => covered == 0)) match"
+
+[[mutant]]
+name = "Mutant: (chain) a read-only strategy links the moves that it reads"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "case SummaryCalls.ReadOnly(_) | SummaryCalls.Off => ()"
+new = "case SummaryCalls.ReadOnly(_) | SummaryCalls.Off => if linked.isEmpty then store.link(place, first)"
+
+[[mutant]]
+name = "Mutant: (chain) a move with no result gets a link"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "case Outcome.NotBuilt | Outcome.Spent | Outcome.Failed | Outcome.Stopped =>\n"
+new = "case Outcome.NotBuilt | Outcome.Spent | Outcome.Failed | Outcome.Stopped =>\n            linkMove(place, linked, first)\n"
+
+[[mutant]]
+name = "Mutant: (chain) a strategy that can call links no move"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "=> if linked.isEmpty then store.link(place, first)"
+new = "=> if linked.isEmpty then (place, first): Unit"
+
+[[mutant]]
+name = "Mutant: (chain) a walk that waits ends at the last move of the limit, before its linked move"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "val last    = at.moves.lastOption.fold(first)(_.max(first))"
+new = "val last    = at.moves.lastOption.getOrElse(first)"
+
+[[mutant]]
+name = "Mutant: (chain) a walk that waits ends at the move that has no result"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "val last    = at.moves.lastOption.fold(first)(_.max(first))"
+new = "val last    = first"
+
+[[mutant]]
+name = "Mutant: (chain) a later step of a turn projects with the limit of now"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "val cut   = if d.limit.chars > 0 then Tail.fold(Window.turnSizes(journal, d.limit.field), d.limit).cut else 0"
+new = "val cut   = if tail().chars > 0 then Tail.fold(Window.turnSizes(journal, tail().field), tail()).cut else 0"
+
+[[mutant]]
+name = "Mutant: (chain) the state keeps no limit of its update"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "case None        => PrefixState(at.log, covered, summary, dropped, None, at.limit)"
+new = "case None        => PrefixState(at.log, covered, summary, dropped, None, TailLimit.none)"
+
+# ── A typed summary outcome (the review of 2026-12-09, findings 9, 10 and 11) ──
+
+[[mutant]]
+name = "Mutant: (outcome) an update calls again for a key past the limit of its failed calls"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "if failures.failuresOf(key) >= PrefixSummary.MaxFailedCalls then Outcome.PastLimit\n            else if budget()"
+new = "if failures.failuresOf(key) >= Int.MaxValue then Outcome.PastLimit\n            else if budget()"
+
+[[mutant]]
+name = "Mutant: (outcome) a failed call adds no failure"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "if failures.addFailure(key) >= PrefixSummary.MaxFailedCalls then Outcome.PastLimit else Outcome.Failed"
+new = "if failures.failuresOf(key) >= PrefixSummary.MaxFailedCalls then Outcome.PastLimit else Outcome.Failed"
+
+[[mutant]]
+name = "Mutant: (outcome) the last failed call of a key ends the walk of its update"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "if failures.addFailure(key) >= PrefixSummary.MaxFailedCalls then Outcome.PastLimit else Outcome.Failed"
+new = "if failures.addFailure(key) >= Int.MaxValue then Outcome.PastLimit else Outcome.Failed"
+
+[[mutant]]
+name = "Mutant: (outcome) a failure count of one key counts the failures of all keys"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "def addFailure(key: String): Int = counts.merge(key, 1, (a, b) => a + b)"
+new = "def addFailure(key: String): Int = counts.merge(key.take(0), 1, (a, b) => a + b)"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "def failuresOf(key: String): Int = counts.getOrDefault(key, 0)"
+new = "def failuresOf(key: String): Int = counts.getOrDefault(key.take(0), 0)"
+
+[[mutant]]
+name = "Mutant: (outcome) a stopped call counts as a failure"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "=> Outcome.Stopped"
+new = "=> (if failures.addFailure(key) >= PrefixSummary.MaxFailedCalls then Outcome.PastLimit else Outcome.Stopped)"
+
+[[mutant]]
+name = "Mutant: (outcome) a spent budget counts as a failure"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "else if budget().spend().isLeft then Outcome.Spent"
+new = "else if budget().spend().isLeft then (if failures.addFailure(key) >= PrefixSummary.MaxFailedCalls then Outcome.PastLimit else Outcome.Spent)"
+
+[[mutant]]
+name = "Mutant: (outcome) the walk waits at a key past the limit of its failed calls"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "case Outcome.PastLimit | Outcome.Off       =>"
+new = "case Outcome.Off                           =>"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "case Outcome.NotBuilt | Outcome.Spent | Outcome.Failed | Outcome.Stopped =>"
+new = "case Outcome.PastLimit | Outcome.NotBuilt | Outcome.Spent | Outcome.Failed | Outcome.Stopped =>"
+
+[[mutant]]
+name = "Mutant: (outcome) with no summary calls, the turns wait for a summary"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "=> Outcome.Off"
+new = "=> Outcome.NotBuilt"
+
+[[mutant]]
+name = "Mutant: (notes) adjacent ranges with no summary give one note each"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "PrefixSummary.notes(merged(d.dropped),"
+new = "PrefixSummary.notes(d.dropped,"
+
+[[mutant]]
+name = "Mutant: (notes) the merge joins ranges that are not adjacent"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "case Some((from, until)) if until == range._1 => done.init :+ (from -> range._2)"
+new = "case Some((from, until)) if until <= range._1 => done.init :+ (from -> range._2)"
+
+[[mutant]]
+name = "Mutant: (notes) the notes have no limit"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "(each.size to 0 by -1).find(shown => lines(shown).map(_.length + 1).sum <= room)"
+new = "(each.size to 0 by -1).find(shown => lines(shown).map(_.length + 1).sum <= room.max(Int.MaxValue / 2))"
+
+[[mutant]]
+name = "Mutant: (notes) the note of the turns that wait takes no room of the notes"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "NotesChars - waits.fold(0)(_.length + 1)"
+new = "NotesChars"
+
+[[mutant]]
+name = "Mutant: (notes) the notes leave out ranges with no line for them"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "def lines(shown: Int): Vector[String] = each.take(shown) ++ more(ranges.drop(shown))"
+new = "def lines(shown: Int): Vector[String] = each.take(shown) ++ more(ranges.drop(shown)).filter(_ => false)"
+
+[[mutant]]
+name = "Mutant: (notes) the line of the ranges that the notes leave out gives one range less"
+[[mutant.edit]]
+file = "PrefixSummary.scala"
+old = "s\"${left.size} more ranges"
+new = "s\"${left.size - 1} more ranges"
+
+# ── The sizes from the limits of a session (the review of 2026-12-09, findings 2, 7 and 13) ──
+
+[[mutant]]
+name = "Mutant: (sizes) an output takes the whole field of a message of the history, and the heard texts lose it"
+[[mutant.edit]]
+file = "Window.scala"
+old = "val heardRoom = max - output.length.min(max / 2)"
+new = "val heardRoom = max - output.length"
+
+[[mutant]]
+name = "Mutant: (sizes) the cut of an output in the window keeps only its start"
+[[mutant.edit]]
+file = "Window.scala"
+old = "ends(output, max, omitted => s\"\\n[$omitted characters were cut from the middle. $how]\\n\")"
+new = "cut(output, max) + how.take(0)"
+
+[[mutant]]
+name = "Mutant: (sizes) the transcript of the finisher keeps the oldest parts of the work"
+[[mutant.edit]]
+file = "Harness.scala"
+old = "val kept  = Window.newest(parts, room)(_.length + 2)"
+new = "val kept  = parts.take(Window.newest(parts, room)(_.length + 2).size)"
+
+[[mutant]]
+name = "Mutant: (sizes) the goal check reads a fixed 12,000 characters of the turn"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "turnText(journal.log, limits.turnTextChars)"
+new = "turnText(journal.log, 12_000)"
+
+[[mutant]]
+name = "Mutant: (sizes) the text of a turn for a leaf has only the budget, also when two outputs do not fit it"
+[[mutant.edit]]
+file = "HarnessConfig.scala"
+old = "def turnTextChars: Int = (2L * maxObservation).min(Int.MaxValue.toLong).toInt.max(budget)"
+new = "def turnTextChars: Int = budget"
+
+[[mutant]]
+name = "Mutant: (sizes) a piece of manual in a program call has the size of the default limits"
+[[mutant.edit]]
+file = "SessionTree.scala"
+old = "HarnessManual.pieceChars(limits.maxObservation)"
+new = "HarnessManual.pieceChars(HarnessLimits().maxObservation)"
+
+[[mutant]]
+name = "Mutant: (sizes) a piece of manual has no least size"
+[[mutant.edit]]
+file = "HarnessManual.scala"
+old = "(maxObservation - NotesRoom).max(MinPieceChars)"
+new = "(maxObservation - NotesRoom)"
+
+[[mutant]]
+name = "Mutant: (sizes) the facts of an activation hold no tokens of a request"
+[[mutant.edit]]
+file = "HarnessConfig.scala"
+old = "contextTokens = Some(contextTokens)"
+new = "contextTokens = None"
+
+# ── The calls that the texts of a search name, and policy demos (the review of 2026-12-09, findings 8 and 14) ──
+
+[[mutant]]
+name = "Mutant: (search) the hits of another journal name the zoom call of the own memory"
+[[mutant.edit]]
+file = "MemorySearch.scala"
+old = "case Peer(session) => s\"zoom(${SearchOf.refCode(session)}, ${SearchOf.literal(ref)})\""
+new = "case Peer(session) => s\"zoom(${SearchOf.literal(ref)})\""
+
+[[mutant]]
+name = "Mutant: (search) the hint of another journal names the search call of the own memory"
+[[mutant.edit]]
+file = "MemorySearch.scala"
+old = "case Peer(session) => s\"search(${SearchOf.refCode(session)}, ${SearchOf.literal(query)})\""
+new = "case Peer(session) => s\"search(${SearchOf.literal(query)})\""
+
+[[mutant]]
+name = "Mutant: (search) a search of another journal with no hit names this session"
+[[mutant.edit]]
+file = "MemorySearch.scala"
+old = "case Peer(session) => s\"the session ${session.id}\""
+new = "case Peer(session) => \"this session\""
+
+[[mutant]]
+name = "Mutant: (search) a search of the own journal with no hit names no session"
+[[mutant.edit]]
+file = "MemorySearch.scala"
+old = "case Own           => \"this session\""
+new = "case Own           => \"a session\""
+
+[[mutant]]
+name = "Mutant: (search) the zoom call of the own memory has no quotes around the reference"
+[[mutant.edit]]
+file = "MemorySearch.scala"
+old = "case Own           => s\"zoom(${SearchOf.literal(ref)})\""
+new = "case Own           => s\"zoom($ref)\""
+
+[[mutant]]
+name = "Mutant: (search) the session in a call is the id as a string, not a SessionRef"
+[[mutant.edit]]
+file = "MemorySearch.scala"
+old = "def refCode(session: SessionRef): String = s\"SessionRef(${literal(session.id)})\""
+new = "def refCode(session: SessionRef): String = literal(session.id)"
+
+[[mutant]]
+name = "Mutant: (search) a call in a text puts a quote of an id in its literal as it is"
+[[mutant.edit]]
+file = "MemorySearch.scala"
+old = "def literal(text: String): String = \"\\\"\" + text.replace(\"\\\\\", \"\\\\\\\\\").replace(\"\\\"\", \"\\\\\\\"\") + \"\\\"\""
+new = "def literal(text: String): String = \"\\\"\" + text + \"\\\"\""
+
+[[mutant]]
+name = "Mutant: (search) the query has the lower case of the default locale"
+[[mutant.edit]]
+file = "MemorySearch.scala"
+old = "val words = query.toLowerCase(Locale.ROOT).split"
+new = "val words = query.toLowerCase(Locale.getDefault).split"
+
+[[mutant]]
+name = "Mutant: (search) the text of a message has the lower case of the default locale"
+[[mutant.edit]]
+file = "MemorySearch.scala"
+old = "matches(log(i).text.toLowerCase(Locale.ROOT), words)"
+new = "matches(log(i).text.toLowerCase(Locale.getDefault), words)"
+
+[[mutant]]
+name = "Mutant: (search) the excerpt takes the index of the match in the lower case of the text"
+[[mutant.edit]]
+file = "MemorySearch.scala"
+old = "val at    = text.indices.find(i => text.regionMatches(true, i, word, 0, word.length)).getOrElse(0)"
+new = "val at    = text.toLowerCase(Locale.ROOT).indexOf(word).max(0)"
+
+[[mutant]]
+name = "Mutant: (search) the own search names the calls of another session"
+[[mutant.edit]]
+file = "MemoryTree.scala"
+old = "MemorySearch.search(log, query, SearchOf.Own)"
+new = "MemorySearch.search(log, query, SearchOf.Peer(guest.SessionRef(\"s\")))"
+
+[[mutant]]
+name = "Mutant: (demos) the policy takes demos, so the memory goes into the first demo"
+[[mutant.edit]]
+file = "PolicyAdapter.scala"
+old = "if invocation.demos.nonEmpty then Left(ConfigurationError(PolicyAdapter.demosRefused(invocation.demos.size)))"
+new = "if invocation.demos.nonEmpty && invocation.demos.isEmpty then Left(ConfigurationError(PolicyAdapter.demosRefused(invocation.demos.size)))"

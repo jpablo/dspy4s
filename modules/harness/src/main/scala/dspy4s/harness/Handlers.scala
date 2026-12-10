@@ -263,13 +263,15 @@ final class SnapshotStore extends Store:
 /** The `Turn` of a session (5.1): the time of `clock`, the values of the input fields from `SessionState.inputs`, and
   * `zoom`, which reads `zooms`. The effects of the session set the reader of `zooms` after each update (7.1).
   * `recorded` records each `now`, so a replay gets the same time. `commands` runs a line of the terminal client for
-  * this session (`ClientCommand`); a session with no client has none, and `command` fails.
+  * this session (`ClientCommand`); a session with no client has none, and `command` fails. `pieceChars` is the size of
+  * a piece of `manual` for the limit of a cell output of the session (`HarnessManual.pieceChars`).
   */
 final class JournalTurn(
-    journal : Journal,
-    clock   : () => Long,
-    zooms   : ZoomSource       = ZoomSource(),
-    commands: String => String = JournalTurn.NoClient
+    journal   : Journal,
+    clock     : () => Long,
+    pieceChars: Int,
+    zooms     : ZoomSource       = ZoomSource(),
+    commands  : String => String = JournalTurn.NoClient
 ) extends Turn:
   def now(): Long                       = clock()
   def input(name: String): Option[Json] = journal.state.inputs.get(name)
@@ -282,11 +284,11 @@ final class JournalTurn(
   def search(query: String): String =
     zooms.search(query).fold(error => throw IllegalArgumentException(s"search: $error"), identity)
 
-  /** The topic `topic` of the manual of the harness (`HarnessManual`). An unknown topic fails the cell with an error
-    * that names the topics.
+  /** The topic `topic` of the manual of the harness (`HarnessManual`), in pieces of `pieceChars` characters, so the
+    * model sees each piece whole. An unknown topic fails the cell with an error that names the topics.
     */
   def manual(topic: String): String =
-    HarnessManual.read(topic).fold(error => throw IllegalArgumentException(s"manual: $error"), identity)
+    HarnessManual.read(topic, pieceChars).fold(error => throw IllegalArgumentException(s"manual: $error"), identity)
 
   /** The text of the line `line` of the client. A line that a cell cannot run fails the cell with the reason. Only a
     * session that the person owns (a work session of the person, or the controller) can run a change: its guard asks
@@ -443,7 +445,7 @@ def recorded(
             "rlm",
             args("task" -> text(task), "inputs" -> summon[Data[Map[String, String]]].encode(inputs))
           )(inner.rlm[A](task, inputs))
-        def rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[A] =
+        def rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[Either[String, A]] =
           recorder.call(
             "rlmBatched",
             args("tasks" -> summon[Data[Vector[(String, Map[String, String])]]].encode(tasks))
@@ -454,11 +456,12 @@ def recorded(
     sessions = bindings.sessions.map(recordedSessions(_, recorder))
   )
 
-/** `recorded(h)` of 5.3 for the handler of `Sessions` (8.7): the operations `sessions`, `tell`, `start`, `observe` and
-  * `zoom`, each with its arguments, and the value of each call through its `Data`. The arguments of `start` hold
-  * `kind`, the name of the case of its scope, so a guard rule can ask for a `Directory` scope. `zoom` of another
-  * session has the arguments `session` and `ref`, so a guard rule can tell it from `zoom(ref)` of the turn. `tell` and
-  * `start` are not read-only, so their intents reach the disk before they run (4.1).
+/** `recorded(h)` of 5.3 for the handler of `Sessions` (8.7): the operations `sessions`, `tell`, `start`, `observe`,
+  * `zoom` and `search`, each with its arguments, and the value of each call through its `Data`. The arguments of
+  * `start` hold `kind`, the name of the case of its scope, so a guard rule can ask for a `Directory` scope. `zoom` of
+  * another session has the arguments `session` and `ref`, so a guard rule can tell it from `zoom(ref)` of the turn.
+  * `search` of another session has the arguments `session` and `query`, for the same reason. `tell` and `start` are not
+  * read-only, so their intents reach the disk before they run (4.1).
   */
 private def recordedSessions(inner: Sessions, recorder: Recorder): Sessions =
   def args(pairs : (String, Json)*): Json      = Json.Object(Chunk.from(pairs))
@@ -482,3 +485,5 @@ private def recordedSessions(inner: Sessions, recorder: Recorder): Sessions =
       recorder.call("observe", args(session(ref), "question" -> text(question)))(inner.observe(ref, question))
     def zoom(ref: SessionRef, part: String): String =
       recorder.call("zoom", args(session(ref), "ref" -> text(part)))(inner.zoom(ref, part))
+    def search(ref: SessionRef, query: String): String =
+      recorder.call("search", args(session(ref), "query" -> text(query)))(inner.search(ref, query))

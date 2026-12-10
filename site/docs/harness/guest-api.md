@@ -43,10 +43,11 @@ a capability can only read. The type `T^` can also change something. For example
 | `sessions(): Vector[SessionCard]` | `Sessions` | See [Sessions and the controller](sessions.md). |
 | `observe(session: SessionRef, question: String): String` | `Sessions`, `Llm^` | See [Sessions and the controller](sessions.md). |
 | `zoom(session: SessionRef, ref: String): String` | `Sessions` | See [Sessions and the controller](sessions.md). |
+| `search(session: SessionRef, query: String): String` | `Sessions` | See [Sessions and the controller](sessions.md). |
 | `tell(session: SessionRef, message: String): Delivery` | `Sessions^` | See [Sessions and the controller](sessions.md). |
 | `start(goal: String, scope: Scope, strategy: StrategyName, loop: Int = 0): SessionRef` | `Sessions^` | See [Sessions and the controller](sessions.md). |
 | `rlm[A: Data](task: String, inputs: Map[String, String] = Map.empty): A` | `Children^` | Runs a child with the task, and gives the value of its `submit`. |
-| `rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[A]` | `Children^` | Runs one child for each task, some at the same time, and gives the values in the order of the tasks. |
+| `rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[Either[String, A]]` | `Children^` | Runs one child for each task, some at the same time. Gives one result for each task, in the order of the tasks: `Right` with the value of the child, or `Left` with the error of a child that failed. |
 
 A cell of a work session reads a file and counts its lines:
 
@@ -111,9 +112,9 @@ To work on all of a large file, read it in parts, and give each part to a model:
 --8<-- "modules/harness-repl/src/test/resources/doc-cells/guest-api.scala:read-in-parts"
 ```
 
-Each query uses one model call of the budget of the turn, and a turn has 200 calls by default. A batch with more
-prompts than the calls that are left fails before its first call. So give the model only the parts that it needs, for
-example the parts that `grep` found.
+Each query uses one model call of the budget of the turn, and a turn has 200 calls by default. The status of each
+step tells the model the calls that are left. A batch with more prompts than the calls that are left fails before its
+first call. So give the model only the parts that it needs, for example the parts that `grep` found.
 
 | Limit | Value | What happens |
 |---|---|---|
@@ -148,23 +149,33 @@ A child of a work session:
 - reads the files of the folder of its session with `read`, `fileSize`, `readLines` and `grep`. It cannot write a
   file, run a command, or use the network.
 - asks a model with `llmQuery` and `llmQueryBatched`, and keeps values in its own store.
-- can start its own children. A child at the depth limit (2 by default) cannot call `rlm`.
+- cannot start its own children. The depth limit is 1 by default, so a child has no `Children` and cannot call
+  `rlm`. The setting `Child depth` of the inspector changes the limit.
 - has the steps of a turn (10 by default) and the model of its session. It must call `submit`. A child that ends with
-  no `submit` makes the call fail, and the error gives the last text of the child.
-- has its own journal, in the file `children/<session>.<child>.db` under the root of the host. The exchange file of
-  the session holds its model calls, with the key `child`.
+  no `submit` makes the call of `rlm` fail, and the error gives the last text of the child.
+- has its own journal, in the file `children/<session>.<child>.db` under the root of the host. The child writes
+  each entry to the file when the entry commits, so a stop of the client keeps the entries of a child that runs. The
+  exchange file of the session holds its model calls, with the key `child`.
 
 Each step of a child and each query uses one model call of the budget of the turn: 200 calls by default. The session
 keeps the calls of its own next steps, so the queries and the children cannot spend them. Thus after a failed batch,
-the session can still tell you what it found. A batch with more prompts or tasks than the calls that are left fails
-before its first call, and the error gives the number of calls that are left:
+the session can still tell you what it found. The status of each step of the session gives the model the two counts.
+For example, at the first step of a turn with 10 steps and one step that only answers:
+
+```text
+The budget of this turn has 189 model calls left for queries and children. It keeps 10 more calls for the next steps of this session.
+```
+
+A batch with more prompts or tasks than the calls that are left fails before its first call, and the error gives the
+number of calls that are left:
 
 ```text
 rlmBatched: 40 children need at least 40 model calls, and the budget has only 25 calls left for queries and children. No call ran. Send at most 25, for example only the parts that grep found.
 ```
 
-`rlmBatched` runs at most 4 children at the same time. A cell that waits for its children longer than the wall time
-of a cell (15 minutes) stops.
+`rlmBatched` runs at most 4 children at the same time. A child that fails does not stop the other children: its
+result is `Left` with its error, for example the last text of a child that gave no value with `submit`. The cell above
+prints each error. A cell that waits for its children longer than the wall time of a cell (15 minutes) stops.
 
 ## Modes
 
@@ -180,11 +191,12 @@ nothing.
 | `Llm` | `Full` | `Full` | `Full` | `Full` | `Full` | `Full` |
 | `Store` | `Full` | `Full` | `Full` | `Full` | `Full` | `Full` |
 | `Sessions` | `None` | `None` | `None` | `Full` | `Full` | `Read` |
-| `Children` | `None` | `Full` | `Full` | `None` | `Full` | `None` |
+| `Children` | `None` | `Full` | `None` | `None` | `Full` | `None` |
 
 The terminal client starts its sessions with the modes of the first four columns. A child at the depth limit has no
-`Children`. Thus no session of the terminal client can call `httpGet`, and only a work session in the mode with
-children and its children can call `rlm` or `rlmBatched` (see [Children](#children)). In a work session, `httpGet`
+`Children`, and the default limit is 1, so the column of a child shows `None`. Thus no session of the terminal client
+can call `httpGet`, and only a work session in the mode with children can call `rlm` or `rlmBatched` (see
+[Children](#children)). In a work session, `httpGet`
 gives this error:
 
 ```text
@@ -271,7 +283,7 @@ cell that ends by `submit` defines no name.
 | The guest API calls of one cell | 10,000 | Each later call of the cell fails at once, and the error tells the model to do more work in each call. A refused call does not stop the clock of the cell, so the timeout still applies. |
 | The echo of a `val` | 400 characters | The echo gets the note `[The echo of this value has N more characters. Print the value, or a part of it, to see them.]`. The text of `println` stays whole. |
 | The output of a cell | 4 MiB | The REPL keeps the first 4 MiB of the output. |
-| The output preview that the model sees of a cell | 4,000 characters | A long preview keeps the start and end. The cut notice gives an `execOutput` call when the cell has saved command output. |
+| The output preview that the model sees of a cell | 16,000 characters | A long preview keeps the start and end. The cut notice gives an `execOutput` call when the cell has saved command output. |
 
 A new REPL does not have the names of the earlier cells. A new REPL starts, for example, after the cell limit, after a
 compile error that stops the compiler, and when a session opens again. The model then sees a note like this one:

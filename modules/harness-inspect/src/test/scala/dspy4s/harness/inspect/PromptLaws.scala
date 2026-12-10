@@ -105,6 +105,7 @@ class PromptLaws extends munit.FunSuite:
     assertEquals(prompt.option("model"), Some(Json.String("fake-model")))
     assertEquals(prompt.url, "http://test.invalid/v1/chat/completions")
     assertEquals(Prompt.memoryField(exchange("x", 3L, body)), Some(input.memory))
+    assert(Prompt.memoryFirst(exchange("x", 3L, body)), body)
     val responses = Json.parse(body).toOption.flatMap(Exchanges.field(_, "messages")).map { messages =>
       val items = messages.elements.toVector.map { message =>
         val role    = Exchanges.text(message, "role").getOrElse(fail("no role"))
@@ -116,6 +117,41 @@ class PromptLaws extends munit.FunSuite:
       Json.Object("input" -> Json.Array(items*)).print
     }.getOrElse(fail("no messages"))
     assertEquals(Prompt.memoryField(exchange("x", 3L, responses)), Some(input.memory))
+  }
+
+  test("Prompt L24: the memory comes from the start of the first user message, and from a journal before 2026-12-09") {
+    val objective = "Your input fields are:\n[[ ## task ## ]]\n{task}\n\n[[ ## completed ## ]]\nFAKE-OBJECTIVE\n\n" +
+      s"${PolicyAdapter.FixedHeader}\n\n[[ ## task ## ]]\nFAKE-TASK\n\n[[ ## apiReference ## ]]\nFAKE-API"
+    def body(system: String, users: String*): String =
+      val steps = users.init.flatMap(text =>
+        Vector(
+          Json.Object("role" -> Json.String("user"), "content"      -> Json.String(text)),
+          Json.Object("role" -> Json.String("assistant"), "content" -> Json.String("FAKE-STEP"))
+        )
+      )
+      val messages = Json.Object("role" -> Json.String("system"), "content" -> Json.String(system)) +: steps :+
+        Json.Object("role" -> Json.String("user"), "content" -> Json.String(users.last))
+      Json.Object("model" -> Json.String("fake-model"), "messages" -> Json.Array(messages*)).print
+    val status = "[[ ## status ## ]]\nFAKE-STATUS"
+    // Now: at the start of the first user message, also when it is a step of the history.
+    val now = body(objective, "[[ ## memory ## ]]\nFAKE-NEW\n\n[[ ## observation ## ]]\nFAKE-EARLIER", status)
+    assertEquals(Prompt.memoryField(exchange("x", 3L, now)), Some("FAKE-NEW"))
+    assert(Prompt.memoryFirst(exchange("x", 3L, now)))
+    assertEquals(promptOf(now).fields, Vector("task" -> "FAKE-TASK", "apiReference" -> "FAKE-API"))
+    def place(body: String): String =
+      val mark = PromptMark(exchange("x", 3L, body), promptOf(body), None, None)
+      PromptView.html(SessionId("fake-session-1"), mark)
+    val first = "memory at the start of the first user message"
+    assert(place(now).contains(first), place(now))
+    // Before 2026-12-09: at the end of the system message, right after the API reference.
+    val before = body(s"$objective\n\n[[ ## memory ## ]]\nFAKE-OLD", status)
+    assertEquals(Prompt.memoryField(exchange("x", 3L, before)), Some("FAKE-OLD"))
+    assert(!Prompt.memoryFirst(exchange("x", 3L, before)))
+    assert(!place(before).contains(first) && place(before).contains("at the end of the system message"), place(before))
+    // A marker of the memory after the start of the first user message is a part of another field.
+    val inside = body(objective, s"[[ ## observation ## ]]\nFAKE-EARLIER\n[[ ## memory ## ]]\nFAKE-NOT", status)
+    assertEquals(Prompt.memoryField(exchange("x", 3L, inside)), Some(""))
+    assert(!Prompt.memoryFirst(exchange("x", 3L, inside)))
   }
 
   test("Prompt L24: only the instructions, the task, the API, the URL and the options make a change") {
@@ -302,7 +338,8 @@ class PromptLaws extends munit.FunSuite:
       .map(m => Chat.contentOf(m).mkString("\n")).getOrElse(fail(s"no system message in $body"))
     val (head, fixed) = Instructions.split(system)
     val parts         = Instructions.parse(head).getOrElse(fail(s"no parts in $head"))
-    assertEquals(fixed.map(_._1), Vector("task", "apiReference", "memory"))
+    // The memory is at the start of the first user message (PROMPT_PARTS.md, 4.4, 2026-12-09).
+    assertEquals(fixed.map(_._1), Vector("task", "apiReference"))
     val html = Chat.html(exchange("x1", 3L, body))
     // The head of the card is the head of a user card: the role with its dot, the count of the lines, and the buttons.
     val lines = Story.plural(system.linesIterator.size.toLong, "line")
@@ -339,7 +376,8 @@ class PromptLaws extends munit.FunSuite:
       .getOrElse(fail(s"no message in $body"))
     val user   = Chat.contentOf(last).mkString("\n")
     val fields = Framed.parse(user).getOrElse(fail(s"no fields in $user"))
-    assertEquals(fields.fields.map(_._1), Vector("status", "observation"))
+    // With no step before it, the last user message is the first, so the memory starts it.
+    assertEquals(fields.fields.map(_._1), Vector("memory", "status", "observation"))
     assert(fields.rest.startsWith("Respond with the corresponding output fields"), fields.rest)
     val answer     = Models.policy("FAKE-DONE **ok**", Some("val n = 1"))
     val completion = Json.Object("choices" -> Json.Array(Json.Object(

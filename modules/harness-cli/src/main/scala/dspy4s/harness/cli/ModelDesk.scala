@@ -54,6 +54,12 @@ object Answers:
   /** No answer: no masked line, and no confirmation. */
   val none: Answers = Answers(masks = false, _ => None, _ => false)
 
+/** The result of `/model NAME` (docs/code-harness/PROVIDERS.md, 6.1): the new choice of the session, or none when the
+  * session already uses the model (rule 4), and the text for the person. `note` tells that the cache still has no entry
+  * for the new model after the refresh of `/model NAME`, so `/reasoning` takes the common levels.
+  */
+final case class ModelSwitch(choice: Option[ModelChoice], text: String, note: Option[String] = None) derives CanEqual
+
 /** The provider files of the client, and the lines `/model`, `/models` and `/providers` on them
   * (docs/code-harness/PROVIDERS.md, 6). The files are the truth: each view reads them, and each change writes them, so
   * a change shows in each client and in each session of the home folder.
@@ -146,19 +152,41 @@ final class ModelDesk(
     val pair = c.pairOf(choice).toOption
     c.visible.map(p => ModelItem(p, factsWords(c, p).stripPrefix(", "), pair.contains(p)))
 
+  /** The pair of `/model NAME` for a session with `current`, or the error of the line: the visible pair that `name`
+    * finds, with its file and its entry (rule 6) when it is not the pair of the session. It writes and fetches nothing,
+    * so the check of a cell runs it (`ModelCommands.check`, 7).
+    */
+  def target(name: String, current: ModelChoice): Either[String, ModelPair] =
+    val c = catalog
+    c.findVisible(name).flatMap { pair =>
+      if c.pairOf(current).contains(pair) then Right(pair) else c.resolve(pair).map(_ => pair)
+    }
+
   /** The new choice of `/model NAME` for a session with `current`, and the text for the person, or an error. The same
     * pair gives no choice (rule 4). A new pair gets the options of its entry and keeps the effort of `current` when the
     * new model has that level (rule 7). The levels of the new model are the levels that `/reasoning` takes for it
     * (`ModelFacts.choices`).
+    *
+    * When the cache has no entry for the new model, the provider of the model gets a refresh first, as at the start of
+    * the client (6.1, 6.4). So the levels of its list apply, and the footer and `/reasoning` show them. Before
+    * 2026-12-08, such a model had no levels until `/models refresh`. When the cache still has no entry after the
+    * refresh, the note tells it, with the error of a failed refresh.
     */
-  def switch(name: String, current: ModelChoice): Either[String, (Option[ModelChoice], String)] =
-    val c = catalog
-    c.findVisible(name).flatMap { pair =>
-      if c.pairOf(current).contains(pair) then Right((None, s"The session already uses ${pair.fullName}."))
+  def switch(name: String, current: ModelChoice): Either[String, ModelSwitch] =
+    target(name, current).flatMap { pair =>
+      if catalog.pairOf(current).contains(pair) then
+        Right(ModelSwitch(None, s"The session already uses ${pair.fullName}."))
       else
+        val refreshed = Option.when(catalog.listedOf(pair).isEmpty)(refresh(Some(pair.provider)).merge)
+        val c         = catalog
         c.resolve(pair).map { (_, entry) =>
-          val levels = ModelFacts(None, c.listedOf(pair).fold(Vector.empty[String])(_.levels)).choices
-          (Some(ModelCatalog.switched(current, pair, entry, levels)), changedText(pair))
+          val listed = c.listedOf(pair)
+          val levels = ModelFacts(None, listed.fold(Vector.empty[String])(_.levels)).choices
+          val note   = refreshed.filter(_ => listed.isEmpty).map { text =>
+            s"${text.stripSuffix(".")}. The cache has no entry for ${pair.fullName}, so /reasoning takes the common " +
+              "levels."
+          }
+          ModelSwitch(Some(ModelCatalog.switched(current, pair, entry, levels)), changedText(pair), note)
         }
     }
 
@@ -207,9 +235,8 @@ final class ModelDesk(
     val names = provider.fold(c.names.filter(n => c.providers(n).enabled))(Vector(_))
     if names.isEmpty then Left("No provider is enabled. Type /providers to see each one.")
     else
-      provider.filterNot(c.providers.contains) match
-        case Some(name) => Left(s"The provider $name does not exist. Type /providers to see each one.")
-        case None       => Right(names)
+      // A provider that is not in the catalog gives its error, also the problem of a file that fails the checks.
+      provider.fold(Right(()))(name => c.provider(name).map(_ => ())).map(_ => names)
 
   /** `GET /models` of each provider of `names`, with the connections of `c`, and the new caches in the files. */
   private def fetched(c: ModelCatalog, names: Vector[String]): Either[String, String] =
@@ -320,8 +347,9 @@ final class ModelDesk(
   def importEnv(): Either[String, String] =
     val (files, unread) = envFiles(store.folder)
     val before          = catalog
-    val made            = EnvImport.of(files, before.providers.keySet, OpenAiClient.defaultBaseUrl)
-    val after           = made.into(before)
+    // A provider whose file fails the checks exists too, so the import does not write over its file.
+    val made  = EnvImport.of(files, before.providers.keySet ++ before.broken.keySet, OpenAiClient.defaultBaseUrl)
+    val after = made.into(before)
     saved(before, after).map { _ =>
       made.providers.foreach { (name, file) =>
         file.key.foreach(value => secrets.add(Map(s"provider $name key" -> value)))
@@ -347,8 +375,7 @@ final class ModelDesk(
     recent.set((Long.MinValue, ModelCatalog()))
     result
 
-  private def known(name: String): Either[String, ProviderFile] =
-    catalog.providers.get(name).toRight(s"The provider $name does not exist. Type /providers to see each one.")
+  private def known(name: String): Either[String, ProviderFile] = catalog.provider(name)
 
   private def fullNames(c: ModelCatalog, names: Vector[String]): String =
     names.map(n => c.findKnown(n).fold(_ => n, _.fullName)).distinct.mkString(", ")

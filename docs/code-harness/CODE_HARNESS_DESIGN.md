@@ -477,7 +477,7 @@ definition that a cell can use has `@assumeSafe`, because safe mode rejects the 
 
 @assumeSafe trait Children extends Cap:
   update def rlm[A: Data](task: String, inputs: Map[String, String]): A
-  update def rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[A]
+  update def rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[Either[String, A]]
 
 @assumeSafe object api:
   def println(value: Any): Unit = scala.Console.println(value)
@@ -655,7 +655,8 @@ version. A typed value in `inputs` can come later by the same route.
 
 **A child that gives no value.** `rlm[A]` gets its value only from `submit`. The `finisher` leaf makes an `O` and not
 an `A`, so it cannot help. A child that ends with `Replied` or `Exhausted` makes the call fail, and the error holds
-the last text of the child. `rlmBatched` fails if one child fails, and the error names the task.
+the last text of the child. In `rlmBatched`, a child that fails gives `Left` with its error in its place, and the
+other children give `Right` with their values (8.2, 2026-12-08).
 
 **How `submit` ends a cell.** `submit` has the type `Nothing` (F3). It records its value with the host, and then it
 throws a `ControlThrowable`. A `catch` of `Exception`, `scala.util.Try` and `finally` do not stop the signal, and safe
@@ -1353,6 +1354,13 @@ final case class PolicyStep(text: String, code: Option[String])
     of the journal. A shift of all the times gives the same projection. A chat, a program call (RLM) and the open turn
     of the memory tree get the same times. The memory messages of earlier turns (`MemoryLog`) keep their text, because
     a new text gives new keys, and the stored lines of each session then build again.
+- **The calls that are left** (8.2, 2026-12-08). The status of each step of the top session ends with the model calls
+  of the budget after the call of that step, for example "The budget of this turn has 17 model calls left for queries
+  and children. It keeps 2 more calls for the next steps of this session." The first number is the shared calls that
+  the cell of the step can spend (`Budget.leftAfterStep`), and the second is the calls of the reserve. The budget is
+  not in the journal, so the effects add this note after the projection (`HarnessEffects`, `CallsLeft`), and not the
+  strategy. A child gets no note, because its siblings spend from the same budget at the same time. Before this rule,
+  only the error of a batch with too many items told the model the count, after a cell that failed.
 - **The last step of a chat.** A chat has one more step after the step limit, which only answers (4.3). Before the
   step `steps - 1` of a chat, the status says "Step n of n. The next step only answers, with no code." Before the step
   `steps`, it says "The last step: answer with no code." A program call has no step that only answers, so its last
@@ -1386,8 +1394,8 @@ Phase 8 brings the memory tree of [CODE_HARNESS.md](CODE_HARNESS.md), section 6,
 a typed skeleton, as in 10.6: each type is complete, each new function and method has a `???` body, and the laws are
 tests that fail until the bodies exist. These choices were made with the user on 2026-11-10:
 
-- One message of the memory log is one step: a message of the person or of the harness, a cell with its output, or
-  the reply of a turn. The control entries stay out. `MemoryLog.messages` is a fold of the journal, so a longer
+- One message of the memory log is one step: a message of the person or of the harness, a cell with its output, a
+  step whose reply did not parse (9, since 2026-12-08), or the reply of a turn. The control entries stay out. `MemoryLog.messages` is a fold of the journal, so a longer
   journal gives a longer log with the same start.
 - The strategy builds the summary lines in `update`, before each policy call, with the leaves `compress` and
   `merge`. No new thread runs. A background builder can come later, if the steps are too slow. Choice 20 (7.2)
@@ -1530,6 +1538,9 @@ seconds.
   first 512 bytes (`MemoryLine.of`), and a part above two halves shows the start of their two lines.
 - `zoom` still reads the whole message. The store does not keep these lines, so a later run with the memory calls
   builds the summaries.
+- The prefix summary makes no `summarize` call (`SummaryCalls.Off`, since 2026-12-09). Each turn that leaves the tail
+  leaves with no summary at once, and the field memory names the references of its messages. A summary that an
+  earlier run stored stays in use.
 - The limits belong to the runtime, not to the configuration of a session. So the flag applies to each session of the
   host, also to a session that opens again and to the controller.
 - The law `Work: with summaryCalls 0, ...` holds the behavior of the host, and the law `CLI: parse reads
@@ -1796,6 +1807,9 @@ new words:
      gives `DerivationName.Memory`. In step 4 the update still writes lines, so the effects commit the read after the
      update, with the newest number after its writes. `MemoryTree.withLeaves(upTo = n)` reads only the lines up to
      `n`, so a replay of a `DerivedRead` reads the same lines.
+   - Since the review of 2026-12-09 (finding 6), the effects commit the reads when the request of the update goes
+     out, and not in the update. After an overflow error, the update of the call again leaves no read when its request
+     is not smaller and does not go out (CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
    - A policy exchange of the first step of a turn starts after the `DerivedRead`, so its `after` is the seq of the
      `DerivedRead` (law L7 of [OBSERVABILITY.md](OBSERVABILITY.md)). The inspector shows the read as a part of the step.
    - A step can also hold a `PromptRecorded` before its `Acted` (2026-11-29, [PROMPT_PARTS.md](PROMPT_PARTS.md), 4.3):
@@ -1822,7 +1836,8 @@ new words:
      `DerivedRead` gives that number.
 6. **The budget stays for each turn.** `HarnessLimits.summaryCalls` is now the most leaf calls that the builder makes
    for each turn of the journal. When the budget is spent, the builder waits for the next `TurnStarted`. With
-   `--no-memory-calls`, the limit is 0, so the host starts no builder, and each line is a stand-in, as before.
+   `--no-memory-calls`, the limit is 0, so the host starts no builder, and each line is a stand-in, as before. The
+   prefix summary then has no calls at all (`SummaryCalls.Off`), so its turns leave with no summary at once.
 7. **`zoom` reads the newest lines.** A cell gets the newest memory of the builder, not the memory of the first step of
    its turn. The output of the cell goes to the journal in `Observed`, so a replay keeps what `zoom` gave. With no
    builder, `zoom` reads the derived data of the turn, as before.
@@ -2037,12 +2052,20 @@ nearly full. This harness made a line of each message at once.
    | The tokens of a request: `contextTokens`, or the window minus 16,384 tokens for a reply, if that is less | 100,000 |
    | The characters of these tokens, at 3 characters for each token | 300,000 |
    | Minus the open turn (`budget`) | 40,000 |
-   | Minus the room of the view (`MemoryTree.room(viewChars)`) | 100,117 |
+   | Minus the room of the field memory of the memory tree (`MemoryTree.room(viewChars)`) | 100,117 |
    | Minus the fixed parts: the instructions, the task with its project files, the API reference | 30,000 |
    | The limit of the tail | 129,883 |
 
    The harness counts characters, as before. The recorded summary requests of 2026-12 had 3.1 to 3.8 characters for
-   each prompt token, so 3 keeps a request below its limit of tokens. A model with a window of 73,089 tokens or less
+   each prompt token, so 3 keeps a request below its limit of tokens. Since 2026-12-08 a work session uses the value
+   of its last policy call in place of 3 (`TokenEstimate`, from 1 to 4). The value applies at the end of a turn,
+   before the builder wakes, and only when it changes by more than 10 % (2026-12-09). Since the review of 2026-12-09
+   the value belongs to the model and to the session (`SessionEstimate`): the table `estimate` of the session file
+   keeps it (`FileEstimates`), so a reopen gets the tail of the activation before, and the window or the part of an
+   overflow error stays after the next pin (CODE_HARNESS_CONTEXT.md, 8.1, rules 1 and 8). Only a work session reads the
+   estimate (`OverflowRule.Learn`). A program call and a child use the window with no tail, so an overflow gives the
+   error at once (`OverflowRule.NoRetry`). The room of the field memory comes from
+   the strategy: `PrefixSummary.room(summaryChars)` for the prefix summary, and none for the window. A model with a window of 73,089 tokens or less
    gets no tail. The window comes from the provider files (`ModelResolver.window`): the `window` of the model entry,
    else the window of the listed model. A session with limits of its own (the session settings of the configuration
    pages) gets its tail from those limits: a larger budget or a larger view gives a smaller tail.
@@ -2066,10 +2089,12 @@ nearly full. This harness made a line of each message at once.
     limits and the window of the model at the time of an update.
 
 **The texts for the model.** Two field descriptions and the header of the field memory changed, so they are true with
-a tail and with no tail:
+a tail and with no tail. Since 2026-12-08 the descriptions are true for each strategy:
 
-- `memory`: "The older turns of this session, oldest first, with one line for each part. zoom(ref) reads a part."
-- `history`: "The steps before this one, oldest first: the newest earlier turns in full, then this turn."
+- `memory`: "What the context strategy keeps of the turns before the history: lines or a summary, with references, or
+  empty. Its first line tells its form. zoom(ref) reads a part, and search(words) finds a message."
+- `history`: "The steps before this one, oldest first: earlier turns, then this turn. The newest earlier turns are
+  complete while they fit. A note can take the place of a part that was left out, and the note tells how to read it."
 - The header: "The memory of the older turns of this session, oldest first. Each line is [ref] summary. Read a part
   with zoom(ref)."
 
@@ -2091,17 +2116,23 @@ run after the merge with the session settings (`8640fdaa`) gave the same result.
 
 - The room of the view stays 100,000 characters, also while the view is small. A tail that takes the free room of
   the view can hold more turns.
-- The count is in characters. A count in tokens, with a factor from the usage of the last reply (`ContextUse`), is
-  more exact.
+- The count is in characters, with a factor from the usage of the last policy call (`TokenEstimate`, 2026-12-08).
 - A turn of more than the limit is not in the tail, so the next turn sees it only as lines.
 - The cut of a long reply in the history has the note of a cut value, which tells the model to print a smaller part.
   That note does not fit a reply.
-- The client has no flag for `contextTokens` yet, and the session settings of the configuration pages do not have
-  it. A person can set a smaller `window` in the model entry of a provider file.
+- The flag `--context-tokens N` and the limit `contextTokens` of the configuration pages are built (2026-12-08). A
+  person can also set a smaller `window` in the model entry of a provider file.
 - Step 2 of the plan is built (2026-12-08): before a turn leaves the tail, the old outputs of the tail take a short
   form with a `zoom` reference, with no model call (`Tail.fold`, `Window.outputNote`;
   [CODE_HARNESS_CONTEXT.md](CODE_HARNESS_CONTEXT.md), 8.4). Step 3 is built (2026-12-08): `StrategyName.PrefixSummary`
-  keeps the same tail and one summary of the turns that leave it (`PrefixSummary`). Step 4 is built (2026-12-08): `search(query)` finds the messages of the session by their words
+  keeps the same tail and one summary of the turns that leave it (`PrefixSummary`). Since 2026-12-09 the chain of its
+  summaries never goes back. The table `chain` of the session file links each move that has a summary, and an update
+  follows these links before the moves of the limit of now. Each step of a turn projects with the limit of the update
+  of the turn. Also since 2026-12-09, each move has one outcome of a closed enum (`PrefixSummary.Outcome`). After
+  `PrefixSummary.MaxFailedCalls` failed calls for one input in one activation, the turns of the move leave with no
+  summary (`FailedCalls`). A stop and a spent budget are no failure. The field memory merges adjacent ranges with no
+  summary, and its notes take at most `PrefixSummary.NotesChars` ([CODE_HARNESS_CONTEXT.md](CODE_HARNESS_CONTEXT.md),
+  8.4). Step 4 is built (2026-12-08): `search(query)` finds the messages of the session by their words
   (`MemorySearch`).
 
 ## 8. Sessions
@@ -2133,7 +2164,10 @@ the variables of a command). A reopen gets the facts of its own runtime, not the
 journal shows what acted on each turn, and `/config` and the inspector show the same facts. The fields of the facts
 have no default values, because the JSON codec leaves out a field with its default value, and a later default
 would then change an old record. A journal of an older host has no facts. The kernel reads one fact: the limit
-of the unattended turns (`Limits.unattendedTurns`, 8.7). The entry before an
+of the unattended turns (`Limits.unattendedTurns`, 8.7). Since the review of 2026-12-09 (finding 7), the facts also
+hold the tokens of a request (`Limits.contextTokens`), and the activation of a work session reads each runtime limit
+from the facts (`RuntimeLimit.activated`). A journal of an older host has no such field, and it decodes with none:
+then the activation keeps the tokens of its runtime, and `/config` says that the facts do not hold them. The entry before an
 `Activated` says why the session came alive: nothing for a start, `Ended` for a reopen, and `TurnEnded(Crashed)` for a
 return after a crash in a turn. A crash with no open turn and a change of mode look alike, apart from the new
 configuration. Neither one cut any work.
@@ -2152,11 +2186,12 @@ configuration. Neither one cut any work.
 | Function | Needs | Meaning |
 |---|---|---|
 | `rlm[A: Data](task, inputs): A` | `Children^` | Runs a child inside the cell and gives its value. It is one effect of the parent, and the child has its own journal. A child that ends with no `submit` makes the call fail (5.1). |
-| `rlmBatched[A: Data](tasks): Vector[A]` | `Children^` | Runs several children at the same time inside the cell. Each task has its inputs, as the inputs of `rlm`. It is one effect of the parent, and each child has its own journal. |
+| `rlmBatched[A: Data](tasks): Vector[Either[String, A]]` | `Children^` | Runs several children at the same time inside the cell. Each task has its inputs, as the inputs of `rlm`. It gives one result for each task, in the order of the tasks: `Right` with the value of the child, or `Left` with the error of a child that failed. It is one effect of the parent, and each child has its own journal. |
 | `start(goal, scope, strategy): SessionRef` | `Sessions^` | Starts a session in the background. Its report comes back as an `Input` with `Source.Child`, and this starts a turn (8.6). |
 | `tell(session, message): Delivery` | `Sessions^` | `Send` to that session, with `Source.Controller` or `Source.Child`. It returns after the receiver commits (8.6). It gives `WaitsForPerson(turns, limit)` when the message waits for the person of the receiver (8.7), else `InTurn`. |
 | `observe(session, question): String` | `Sessions`, `Llm^` | A read-only `rlm` with the journal of that session as an input. It changes nothing in that session. |
 | `zoom(session, ref): String` | `Sessions` | Reads a part of a journal. |
+| `search(session, query): String` | `Sessions` | Finds the messages of a journal that hold each word of the query (2026-12-08). |
 | `list(): Vector[SessionCard]` | `Sessions` | The cards of the sessions. The catalog gives the deterministic part (10.2). |
 
 **The reserve** (step 2 of the RLM plan, 2026-12-07, a proposal for the review). `rlm` shares the budget of the
@@ -2167,7 +2202,9 @@ keeps the calls of its next steps. After each of its policy calls, it keeps the 
 child and a probe spend only the calls that are not kept (`Budget.spendShared`). So the cell of a child that finds no
 call fails, and the top session still tells the person what happened. A batch call checks first:
 `llmQueryBatched` and `rlmBatched` with more items than the shared calls that are left fail before their first call,
-and the error gives the number that is left. A batch that failed in its middle spent its calls for nothing. The
+and the error gives the number that is left. A batch that failed in its middle spent its calls for nothing. Since
+2026-12-08, the status of each step of the top session names the shared calls that are left after the call of the
+step, and the calls that it keeps (7, "The calls that are left"), so the model can size a batch before it sends it. The
 default of `HarnessLimits.modelCalls` goes from 60 to 200, so a cell can send about 150 parts of a large file to the
 model in one turn. The person can set a lower limit in the settings of the inspector (`Model calls per turn`), and
 the facts of each activation show the limit (8.1).
@@ -2183,16 +2220,43 @@ makes a tree of children (`SessionTree`), with these differences from a program 
 | Budget | The budget of the call | The budget of the turn of the call, shared calls only |
 | Policy calls | On the thread of the child (`PolicyRunner.Direct`) | Through the runner of the activation, so a hard stop cuts them (10.3) |
 | Stop | An interrupt of the thread of the call | The stop of the session also stops the cell of a child |
-| Journal | `HarnessEnv.journals` | `<root>/children/<session>.<child>.db` (`WorkRuntime.childPath`) |
+| Journal | `HarnessEnv.journals`, at the end of the child (`ChildJournals.atEnd`) | `<root>/children/<session>.<child>.db` (`WorkRuntime.childPath`), as the rows commit (`ChildFiles`) |
 | Exchanges | The sink of the call | The exchange file of the session, with the key `child` and the name of the child (`ExchangeFile.forChild`) |
 
 A child still has its own journal in memory while it runs, `Guard.allowAll` (it makes no call that a rule asks for),
 the window, and the model of its session. Children that write come later: they need a copy of the scope and a way to
 give their changes back to the session.
 
-`rlm` shares the budget of the parent and has a depth limit. `start` has no budget of its parent, and the new session
-knows only its goal: it has no view of the conversation of its parent. There is no third form of subagent. The
-`spawn(command)` of `Shell` is a job (10.3), and it stays.
+**The batch, the count, the journal and the depth of the children** (2026-12-08, the choices of the user after the
+review of the RLM plan). Four rules change:
+
+- **A failed child keeps the values of the others.** `rlmBatched` gives `Vector[Either[String, A]]`: one result for
+  each task, in the order of the tasks. A child that fails gives `Left` with the plain message of its error, for
+  example the last text of a child with no `submit`. Each other child runs and gives `Right` with its value, also a
+  child that starts after the failure (`eachInBatch`). Before, the first failed child made the call throw: the values
+  of the other children were lost, and the children that still ran kept their spend. The errors of the call stay
+  errors of the call: a closed budget, or more tasks than the shared calls that are left, throws before the first
+  child. An interrupt of the cell and an `Error` of a child also end the batch, as before. The type is `Either`,
+  because a model knows it, `Data` has a form for it, and a `Left` holds the text that the model reads.
+- **The calls that are left.** The status of each step of the top session names the shared calls that are left after
+  the call of the step, and the calls that it keeps (7, "The calls that are left").
+- **The journal of a child as it runs.** The sink of the journal of a child (`ChildJournals`) opens at the start of the
+  child, gets the masked rows of each commit inside the lock of the journal of the child, and gets the whole journal
+  at its end. A work session writes the rows of each commit to the file of the child (`ChildFiles`), in the format of
+  the journal of a session (`SessionFile`), with a flush for a row that `needsFlush` (4.1). So a stop of the JVM keeps
+  the rows that committed, and the file holds a prefix of the journal, in the order of `seq`. While the child runs,
+  the folder also holds the `-wal` and `-shm` files of SQLite, as the folder of the sessions does, so a reader takes
+  only the `.db` files. A failed write does not change the value of the child: the next commits write nothing, and the
+  end of the child writes the rest once more. A program call keeps the old rule: `HarnessEnv.journals` gets the
+  journal of a child at its end (`ChildJournals.atEnd`).
+- **The depth limit is 1.** `HarnessLimits.depth` is 1 by default, so a child has no `Children^`, and a call has no
+  grandchildren. The research of 2026-12-07 found mixed results for a deeper tree, and Codex and deepseek-harness also
+  use 1 (`CODE_HARNESS_DESIGN_SPACE.md`). A person can set a larger limit (`Child depth` in the settings of the
+  inspector).
+
+`rlm` shares the budget of the parent and has a depth limit, 1 by default. `start` has no budget of its parent, and
+the new session knows only its goal: it has no view of the conversation of its parent. There is no third form of
+subagent. The `spawn(command)` of `Shell` is a job (10.3), and it stays.
 
 ### 8.3 What the controller sees
 
@@ -2252,9 +2316,11 @@ final case class GoalAnswer(met: Boolean, reason: String, blocker: String, same:
 ```
 
 `turn` is the text of the last turn (`turnText`): its first message, the text and the code of each step, the output
-of each cell, and the outcome. A long text keeps its end, up to a budget. `lastBlocker` is the blocker of the last
-check, or an empty text. The worker sends the answer as `RecordGoalCheck(GoalCheck(...))`, and the kernel commits
-`GoalChecked`. A check that fails gives the answer "not met", with the error as the reason and as the blocker. The
+of each cell, each step whose reply did not parse (`A failed step:` and the text of `UnparsedNote.step`, 9), and the
+outcome. A long text keeps its end, up to `HarnessLimits.turnTextChars`: the budget, and at least two whole outputs
+of a cell (the review of 2026-12-09, finding 2; a fixed 12,000 characters before). `lastBlocker` is the blocker of
+the last check, or an empty text. The worker sends the answer as `RecordGoalCheck(GoalCheck(...))`, and the kernel
+commits `GoalChecked`. A check that fails gives the answer "not met", with the error as the reason and as the blocker. The
 blocker of the last failed check gives `same`. A check that comes after the end of its loop commits nothing.
 
 **The goal message.** After a `GoalChecked` with `met = false`, the kernel commits an `Input` from `Source.Harness`,
@@ -2559,7 +2625,10 @@ final case class Harness[I: Data, O: Data](
 
 `forward` makes a journal in memory and a REPL in a workspace fork. It sends an `Input` with the values of the input
 fields (5.1), runs `drive`, and reads the last `TurnEnded`. `Submitted` gives the output through `Data[O]`. `Replied`
-and `Exhausted` run the `finisher` leaf. This path needs no writer and no thread other than the cell thread.
+and `Exhausted` run the `finisher` leaf. This path needs no writer and no thread other than the cell thread. The
+finisher reads the steps of the call as one text (`Harness.transcript`) of `HarnessLimits.turnTextChars` characters. A
+longer text keeps its newest steps whole, after a note of the cut. Before the review of 2026-12-09 (finding 2), the cut
+kept the start, so a call with long outputs gave the finisher only its first steps.
 
 | Leaf | Where | What it decides |
 |---|---|---|
@@ -2616,10 +2685,14 @@ And these are proposals for the review:
 
 The proofs of phase 4 added these points, also for the review:
 
-- The window gives the output of the last cell as the observation, cut to half of the budget. An earlier step is a
-  message of the history with the input field `observation`, the output before that step cut to an eighth of the
-  budget, and the output fields `text` and `code`, each also cut to an eighth of the budget. The newest messages that
-  fit the rest of the budget stay, so the last step stays when the status is short.
+- The window gives the output of the last cell as the observation, its start and its end in half of the budget. An
+  earlier step is a message of the history with the input field `observation`, and the output fields `text` and
+  `code`. Each field has an eighth of the budget. The field `observation` holds the output before that step and the
+  messages that the step heard after the cell. The output keeps its start and its end, and the messages that the step
+  heard keep their start. The two are cut apart, and each keeps at least half of the field (the review of 2026-12-09,
+  finding 2: one cut of the two texts removed a message after a long output). The newest messages that fit the rest
+  of the budget stay, so the last step stays when the status is short. The doc of `HarnessLimits` gives each size as
+  a function of `budget` and `maxObservation`.
 - `recorded` takes the root of the copy, so the path of a file call in the journal is absolute and normal. A path
   rule of a guard needs that (5.5).
 - The journal keeps at most `HarnessLimits.maxObservation` characters of the output of a cell.
@@ -2715,8 +2788,9 @@ the error of a cell does, and the model tries again in the same turn. These rule
   step counts toward the step limit (4.1, 4.3). An empty reply is a parse error too, with an empty start.
 - **The start of the reply.** The start has at most 200 characters of the reply, with no white space at its two ends,
   and ` [cut]` after a cut. A cut keeps each surrogate pair whole (`textPrefix`), because the writer of a session file
-  refuses a surrogate with no pair. The journal masks the known secrets of the error and of the start (5.6). The
-  error text of a failed turn uses the same start.
+  refuses a surrogate with no pair. The harness masks the known secrets of the whole reply before the cut, so a cut
+  cannot keep a part of a secret that the mask does not find. The journal masks the error and the start again (5.6).
+  The error text of a failed turn uses the same start.
 - **What the next step sees.** The observation of the next step starts with the note of the failed step
   (`UnparsedNote`): `Your last reply did not follow the field format, so no cell ran. Write the next reply in the field
   format. The parse error: ...`, then `The start of the reply: ...` for a start that is not empty. The history shows
@@ -2724,8 +2798,17 @@ the error of a cell does, and the model tries again in the same turn. These rule
   `[This reply did not follow the field format, so no cell ran.]`, and no code. So the note is the output of the
   failed step, as the output of a cell is the output of its step, and a later step sees the note in its history. The
   messages that the failed step heard stay in its message. The notes of a new activation and of refused calls come
-  again at the next step, because no `Acted` came (6, 5.5). The memory log of the memory tree gets no message for a
-  failed step (7.1), and the window part of the open turn shows it.
+  again at the next step, because no `Acted` came (6, 5.5).
+- **The other readers of a failed step (2026-12-08).** The transcript of the finisher, the memory log (7.1) and the
+  text of a turn for the goal leaf (`turnText`, 8.5) show a failed step at its place, with the text of
+  `UnparsedNote.step`: the text of `UnparsedNote.placeholder`, `The parse error: ...` and `The start of the reply: ...`
+  for a start that is not empty. A reply that the provider cut has no line of the parse error, because the placeholder
+  names the cut. The memory log gives an `Unparsed` message, `The model wrote a failed step: ...`, and the text of a
+  turn gives `A failed step: ...`. Before, these three readers left the failed step out, so the finisher, the memory
+  and the goal leaf did not see it. The laws `Harness: the transcript of the finisher shows a step whose reply did not
+  parse, with its error and start`, `Memory log: a step whose reply did not parse gives one Unparsed message with the
+  error and the start` and `Goal leaf: turnText shows a step whose reply did not parse, with its error and the start
+  of the reply` hold the rule.
 - **The last step.** At the last step of a turn, a reply that does not parse ends the turn `Failed`, as before, with
   the message of the parse error and the start of the reply. The last step is the step after which `next` gives no
   call to the policy (`Moves.lastStep`): the step `steps` of a chat, which must answer, and the step `steps - 1` of a
@@ -2795,7 +2878,7 @@ open model of 27B parameters that sends its reasoning apart from its text:
   The finisher does not count. A policy call with a spent budget ends the turn `Failed`, and a query with a spent
   budget fails its cell.
 - The depth limit `HarnessLimits.depth` is 2. The top call has depth 0. A REPL at depth d has `Children^` only when d is
-  below the limit, so at the limit `rlm` does not compile.
+  below the limit, so at the limit `rlm` does not compile. Since 2026-12-08 the default is 1 (8.2).
 
 The proofs of phase 5 added these points, also for the review:
 
@@ -2803,7 +2886,8 @@ The proofs of phase 5 added these points, also for the review:
   harness adds that trace to the trace of the call after each cell, so an optimizer sees `subQuery` and the policy of
   a child. It works like `ContextPropagation.futureExecuted`.
 - After one failure, an item of a batch that did not start does not run, and an item that runs is not stopped. The
-  error gives the first failure in the order of the items.
+  error gives the first failure in the order of the items. Since 2026-12-08 this rule holds for `llmQueryBatched`
+  only: each child of `rlmBatched` runs, and a failed child gives its error in its place (8.2).
 - A child has the mode `env.mode.meet(Mode.closed)`, `Owner.Cell`, and its task has the source `User`, because the
   kernel has no source for a cell. The inputs of `rlm` go in the order of their names.
 - The structure is two nested pairs. The inner pair has no name, so the names of `policy` and `finisher` stay.
@@ -3175,9 +3259,11 @@ These points are proposals for the review:
   call of `Turn` that needs no capability (`HarnessManual`). The empty topic gives the list of the pages and their
   parts, a page (for example `memory`) gives the start of the page and the list of its parts, and a page and the title
   of a part (for example `sessions/Scopes`) gives that part. The model sees at most `HarnessLimits.maxObservation`
-  characters (4,000) of the output of a cell, so a longer text comes in pieces (`sessions/Scopes#2`), and the end of
-  each piece names the next one. In a live check of 2026-12-02, `manual("memory")` gave all of the page, and the
-  model saw only its first 4,000 characters. A law keeps each answer below the limit. The journal records each call as
+  characters (16,000 by default) of the output of a cell, so a longer text comes in pieces (`sessions/Scopes#2`), and
+  the end of each piece names the next one. The size of a piece comes from the limit of the session
+  (`HarnessManual.pieceChars`, the review of 2026-12-09, finding 13). In a live check of 2026-12-02,
+  `manual("memory")` gave all of the page, and the model saw only its first 4,000 characters. A law keeps each answer
+  below the limit, for each limit of a cell output. The journal records each call as
   a read-only operation. An audit of the pages against the code (2026-12-02)
   found 13 stale or false facts, which were fixed before the model read the pages.
 - Phase 2 of the manual (the request of 2026-12-02): a cell runs some commands of the client with `command(line)`, a
@@ -3208,7 +3294,8 @@ These points are proposals for the review:
     `Harness.policySignature`.
   - The view of the memory is the input field `memory`, and the history holds only the steps of the open turn.
   - Each message of the memory log starts with its speaker: `The person wrote:`, another sender (`Window.speaker`),
-    `The model ran a cell:` or `The model replied:`. The summary instructions keep who wrote each part. In session
+    `The model ran a cell:`, `The model wrote a failed step:` (9) or `The model replied:`. The summary instructions
+    keep who wrote each part. In session
     70e1947a (2026-11-11), the model read its own earlier reply in the memory as its instructions. A new text of a
     message gives new keys of the store, so an existing session builds its lines again one time.
   - The policy adapter moves the fields `task`, `apiReference` and `memory` to the end of the system message
@@ -3230,6 +3317,13 @@ These points are proposals for the review:
     request is the same (laws P6 and P7 in `PolicyPromptLaws`).
   - A live run with two turns after these changes: the endpoint reused 3,072 of 3,418 prompt tokens at the second step
     of a turn, and 3,072 of 3,443 at the first step of the next turn. Each instruction text came one time.
+  - Since 2026-12-09 the memory goes to the start of the first user message, and only `task` and `apiReference` go to
+    the end of the system message ([PROMPT_PARTS.md](PROMPT_PARTS.md), 4.4). The OpenAI endpoint of the live sessions
+    de4b77a3 and 0bac937d reused only a system message that it saw before, so the first step of each turn, with a new
+    memory, had no cached token. Now the system message is the same in each request of a session (law P7).
+  - The policy takes no demos (the review of 2026-12-09, finding 14). The chat adapter puts the demos before the
+    request, so the first user message would be a demo, and the memory would go into it. `PolicyAdapter.format`
+    gives a `ConfigurationError` for an invocation with demos, before a request goes out.
 - The job table belongs to the open session in the host, not to the activation, so a new activation keeps the jobs.
   `spawn` finds its `JobId` from its own open effect in the journal. `stopJob` is `StopJobs(One(job))`, and the table
   gives the end of a job with `report` to the host, which posts the message to the writer.

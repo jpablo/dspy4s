@@ -1,5 +1,6 @@
 package dspy4s.harness
 
+import dspy4s.harness.kernel.{CellOutcome, Entry}
 import zio.blocks.schema.json.Json
 
 import scala.util.Try
@@ -66,4 +67,40 @@ class TextCutLaws extends munit.FunSuite:
   test("Cut: the source of a compress call of the memory tree keeps each character whole") {
     val text = MemoryTree.compressSource("a" * (MemoryTree.MaxSource - 1) + pair + "b")
     assert(whole(text) && writable(text) && text.length <= MemoryTree.MaxSource, text.takeRight(10))
+  }
+
+  test(
+    "Cut: Window.ends keeps the start and the end within the limit, keeps each character whole, and counts the cut"
+  ) {
+    // The cut of an output in the history and of a part of a transcript (the review of 2026-12-09, finding 2).
+    val text = "start" + pair * 3_000 + "end"
+    val note = (n: Int) => s"[$n cut]"
+    for limit <- -1 to 125 do
+      val cut = Window.ends(text, limit, note)
+      assert(whole(cut) && writable(cut) && cut.length <= limit.max(0), s"$limit: $cut")
+    val cut = Window.ends(text, 200, note)
+    assert(cut.startsWith("start") && cut.endsWith("end"), cut)
+    val omitted = cut.linesIterator.mkString.replaceAll("[^0-9]", "").toInt
+    assertEquals(cut.length - note(omitted).length + omitted, text.length, cut)
+    assertEquals(Window.ends("small", 5, note), "small")
+    assertEquals(Window.ends("small", 3, note).length, 3)
+  }
+
+  test("Cut: Harness.transcript keeps the newest parts whole, after a note of the cut, within the limit") {
+    // Finding 2 of the review of 2026-12-09: the finisher read the start of the work, and lost its last steps.
+    val log = Support.logOf(
+      0L,
+      (0 until 6).map(n => Entry.Observed(s"FAKE-PART-$n " + "x" * 90 + s" END-$n", CellOutcome.Ok, Map.empty))*
+    )
+    val whole = Harness.transcript(log, 10_000)
+    assert(!whole.contains("oldest parts"), whole)
+    val text = Harness.transcript(log, 400)
+    assert(text.length <= 400, s"${text.length}: $text")
+    assert(text.startsWith(Harness.transcriptCut(4)), text)
+    assert(text.contains("FAKE-PART-5") && text.contains("FAKE-PART-4") && !text.contains("FAKE-PART-3"), text)
+    // No part fits 150 characters with the note, so the newest part keeps its start and its end.
+    val one = Harness.transcript(log, 150)
+    assert(one.length <= 150 && one.startsWith(Harness.transcriptCut(5)), one)
+    assert(one.endsWith("END-5"), one)
+    assert(one.contains("characters were cut from the middle"), one)
   }

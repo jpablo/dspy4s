@@ -15,8 +15,12 @@ import java.util.Locale
   *     level. The case of the title does not matter.
   *
   * The model sees at most `HarnessLimits.maxObservation` characters of the output of a cell. So a text that is longer
-  * than `PieceChars` comes in pieces, with a note at the end of each one, and `topic#n` gives the piece n. In a live
-  * check of 2026-12-02, `manual("memory")` gave all of the page, and the model saw only its first 4,000 characters.
+  * than `pieceChars` of that limit comes in pieces, with a note at the end of each one, and `topic#n` gives the piece
+  *   n. In a live check of 2026-12-02, `manual("memory")` gave all of the page, and the model saw only its first 4,000
+  *      characters. The default limit is 16,000 characters since 2026-12-08, so most parts come in one piece. The size
+  *      of a piece comes from the limit of the session (the review of 2026-12-09, finding 13): before, it came from the
+  *      default limits, so a session with a limit of 4,000 characters got pieces of 15,600 characters, and the preview
+  *      hid their middle.
   *
   * The pages use the snippets of mkdocs: a line `--8<-- "path:name"` includes the part `name` of a file of cells, the
   * lines between `// --8<-- [start:name]` and `// --8<-- [end:name]`. HarnessManual puts those lines in place of the
@@ -40,10 +44,19 @@ object HarnessManual:
     "inspector"
   )
 
-  /** The most characters of one answer, with its note: the default output limit of a cell, less room for the notes that
-    * the host adds after the output.
+  /** The room in the output of a cell for the notes that the host adds after a piece. */
+  val NotesRoom: Int = 400
+
+  /** The fewest characters of a piece. A smaller piece leaves too little room for text next to the note of the piece.
+    * So with a limit of a cell output below 900 characters (`MinPieceChars` and `NotesRoom`), the preview cuts a piece,
+    * and the note of the preview shows the cut.
     */
-  val PieceChars: Int = HarnessLimits().maxObservation - 400
+  val MinPieceChars: Int = 500
+
+  /** The most characters of one answer, with its note, for a session whose cell output has at most `maxObservation`
+    * characters: that limit less `NotesRoom`, and at least `MinPieceChars`.
+    */
+  def pieceChars(maxObservation: Int): Int = (maxObservation - NotesRoom).max(MinPieceChars)
 
   /** The pages of the resources, with each include resolved. A page that is not in the resources is not in the list. */
   lazy val pages: Vector[Page] = Names.flatMap { name =>
@@ -54,8 +67,10 @@ object HarnessManual:
     }
   }
 
-  /** The text of `topic`, or of its piece `topic#n`, or an error that names the topics. */
-  def read(topic: String): Either[String, String] =
+  /** The text of `topic`, or of its piece `topic#n`, or an error that names the topics. A piece has at most
+    * `pieceChars` characters, with its note (`HarnessManual.pieceChars` of the limit of the session).
+    */
+  def read(topic: String, pieceChars: Int): Either[String, String] =
     val trimmed       = topic.trim
     val (base, piece) = trimmed.lastIndexOf('#') match
       case -1 => (trimmed, Some(1))
@@ -63,7 +78,7 @@ object HarnessManual:
     for
       n     <- piece.toRight(s"The topic $trimmed has no piece number after #. manual() gives the topics.")
       text  <- whole(base)
-      found <- pieceOf(base, text, n)
+      found <- pieceOf(base, text, n, pieceChars)
     yield found
 
   /** All of the text of the topic `base`, before the cut into pieces. */
@@ -89,23 +104,23 @@ object HarnessManual:
     val parts = titles(page.text).map(title => s"  ${page.name}/$title")
     (start +: s"The parts of this page. manual(\"${page.name}/<title>\") gives one part:" +: parts).mkString("\n")
 
-  /** The piece `n` of `text`, the text of the topic `base`: all of it when it fits `PieceChars`, else a piece of whole
+  /** The piece `n` of `text`, the text of the topic `base`: all of it when it fits `pieceChars`, else a piece of whole
     * lines with a note that gives its number and the next piece.
     */
-  private def pieceOf(base: String, text: String, n: Int): Either[String, String] =
-    val all = pieces(text)
+  private def pieceOf(base: String, text: String, n: Int, pieceChars: Int): Either[String, String] =
+    val all = pieces(text, pieceChars)
     if n < 1 || n > all.size then Left(s"The topic $base has ${all.size} pieces, from $base#1 to $base#${all.size}.")
     else if all.size == 1 then Right(all.head)
     else
       val next = if n < all.size then s" manual(\"$base#${n + 1}\") gives the next piece." else " It is the last piece."
       Right(s"${all(n - 1)}\n[Piece $n of ${all.size} of $base.$next]")
 
-  /** `text` in pieces of whole lines, each one with at most `PieceChars` characters less room for the note. A line that
+  /** `text` in pieces of whole lines, each one with at most `pieceChars` characters less room for the note. A line that
     * is longer than that gets cut into more pieces.
     */
-  private def pieces(text: String): Vector[String] =
-    val room = PieceChars - 120
-    if text.length <= PieceChars then Vector(text)
+  private def pieces(text: String, pieceChars: Int): Vector[String] =
+    val room = pieceChars - 120
+    if text.length <= pieceChars then Vector(text)
     else
       val lines = text.linesIterator.flatMap(line => if line.length <= room then Iterator(line) else line.grouped(room))
       lines

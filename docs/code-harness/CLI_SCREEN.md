@@ -489,9 +489,11 @@ was not taken.
 2. **The effort in the request (harness).**
    - `HarnessEffects.callPolicy` gives `config.model.options` of the state of the journal to the call to the policy,
      as the options of the call. So a change applies at the next call to the policy.
-   - Only the call to the policy. The summaries of the memory keep `DSPY_SUMMARY_OPTIONS`, and `llmQuery` keeps its own
-     options. Since 2026-11-15, a model with native reasoning and no `DSPY_SUMMARY_OPTIONS` sends the effort `none` in
-     each summary (CODE_HARNESS_DESIGN.md, 7.1).
+   - The call to the policy, the goal check and each `llmQuery` of a cell, also of a child of `rlm`. A query reads the
+     options at the time of the query (`LeafLlm`). A review of 2026-12-03 found an `llmQuery` with no
+     `reasoning_effort` in a session at the effort `high`, and since 2026-12-08 a query has the options of the session.
+     The summaries of the memory keep `DSPY_SUMMARY_OPTIONS`. Since 2026-11-15, a model with native reasoning and no
+     `DSPY_SUMMARY_OPTIONS` sends the effort `none` in each summary (CODE_HARNESS_DESIGN.md, 7.1).
 3. **The facts of the model (CLI).**
    - At the start, a daemon thread reads `GET <OPENAI_BASE_URL>/models`, with a timeout of 5 s. It takes the entry
      whose id is `DSPY_MODEL`, or ends with `/` and `DSPY_MODEL`.
@@ -674,6 +676,11 @@ The width:
   the rows of the live block. A row in the history keeps the width of the time of its print.
 - No row is wider than the width, apart from a line of a code block. A word that is wider than the width breaks at the
   width, and no character goes away. The width counts columns, so a wide character counts 2 (`WCWidth` of JLine).
+- The text of a command, for example of `/providers add`, is plain text and not Markdown. The loop breaks each line of
+  it at spaces at the width of the console (`wrapText`) before the print, and the spaces of a break go. The first row
+  keeps the indent of its line. A word that is wider than the width breaks at the width. Before 2026-12-08, the
+  terminal broke such a text in the middle of a word. The plain console and the script mode have no width, so their
+  texts do not change.
 
 The safety: only the renderer adds escape sequences (10.6). The parser reads the text of the model as it is, and the
 spec decodes a character reference, so `&#27;` gives an ESC in the tree. So the renderer cleans each text of the tree

@@ -171,14 +171,17 @@ final class FakeSessions extends Sessions:
 
   def observe(session: SessionRef, question: String)(using Llm): String = s"the answer of ${session.id} to $question"
   def zoom(session   : SessionRef, ref     : String): String            = s"the part $ref of ${session.id}"
+  def search(session : SessionRef, query   : String): String            = s"the hits of [$query] in ${session.id}"
 
-/** The children of a test: each child submits the JSON that `result` gives for its task, by default a text. */
+/** The children of a test: each child submits the JSON that `result` gives for its task, by default a text. In a batch,
+  * a child whose JSON does not decode gives the error of the decode in its place.
+  */
 final class FakeChildren(result: String => Json = task => Json.String(s"the result of $task")) extends Children:
   def rlm[A: Data](task: String, inputs: Map[String, String]): A =
     summon[Data[A]].decode(result(task), "rlm").fold(e => throw e, identity)
 
-  def rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[A] =
-    tasks.map((task, inputs) => rlm[A](task, inputs))
+  def rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[Either[String, A]] =
+    tasks.map((task, _) => summon[Data[A]].decode(result(task), "rlmBatched").left.map(_.getMessage))
 
 /** The laws of the REPL: the givens of the modes, the preamble from a shape, submit, and the protections of Phase 0. */
 class ScalaReplLaws extends munit.FunSuite:

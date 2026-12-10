@@ -158,6 +158,13 @@ final case class ActivationSettings(
   *   the turns in a row that no message of the person starts (8.7). At the limit, a message of another session, the
   *   harness or a job waits for the person. None means an activation of an older host, which held such a message after
   *   `SessionState.UnattendedTurns` (8) turns.
+  * @param contextTokens
+  *   the most tokens of a policy request of a work session (`HarnessLimits.contextTokens`), which give the limit of the
+  *   tail. 0 gives no tail. None means an activation of a host before the review of 2026-12-09 (finding 7): the facts
+  *   of that host had no such field, and the tail used the limit of the runtime of the host. So an activation with None
+  *   uses the limit of the runtime (`RuntimeLimit.activated` of harness-host), and the text of the limits says that the
+  *   facts do not hold it (`limitLines`). A journal of an older host has no field `contextTokens`, and it decodes with
+  *   None.
   */
 final case class Limits(
     cellMillis      : Long,
@@ -171,7 +178,8 @@ final case class Limits(
     summaryCalls    : Int,
     batch           : Int,
     depth           : Int,
-    unattendedTurns : Option[TurnLimit]
+    unattendedTurns : Option[TurnLimit],
+    contextTokens   : Option[Int]
 ) derives Schema, CanEqual
 
 /** The limit of the turns in a row that no message of the person starts (8.7). `AtMost(n)` holds a message of another

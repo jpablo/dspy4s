@@ -1,6 +1,9 @@
 package dspy4s.harness
 
-import dspy4s.core.contracts.{DynamicValues, History}
+import dspy4s.core.contracts.{
+  ContextWindowExceededError, DspyError, DynamicValues, History, LmErrorDetails, LmInvalidRequestError,
+  LmRateLimitError, LmTransportError, RuntimeError
+}
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.harness.guest.{Access, Mode, StrategyName}
 import dspy4s.harness.kernel.*
@@ -90,12 +93,293 @@ class HarnessLaws extends FunSuite:
         journal.collectFirst { case Logged(_, _, Entry.Input(_, text, _, _)) => text }.getOrElse(fail("no input"))
       val system = model.requests.head.messages.find(_.role == dspy4s.lm.contracts.MessageRole.System)
         .flatMap(_.text).getOrElse("")
-      // The fixed fields come after `FixedHeader`, at the end of the system message (PROMPT_PARTS.md, 4.4).
+      // The fields of the session come after `FixedHeader`, at the end of the system message (PROMPT_PARTS.md, 4.4).
       val fixed = system.split(java.util.regex.Pattern.quote(PolicyAdapter.FixedHeader), 2).lift(1).getOrElse("")
       val task  = fixed.split("\\[\\[ ## task ## \\]\\]\n", 2).lift(1).map(_.split("\n\n\\[\\[ ## apiReference", 2).head)
       assertEquals(task, Some(input))
       assert(input.startsWith(Harness.instructions(signature)) && input.endsWith("Give the result with submit."), input)
     }
+  }
+
+  // Findings 5 and 6 of the review of 2026-12-09 (CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
+
+  /** The text of `request` with no note of the calls that are left (8.2, `CallsLeft`). The note of a call again has one
+    * call fewer, and the rest of the text is the context that the call sends.
+    */
+  private def contextOf(request: dspy4s.lm.contracts.LmRequest): String =
+    StreamLm.textOf(request).replaceAll("The budget of [^\n]*? for the next steps of this session\\.", "FAKE-CALLS")
+
+  /** The pairs of requests in a row of `model` that send the same context (`contextOf`). */
+  private def sameAgain(model: RequestLm): Int =
+    val sent = model.requests.asScala.toVector.map(contextOf)
+    sent.zip(sent.drop(1)).count(_ == _)
+
+  /** A store with the value `value` for each model, which counts its writes and keeps none. */
+  private final class OneValue(stored: Option[TokenEstimate]) extends EstimateStore:
+    val writes                                         = java.util.concurrent.atomic.AtomicInteger(0)
+    def get(model: String): Option[TokenEstimate]      = stored
+    def put(model: String, value: TokenEstimate): Unit = writes.incrementAndGet(): Unit
+
+  /** `body` with new effects with `model` and `estimate`, on a chat session of the model `fake-model` with one turn
+    * that ended for each text of `ended`, at the first step of a new turn. The strategy is `strategy` of the tail of
+    * `estimate`: the window with that tail by default, as in a work session (CODE_HARNESS_CONTEXT.md, 8.1, rules 1 and
+    * 8). The rule of an overflow is `OverflowRule.Learn`. The budget has 10 calls. The body gets the result of one
+    * `callPolicy`, the budget and the log of the journal after the call.
+    */
+  private def withTail[A](
+      model   : RequestLm,
+      estimate: SessionEstimate,
+      ended   : Vector[String],
+      strategy: (() => TailLimit) => ContextStrategy = tail => Window.withTail(tail)
+  )(
+      body: (Either[String | UnparsedReply, PolicyReply], Budget, Vector[Logged]) => A
+  ): A =
+    val journal = Support.journal()
+    val config  = Support.config(TurnKind.Chat)
+    assert(journal.run(Command.Activate(Support.versions, config), Source.Harness).isRight)
+    ended.zipWithIndex.foreach { (text, i) =>
+      val reply = s"FAKE-REPLY-$i"
+      assert(journal.run(Command.Send(RequestId(s"m$i"), text, Map.empty), Source.User).isRight)
+      val turn = journal.commitEntries(
+        Entry.StepStarted(0),
+        Entry.Acted("", reply, None),
+        Entry.TurnEnded(TurnOutcome.Replied(reply))
+      )
+      assert(turn.isRight, turn)
+    }
+    assert(journal.run(Command.Send(RequestId("now"), "FAKE-NOW", Map.empty), Source.User).isRight)
+    assert(journal.commitEntries(Entry.StepStarted(0)).isRight)
+    val limits = HarnessLimits()
+    val budget = Budget(10)
+    val zooms  = ZoomSource()
+    val none   = Mode(Access.None, Access.None, Access.None, Access.None, Access.None, Access.None, Access.None)
+    val leaf   = Signature.derived[PolicyInput[String], PolicyStep]("policy", Harness.policyInstructions)
+    val tail   = strategy(() => estimate.tail(config.model.fullName, limits, None, 0))
+    withModel(model) {
+      val effects = HarnessEffects(
+        _ => "FAKE-TASK",
+        ApiText.of(none),
+        Predict(leaf, name = Some("policy")),
+        Strategies.only(tail),
+        journal,
+        () =>
+          ScalaRepl(
+            none,
+            Bindings(JournalTurn(journal, () => 0L, HarnessManual.pieceChars(HarnessLimits().maxObservation), zooms))
+          ),
+        Recorder(journal),
+        SnapshotStore(),
+        limits,
+        () => budget,
+        None,
+        OverflowRule.Learn(estimate),
+        PolicyRunner.Direct,
+        zooms
+      )
+      try
+        val result = effects.callPolicy(mustAnswer = false)
+        body(result, budget, journal.log)
+      finally effects.close()
+    }
+
+  /** True when `result` is an error that contains `text`. */
+  private def failedWith(result: Either[String | UnparsedReply, PolicyReply], text: String): Boolean =
+    result match
+      case Left(error: String) => error.contains(text)
+      case _                   => false
+
+  /** Two short turns that ended: each smaller tail of an overflow still holds both. */
+  private def shortTurns: Vector[String] = Vector("FAKE-SHORT-ONE " * 20, "FAKE-SHORT-TWO " * 20)
+
+  /** An overflow error with the counts of a window of 90,000 tokens. */
+  private def counted: String =
+    "This model's maximum context length is 90000 tokens. However, you requested 95000 tokens."
+
+  /** 40 turns of 4,500 characters: they fill the tail of the start estimate, and the window of `counted` keeps about 23
+    * of them. So a call again after `counted` has a smaller request.
+    */
+  private def longTurns: Vector[String] = (0 until 40).toVector.map(i => s"FAKE-TURN-$i: " + ("x" * 4_500))
+
+  test("Harness: after an overflow, the call again sends a smaller request when the smaller tail drops ended turns") {
+    // The rule that the fix of finding 5 keeps: a call again goes out when its request is smaller. The model refuses
+    // each request that holds the oldest turn. The error comes before the cell of the step, so no cell runs again.
+    val model = RequestLm(
+      text => if text.contains("FAKE-TURN-0:") then Left(counted) else Right(policy("FAKE-DONE", None)),
+      failure = message => ContextWindowExceededError(message)
+    )
+    withTail(model, SessionEstimate(EstimateStore.none), longTurns) { (result, budget, _) =>
+      assert(result.isRight, result.toString)
+      val sent = model.requests.asScala.toVector.map(StreamLm.textOf)
+      assertEquals(sent.size, 2)
+      assert(sent(1).length < sent(0).length, s"the call again sent ${sent(1).length} of ${sent(0).length} characters")
+      assertEquals(budget.spent, 2)
+    }
+  }
+
+  test(
+    "Harness: a second overflow ends the step with no third call, and an error that is no overflow makes no call again"
+  ) {
+    // CODE_HARNESS_CONTEXT.md, 8.1, rule 8. The call again of `longTurns` has a smaller request, and the window refuses
+    // it too, with smaller counts. The estimate learns from the second error as well.
+    val second = "This model's maximum context length is 80000 tokens. However, you requested 85000 tokens."
+    val twice  = RequestLm(
+      text => Left(if text.contains("FAKE-TURN-0:") then counted else second),
+      failure = message => ContextWindowExceededError(message)
+    )
+    val estimate = SessionEstimate(EstimateStore.none)
+    withTail(twice, estimate, longTurns) { (result, budget, _) =>
+      assertEquals(result, Left(second))
+      assertEquals(twice.requests.size, 2)
+      assertEquals(budget.spent, 2)
+      assertEquals(estimate.of("fake-model").window, Some(80_000L))
+    }
+    // Another error makes no call again, also when a call again would have a smaller request.
+    Vector[String => DspyError](
+      message => RuntimeError("request", message),
+      message => LmTransportError(message),
+      message => LmInvalidRequestError(message, LmErrorDetails(status = Some(400)))
+    ).foreach { failure =>
+      RuntimeEnvironment.resetForTests()
+      val other = RequestLm(_ => Left("connection refused"), failure = failure)
+      withTail(other, SessionEstimate(EstimateStore.none), longTurns) { (result, budget, _) =>
+        assertEquals(result, Left("connection refused"))
+        assertEquals((other.requests.size, budget.spent), (1, 1))
+      }
+    }
+  }
+
+  /** The window with the tail `tail`, whose update reads the build 7 of the memory (7.2, choice 3). */
+  private def readingWindow(tail: () => TailLimit): ContextStrategy =
+    val inner = Window.withTail(tail)
+    new ContextStrategy:
+      type D = Unit
+      val name: StrategyName                                                                   = StrategyName.Window
+      def empty: Unit                                                                          = ()
+      def update(journal: Vector[Logged], d: Unit)(using dspy4s.core.contracts.RuntimeContext) = Right(())
+      def project(journal: Vector[Logged], d: Unit, budget: Int): Projection                   =
+        inner.project(journal, inner.empty, budget)
+      override def reads: Vector[(DerivationName, Long)] = Vector(DerivationName.Memory -> 7L)
+
+  test(
+    "Harness: the journal has a read of the update for each request that goes out, and none for a call again that does not"
+  ) {
+    // The effects commit the reads of an update when they send its request (P2 of the core tenets). A call again whose
+    // request is not smaller does not go out, so its update leaves no read.
+    def reads(log: Vector[Logged]): Int = log.count { case Logged(_, _, _: Entry.DerivedRead) => true; case _ => false }
+    val refused                         = RequestLm(_ => Left(counted), failure = message => ContextWindowExceededError(message))
+    withTail(refused, SessionEstimate(EstimateStore.none), shortTurns, readingWindow) { (result, _, log) =>
+      assert(failedWith(result, HarnessEffects.NotSmaller), result.toString)
+      assertEquals((refused.requests.size, reads(log)), (1, 1))
+    }
+    RuntimeEnvironment.resetForTests()
+    val smaller = RequestLm(
+      text => if text.contains("FAKE-TURN-0:") then Left(counted) else Right(policy("FAKE-DONE", None)),
+      failure = message => ContextWindowExceededError(message)
+    )
+    withTail(smaller, SessionEstimate(EstimateStore.none), longTurns, readingWindow) { (result, _, log) =>
+      assert(result.isRight, result.toString)
+      assertEquals((smaller.requests.size, reads(log)), (2, 2))
+    }
+  }
+
+  // Finding 5. The new limit of the tail scales the old limit, not the tail that the request sent. So the ended turns
+  // can fit the smaller tail too, and a call again sends the same context and spends one more call for the same error.
+  // At the floor of the estimate, an overflow with no counts changes nothing at all.
+  Vector(
+    ("with counts", counted, false),
+    ("with no counts", "OpenAI HTTP 400: the request is too long for the context window", false),
+    ("at the floor of the estimate", "the context window of the model is full", true)
+  ).foreach { (name, text, atFloor) =>
+    test(s"Harness: an overflow whose smaller tail holds each ended turn gives the error with one call: $name") {
+      val stored = Option.when(atFloor)(
+        TokenEstimate.stored(TokenEstimate.Min, None, TokenEstimate.MinPart).fold(error => fail(error), identity)
+      )
+      val refused = RequestLm(_ => Left(text), failure = message => ContextWindowExceededError(message))
+      withTail(refused, SessionEstimate(OneValue(stored)), shortTurns) { (result, budget, _) =>
+        assertEquals(
+          sameAgain(refused),
+          0,
+          s"the effects sent the refused context again, in ${refused.requests.size} requests"
+        )
+        assertEquals(refused.requests.size, 1)
+        assertEquals(budget.spent, 1)
+        assertEquals(result, Left(s"$text (The harness made no call again: ${HarnessEffects.NotSmaller}.)"))
+      }
+    }
+  }
+
+  test("Harness: an overflow of a program call gives the error at once, with one request, as its window has no tail") {
+    // Finding 5. A program call has the plain window, so no strategy reads the estimate, and a call again sends the
+    // same context and spends one more call of the budget.
+    val overflow = "This model's maximum context length is 1000 tokens. However, you requested 9000 tokens."
+    val model    = RequestLm(_ => Left(overflow), failure = message => ContextWindowExceededError(message))
+    call(model) { (_, result, journal) =>
+      assert(result.isLeft, result.toString)
+      assertEquals(
+        model.requests.size,
+        1,
+        s"the step sent ${model.requests.size} requests, with ${sameAgain(model)} the same as the request before"
+      )
+      val failed = ended(journal).collect { case TurnOutcome.Failed(error) => error }
+      assertEquals(failed, Vector(s"$overflow (The harness made no call again: ${HarnessEffects.NoTail}.)"))
+    }
+  }
+
+  test("Harness: a rate limit error with the words too many tokens is no overflow: the estimate stays, no call again") {
+    // Finding 6. OpenAI gives "Too many tokens" with the status 429 for a limit of tokens for each minute. The error is
+    // an LmRateLimitError, and the request was not too long for the window of the model.
+    val text  = "OpenAI HTTP 429: Too many tokens, please wait before trying again."
+    val model = RequestLm(
+      _ => Left(text),
+      failure = message => LmRateLimitError(message, LmErrorDetails(status = Some(429)))
+    )
+    val store    = OneValue(None)
+    val estimate = SessionEstimate(store)
+    withTail(model, estimate, shortTurns) { (result, budget, _) =>
+      assertEquals(estimate.of("fake-model"), TokenEstimate.start(), "the rate limit changed the estimate")
+      assertEquals(store.writes.get, 0)
+      assertEquals(model.requests.size, 1, "the rate limit made a call again at once")
+      assertEquals(budget.spent, 1)
+      assert(failedWith(result, "Too many tokens"), result.toString)
+    }
+  }
+
+  test(
+    "Harness: an invalid request error with the Gemini overflow text is an overflow, and its counts give the window"
+  ) {
+    // Finding 6. The text of Gemini has none of the words of the other providers, and its counts are in parentheses.
+    val text =
+      "OpenAI HTTP 400: The input token count (1200000) exceeds the maximum number of tokens allowed (1048576)."
+    val model = RequestLm(
+      _ => Left(text),
+      failure = message => LmInvalidRequestError(message, LmErrorDetails(status = Some(400)))
+    )
+    val estimate = SessionEstimate(EstimateStore.none)
+    withTail(model, estimate, shortTurns) { (result, _, _) =>
+      assert(failedWith(result, "input token count"), result.toString)
+      assertEquals(estimate.of("fake-model").window, Some(1_048_576L))
+    }
+  }
+
+  test("Harness: an overflow text of a provider is an overflow also when the default locale is tr-TR") {
+    // Finding 6. In the Turkish locale, the lower case of "I" is a dotless i, so "Input" does not match "input".
+    val text  = "OpenAI HTTP 400: Input is too long for requested model."
+    val model = RequestLm(
+      _ => Left(text),
+      failure = message => LmInvalidRequestError(message, LmErrorDetails(status = Some(400)))
+    )
+    val estimate = SessionEstimate(EstimateStore.none)
+    val before   = java.util.Locale.getDefault
+    try
+      java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"))
+      withTail(model, estimate, shortTurns) { (result, _, _) =>
+        assert(failedWith(result, "Input is too long"), result.toString)
+        assert(
+          estimate.of("fake-model").storedDiffers(TokenEstimate.start()),
+          s"the overflow did not change the estimate: ${estimate.of("fake-model")}"
+        )
+      }
+    finally java.util.Locale.setDefault(before)
   }
 
   test("Harness: the output is in RawPrediction.values, where a metric reads it") {
@@ -122,6 +406,23 @@ class HarnessLaws extends FunSuite:
     assert(text.contains(CellOutcome.CompileError(Vector.empty).words), text)
     assert(text.contains(error), text)
     assert(!text.contains("CompileError"), text)
+  }
+
+  test("Harness: the transcript of the finisher shows a step whose reply did not parse, with its error and start") {
+    val log = Support.logOf(
+      1000L,
+      Entry.Acted("", "FAKE-LOOK", Some("println(1)")),
+      Entry.Observed("1", CellOutcome.Ok, Map.empty),
+      Entry.Unparsed("FAKE-PARSE-ERROR", "FAKE-START"),
+      Entry.Acted("", "FAKE-AFTER", None)
+    )
+    val text = Harness.transcript(log, 10_000)
+    assert(text.contains(UnparsedNote.placeholder("FAKE-PARSE-ERROR")), text)
+    assert(text.contains("The parse error: FAKE-PARSE-ERROR"), text)
+    assert(text.contains("The start of the reply: FAKE-START"), text)
+    // The failed step comes in its place, between the output before it and the step after it.
+    assert(text.indexOf("Output (") < text.indexOf("FAKE-PARSE-ERROR"), text)
+    assert(text.indexOf("FAKE-PARSE-ERROR") < text.indexOf("FAKE-AFTER"), text)
   }
 
   test("Harness: a reply with no code runs the finisher") {
@@ -364,6 +665,41 @@ class HarnessLaws extends FunSuite:
     call(model, steps = 1) { (_, result, journal) =>
       assertEquals(result, Right(Answer("1")))
       assertEquals(ended(journal), Vector(TurnOutcome.Exhausted))
+    }
+  }
+
+  test("Harness: with the default limits, the finisher of 10 steps with long outputs sees the last step") {
+    // Finding 2 of the review of 2026-12-09. The transcript of the finisher kept the first `budget` (40,000)
+    // characters, a size for outputs of 4,000 characters. With outputs of 15,000 characters (within the default limit
+    // of a cell output), the finisher saw only the first three steps, and not the last step of the work.
+    val limits = HarnessLimits()
+    // The end mark of an output is in two parts in the code, so only the output holds it.
+    def look(k: Int): String = policy(s"look $k", Some(s"""println("y" * 15000 + " FAKE-END-" + "$k")"""))
+    val model                = ScriptLm(((0 until 10).map(look) :+ answer("42"))*)
+    call(model, steps = 10, maxObservation = limits.maxObservation) { (_, result, journal) =>
+      assertEquals(result, Right(Answer("42")))
+      assertEquals(ended(journal), Vector(TurnOutcome.Exhausted))
+      val finish = prompt(model, 10)
+      assert(finish.contains(Harness.finisherInstructions), finish.take(500))
+      assert(finish.contains("look 9"), "the finisher did not see the text of the last step")
+      assert(finish.contains("FAKE-END-9"), "the finisher did not see the end of the output of the last step")
+    }
+  }
+
+  test("Harness: manual gives pieces that fit the cell output of the call, so the model sees each piece whole") {
+    // Finding 13 of the review of 2026-12-09. The size of a piece came from the default limits (16,000 less 400), not
+    // from the limits of the call. So a call with a cell output of 4,000 characters got a piece of about 11,700
+    // characters, and the preview of the output hid its middle.
+    val topic = "inspector/The pages"
+    val model = ScriptLm(policy("read", Some(s"""println(manual("$topic"))""")), policy("done", Some("submit(\"x\")")))
+    call(model, maxObservation = 4_000) { (_, result, journal) =>
+      assertEquals(result, Right(Answer("x")))
+      val output =
+        journal.collectFirst { case Logged(_, _, Entry.Observed(text, _, _)) => text }.getOrElse(fail("no output"))
+      val cut = output.linesIterator.find(_.contains("characters were cut from the middle"))
+      assert(cut.isEmpty, s"the preview cut the piece of ${output.length} characters: ${cut.mkString}")
+      assert(output.length <= 4_000, output.length.toString)
+      assert(output.contains(s"""manual("$topic#2") gives the next piece."""), output.takeRight(300))
     }
   }
 
@@ -883,6 +1219,21 @@ class HarnessLaws extends FunSuite:
     }
   }
 
+  test("Harness: the start of a reply that did not parse keeps no part of a secret that crosses the cut (9)") {
+    // The mask comes before the cut, so the cut cannot leave a part of the secret that the mask does not find.
+    val secret = "fake-secret-across-the-cut-4321"
+    val reply  = ("a" * 190) + secret + " and more.\n\n```scala\nval a = 1\n```\n\n```scala\nval b = 2\n```"
+    val model  = ThinkingLm("a native fake thought", reply, thinking("compute", Some("submit(\"42\")")))
+    call(model, secrets = Secrets(Map("FAKE_KEY" -> secret))) { (_, result, journal) =>
+      assertEquals(result, Right(Answer("42")), journal.mkString("\n"))
+      val starts = journal.collect { case Logged(_, _, Entry.Unparsed(_, s)) => s }
+      assertEquals(starts.size, 1, journal.mkString("\n"))
+      assert(starts.head.startsWith("a" * 190), starts.head)
+      assert(starts.head.endsWith(" [cut]"), starts.head)
+      assert(!starts.head.contains(secret.take(4)), starts.head)
+    }
+  }
+
   test("Harness: the start of a reply that did not parse has no white space at its ends, and at most 200 characters") {
     val long = ("a" * 300) + "\n\n```scala\nval a = 1\n```\n\n```scala\nval b = 2\n```"
     for (reply, start) <- Vector(long -> (("a" * 200) + " [cut]"), s" \n$twoCells\n\t" -> twoCells) do
@@ -912,20 +1263,30 @@ class HarnessLaws extends FunSuite:
         Predict(leaf, name = Some("policy")),
         Strategies.only(Window),
         journal,
-        () => ScalaRepl(none, Bindings(JournalTurn(journal, () => 0L, zooms))),
+        () =>
+          ScalaRepl(
+            none,
+            Bindings(JournalTurn(journal, () => 0L, HarnessManual.pieceChars(HarnessLimits().maxObservation), zooms))
+          ),
         Recorder(journal),
         SnapshotStore(),
         limits,
         () => Budget(5),
         None,
+        OverflowRule.NoRetry,
         PolicyRunner.Direct,
         zooms,
         progress
       )
       try
+        // The size is the size of the view that the model gets: the projection, and the calls note of a step of the
+        // top session at the end of its status (8.2, `CallsLeft`).
+        val state = journal.state
+        val kept  = HarnessEffects.stepsAfter(state.config.kind, state.config.steps, state.position)
+        val note  = CallsLeft(Budget(5).leftAfterStep(kept), kept, "this program call").render
         assert(effects.callPolicy(mustAnswer = false).isRight)
-        val size = Window.project(journal.log, (), limits.budget).size
-        assert(size > 0)
+        val size = Window.project(journal.log, (), limits.budget).size + 1 + note.length
+        assert(size > note.length)
         assertEquals(seen.asScala.toVector, Vector((size, 12_345)))
       finally effects.close()
     }
@@ -959,12 +1320,17 @@ class HarnessLaws extends FunSuite:
         Predict(leaf, name = Some("policy")),
         Strategies.only(counting),
         journal,
-        () => ScalaRepl(none, Bindings(JournalTurn(journal, () => 0L, zooms))),
+        () =>
+          ScalaRepl(
+            none,
+            Bindings(JournalTurn(journal, () => 0L, HarnessManual.pieceChars(HarnessLimits().maxObservation), zooms))
+          ),
         Recorder(journal),
         SnapshotStore(),
         HarnessLimits(),
         () => Budget(5),
         None,
+        OverflowRule.NoRetry,
         PolicyRunner.Direct,
         zooms
       )
@@ -1017,12 +1383,17 @@ class HarnessLaws extends FunSuite:
         Predict(leaf, name = Some("policy")),
         Strategies.only(Window),
         journal,
-        () => ScalaRepl(none, Bindings(JournalTurn(journal, () => 0L, zooms))),
+        () =>
+          ScalaRepl(
+            none,
+            Bindings(JournalTurn(journal, () => 0L, HarnessManual.pieceChars(HarnessLimits().maxObservation), zooms))
+          ),
         Recorder(journal),
         SnapshotStore(),
         HarnessLimits(),
         () => Budget(5),
         None,
+        OverflowRule.NoRetry,
         PolicyRunner.Direct,
         zooms
       )

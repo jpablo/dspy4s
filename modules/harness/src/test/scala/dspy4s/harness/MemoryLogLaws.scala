@@ -63,6 +63,37 @@ class MemoryLogLaws extends munit.FunSuite:
     )
   }
 
+  test("Memory log: a step whose reply did not parse gives one Unparsed message with the error and the start") {
+    val failed = Support.logOf(
+      1000L,
+      Entry.Input(request, "start", Map.empty, Source.Harness),
+      Entry.TurnStarted,
+      Entry.StepStarted(0),
+      Entry.Unparsed("FAKE-PARSE-ERROR", "FAKE-START"),
+      Entry.StepStarted(1),
+      Entry.Unparsed(PolicyAdapter.CutMessage, ""),
+      Entry.StepStarted(2),
+      Entry.Acted("", "done", None),
+      Entry.TurnEnded(TurnOutcome.Replied("done"))
+    )
+    val log = MemoryLog.messages(failed)
+    assertEquals(
+      log.map(_.kind),
+      Vector(MessageKind.Heard(Source.Harness), MessageKind.Unparsed, MessageKind.Unparsed, MessageKind.Reply)
+    )
+    assertEquals(
+      log(1).text,
+      "The model wrote a failed step: [This reply did not follow the field format, so no cell ran.]\n" +
+        "The parse error: FAKE-PARSE-ERROR\nThe start of the reply: FAKE-START"
+    )
+    // A cut reply names the cut, and the parse error says the same, so it has no line of its own.
+    assertEquals(
+      log(2).text,
+      "The model wrote a failed step: [The provider cut this reply at its token limit, so no cell ran.]"
+    )
+    assertEquals(MemoryLog.beforeOpenTurn(failed), 4L)
+  }
+
   test("Memory log: the control entries give no message, and a cell that did not end gives none") {
     val open = Support.logOf(
       1000L,

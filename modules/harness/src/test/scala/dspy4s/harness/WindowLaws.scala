@@ -52,7 +52,9 @@ class WindowLaws extends ScalaCheckSuite:
     // Each entry of `logOf` has the same time, so each cell takes 0.0 s.
     val long = "x" * 10_000
     val p    = Window.project(logOf(1L, steps(Vector("a", long))*), (), 4_000)
-    assertEquals(p.observation, s"${Window.cut(long, 2_000)}\nThe cell took 0.0 s.")
+    // The cut keeps the start and the end of the output (`Window.outputCut`), in at most half of the budget.
+    assert(Window.outputCut(long, 2_000, None).length <= 2_000)
+    assertEquals(p.observation, s"${Window.outputCut(long, 2_000, None)}\nThe cell took 0.0 s.")
     val short = Window.project(logOf(1L, steps(Vector("a", "short"))*), (), 4_000)
     assertEquals(short.observation, "short\nThe cell took 0.0 s.")
   }
@@ -263,11 +265,22 @@ class WindowLaws extends ScalaCheckSuite:
   }
 
   test("Window: a cut output keeps its time note, in the observation and in the message of the history") {
-    val long = "x" * 10_000
+    // The cut keeps the start and the end of an output, and the time note comes after the cut. In a chat, each output
+    // has a reference in the memory log, so the note of the cut names zoom.
+    val long = "FAKE-START " + "x" * 10_000 + " FAKE-END"
     Vector(TurnKind.Program, TurnKind.Chat).foreach { kind =>
-      val p = Window.project(timed(twoCells(kind, long, long)*), (), 8_000)
-      assertEquals(p.observation, s"${Window.cut(long, 4_000)}\nThe cell took 12.2 s.", kind.toString)
-      assertEquals(seenIn(p).lastOption, Some(s"${Window.cut(long, 1_000)}\nThe cell took 2.5 s."), kind.toString)
+      val p   = Window.project(timed(twoCells(kind, long, long)*), (), 8_000)
+      val how = if kind == TurnKind.Chat then "zoom(\"0." else "Print a smaller part of the value"
+      Vector(
+        (p.observation, "\nThe cell took 12.2 s.", 4_000),
+        (seenIn(p).lastOption.getOrElse(fail("no message")), "\nThe cell took 2.5 s.", 1_000)
+      ).foreach { (seen, note, max) =>
+        assert(seen.endsWith(note), s"$kind: $seen")
+        val output = seen.stripSuffix(note)
+        assert(output.length <= max, s"$kind: ${output.length} > $max")
+        assert(output.startsWith("FAKE-START") && output.endsWith("FAKE-END"), s"$kind: $output")
+        assert(output.contains("characters were cut from the middle") && output.contains(how), s"$kind: $output")
+      }
     }
   }
 
@@ -432,4 +445,126 @@ class WindowLaws extends ScalaCheckSuite:
     // A program call has no step that only answers, so its last step has no such text.
     val program = statusAt(TurnKind.Program, 9)
     assert(!program.contains("The next step only answers"), program)
+  }
+
+  // ── The history and the limit of a cell output (the review of 2026-12-09, finding 2) ──
+
+  // The limit of a cell output became 16,000 characters (the choice of 2026-12-08). But the history cut the output of a
+  // cell and the messages after it as one text, to an eighth of the budget (5,000 characters with the defaults). So a
+  // later step lost the end of the output and each message that its step heard after the cell, also in the tail.
+
+  /** The message that step 1 hears after the cell of step 0: the report of a job, from the harness. */
+  test(
+    "Window: the sizes of the window, of a turn text and of a manual piece come from the budget and the output limit"
+  ) {
+    // The relations that the doc of HarnessLimits writes (the review of 2026-12-09, finding 2).
+    val limits = HarnessLimits()
+    assert(limits.maxObservation <= limits.budget / 2, "with the default limits, the next step sees a whole output")
+    assertEquals(Window.fieldChars(limits.budget), limits.budget / 8)
+    assertEquals(limits.tail(None, 0).field, Window.fieldChars(limits.budget))
+    assertEquals(HarnessManual.pieceChars(limits.maxObservation), limits.maxObservation - HarnessManual.NotesRoom)
+    // The facts of an activation hold the tokens of a request, so the activation reads the tail of the session.
+    val facts =
+      limits.copy(contextTokens = 7).facts(None, sandbox.HostList.empty, java.nio.file.Path.of("/fake-home"), Set.empty)
+    assertEquals(facts.limits.contextTokens, Some(7))
+    Vector(limits, HarnessLimits(budget = 8_000, maxObservation = 30_000), HarnessLimits(maxObservation = Int.MaxValue))
+      .foreach { l =>
+        assert(l.turnTextChars >= l.budget, l.toString)
+        assert(l.turnTextChars >= (2L * l.maxObservation).min(Int.MaxValue.toLong), l.toString)
+      }
+  }
+
+  private def jobReport: String = "FAKE-JOB-REPORT: the job j1 ended."
+
+  /** A chat turn: a message of the person, the cell of step 0 with `output`, the message `jobReport` after that cell,
+    * and the steps 1 and 2 with short outputs. The last entry is the start of step 3. With `ended`, step 3 replies, the
+    * turn ends, and the person starts a new turn.
+    */
+  private def heardAfter(output: String, ended: Boolean): Vector[Logged] =
+    val open = Vector(
+      Entry.Activated(versions, config(TurnKind.Chat, steps = 10)),
+      Entry.Input(RequestId("m1"), "FAKE-QUESTION", Map.empty, Source.User),
+      Entry.TurnStarted,
+      Entry.StepStarted(0),
+      Entry.Acted("", "text-0", Some("code-0")),
+      Entry.Observed(output, CellOutcome.Ok, Map.empty),
+      Entry.Input(RequestId("job"), jobReport, Map.empty, Source.Harness),
+      Entry.StepStarted(1),
+      Entry.Acted("", "text-1", Some("code-1")),
+      Entry.Observed("out-1", CellOutcome.Ok, Map.empty),
+      Entry.StepStarted(2),
+      Entry.Acted("", "text-2", Some("code-2")),
+      Entry.Observed("out-2", CellOutcome.Ok, Map.empty),
+      Entry.StepStarted(3)
+    )
+    val next = Vector(
+      Entry.Acted("", "FAKE-REPLY", None),
+      Entry.TurnEnded(TurnOutcome.Replied("FAKE-REPLY")),
+      Entry.Input(RequestId("m2"), "FAKE-SECOND", Map.empty, Source.User),
+      Entry.TurnStarted,
+      Entry.StepStarted(0)
+    )
+    logOf(1L, (if ended then open ++ next else open)*)
+
+  /** Checks that one message of the history of `p` holds the start of the long output, the end of that output, and the
+    * message `jobReport` that its step heard after the cell. `where` names the projection in a failure.
+    */
+  private def keepsHeard(p: Projection, where: String): Unit =
+    val seen = seenIn(p).find(_.contains("FAKE-OUT-START")).getOrElse(
+      fail(s"$where: no message of the history holds the long output")
+    )
+    assert(
+      seen.contains(s"The harness wrote: $jobReport"),
+      s"$where: the message of step 1 lost the message that its step heard after the cell. It ends with:\n" +
+        seen.takeRight(200)
+    )
+    assert(
+      seen.contains("FAKE-OUT-END"),
+      s"$where: the message of step 1 lost the end of the output. It ends with:\n${seen.takeRight(200)}"
+    )
+
+  /** An output of 15,000 characters: within the default limit of a cell output, so the effects keep it whole. */
+  private def longOutput: String = "FAKE-OUT-START " + "x" * 15_000 + " FAKE-OUT-END"
+
+  test(
+    "Window: with the default limits, two steps later the history keeps a message heard after a long output, and " +
+      "the end of the output"
+  ) {
+    val limits = HarnessLimits()
+    assert(longOutput.length <= limits.maxObservation, longOutput.length.toString)
+    val open = heardAfter(longOutput, ended = false)
+    // Step 1 sees the whole output and the report.
+    val now = Window.project(open.take(8), (), limits.budget).observation
+    assert(now.contains("FAKE-OUT-END") && now.contains(jobReport), now.takeRight(200))
+    keepsHeard(Window.project(open, (), limits.budget), "project, two steps later")
+    keepsHeard(Window.openTurn(open, limits.budget), "openTurn, two steps later")
+  }
+
+  test(
+    "Window: with the default limits, the tail of the next turn keeps a message heard after a long output, and the " +
+      "end of the output"
+  ) {
+    val limits = HarnessLimits()
+    val tail   = Window.withTail(() => limits.tail(None, 0))
+    keepsHeard(tail.project(heardAfter(longOutput, ended = true), tail.empty, limits.budget), "the tail")
+  }
+
+  property(
+    "Window: for each budget and output limit, the history and the tail keep a message heard after an output, and " +
+      "the end of the output, and the projection fits"
+  ) {
+    forAllNoShrink(Gen.choose(8_000, 80_000), Gen.choose(1_000, 20_000)) { (budget, maxObservation) =>
+      val limits = HarnessLimits(budget = budget, maxObservation = maxObservation)
+      // The output of a long cell, as the effects keep it: its start and its end, within the limit of a cell output.
+      val long   = "FAKE-OUT-START " + "x" * (2 * maxObservation) + " FAKE-OUT-END"
+      val output = Window.cellPreview(long, maxObservation, 1L, Vector.empty)
+      val where  = s"budget $budget, output limit $maxObservation"
+      val p      = Window.project(heardAfter(output, ended = false), (), budget)
+      assert(p.size <= budget, s"$where: the projection has ${p.size} characters")
+      keepsHeard(p, s"project, $where")
+      val tail = Window.withTail(() => limits.tail(None, 0))
+      val next = tail.project(heardAfter(output, ended = true), tail.empty, budget)
+      assert(next.size <= tail.maxSize(budget), s"$where: the projection with the tail has ${next.size} characters")
+      keepsHeard(next, s"the tail, $where")
+    }
   }

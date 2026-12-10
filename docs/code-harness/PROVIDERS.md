@@ -147,6 +147,12 @@ temporary file first, and then a move replaces the old file. So a reader never s
     reasoning and no `summaryOptions`, a summary sends the effort `none`, as now.
   - `window`: the context window in tokens. It wins over the endpoint (was `DSPY_CONTEXT_WINDOW`).
 - The name of the provider is not a field. So a file name and a name in the file cannot differ.
+- A file that does not read, or that fails the checks of this section (`ModelCatalog.problems`), gives no provider.
+  The catalog keeps it in `broken`, with the path of the file and its problem (2026-12-08). Each command and each
+  call for that name gives the error `The file of the provider lab fails the checks: PATH: PROBLEM. Fix the file, or
+  type /providers remove lab to delete it.` So `/providers url`, `/providers key`, `/models refresh` and `/model` name
+  the file and its problem, and not `does not exist`. `/providers remove NAME` deletes such a file, as it deletes a
+  good one (6.3, rule 9). `/providers add NAME` and the import of section 9 do not write over it.
 
 ### 4.2 The cache
 
@@ -221,6 +227,13 @@ so a change shows in each client and in each session.
   shows a picker, as `--resume` does (section 12, step 6).
 - `/model NAME` changes the model of the session (rules 3, 4 and 7). It prints
   `The model is now deepseek/deepseek-flash. The next step uses it.`
+- When the cache has no entry for the new model, `/model NAME` runs a refresh of its provider first (2026-12-08), as
+  the start does for the model of the session (6.4). So rule 7 and the footer use the levels of the list. Before, such
+  a model had no levels until `/models refresh`. When the cache still has no entry after the refresh, the text gets a
+  note with the result of the refresh: `The refresh of the provider b failed: .... The cache has no entry for b/m4, so
+  /reasoning takes the common levels.` A cell that runs `/model NAME` gets the refresh in the action, after the
+  approval, because the check runs no refresh (7). The law `/model: NAME with no cache entry refreshes its provider
+  first, so the levels of the list apply (6.1)` holds the rule.
 - Tab completes the full names and the ids of the visible models.
 
 ### 6.2 `/models`
@@ -247,7 +260,8 @@ so a change shows in each client and in each session.
   `/providers header NAME HEADER env VARIABLE` puts the header in `headersEnv`. `/providers header NAME HEADER remove`
   removes the header from both fields.
 - `/providers enable NAME` and `/providers disable NAME` change the flag (rule 9).
-- `/providers remove NAME` asks for a confirmation, and then deletes the file and its cache (rule 9).
+- `/providers remove NAME` asks for a confirmation, and then deletes the file and its cache (rule 9). It also deletes
+  a file that fails the checks of 4.1, so the person does not have to delete it by hand.
 - `/providers import` imports the `.env` files (section 9).
 
 A masked line shows `*` for each character, and it does not go into the history file of the editor. The plain console
@@ -336,7 +350,8 @@ For example, `.env.deepseek` and `.env.lab`, and a `.env` that is a copy of `.en
 5. **The calls (harness, harness-host).** The call to the policy, the goal check, `llmQuery`, the summaries of the
    memory and the builder take the model of the session from the resolver at each call, and put it in their
    `RuntimeContext`. A failure of the resolver is the failure of that call (rule 6). A child and a rollout get the
-   `ModelChoice` of their parent (rule 8).
+   `ModelChoice` of their parent (rule 8). The call to the policy, the goal check and `llmQuery` also send the options
+   of the `ModelChoice`, for example `reasoning_effort` (since 2026-12-08 for `llmQuery`).
 6. **The facts (CLI).** `ModelFacts` comes from the cache entry of the pair and from the `window` of the entry. The
    footer, `/reasoning` and `/status` read the facts of the session pair, so a new model gives new levels and a new
    window.
@@ -362,7 +377,8 @@ taken.
 5. **No alias in the first version.** The full name resolves each clash. Not taken: short names that the person
    chooses.
 6. **The listed models come from a refresh, and the enabled models from the file.** A refresh runs when the person
-   adds a provider and with `/models refresh`. Not taken: a list from the endpoint at each start, or only a list by
+   adds a provider and with `/models refresh`. Since then, it also runs at the start and with `/model NAME` for a model
+   with no cache entry (6.1, 6.4). Not taken: a list from the endpoint at each start, or only a list by
    hand.
 7. **A disabled model stays in the sessions that use it** (rule 2). Not taken: the calls of such a session fail.
 8. **A provider that is gone gives an error** (rule 6). Not taken: the client picks the default model.

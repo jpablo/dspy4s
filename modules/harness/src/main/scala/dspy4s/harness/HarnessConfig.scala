@@ -42,9 +42,25 @@ object HarnessEnv:
   * from the view and the tail of the memory tree. After `cellLimit` cells, the REPL is full, and the harness starts a
   * new REPL (6).
   *
+  * The sizes that come from `budget` and `maxObservation` (the review of 2026-12-09, finding 2). The journal keeps at
+  * most `maxObservation` characters of an output, its start and its end (`Window.cellPreview`). Each other size is a
+  * function of these two limits, and no size is a fixed number:
+  *   - the observation of the next step has half of `budget` (`Window`). When `maxObservation` is at most half of
+  *     `budget`, as with the defaults (16,000 and 20,000), the next step sees a whole output;
+  *   - a field of a message of the history has an eighth of `budget` (`Window.fieldChars`, 5,000 with the defaults). An
+  *     earlier output keeps its start and its end there, and the messages that its step heard after the cell share the
+  *     field with it: each of the two keeps at least half of the field (`Window.seen`). The tail uses the same field
+  *     (`tail`), so a turn keeps its messages when it ends;
+  *   - the text of the work of a turn that a leaf reads has `turnTextChars`: `budget`, and at least two whole outputs;
+  *   - a piece of `manual` has `HarnessManual.pieceChars(maxObservation)` characters, so a cell output holds it whole.
+  *
   * @param budget
   *   the characters of a projection, apart from the field memory and the tail of the memory tree: the window, or the
   *   open turn of the memory tree (7.2, choice 10)
+  * @param maxObservation
+  *   the most characters of the output of a cell that the model sees: its start and its end, with a note that tells how
+  *   to read the rest (`Window.cellPreview`). 16,000 since the choice of 2026-12-08: a test of 10 runs for each value
+  *   cut 59 to 71% of the outputs at 4,000 characters, and 2 to 15% at 16,000, with the same or a lower token cost.
   * @param viewChars
   *   the most characters of the view of the memory tree (7.2, choice 10). A larger view joins its oldest parts. The
   *   field memory takes at most `MemoryTree.room(viewChars)` characters, on top of `budget`.
@@ -56,7 +72,8 @@ object HarnessEnv:
   *   file to the model, or run a batch of children of 10 steps each, in one turn.
   * @param depth
   *   the depth limit of `rlm` (8.2). The top call has the depth 0, and a child has the depth of its parent and 1. A
-  *   REPL at the limit has no `Children^`.
+  *   REPL at the limit has no `Children^`. The default 1 gives children and no grandchildren (2026-12-08): the research
+  *   of 2026-12-07 found mixed results for a deeper tree, and Codex and deepseek-harness also use 1.
   * @param batch
   *   the most queries or children that one batch call runs at the same time (6)
   * @param summaryCalls
@@ -71,9 +88,10 @@ object HarnessEnv:
   *   the turns in a row that no message of the person starts (8.7). At the limit, a message of another session, the
   *   harness or a job waits for the person. `TurnLimit.NoLimit` never holds a message.
   * @param contextTokens
-  *   the most tokens of a policy request of a session with the memory tree (7.3, choice 22). The tail of the memory
-  *   tree takes the tokens that the other parts of the request leave (`tail`). A model with a smaller context window
-  *   gets a smaller limit. A limit of 0 gives no tail.
+  *   the most tokens of a policy request of a work session (7.3, choice 22). The tail of the context strategy takes the
+  *   tokens that the other parts of the request leave (`tail`). A model with a smaller context window gets a smaller
+  *   limit. A limit of 0 gives no tail. The facts of an activation hold it (`Limits.contextTokens`), so an override of
+  *   a session reaches the tail of that session (the review of 2026-12-09, finding 7).
   */
 final case class HarnessLimits(
     steps          : Int                    = 10,
@@ -81,10 +99,10 @@ final case class HarnessLimits(
     viewChars      : Int                    = MemoryTree.DefaultViewChars,
     cellTimeout    : FiniteDuration         = 30.seconds,
     execTimeout    : Int                    = 600,
-    maxObservation : Int                    = 4_000,
+    maxObservation : Int                    = 16_000,
     cellLimit      : Int                    = 300,
     modelCalls     : Int                    = 200,
-    depth          : Int                    = 2,
+    depth          : Int                    = 1,
     batch          : Int                    = 4,
     summaryCalls   : Int                    = 64,
     callsPerCell   : Int                    = 10_000,
@@ -93,19 +111,34 @@ final case class HarnessLimits(
     contextTokens  : Int                    = 100_000
 ) derives CanEqual:
 
-  /** The limit of the tail of the memory tree for a model with a context window of `window` tokens, or with a window
-    * that is not known (7.3, choice 22). A request has at most `contextTokens` tokens, and at most the window apart
-    * from the tokens of a reply (`HarnessLimits.ReplyTokens`). The harness counts characters, so a token counts as
-    * `HarnessLimits.CharsPerToken` characters. The tail takes the characters that stay after the open turn (`budget`),
-    * the room of the view (`MemoryTree.room`), and the fixed parts of a request (`HarnessLimits.FixedChars`). With
-    * nothing left, the limit has no characters, and the memory tree has no tail. A field of a message counts as in the
-    * open turn (`Window.fieldChars`).
+  /** The limit of the tail for a model with a context window of `window` tokens, or with a window that is not known
+    * (7.3, choice 22). A request has at most `contextTokens` tokens, and at most the window apart from the tokens of a
+    * reply (`HarnessLimits.ReplyTokens`). The harness counts characters, so a token counts as `charsPerToken`
+    * characters: `HarnessLimits.CharsPerToken` by default, and the value of a `TokenEstimate` in a work session
+    * (CODE_HARNESS_CONTEXT.md, 8.1, rule 1). The tail takes the characters that stay after the open turn (`budget`),
+    * the room of the field memory of the strategy (`room`), and the fixed parts of a request
+    * (`HarnessLimits.FixedChars`). The room of the memory tree is the room of its view (`MemoryTree.room`), the room of
+    * the prefix summary is the room of its summary (`PrefixSummary.room`), and the window strategy has no field memory.
+    * With nothing left, the limit has no characters, and the strategy has no tail. A field of a message counts as in
+    * the open turn (`Window.fieldChars`).
     */
-  def tail(window: Option[Long]): TailLimit =
+  def tail(
+      window       : Option[Long],
+      room         : Int    = MemoryTree.room(viewChars),
+      charsPerToken: Double = HarnessLimits.CharsPerToken.toDouble
+  ): TailLimit =
     val tokens = window.fold(contextTokens.toLong)(w => contextTokens.toLong.min(w - HarnessLimits.ReplyTokens))
-    val rest   = budget.toLong + MemoryTree.room(viewChars) + HarnessLimits.FixedChars
-    val chars  = tokens * HarnessLimits.CharsPerToken - rest
+    val rest   = budget.toLong + room + HarnessLimits.FixedChars
+    val chars  = (tokens * charsPerToken).toLong - rest
     TailLimit(chars.max(0L).min(Int.MaxValue.toLong).toInt, Window.fieldChars(budget))
+
+  /** The most characters of the text of the work of a turn that a leaf reads: the transcript of the finisher (9) and
+    * the text of the last turn of a goal check (8.5). It is `budget`, the size of the projection of a policy call, and
+    * at least two whole outputs of a cell (`maxObservation`), so the leaf sees the newest outputs whole. A longer text
+    * keeps its newest part, with a note of the cut (`Harness.transcript`, `turnText`). Before the review of 2026-12-09
+    * (finding 2), the goal check had a fixed 12,000 characters, a size for outputs of 4,000 characters.
+    */
+  def turnTextChars: Int = (2L * maxObservation).min(Int.MaxValue.toLong).toInt.max(budget)
 
   /** These limits, the backend `backend`, the hosts `hosts` and the secrets of the home folder `home` as the facts of
     * an activation (`HostFacts`). The host gives them in each `Activate`, so the journal shows them. `env` holds the
@@ -125,7 +158,8 @@ final case class HarnessLimits(
         summaryCalls = summaryCalls,
         batch = batch,
         depth = depth,
-        unattendedTurns = Some(unattendedTurns)
+        unattendedTurns = Some(unattendedTurns),
+        contextTokens = Some(contextTokens)
       ),
       SandboxFacts(
         backend = backend.map(_.name),

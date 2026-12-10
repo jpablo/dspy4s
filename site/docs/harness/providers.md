@@ -100,7 +100,10 @@ The rules of the headers:
   `Content-Type` is not right, because each body is JSON.
 
 A file that is not right does not stop the client. The client prints its problem, for example
-`providers/lab.json is not right: ...`, and the other files apply. The client writes each provider file with the mode
+`providers/lab.json is not right: ...`, and the other files apply. A command for that provider gives the path of the
+file and its problem, for example `The file of the provider lab fails the checks: ~/.dspy4s/harness/providers/lab.json:
+The URL of lab is not right: it must start with https:// or http://, have a host, and have no space. Fix the file, or
+type /providers remove lab to delete it.` The client writes each provider file with the mode
 `0600`, so only you can read it.
 
 ## Native reasoning
@@ -220,7 +223,7 @@ lab  https://lab.example.com/v1  enabled, 1 enabled model, not refreshed, key fr
 | `/providers header NAME HEADER remove` | Removes the header. |
 | `/providers enable NAME` | Enables the provider. |
 | `/providers disable NAME` | Hides the models of the provider from `/model`. A session that uses one of them keeps it. |
-| `/providers remove NAME` | Asks you to type `yes`, and then deletes the file of the provider and its cache. |
+| `/providers remove NAME` | Asks you to type `yes`, and then deletes the file of the provider and its cache, also a file that is not right. |
 | `/providers import` | Imports the `.env` files of `~/.dspy4s/harness`. |
 
 A masked line shows `*` for each character, and it does not go into the history file. The plain console and
@@ -281,7 +284,8 @@ cloud/fast-chat is the default model. Set another default first with /models def
 ## `/model`
 
 `/model NAME` changes the model of the session. The next call to the model uses the new model, also in the middle of a
-turn.
+turn. When the cache has no entry for the new model, `/model NAME` first runs a refresh of its provider, so the levels
+of the list apply.
 
 ```text
 › /model qwen3-32b

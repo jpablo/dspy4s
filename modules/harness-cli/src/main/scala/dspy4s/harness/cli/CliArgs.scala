@@ -2,7 +2,7 @@ package dspy4s.harness.cli
 
 import dspy4s.harness.HarnessLimits
 import dspy4s.harness.guest.StrategyName
-import dspy4s.harness.host.{Manual, SessionDefaults}
+import dspy4s.harness.host.{Manual, RuntimeLimit, SessionDefaults}
 import dspy4s.harness.inspect.Inspector
 import dspy4s.harness.kernel.SessionId
 
@@ -53,6 +53,10 @@ import scala.annotation.tailrec
   *   session after the open.
   * @param noInspect
   *   `--no-inspect`: turn off automatic inspector startup for this root
+  * @param contextTokens
+  *   `--context-tokens N`: the most tokens of a policy request of each session of the host (CODE_HARNESS_CONTEXT.md,
+  *   8.1), in place of the value of the settings. It gives the limit of the tail, and 0 gives no tail. None keeps the
+  *   value of the settings.
   * @param strategy
   *   `--strategy NAME`: the context strategy of a new session for one run (CODE_HARNESS_CONTEXT.md, 8.1, rule 9), in
   *   place of the strategy of the settings. The parse takes the name in any case (`strategyNamed`). With `--session`,
@@ -74,7 +78,8 @@ final case class CliArgs(
     resume         : Boolean              = false,
     model          : Option[String]       = None,
     noInspect      : Boolean              = false,
-    strategy       : Option[StrategyName] = None
+    strategy       : Option[StrategyName] = None,
+    contextTokens  : Option[Int]          = None
 ) derives CanEqual:
 
   /** The limits of the sessions of the host: the default limits, with no summary call of the memory tree (7.1) when
@@ -89,20 +94,22 @@ final case class CliArgs(
     defaults.copy(
       memorySummaries = memoryCalls && defaults.memorySummaries,
       cellWallMinutes = cellWallMinutes.orElse(defaults.cellWallMinutes),
-      unattendedTurns = unattendedTurns.orElse(defaults.unattendedTurns)
+      unattendedTurns = unattendedTurns.orElse(defaults.unattendedTurns),
+      limitOverrides = defaults.limitOverrides ++ contextTokens.map(RuntimeLimit.ContextTokens.key -> _)
     ).limits
 
   /** The arguments that give a new client the root and the settings of the host of this client (`Back`, the request of
     * 2026-12-03): `--root` when the root is not the default root of `home`, and `--no-memory-calls`,
-    * `--cell-wall-minutes`, `--unattended-turns` and `--port` when this client has them. `parse` of these arguments,
-    * with `--session ID` or `--controller`, gives the same root and the same settings. The folder, `--script`, `--list`
-    * and `--inspect` do not go in them, because the new client is for the person.
+    * `--cell-wall-minutes`, `--unattended-turns`, `--context-tokens` and `--port` when this client has them. `parse` of
+    * these arguments, with `--session ID` or `--controller`, gives the same root and the same settings. The folder,
+    * `--script`, `--list` and `--inspect` do not go in them, because the new client is for the person.
     */
   def again(home: Path): Vector[String] =
     rootArgs(home) ++ Vector(
       Option.when(!memoryCalls)(Vector("--no-memory-calls")),
       cellWallMinutes.map(minutes => Vector("--cell-wall-minutes", minutes.toString)),
       unattendedTurns.map(turns => Vector("--unattended-turns", turns.toString)),
+      contextTokens.map(tokens => Vector("--context-tokens", tokens.toString)),
       Option.when(port != Inspector.DefaultPort)(Vector("--port", port.toString))
     ).flatten.flatten
 
@@ -121,10 +128,11 @@ object CliArgs:
   val usage: String = Manual.usage
 
   /** The arguments from the command line: `[--root DIR] [--session ID | --controller | --resume [--all]] [--script]
-    * [--no-memory-calls] [--cell-wall-minutes N] [--unattended-turns N] [--list [--all]] [FOLDER]`. The folder is `cwd`
-    * by default, and the root is `<home>/.dspy4s/harness`. The folder is also the folder of `--list` and of the picker
-    * of `--resume`. An unknown flag, a missing value, a value of `--cell-wall-minutes` or of `--unattended-turns` that
-    * is not a whole number 0 or more, both `--session` and `--controller`, `--all` with no `--list` and no `--resume`,
+    * [--no-memory-calls] [--cell-wall-minutes N] [--unattended-turns N] [--context-tokens N] [--list [--all]]
+    * [FOLDER]`. The folder is `cwd` by default, and the root is `<home>/.dspy4s/harness`. The folder is also the folder
+    * of `--list` and of the picker of `--resume`. An unknown flag, a missing value, a value of `--cell-wall-minutes`,
+    * `--unattended-turns` or `--context-tokens` that is not a whole number 0 or more (`--context-tokens` at most
+    * `RuntimeLimit.MaxContextTokens`), both `--session` and `--controller`, `--all` with no `--list` and no `--resume`,
     * or `--resume` with `--session`, `--controller`, `--list` or `--script` give an error with the usage.
     *
     * The folder and the root are normal paths, with no `.` or `..` part. A live scenario of 2026-11-10 gave the folder
@@ -147,8 +155,8 @@ object CliArgs:
             if got.inspect &&
               (got.session.nonEmpty || got.controller || got.list || got.script || !got.memoryCalls || got.all ||
                 got.resume || got.model.nonEmpty || got.strategy.nonEmpty || got.noInspect ||
-                got.cellWallMinutes.nonEmpty || got.unattendedTurns.nonEmpty || folder.nonEmpty) =>
-          Left(s"Give --inspect with only --root and --port.\n$usage")
+                got.cellWallMinutes.nonEmpty || got.unattendedTurns.nonEmpty || got.contextTokens.nonEmpty ||
+                folder.nonEmpty) => Left(s"Give --inspect with only --root and --port.\n$usage")
         case Nil if got.list && got.model.nonEmpty    => Left(s"Give --model with a session, not with --list.\n$usage")
         case Nil if got.list && got.noInspect         => Left(s"Give --no-inspect with a session.\n$usage")
         case Nil if got.list && got.strategy.nonEmpty =>
@@ -169,6 +177,8 @@ object CliArgs:
           walk(more, got.copy(cellWallMinutes = n.toIntOption), folder, port)
         case "--unattended-turns" :: n :: more if n.toIntOption.exists(_ >= 0) =>
           walk(more, got.copy(unattendedTurns = n.toIntOption), folder, port)
+        case "--context-tokens" :: n :: more if n.toIntOption.exists(RuntimeLimit.ContextTokens.accepts) =>
+          walk(more, got.copy(contextTokens = n.toIntOption), folder, port)
         case "--list" :: more                                    => walk(more, got.copy(list = true), folder, port)
         case "--all" :: more                                     => walk(more, got.copy(all = true), folder, port)
         case "--resume" :: more                                  => walk(more, got.copy(resume = true), folder, port)

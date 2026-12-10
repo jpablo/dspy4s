@@ -113,8 +113,10 @@ final class ZoomSource:
   /** Sets the memory log after an update. */
   def setLog(messages: Vector[MemoryMessage]): Unit = log = messages
 
-  /** The hits of `query` in the memory log (`MemorySearch`). */
-  def search(query: String): Either[String, String] = MemorySearch.search(log, query)
+  /** The hits of `query` in the memory log (`MemorySearch`). The cell of this session reads them, so the texts name the
+    * calls of the turn (`SearchOf.Own`).
+    */
+  def search(query: String): Either[String, String] = MemorySearch.search(log, query, SearchOf.Own)
 
 /** What the memory of a turn tells a client (CODE_HARNESS_DESIGN.md, 7.1 and 10.6): the summaries of the memory tree
   * while an update builds them, the size of each projection for a call to the policy, and the tokens of that call

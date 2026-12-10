@@ -28,12 +28,16 @@ def modeWords(mode: Mode): String =
 
 /** The limits of an activation as names and values, for example `wall time of a cell` and `15 min`. `/config` and the
   * inspector show these lines. An older host recorded no limit of the turns with no person, and it held a message after
-  * `SessionState.UnattendedTurns` turns, so the line gives that number.
+  * `SessionState.UnattendedTurns` turns, so the line gives that number. A host before 2026-12-09 recorded no tokens of
+  * a request, so the line says that the facts do not hold them.
   */
 def limitLines(limits: Limits): Vector[(String, String)] =
   val summaries =
     if limits.summaryCalls == 0 then "0 (no compress or merge call)" else grouped(limits.summaryCalls.toLong)
   val unattended = limits.unattendedTurns.getOrElse(TurnLimit.AtMost(SessionState.UnattendedTurns))
+  val tokens     = limits.contextTokens.fold("not in the facts of this host")(n =>
+    if n == 0 then "0 (no tail)" else grouped(n.toLong)
+  )
   Vector(
     "turns with no person"             -> unattended.words,
     "model calls of a turn"            -> grouped(limits.modelCalls.toLong),
@@ -44,6 +48,7 @@ def limitLines(limits: Limits): Vector[(String, String)] =
     "time of a command"                -> s"${grouped(limits.commandSeconds.toLong)} s",
     "characters of an observation"     -> grouped(limits.observationChars.toLong),
     "characters of the memory"         -> grouped(limits.memoryChars.toLong),
+    "tokens of a request"              -> tokens,
     "summary calls of a turn"          -> summaries,
     "queries or children at a time"    -> grouped(limits.batch.toLong),
     "depth of rlm"                     -> grouped(limits.depth.toLong)

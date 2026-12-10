@@ -491,6 +491,67 @@ class ProviderLaws extends ScalaCheckSuite:
     }
   }
 
+  test("Providers: a provider file that fails the checks is in broken, with its path and its problem, and no key") {
+    withFolder { dir =>
+      val store = ProviderStore(dir)
+      Files.createDirectories(store.providersDir)
+      Files.writeString(store.providerPath("lab"), """{"url": "ftp://fake.test", "key": "FAKE-KEY-IN-FILE"}"""): Unit
+      Files.writeString(store.providerPath("odd"), """{"url": "https://fake.test", "key": "FAKE-KEY-IN-FILE""""): Unit
+      Files.writeString(store.providerPath("ok"), """{"url": "https://fake.test"}"""): Unit
+      val (catalog, _) = store.read()
+      assertEquals(catalog.names, Vector("ok"))
+      assertEquals(catalog.broken.keySet, Set("lab", "odd"))
+      assert(
+        catalog.broken("lab").startsWith(s"${store.shownPath("lab")}: The URL of lab is not right"),
+        catalog.broken
+      )
+      assert(catalog.broken("odd").startsWith(s"${store.shownPath("odd")} is not right"), catalog.broken)
+      catalog.broken.values.foreach(p => assert(!p.contains("FAKE-KEY-IN-FILE"), p))
+    }
+  }
+
+  test("Providers: removeProvider of a provider whose file fails the checks deletes its file and its cache") {
+    withFolder { dir =>
+      val store = ProviderStore(dir)
+      assertEquals(store.save(ModelCatalog(), ModelCatalog(Map("lab" -> ProviderFile(url)))), Right(()))
+      assertEquals(
+        store.save(ModelCatalog(), ModelCatalog(listed = Map("lab" -> ListedModels(1L, Vector.empty)))),
+        Right(())
+      )
+      Files.writeString(store.providerPath("lab"), """{"url": "ftp://fake.test"}"""): Unit
+      val (before, _) = store.read()
+      val after       = before.removeProvider("lab")
+      assertEquals(after.map(_.broken), Right(Map.empty[String, String]))
+      assertEquals(store.save(before, after.toOption.get), Right(()))
+      assert(!Files.exists(store.providerPath("lab")) && !Files.exists(store.cachePath("lab")))
+      assertEquals(store.read(), (ModelCatalog(), Vector.empty))
+      // A provider that holds the default stays (rule 9), also when its file fails the checks.
+      val held = before.copy(settings = ModelSettings(Some(ModelPair("lab", "m"))))
+      assert(held.removeProvider("lab").isLeft)
+    }
+  }
+
+  test("Providers: each other edit of a provider whose file fails the checks names the file and its problem") {
+    val problem = "/fake/home/providers/lab.json: The URL of lab is not right."
+    val catalog = ModelCatalog(broken = Map("lab" -> problem))
+    val edits   = Vector[Edit](
+      _.withUrl("lab", url),
+      _.withKey("lab", "FAKE-KEY"),
+      _.withKeyEnv("lab", "FAKE_VARIABLE"),
+      _.withHeader("lab", "X-Fake", "FAKE-VALUE"),
+      _.withHeaderEnv("lab", "X-Fake", "FAKE_VARIABLE"),
+      _.withoutHeader("lab", "X-Fake"),
+      _.withProviderEnabled("lab", true),
+      _.add("lab", "m"),
+      _.addProvider("lab", url, None)
+    )
+    val words = "The file of the provider lab fails the checks: /fake/home/providers/lab.json: The URL of lab is not " +
+      "right. Fix the file, or type /providers remove lab to delete it."
+    edits.foreach(edit => assertEquals(edit(catalog), Left(words)))
+    assertEquals(catalog.resolve(ModelPair("lab", "m")), Left(words))
+    assertEquals(catalog.provider("lab"), Left(words))
+  }
+
   // ── The import of the `.env` files (9) ──
 
   private def deepseek: Map[String, String] =

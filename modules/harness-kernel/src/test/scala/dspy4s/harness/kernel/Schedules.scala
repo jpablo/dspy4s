@@ -485,7 +485,8 @@ object Fixtures:
       summaryCalls = 64,
       batch = 4,
       depth = 2,
-      unattendedTurns = Some(TurnLimit.AtMost(8))
+      unattendedTurns = Some(TurnLimit.AtMost(8)),
+      contextTokens = Some(100_000)
     ),
     SandboxFacts(
       backend = Some("Seatbelt"),

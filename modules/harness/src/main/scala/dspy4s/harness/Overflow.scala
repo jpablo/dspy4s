@@ -1,0 +1,94 @@
+package dspy4s.harness
+
+import dspy4s.core.contracts.{
+  ConfigurationError, ContextWindowExceededError, DspyError, LmAuthError, LmBillingError, LmInvalidRequestError,
+  LmNotConfiguredError, LmProviderResponseError, LmRateLimitError, LmServerError, LmStreamAssemblyError, LmTimeoutError,
+  LmTransportError, LmUnexpectedError, LmUnsupportedModelError, NotFoundError, ParseError, RuntimeError, ValidationError
+}
+
+import java.util.Locale
+
+/** An overflow error of a provider: the provider refused a request because it has more tokens than the context window
+  * of the model (CODE_HARNESS_CONTEXT.md, 8.1, rule 8). Only `of` makes a value, from the typed error of the LM layer,
+  * before the error becomes a text (the review of 2026-12-09, finding 6). `message` is the text of the error, and
+  * `window` is the context window of the model in tokens from the counts of the text (`counts`), or none.
+  */
+final case class Overflow private (message: String, window: Option[Long]) derives CanEqual
+
+object Overflow:
+
+  /** The overflow of `error`, or none. An overflow is:
+    *
+    *   - a `ContextWindowExceededError`. The LM layer gives it for the code `context_length_exceeded`, and for the
+    *     status 400 with one of its overflow texts (`OpenAiErrors`).
+    *   - an `LmInvalidRequestError` with the status 400 or 413 and an overflow word in its text (`isOverflowText`). The
+    *     LM layer does not know each text of each provider, for example the texts of Gemini and of Bedrock.
+    *
+    * No other error is an overflow. An `LmRateLimitError` is never one, also with the words "too many tokens": OpenAI
+    * gives them with the status 429 for a limit of the tokens of each minute, and the request was not too long. The
+    * match names each class of error, so a new class gives a compile error here.
+    */
+  def of(error: DspyError): Option[Overflow] =
+    error match
+      case exceeded: ContextWindowExceededError => Some(Overflow(exceeded.message, window(exceeded.message)))
+      case invalid: LmInvalidRequestError       =>
+        Option.when(invalid.details.status.exists(Statuses.contains) && isOverflowText(invalid.message))(
+          Overflow(invalid.message, window(invalid.message))
+        )
+      case _: LmRateLimitError => None
+      case _: (LmAuthError | LmBillingError | LmUnsupportedModelError | LmTimeoutError | LmServerError |
+            LmProviderResponseError) => None
+      case _: (LmTransportError | LmNotConfiguredError | LmUnexpectedError | LmStreamAssemblyError) => None
+      case _: (ConfigurationError | ValidationError | NotFoundError | ParseError | RuntimeError)    => None
+
+  /** The statuses of an invalid request that can be an overflow: 400 (a bad request) and 413 (a request too large). */
+  private val Statuses = Set(400, 413)
+
+  /** The words of the overflow texts of the providers, in lower case. */
+  private val Words = Vector(
+    "context_length_exceeded",
+    "maximum context length",
+    "context length",
+    "context window",
+    "prompt is too long",
+    "too many tokens",
+    "input is too long",
+    "reduce the length",
+    "maximum number of tokens"
+  )
+
+  /** True when `text` has an overflow word. The lower case uses `Locale.ROOT`, so the default locale does not change
+    * it: in tr-TR, the lower case of "I" is a dotless i.
+    */
+  private def isOverflowText(text: String): Boolean =
+    val lower = text.toLowerCase(Locale.ROOT)
+    Words.exists(lower.contains)
+
+  /** The window in tokens of the counts of `text`, or none (`counts`). */
+  private def window(text: String): Option[Long] = counts(text).map(_._1)
+
+  /** The counts of OpenAI: the first two numbers with the word "tokens" after them. */
+  private val Tokens = """(\d[\d,]*)\s+tokens""".r
+
+  /** The counts of Gemini: the tokens of the request, then the limit. */
+  private val InputCount =
+    """(?i)input token count \((\d[\d,]*)\) exceeds the maximum number of tokens allowed \((\d[\d,]*)\)""".r
+
+  /** The limit of the window and the tokens of the request in the text of an overflow error, or none when the limit is
+    * not a number from 1 to below the tokens of the request. The texts with counts:
+    *
+    *   - OpenAI: "maximum context length is 65536 tokens. However, you requested 70000 tokens". The first number is the
+    *     limit.
+    *   - Gemini: "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576)". The second
+    *     number is the limit.
+    */
+  private[harness] def counts(text: String): Option[(Long, Long)] =
+    def number(digits: String): Option[Long] = digits.replace(",", "").toLongOption
+    val gemini                               = InputCount.findFirstMatchIn(text).flatMap { found =>
+      number(found.group(2)).zip(number(found.group(1)))
+    }
+    val openAi = Tokens.findAllMatchIn(text).flatMap(found => number(found.group(1))).toVector match
+      case limit +: sent +: _ => Some(limit -> sent)
+      case _                  => None
+    def valid(found: (Long, Long)): Boolean = 0 < found._1 && found._1 < found._2
+    gemini.filter(valid).orElse(openAi.filter(valid))

@@ -1,6 +1,6 @@
 package dspy4s.harness.host
 
-import dspy4s.harness.{LineKey, MemoryLine, NodeId, Support}
+import dspy4s.harness.{ChainPlace, LineKey, MemoryLine, NodeId, Summarized, Support, TokenEstimate}
 import dspy4s.harness.kernel.*
 import dspy4s.harness.host.HostSupport.*
 
@@ -53,6 +53,146 @@ class SessionFileLaws extends munit.FunSuite:
         assertEquals(other.get(first, Long.MaxValue), None)
         assertEquals(other.newest, 0L)
       finally other.close()
+    }
+  }
+
+  test("File: the table summary keeps the first result of a key, a refusal too, and a reopen reads them") {
+    // The prefix summary keeps its summaries in the session file, so a reopen makes no call again (the choice of
+    // 2026-12-08).
+    withRoot { root =>
+      val path = SessionFile.pathOf(root, id(1))
+      val file = open(path)
+      try
+        assertEquals(file.append(inputs(3), flush = true), Right(()))
+        val results = FileSummaries.open(path, id(1)).fold(e => fail(e), identity)
+        try
+          assertEquals(results.get("FAKE-KEY-1"), None)
+          results.put("FAKE-KEY-1", Summarized.Made("FAKE-SUMMARY"))
+          results.put("FAKE-KEY-1", Summarized.Made("FAKE-ANOTHER"))
+          results.put("FAKE-KEY-2", Summarized.Refused)
+          // The journal still writes while the store has the file open.
+          assertEquals(file.append(inputs(5).drop(3), flush = true), Right(()))
+        finally results.close()
+        assertEquals(file.readFrom(0), Right(inputs(5)))
+      finally file.close()
+      val again = FileSummaries.open(path, id(1)).fold(e => fail(e), identity)
+      try
+        assertEquals(again.get("FAKE-KEY-1"), Some(Summarized.Made("FAKE-SUMMARY")))
+        assertEquals(again.get("FAKE-KEY-2"), Some(Summarized.Refused))
+        assertEquals(again.get("FAKE-KEY-3"), None)
+      finally again.close()
+      val other = FileSummaries.open(path, id(2)).fold(e => fail(e), identity)
+      try assertEquals(other.get("FAKE-KEY-1"), None)
+      finally other.close()
+    }
+  }
+
+  test("File: the table chain keeps the first move of a place, a reopen reads it, and another version is no link") {
+    // The review of 2026-12-09, finding 3: the links of the chain of the prefix summary, so a change of the limit of the
+    // tail keeps each stored summary in use.
+    val place = ChainPlace.of(3, "FAKE-SUMMARY")
+    withRoot { root =>
+      val path = SessionFile.pathOf(root, id(1))
+      val file = open(path)
+      try
+        assertEquals(file.append(inputs(3), flush = true), Right(()))
+        // The file has a table summary with a result and no table chain, as a file of an older build has.
+        val connection = DriverManager.getConnection(s"jdbc:sqlite:$path")
+        try
+          val statement = connection.createStatement()
+          try
+            statement.execute(
+              "create table summary (session text not null, digest text not null, refused integer not null, " +
+                "summary text not null, primary key (session, digest))"
+            ): Unit
+            statement.execute(
+              s"insert into summary values ('${id(1).value}', 'FAKE-KEY-OLD', 0, 'FAKE-OLD-SUMMARY')"
+            ): Unit
+          finally statement.close()
+        finally connection.close()
+        val results = FileSummaries.open(path, id(1)).fold(e => fail(e), identity)
+        try
+          assertEquals(results.get("FAKE-KEY-OLD"), Some(Summarized.Made("FAKE-OLD-SUMMARY")))
+          assertEquals(results.moveAfter(place), None)
+          results.link(place, 5)
+          results.link(place, 7)
+          results.link(ChainPlace.of(5, "FAKE-SUMMARY"), 9)
+          assertEquals(results.moveAfter(place), Some(5))
+          // The journal still writes while the store has the file open.
+          assertEquals(file.append(inputs(5).drop(3), flush = true), Right(()))
+        finally results.close()
+        assertEquals(file.readFrom(0), Right(inputs(5)))
+      finally file.close()
+      val again = FileSummaries.open(path, id(1)).fold(e => fail(e), identity)
+      try
+        assertEquals(again.moveAfter(place), Some(5))
+        assertEquals(again.moveAfter(ChainPlace.of(5, "FAKE-SUMMARY")), Some(9))
+        assertEquals(again.moveAfter(ChainPlace.of(3, "FAKE-OTHER")), None)
+        assertEquals(again.moveAfter(ChainPlace.of(4, "FAKE-SUMMARY")), None)
+      finally again.close()
+      val other = FileSummaries.open(path, id(2)).fold(e => fail(e), identity)
+      try assertEquals(other.moveAfter(place), None)
+      finally other.close()
+      // A row of another version gives no link.
+      val connection = DriverManager.getConnection(s"jdbc:sqlite:$path")
+      try
+        val statement = connection.createStatement()
+        try statement.execute(s"update chain set version = ${FileSummaries.ChainVersion + 1} where covered = 3"): Unit
+        finally statement.close()
+      finally connection.close()
+      val changed = FileSummaries.open(path, id(1)).fold(e => fail(e), identity)
+      try
+        assertEquals(changed.moveAfter(place), None)
+        assertEquals(changed.moveAfter(ChainPlace.of(5, "FAKE-SUMMARY")), Some(9))
+      finally changed.close()
+    }
+  }
+
+  test("File: the table estimate keeps the last value of each model, a reopen reads it, and another version is none") {
+    // The review of 2026-12-09, findings 1 and 4: a reopen starts from the estimate of the tokens of the activation
+    // before, so the tail of its first turn finds the summaries of the session.
+    withRoot { root =>
+      val path = SessionFile.pathOf(root, id(1))
+      val file = open(path)
+      val a    = TokenEstimate.stored(3.9, Some(65_536L), 1.0).fold(e => fail(e), identity)
+      val b    = TokenEstimate.stored(2.0, None, 0.5).fold(e => fail(e), identity)
+      try
+        assertEquals(file.append(inputs(3), flush = true), Right(()))
+        // The file has a journal and no table estimate, as a file of an older build has.
+        val estimates = FileEstimates.open(path, id(1)).fold(e => fail(e), identity)
+        try
+          assertEquals(estimates.get("fake-a"), None)
+          estimates.put("fake-a", TokenEstimate.start())
+          estimates.put("fake-a", a)
+          estimates.put("fake-b", b)
+          // The journal still writes while the store has the file open.
+          assertEquals(file.append(inputs(5).drop(3), flush = true), Right(()))
+        finally estimates.close()
+        assertEquals(file.readFrom(0), Right(inputs(5)))
+      finally file.close()
+      val again = FileEstimates.open(path, id(1)).fold(e => fail(e), identity)
+      try
+        assertEquals(again.get("fake-a"), Some(a))
+        assertEquals(again.get("fake-b"), Some(b))
+        assertEquals(again.get("fake-c"), None)
+      finally again.close()
+      val other = FileEstimates.open(path, id(2)).fold(e => fail(e), identity)
+      try assertEquals(other.get("fake-a"), None)
+      finally other.close()
+      // A row of another version, and a row with a value out of its bounds, give no value.
+      val connection = DriverManager.getConnection(s"jdbc:sqlite:$path")
+      try
+        val statement = connection.createStatement()
+        try
+          statement.execute(s"update estimate set version = ${FileEstimates.Version + 1} where model = 'fake-a'"): Unit
+          statement.execute("update estimate set ratio = 9.0 where model = 'fake-b'"): Unit
+        finally statement.close()
+      finally connection.close()
+      val changed = FileEstimates.open(path, id(1)).fold(e => fail(e), identity)
+      try
+        assertEquals(changed.get("fake-a"), None)
+        assertEquals(changed.get("fake-b"), None)
+      finally changed.close()
     }
   }
 

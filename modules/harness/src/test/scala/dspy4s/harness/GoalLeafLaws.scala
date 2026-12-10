@@ -51,12 +51,17 @@ class GoalLeafLaws extends FunSuite:
       ),
       Strategies.only(Window),
       journal,
-      () => ScalaRepl(none, Bindings(JournalTurn(journal, () => 0L, zooms))),
+      () =>
+        ScalaRepl(
+          none,
+          Bindings(JournalTurn(journal, () => 0L, HarnessManual.pieceChars(HarnessLimits().maxObservation), zooms))
+        ),
       Recorder(journal),
       SnapshotStore(),
       HarnessLimits(),
       () => Budget(5),
       None,
+      OverflowRule.NoRetry,
       goalLeaf = Option.when(leaf)(Predict(GoalLeaf.signature, name = Some("goal")))
     )
 
@@ -153,6 +158,9 @@ class GoalLeafLaws extends FunSuite:
 
   // ── turnText ──
 
+  /** The size of the text of a turn with the default limits of a session. */
+  private def size: Int = HarnessLimits().turnTextChars
+
   private def at(seq: Int, source: Source, entry: Entry): Logged =
     Logged(seq.toLong, Meta(0L, source, Taint.Trusted, true), entry)
 
@@ -177,7 +185,7 @@ class GoalLeafLaws extends FunSuite:
     )
 
   test("Goal leaf: turnText gives the messages, the steps, the cells and the outcome of the last turn only") {
-    val text = turnText(twoTurns)
+    val text = turnText(twoTurns, size)
     for part <- Vector("FAKE-GOAL-MESSAGE", "FAKE-SECOND-STEP", "FAKE-CODE", "FAKE-OUTPUT", "submit(v)", "FAKE-VALUE")
     do
       assert(text.contains(part), s"$part is not in:\n$text")
@@ -185,6 +193,25 @@ class GoalLeafLaws extends FunSuite:
       assert(!text.contains(part), s"$part is in:\n$text")
     assert(text.indexOf("FAKE-CODE") < text.indexOf("FAKE-OUTPUT"), text)
     assert(text.contains("The turn ended with submit: FAKE-VALUE"), text)
+  }
+
+  test("Goal leaf: turnText shows a step whose reply did not parse, with its error and the start of the reply") {
+    val failed = twoTurns.take(10) ++ Vector(
+      at(10, Source.Policy, Entry.Unparsed("FAKE-PARSE-ERROR", "FAKE-START")),
+      at(11, Source.Harness, Entry.StepStarted(1)),
+      at(12, Source.Policy, Entry.Acted("", "FAKE-AFTER", None)),
+      at(13, Source.Harness, Entry.TurnEnded(TurnOutcome.Replied("FAKE-AFTER")))
+    )
+    val text = turnText(failed, size)
+    assert(
+      text.contains(
+        "A failed step: [This reply did not follow the field format, so no cell ran.]\n" +
+          "The parse error: FAKE-PARSE-ERROR\nThe start of the reply: FAKE-START"
+      ),
+      text
+    )
+    assert(text.indexOf("FAKE-GOAL-MESSAGE") < text.indexOf("FAKE-PARSE-ERROR"), text)
+    assert(text.indexOf("FAKE-PARSE-ERROR") < text.indexOf("FAKE-AFTER"), text)
   }
 
   test("Goal leaf: turnText keeps the end of a long turn, up to its budget") {
@@ -197,12 +224,12 @@ class GoalLeafLaws extends FunSuite:
     assert(text.contains("FAKE-VALUE"), text)
     assert(!text.contains("FAKE-GOAL-MESSAGE"), text)
     assert(text.startsWith("[The start of the turn is cut.]"), text.take(80))
-    assertEquals(turnText(twoTurns, max = 1_000_000), turnText(twoTurns))
+    assertEquals(turnText(twoTurns, max = 1_000_000), turnText(twoTurns, size))
   }
 
   test("Goal leaf: turnText of a log with no turn gives its messages, and the failed answer names the error") {
     val waiting = twoTurns.take(2)
-    assert(turnText(waiting).contains("FAKE-FIRST-MESSAGE"), turnText(waiting))
+    assert(turnText(waiting, size).contains("FAKE-FIRST-MESSAGE"), turnText(waiting, size))
     assertEquals(GoalLeaf.failed("FAKE", "").same, false)
     assertEquals(GoalLeaf.failed("FAKE", GoalLeaf.FailedBlocker).same, true)
     assertEquals(GoalAnswer(met = true, "r", "", same = false).check, GoalCheck(met = true, "r", "", same = false))
@@ -252,6 +279,40 @@ class GoalLeafLaws extends FunSuite:
       try
         val check = effects.checkGoal("FAKE-GOAL", "FAKE-BLOCKER")
         assert(check.isLeft, check.toString)
+      finally effects.close()
+    }
+  }
+
+  test("Goal leaf: with the default limits, the check sees the message and the whole last output of a turn") {
+    // Finding 2 of the review of 2026-12-09. The text of the turn kept its last 12,000 characters (`TurnChars`), a size
+    // for outputs of 4,000 characters. An output of 15,000 characters is within the default limit of a cell output, so
+    // the model saw it whole. The check lost the start of that output, the code, and the message of the person.
+    val reply = "[[ ## met ## ]]\ntrue\n\n[[ ## reason ## ]]\nFAKE-REASON\n\n[[ ## blocker ## ]]\nFAKE-NEW\n\n" +
+      "[[ ## same ## ]]\nfalse\n\n[[ ## completed ## ]]"
+    val output = "FAKE-OUT-START " + "y" * 15_000 + " FAKE-OUT-END"
+    assert(output.length <= HarnessLimits().maxObservation, output.length.toString)
+    val model = KeptLm(reply)
+    val j     = journal()
+    open(j, config(kind = TurnKind.Chat), "FAKE-MESSAGE")
+    val committed = j.commitEntries(
+      Entry.StepStarted(0),
+      Entry.Acted("", "FAKE-STEP-TEXT", Some("FAKE-CODE")),
+      Entry.Observed(output, CellOutcome.Ok, Map.empty),
+      Entry.StepStarted(1),
+      Entry.Acted("", "FAKE-REPLY", None),
+      Entry.TurnEnded(TurnOutcome.Replied("FAKE-REPLY"))
+    )
+    assert(committed.isRight, committed.toString)
+    Models.withModel(model) {
+      val effects = effectsOf(j, leaf = true)
+      try
+        assert(effects.checkGoal("FAKE-GOAL", "").isRight)
+        val asked = StreamLm.textOf(model.requests.asScala.head)
+        for part <- Vector("FAKE-MESSAGE", "FAKE-CODE", "FAKE-OUT-START", "FAKE-OUT-END", "FAKE-REPLY") do
+          assert(
+            asked.contains(part),
+            s"$part is not in the goal check. A cut of the turn: ${asked.contains("[The start of the turn is cut.]")}"
+          )
       finally effects.close()
     }
   }

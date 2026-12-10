@@ -384,7 +384,8 @@ Four buttons select its view. A row of the tree links to the page.
   are long. Then the reply: the text, the reasoning (folded), the tool calls, the finish reason and the usage.
   - A system message of a chat adapter opens on its parts (2026-11-23), as the `Instructions` tab of a prompt shows
     them (5.8). After the parts come the fixed fields, each behind a click: the task as Markdown, the API reference
-    with the colors of Scala, and each other field as its text. The `Raw` button shows the exact text. A system
+    with the colors of Scala, and each other field as its text. Since 2026-12-09 the memory is a field of the first
+    user message, and not of the system message. The `Raw` button shows the exact text. A system
     message with no parts shows its text only.
   - A user message, a step of the history and the reply show their fields too (2026-11-23), when their text has a
     marker and the message has no tool call. `Framed.parse` reads the text as `FramedTurns` of the adapters writes
@@ -710,7 +711,9 @@ model got. The prompt has the parts that stay the same in the steps of a turn:
   format, the objective, and the line `PolicyAdapter.FixedHeader`. The format part also names each field with a
   marker, so only a marker after the marker `[[ ## completed ## ]]` starts a fixed field.
 - **The fixed fields of the session:** `task` and `apiReference` (`Prompt.SessionFields`). The memory is a fixed field
-  of the policy too, but it changes at each turn, so it is not a part.
+  of the policy too, but it changes at each turn, so it is not a part. Since 2026-12-09 the memory is at the start of
+  the first user message, and the settings of the prompt say so (`Prompt.memoryFirst`). A journal from before has the
+  memory at the end of the system message, and `Prompt.memoryField` reads it from the two places.
 - **The URL and the options:** each member of the body but `messages`, for example `model` and `reasoning_effort`.
 
 When the system message has no fixed field after `completed`, the fixed fields come from the last user message. Then

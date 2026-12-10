@@ -59,6 +59,21 @@ class JournalLaws extends ScalaCheckSuite:
     }
   }
 
+  // A child of a work session writes its journal to its file as it commits (CODE_HARNESS_DESIGN.md, 8.2), so the sink
+  // must get each row once, in the order of the log.
+  property(
+    "Journal: the sink gets the rows of each commit that the journal takes, so the rows of the sink are the log"
+  ) {
+    forAllNoShrink(Gen.listOf(Gen.zip(commands, sources))) { steps =>
+      val sunk = java.util.concurrent.ConcurrentLinkedQueue[Vector[Logged]]()
+      val j    = MemoryJournal(() => 1000L, Secrets.none, rows => sunk.add(rows): Unit)
+      steps.foreach((command, sender) => j.run(command(j.state), sender): Unit)
+      val commits = sunk.toArray(Array.empty[Vector[Logged]]).toVector
+      assertEquals(commits.flatten, j.log)
+      assert(commits.forall(_.nonEmpty), commits.toString)
+    }
+  }
+
   test("Journal: each entry has the time of the clock and the source of its command") {
     val j = MemoryJournal(() => 4242L, Secrets.none)
     j.run(Command.Activate(versions, config()), Source.Harness): Unit

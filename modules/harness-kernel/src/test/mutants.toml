@@ -610,3 +610,10 @@ name = "Mutant: a StrategyChanged keeps the old strategy in the base of the over
 file = "SessionConfig.scala"
 old = "copy(strategy = chosen, inherited = inherited.map(_.copy(strategy = chosen)))"
 new = "copy(strategy = chosen)"
+
+[[mutant]]
+name = "Mutant: the text of the limits says no tail for facts with no tokens of a request"
+[[mutant.edit]]
+file = "Settings.scala"
+old = "limits.contextTokens.fold(\"not in the facts of this host\")"
+new = "limits.contextTokens.fold(\"0 (no tail)\")"

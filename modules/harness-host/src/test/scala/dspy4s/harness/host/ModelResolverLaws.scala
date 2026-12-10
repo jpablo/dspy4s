@@ -292,7 +292,12 @@ class ModelResolverLaws extends ScalaCheckSuite:
           assertEquals(handle.send(Command.ChangeModel(B.choice(Map.empty))), Right(()))
           assertEquals(handle.send(message("m2")), Right(()))
           assert(eventually(60)(outcomes(handle).size == 2), entries(handle).toString)
-          assertEquals(handle.memoryUse.map(_.budget), Some(room + limits.tail(None).chars))
+          // The fake endpoint reports 3 prompt tokens for a request of thousands of characters, so the estimate of
+          // the model of `a` is at its upper bound after the first turn (CODE_HARNESS_CONTEXT.md, 8.1, rule 1). The
+          // estimate of a model does not apply to another model, so the model of `b` starts at its start value (the
+          // review of 2026-12-09).
+          val tail = limits.tail(None).chars
+          assertEquals(handle.memoryUse.map(_.budget), Some(room + tail))
         }
       finally place.close()
     }

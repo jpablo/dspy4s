@@ -117,6 +117,7 @@ class ClientCommandLaws extends munit.FunSuite:
     val turn = JournalTurn(
       j,
       () => 5L,
+      HarnessManual.pieceChars(HarnessLimits().maxObservation),
       ZoomSource(),
       line =>
         (ran += line): Unit; s"the text of $line"
@@ -142,8 +143,19 @@ class ClientCommandLaws extends munit.FunSuite:
     val j        = inCell(Guard.allowAll)
     val recorder = Recorder(j)
     recorder.startCell(j.log.last.seq)
-    val bound = recorded(Bindings(turn = JournalTurn(j, () => 5L, ZoomSource(), line => s"ran $line")), recorder)
-    val loop  = intercept[IllegalArgumentException](bound.turn.command("/goal on 5"))
+    val bound = recorded(
+      Bindings(turn =
+        JournalTurn(
+          j,
+          () => 5L,
+          HarnessManual.pieceChars(HarnessLimits().maxObservation),
+          ZoomSource(),
+          line => s"ran $line"
+        )
+      ),
+      recorder
+    )
+    val loop = intercept[IllegalArgumentException](bound.turn.command("/goal on 5"))
     assert(loop.getMessage.contains("only the person starts a goal loop"), loop.getMessage)
     val other = intercept[IllegalArgumentException](bound.turn.command("/nothing"))
     assert(other.getMessage.contains("is not a command that a cell can run"), other.getMessage)
@@ -154,13 +166,14 @@ class ClientCommandLaws extends munit.FunSuite:
     val owned = JournalTurn(
       inCell(Guard.allowAll, Owner.Session(SessionId("controller"))),
       () => 5L,
+      HarnessManual.pieceChars(HarnessLimits().maxObservation),
       ZoomSource(),
       l => s"ran $l"
     )
     assertEquals(owned.command("/status"), "ran /status")
     val change = intercept[IllegalArgumentException](owned.command("/reasoning high"))
     assert(change.getMessage.contains("only a session that the person owns"), change.getMessage)
-    val alone = JournalTurn(inCell(Guard.allowAll), () => 5L)
+    val alone = JournalTurn(inCell(Guard.allowAll), () => 5L, HarnessManual.pieceChars(HarnessLimits().maxObservation))
     val none  = intercept[IllegalArgumentException](alone.command("/status"))
     assert(none.getMessage.contains("no terminal client"), none.getMessage)
   }

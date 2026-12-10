@@ -583,8 +583,29 @@ new = "lines.indexWhere(line => markerOf(line).exists(PolicyAdapter.Fixed.contai
 name = "Mutant: prompt: the memory is a part of the prompt"
 [[mutant.edit]]
 file = "Prompt.scala"
-old = 'val SessionFields: Vector[String] = PolicyAdapter.Fixed.filterNot(_ == "memory")'
+old = "val SessionFields: Vector[String] = PolicyAdapter.SessionFields"
 new = "val SessionFields: Vector[String] = PolicyAdapter.Fixed"
+
+[[mutant]]
+name = "Mutant: prompt: the memory at the start of the first user message is not read"
+[[mutant.edit]]
+file = "Prompt.scala"
+old = ".orElse(first).getOrElse(\"\")"
+new = ".orElse(first.filter(_ => false)).getOrElse(\"\")"
+
+[[mutant]]
+name = "Mutant: prompt: a marker of the memory on any line of the first user message starts the memory"
+[[mutant.edit]]
+file = "Prompt.scala"
+old = "Option.when(user.headOption.flatMap(markerOf).contains(\"memory\"))(())"
+new = "Option.when(user.exists(line => markerOf(line).contains(\"memory\")))(())"
+
+[[mutant]]
+name = "Mutant: prompt view: the settings do not name the place of the memory"
+[[mutant.edit]]
+file = "PromptView.scala"
+old = "else if Prompt.memoryFirst(mark.call) then"
+new = "else if false then"
 
 [[mutant]]
 name = "Mutant: prompt: an option is not a part"

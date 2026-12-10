@@ -329,7 +329,8 @@ object EntryViews:
 
   private def readWords(derivation: DerivationName): String =
     derivation match
-      case DerivationName.Memory => "the lines of the memory"
+      case DerivationName.Memory  => "the lines of the memory"
+      case DerivationName.Summary => "the summaries of the prefix summary"
 
   private def note(text: String): String = s"""<p class="note">${escape(text)}</p>"""
 

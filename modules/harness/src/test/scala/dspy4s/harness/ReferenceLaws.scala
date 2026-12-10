@@ -132,6 +132,29 @@ class ReferenceLaws extends munit.FunSuite:
     }
   }
 
+  test("Reference: the calls that the texts of a search name compile as written in a cell of the controller") {
+    // The review of 2026-12-09 (finding 8): the hint of a search of another session gave zoom("0.i"), the call that
+    // reads the memory of the controller. The texts take the calls from SearchOf, and this law ties each call to the
+    // signatures of Turn and Sessions: a change of a name, of a parameter type or of the order breaks it.
+    val readers = Vector(SearchOf.Own, SearchOf.Peer(SessionRef("s-1")), SearchOf.Peer(SessionRef("a\"b\\c")))
+    val calls   = readers.flatMap(of => Vector(of.zoomCall("0.0"), of.searchCall(MemorySearch.ExampleQuery)))
+    val repl    = ScalaRepl(Mode.controller, ReferenceLaws.bindings, cellTimeout = 30.seconds)
+    val failed  =
+      try calls.flatMap(code =>
+          repl.run(code).outcome match
+            case CellOutcome.CompileError(lines) => Some(s"$code: ${lines.mkString("\n")}")
+            case _                               => None
+        )
+      finally repl.close()
+    assert(failed.isEmpty, failed.mkString("\n\n"))
+    // The text of the hits gives the call of its reader, with the reference of a hit in the place of 0.i.
+    val message = MemoryMessage(MessageKind.Cell, "FAKE-HIT", 0L)
+    readers.foreach { of =>
+      val hits = MemorySearch.search(Vector(message), "fake-hit", of).fold(fail(_), identity)
+      assert(hits.contains(of.zoomCall("0.i")), hits)
+    }
+  }
+
   test("Reference: no reference shows the Schema givens of the session types, which a cell cannot use") {
     modes.foreach { (label, mode) =>
       val reference = Harness.apiReference(mode)
@@ -178,8 +201,9 @@ object ReferenceLaws:
       def tell(session   : SessionRef, message : String): Delivery                                     = ???
       def start(goal     : String, scope       : Scope, strategy: StrategyName, loop: Int): SessionRef = ???
       def observe(session: SessionRef, question: String)(using Llm): String                            = ???
-      def zoom(session   : SessionRef, ref     : String): String                                       = ???),
+      def zoom(session   : SessionRef, ref     : String): String                                       = ???
+      def search(session : SessionRef, query   : String): String                                       = ???),
     children = Some(new Children:
-      def rlm[A: Data](task        : String, inputs: Map[String, String]): A           = ???
-      def rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[A] = ???)
+      def rlm[A: Data](task        : String, inputs: Map[String, String]): A                           = ???
+      def rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[Either[String, A]] = ???)
   )

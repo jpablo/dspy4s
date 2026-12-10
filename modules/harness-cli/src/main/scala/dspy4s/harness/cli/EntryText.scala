@@ -69,6 +69,47 @@ private[cli] def printable(text: String): String =
     case c                              => c.toString
   }
 
+/** `text` with each line that is wider than `width` columns in rows of at most `width` columns, for a console that
+  * shows the text in a terminal of that width (CLI_SCREEN.md, 15). A row breaks at a space, and the spaces of the break
+  * go. The first row of a line keeps the indent of the line when the first word fits after it. A word wider than
+  * `width` breaks at the width, as in `MarkdownRows`. A line that fits stays as it is. Before 2026-12-08, the terminal
+  * broke the text of a command, for example the text of `/providers add`, in the middle of a word. A width of 0 or less
+  * gives `text`.
+  */
+private[cli] def wrapText(text: String, width: Int): String =
+  if width <= 0 then text else text.split("\n", -1).iterator.flatMap(wrapLine(_, width)).mkString("\n")
+
+/** The words of a line, each with the spaces before it. */
+private val SpacedWord = " *[^ ]+".r
+
+/** The rows of `line` (`wrapText`). */
+private def wrapLine(line: String, width: Int): Vector[String] =
+  if MarkdownRows.columns(line) <= width then Vector(line)
+  else
+    final case class Fill(rows: Vector[String], current: String, used: Int)
+    val filled = SpacedWord.findAllIn(line).foldLeft(Fill(Vector.empty, "", 0)) { (fill, spaced) =>
+      val size = MarkdownRows.columns(spaced)
+      if fill.current.nonEmpty && fill.used + size <= width then
+        Fill(fill.rows, fill.current + spaced, fill.used + size)
+      else
+        val rows = if fill.current.nonEmpty then fill.rows :+ fill.current else fill.rows
+        // The first word of the line keeps its indent when the two fit, and a word on a new row has no space before
+        // it.
+        val word   = if rows.isEmpty && size <= width then spaced else spaced.dropWhile(_ == ' ')
+        val pieces = wordPieces(word, width)
+        Fill(rows ++ pieces.init, pieces.last, MarkdownRows.columns(pieces.last))
+    }
+    if filled.current.nonEmpty || filled.rows.isEmpty then filled.rows :+ filled.current else filled.rows
+
+/** The pieces of `word`, each at most `width` columns wide, and at least one character. */
+private def wordPieces(word: String, width: Int): Vector[String] =
+  val points = word.codePoints().toArray.toVector.map(cp => String(Character.toChars(cp)))
+  points.foldLeft(Vector("")) { (pieces, point) =>
+    val last = pieces.last
+    if last.nonEmpty && MarkdownRows.columns(last + point) > width then pieces :+ point
+    else pieces.init :+ (last + point)
+  }
+
 /** A command, an argument or another text that a model chose, as one line in quotes. A backslash, a quote, a new line,
   * a return and a tab have the escapes of JSON. Each other character that `hidden` names becomes a `\uXXXX` escape. So
   * the text cannot change the terminal, and two commands that differ do not look the same.

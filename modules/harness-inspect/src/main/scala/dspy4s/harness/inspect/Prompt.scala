@@ -17,7 +17,8 @@ final case class ApiCall(name: String, signature: String, doc: String):
 
 /** The prompt of a policy request (docs/code-harness/OBSERVABILITY.md, 5.8): the parts of the request that stay the
   * same in the steps of a turn. The memory is a fixed field of the policy too (`PolicyAdapter.Fixed`), but it changes
-  * at each turn, so it is not a part of the prompt.
+  * at each turn, so it is not a part of the prompt. Since 2026-12-09 it is at the start of the first user message
+  * (`Prompt.memoryFirst`). Before, it was at the end of the system message.
   *
   * @param instructions
   *   the system message up to its first fixed field: the fields of the signature, their format and the objective
@@ -112,7 +113,7 @@ final case class PromptMark(
 object Prompt:
 
   /** The fixed fields of a session: the fixed fields of the policy but `memory`, which changes at each turn. */
-  val SessionFields: Vector[String] = PolicyAdapter.Fixed.filterNot(_ == "memory")
+  val SessionFields: Vector[String] = PolicyAdapter.SessionFields
 
   /** A marker line of the chat format, for example `[[ ## task ## ]]`. */
   private[inspect] val Marker = """\[\[ ## (\w+) ## \]\]""".r
@@ -142,18 +143,28 @@ object Prompt:
     */
   def of(x: Exchange): Option[Prompt] = read(x).map(_._1)
 
-  /** The memory field of the policy request, or an empty string if the formatted request has no memory. The harness
-    * puts memory directly after the API reference. A marker in the observation does not start this field.
+  /** True when the request of `x` has its memory at the start of its first user message, as the harness puts it since
+    * 2026-12-09 (`PolicyAdapter.withFixed`).
+    */
+  def memoryFirst(x: Exchange): Boolean = read(x).exists(_._3.isDefined)
+
+  /** The memory field of the policy request, or an empty string if the formatted request has no memory. None for a
+    * request with no API reference. The harness puts the memory at the start of the first user message. Before
+    * 2026-12-09 it put the memory right after the API reference, so a journal from before has it there. A marker in the
+    * observation does not start this field.
     */
   private[inspect] def memoryField(x: Exchange): Option[String] =
-    read(x).flatMap { (_, fields) =>
+    read(x).flatMap { (_, fields, first) =>
       val api = fields.indexWhere(_._1 == "apiReference")
       Option.when(api >= 0)(
-        fields.lift(api + 1).collect { case ("memory", value) => value }.getOrElse("")
+        fields.lift(api + 1).collect { case ("memory", value) => value }.orElse(first).getOrElse("")
       )
     }
 
-  private def read(x: Exchange): Option[(Prompt, Vector[(String, String)])] =
+  /** The prompt of the request of `x`, the fixed fields that it read, and the memory at the start of the first user
+    * message, if that message starts with the marker of the memory.
+    */
+  private def read(x: Exchange): Option[(Prompt, Vector[(String, String)], Option[String])] =
     Json.parse(x.body).toOption.flatMap { body =>
       val key      = if Exchanges.field(body, "messages").isDefined then "messages" else "input"
       val messages = Exchanges.field(body, key).toVector.flatMap(_.elements.toVector)
@@ -172,7 +183,11 @@ object Prompt:
           if inSystem then sectionsOf(lines.drop(start))
           else sectionsOf(content("user", messages.reverse).linesIterator.toVector)
         val instructions = trim(if inSystem then lines.take(start) else lines)
-        (Prompt(instructions, ofSession(fields), options, x.url, inSystem), fields)
+        val user         = content("user", messages).linesIterator.toVector
+        val first        = Option.when(user.headOption.flatMap(markerOf).contains("memory"))(()).flatMap(_ =>
+          sectionsOf(user).headOption
+        )
+        (Prompt(instructions, ofSession(fields), options, x.url, inSystem), fields, first.map(_._2))
       }
     }
 

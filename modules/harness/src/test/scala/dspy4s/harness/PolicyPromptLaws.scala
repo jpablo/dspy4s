@@ -1,6 +1,7 @@
 package dspy4s.harness
 
-import dspy4s.core.contracts.{DynamicValues, History, RuntimeContext}
+import dspy4s.core.contracts.{ConfigurationError, DynamicValues, History, RuntimeContext}
+import dspy4s.core.data.Example
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.lm.contracts.{LmRequest, MessageRole}
 import dspy4s.programs.optimization.OptimizableLeaf
@@ -39,9 +40,11 @@ class PolicyPromptLaws extends munit.FunSuite:
     History.empty
   )
 
-  /** The fixed fields of `input`, in the marker form. */
-  private val fixed =
-    "[[ ## task ## ]]\nFAKE-TASK\n\n[[ ## apiReference ## ]]\nFAKE-API\n\n[[ ## memory ## ]]\nFAKE-MEMORY"
+  /** The fixed fields of the session of `input`, in the marker form. */
+  private val session = "[[ ## task ## ]]\nFAKE-TASK\n\n[[ ## apiReference ## ]]\nFAKE-API"
+
+  /** The memory of `input`, in the marker form. */
+  private val memory = "[[ ## memory ## ]]\nFAKE-MEMORY"
 
   /** The request of one call to the policy of the harness with `input`, through the adapter of a call to the policy. */
   private def requestOf(input: PolicyInput[String]): LmRequest =
@@ -97,13 +100,17 @@ class PolicyPromptLaws extends munit.FunSuite:
     assert(!system(requestOf(input)).contains("userRequest"))
   }
 
-  test("Prompt: the system message ends with task, apiReference and memory, and the last message has the rest") {
+  test("Prompt: the system message ends with task and apiReference, and the one user message starts with the memory") {
     // So the endpoint can reuse the start of the request from its cache at each step (2026-11-12: 256 tokens of 3,245).
+    // The memory changes at each turn, so it is not in the system message (PROMPT_PARTS.md, 4.4, 2026-12-09).
     val request = requestOf(input)
-    assert(system(request).endsWith(fixed), system(request))
+    assert(system(request).endsWith(session), system(request))
     assertEquals(request.messages.last.role, MessageRole.User)
     val last = request.messages.last.text.getOrElse("")
-    assert(last.startsWith("[[ ## status ## ]]\nFAKE-STATUS\n\n[[ ## observation ## ]]\nFAKE-OBSERVATION"), last)
+    assert(
+      last.startsWith(s"$memory\n\n[[ ## status ## ]]\nFAKE-STATUS\n\n[[ ## observation ## ]]\nFAKE-OBSERVATION"),
+      last
+    )
     val all = request.messages.flatMap(_.text).mkString("\n")
     Vector("FAKE-TASK", "FAKE-API", "FAKE-MEMORY").foreach(value =>
       assertEquals(all.split(value, -1).length - 1, 1, value)
@@ -124,29 +131,27 @@ class PolicyPromptLaws extends munit.FunSuite:
       request.messages.map(_.role),
       Vector(MessageRole.System, MessageRole.User, MessageRole.Assistant, MessageRole.User)
     )
+    assert(request.messages(1).text.exists(_.startsWith(s"$memory\n\n")), request.messages.toString)
     assert(request.messages(1).text.exists(_.contains("FAKE-EARLIER")), request.messages.toString)
     assert(request.messages(2).text.exists(_.contains("FAKE-STEP")), request.messages.toString)
-    assert(system(request).endsWith(fixed), system(request))
+    assert(system(request).endsWith(session), system(request))
+    assert(!request.messages.last.text.exists(_.contains("FAKE-MEMORY")), request.messages.last.toString)
   }
 
   test("Prompt: an empty memory comes in no message") {
     val request = requestOf(input.copy(memory = ""))
-    assert(
-      system(request).endsWith("[[ ## task ## ]]\nFAKE-TASK\n\n[[ ## apiReference ## ]]\nFAKE-API"),
-      system(request)
-    )
+    assert(system(request).endsWith(session), system(request))
     assert(!request.messages.last.text.exists(_.contains("[[ ## memory ## ]]")), request.messages.last.toString)
   }
 
-  test("Prompt: a memory with white space at its end still goes to the system message") {
+  test("Prompt: a memory with white space at its end still goes to the start of the first user message") {
     // Live sessions of 2026-11-15 and 2026-11-16 (8b418720 and the controller): a memory line that was cut after a
     // space kept each fixed field of the turn in the last message, so the endpoint reused no start from its cache.
-    Vector("FAKE-MEMORY ", "FAKE-MEMORY   ", "FAKE-MEMORY\n", "FAKE-MEMORY \t\n ").foreach { memory =>
-      val request = requestOf(input.copy(memory = memory))
-      assert(system(request).endsWith(fixed), s"${memory.length}: ${system(request).takeRight(200)}")
+    Vector("FAKE-MEMORY ", "FAKE-MEMORY   ", "FAKE-MEMORY\n", "FAKE-MEMORY \t\n ").foreach { spaced =>
+      val request = requestOf(input.copy(memory = spaced))
+      assert(system(request).endsWith(session), s"${spaced.length}: ${system(request).takeRight(200)}")
       val last = request.messages.last.text.getOrElse("")
-      assert(last.startsWith("[[ ## status ## ]]\nFAKE-STATUS"), s"${memory.length}: ${last.take(200)}")
-      assert(!last.contains("FAKE-MEMORY"), s"${memory.length}: ${last.take(200)}")
+      assert(last.startsWith(s"$memory\n\n[[ ## status ## ]]\nFAKE-STATUS"), s"${spaced.length}: ${last.take(200)}")
     }
   }
 
@@ -170,82 +175,63 @@ class PolicyPromptLaws extends munit.FunSuite:
     assertEquals(adapterOf(MarkerAdapter.leafContext(context)).fallback, chat.fallback.map(MarkerAdapter(_)))
   }
 
-  test("Prompt: withFixed leaves a prompt as it is for no fixed field and for no system message") {
+  test("Prompt: a policy leaf with a demo fails before its request, with an error that names the demos") {
+    // The review of 2026-12-09 (finding 14): the chat adapter puts the demos before the request, and withFixed puts the
+    // memory at the start of the first user message. So with a demo, the memory went into the first demo.
+    val demo = Example(
+      values = DynamicValues.record(
+        "status"      -> DynamicValues.string("FAKE-DEMO-STATUS"),
+        "observation" -> DynamicValues.string("FAKE-DEMO-OBSERVATION"),
+        "text"        -> DynamicValues.string("FAKE-DEMO-TEXT")
+      ),
+      inputKeys = Set("status", "observation")
+    )
+    val model  = ScriptLm(policy("FAKE-DONE", None))
+    val result = withModel(model) {
+      val signature = Harness.policySignature[String](Harness.policyInstructions)
+      val leaf      = Predict(signature, demos = Vector(demo), name = Some("policy"))
+      leaf(input)(using PolicyAdapter.around(summon[RuntimeContext]))
+    }
+    val first = model.requests.headOption.flatMap(_.messages.find(_.role == MessageRole.User)).flatMap(_.text)
+    result match
+      case Left(ConfigurationError(message)) => assert(message.contains("demo"), message)
+      case other                             =>
+        fail(s"the policy took a demo: $other. The first user message: ${first.getOrElse("none").take(300)}")
+    assertEquals(model.requests.size, 0)
+  }
+
+  test("Prompt: withFixed leaves a prompt as it is for no fixed field, and puts each part only where its message is") {
     import dspy4s.adapters.contracts.FormattedPrompt
     import dspy4s.lm.contracts.Message
     val prompt = FormattedPrompt(
       Vector(Message(MessageRole.System, Some("FAKE-SYSTEM")), Message(MessageRole.User, Some("FAKE-USER")))
     )
-    assertEquals(PolicyAdapter.withFixed(prompt, ""), prompt)
-    val noSystem = prompt.copy(messages = prompt.messages.drop(1))
-    assertEquals(PolicyAdapter.withFixed(noSystem, "[[ ## task ## ]]\nFAKE-TASK"), noSystem)
+    val task = "[[ ## task ## ]]\nFAKE-TASK"
+    assertEquals(PolicyAdapter.withFixed(prompt, "", ""), prompt)
+    val both = PolicyAdapter.withFixed(prompt, task, memory).messages.map(_.text)
     assertEquals(
-      PolicyAdapter.withFixed(prompt, "[[ ## task ## ]]\nFAKE-TASK").messages.head.text,
-      Some(s"FAKE-SYSTEM\n\n${PolicyAdapter.FixedHeader}\n\n[[ ## task ## ]]\nFAKE-TASK")
+      both,
+      Vector(Some(s"FAKE-SYSTEM\n\n${PolicyAdapter.FixedHeader}\n\n$task"), Some(s"$memory\n\nFAKE-USER"))
     )
+    // With no system message, the fields of the session have no place. With no user message, the memory has none.
+    val noSystem = prompt.copy(messages = prompt.messages.drop(1))
+    assertEquals(PolicyAdapter.withFixed(noSystem, task, ""), noSystem)
+    assertEquals(
+      PolicyAdapter.withFixed(noSystem, task, memory).messages.map(_.text),
+      Vector(Some(s"$memory\n\nFAKE-USER"))
+    )
+    val noUser = prompt.copy(messages = prompt.messages.take(1))
+    assertEquals(PolicyAdapter.withFixed(noUser, "", memory), noUser)
+    // A user message with no text gets the memory as its text.
+    val noText = prompt.copy(messages = prompt.messages.updated(1, Message(MessageRole.User)))
+    assertEquals(PolicyAdapter.withFixed(noText, "", memory).messages(1).text, Some(memory))
   }
 
   // ── P6 and P7 (docs/code-harness/PROMPT_PARTS.md, 4.4) ──
 
-  /** The adapter of a policy call before 2026-11-29, with its rule `moved`, as the reference of P7. */
-  private final case class OldPolicyAdapter(delegate: dspy4s.adapters.contracts.Adapter)
-      extends dspy4s.adapters.contracts.DelegatingAdapter:
-    override protected def wrap(next: dspy4s.adapters.contracts.Adapter): dspy4s.adapters.contracts.Adapter =
-      OldPolicyAdapter(next)
-    override def format(invocation: dspy4s.adapters.contracts.AdapterInvocation)(using RuntimeContext) =
-      delegate.format(invocation).map { prompt =>
-        val values                                                           = PolicyAdapter.Fixed.flatMap(name => invocation.inputs.get(name).map(name -> _))
-        val shown                                                            = values.filterNot((_, v) => dspy4s.core.contracts.DynamicValues.asString(v).contains(""))
-        def marked(fields: Vector[(String, zio.blocks.schema.DynamicValue)]) =
-          if fields.isEmpty then ""
-          else
-            delegate.formatUserMessageContent(
-              invocation.layout,
-              dspy4s.core.contracts.DynamicValues.recordFromEntries(fields)
-            )
-        OldPolicyAdapter.moved(prompt, marked(values), marked(shown))
-      }
-
-  private object OldPolicyAdapter:
-    def moved(
-        prompt: dspy4s.adapters.contracts.FormattedPrompt,
-        prefix: String,
-        shown : String
-    ): dspy4s.adapters.contracts.FormattedPrompt =
-      val messages = prompt.messages
-      val first    = messages.indexWhere(_.role == MessageRole.System)
-      val last     = messages.lastIndexWhere(_.role == MessageRole.User)
-      val changed  =
-        for
-          _      <- Option.when(prefix.nonEmpty && first >= 0 && first < last)(())
-          text   <- messages(last).text.filter(_.startsWith(prefix))
-          gap     = text.drop(prefix.length).takeWhile(dspy4s.core.contracts.PythonText.isSpace)
-          rest   <- Option.when(gap.endsWith("\n\n"))(text.drop(prefix.length + gap.length))
-          system <- messages(first).text
-        yield
-          val head = if shown.isEmpty then system else s"$system\n\n${PolicyAdapter.FixedHeader}\n\n$shown"
-          messages
-            .updated(first, messages(first).copy(text = Some(head)))
-            .updated(last, messages(last).copy(text = Some(rest)))
-      changed.fold(prompt)(updated => prompt.copy(messages = updated))
-
-  /** The roles and the texts of the request of one call to the policy with `input`, through the adapter that `around`
-    * gives for the adapter of the context.
-    */
-  private def messagesOf(
-      input : PolicyInput[String],
-      around: dspy4s.adapters.contracts.Adapter => dspy4s.adapters.contracts.Adapter
-  )
-      : Vector[(MessageRole, Option[String])] =
-    val model = ScriptLm(policy("FAKE-DONE", None))
-    withModel(model) {
-      val context = summon[RuntimeContext]
-      val adapter = around(dspy4s.programs.runtime.SettingsProgramRuntime.adapterOrChat(context))
-      val leaf    = Predict(Harness.policySignature[String](Harness.policyInstructions), name = Some("policy"))
-      leaf(input)(using context.withServices(context.services.copy(adapter = Some(adapter))))
-        .fold(e => fail(e.message), identity): Unit
-    }
-    model.requests.headOption.getOrElse(fail("no request")).messages.map(m => m.role -> m.text)
+  /** The roles and the texts of the request of one call to the policy with `input`, through `PolicyAdapter`. */
+  private def messagesOf(input: PolicyInput[String]): Vector[(MessageRole, Option[String])] =
+    requestOf(input).messages.map(m => m.role -> m.text)
 
   /** Each combination of fixed fields with white space, empty fields, and a history of zero or one step. */
   private def inputs: Vector[PolicyInput[String]] =
@@ -262,37 +248,54 @@ class PolicyPromptLaws extends munit.FunSuite:
       api     <- Vector("", "FAKE-API").map(ApiText(_, Vector.empty))
       memory  <- Vector("", "FAKE-MEMORY", "FAKE-MEMORY  ", "FAKE-MEMORY\n\n", " ")
       history <- Vector(History.empty, History(Vector(step)))
-    yield PolicyInput(task, api, memory, "FAKE-STATUS", "FAKE-OBSERVATION", history)
+      request <- Vector("", "FAKE-REQUEST")
+    yield PolicyInput(task, api, memory, request, "FAKE-STATUS", "FAKE-OBSERVATION", history)
 
   test(
-    "Prompt P6: each request has the fixed fields that are not empty at the end of the system message, and only there"
+    "Prompt P6: each request has the fields of the session at the end of the system message, the memory at the " +
+      "start of the first user message, and each fixed field only there"
   ) {
     val markers = PolicyAdapter.Fixed.map(name => s"[[ ## $name ## ]]")
     inputs.foreach { in =>
-      val messages = messagesOf(in, PolicyAdapter(_))
+      val messages = messagesOf(in)
       val system   = messages.collectFirst { case (MessageRole.System, Some(text)) => text }.getOrElse(fail("no system"))
       val api      = ApiText.render.render(in.apiReference).layout
-      val shown    = Vector("task" -> in.task, "apiReference" -> api, "memory" -> in.memory)
-        .filter(_._2.nonEmpty)
+      val shown    = Vector("task" -> in.task, "apiReference" -> api).filter(_._2.nonEmpty)
       if shown.isEmpty then assert(!system.contains(PolicyAdapter.FixedHeader), system)
       else
         val tail = system.substring(system.indexOf(PolicyAdapter.FixedHeader))
         shown.foreach((name, _) => assert(tail.contains(s"[[ ## $name ## ]]"), s"$name: $tail"))
-      // No other message has the marker of a fixed field.
-      messages.drop(1).flatMap(_._2).foreach(text => markers.foreach(m => assert(!text.contains(m), s"$m in $text")))
-      assert(messages.last._2.exists(_.startsWith("[[ ## status ## ]]\nFAKE-STATUS")), messages.last.toString)
+        assert(!tail.contains("[[ ## memory ## ]]"), tail)
+      val first = messages.indexWhere(_._1 == MessageRole.User)
+      val user  = messages(first)._2.getOrElse("")
+      assertEquals(user.startsWith("[[ ## memory ## ]]\n"), in.memory.nonEmpty, user)
+      // No other message has the marker of a fixed field, and the first user message has only the memory.
+      messages.indices.filter(_ > 0).foreach { i =>
+        val text = messages(i)._2.getOrElse("")
+        val rest = if i == first && in.memory.nonEmpty then text.drop("[[ ## memory ## ]]".length) else text
+        markers.foreach(m => assert(!rest.contains(m), s"$m in $text"))
+      }
+      val status = "[[ ## status ## ]]\nFAKE-STATUS"
+      assert(messages.last._2.exists(t => t.startsWith(status) || t.contains(s"\n\n$status")), messages.last.toString)
     }
   }
 
-  test("Prompt P7: where the rule before 2026-11-29 moved the fixed fields, the request is the same") {
-    val matched = inputs.map(_.copy(userRequest = "FAKE-REQUEST")).filter { in =>
-      val old = messagesOf(in, OldPolicyAdapter(_))
-      old != messagesOf(in, identity)
+  test("Prompt P7: the memory changes only the start of the first user message, and never the system message") {
+    // An endpoint that reuses only a system message that it saw before then reuses it at the first step of each turn
+    // too (2026-12-09: 144 of 144 requests with a new system message had no cached token).
+    inputs.filter(_.memory.nonEmpty).foreach { in =>
+      val messages = messagesOf(in)
+      val none     = messagesOf(in.copy(memory = ""))
+      val first    = none.indexWhere(_._1 == MessageRole.User)
+      assertEquals(messages.size, none.size, in.toString)
+      messages.indices.filter(_ != first).foreach(i => assertEquals(messages(i), none(i), s"$i: $in"))
+      val text  = messages(first)._2.getOrElse("")
+      val after = none(first)._2.getOrElse("")
+      assert(text.endsWith(s"\n\n$after"), s"$text\n---\n$after")
+      val head = text.dropRight(after.length + 2)
+      // The marker form has no white space at its two ends, so a memory of white space is the marker alone.
+      assertEquals(head, s"[[ ## memory ## ]]\n${in.memory.strip}".strip, in.toString)
     }
-    assert(matched.size >= inputs.size / 2, s"${matched.size} of ${inputs.size}")
-    matched.foreach(in =>
-      assertEquals(messagesOf(in, PolicyAdapter(_)), messagesOf(in, OldPolicyAdapter(_)), in.toString)
-    )
   }
 
   // ── Round 5: the program task on the boundary (docs/signatures/PROMPT_FORMS.md, 7.8) ──

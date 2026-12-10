@@ -29,7 +29,7 @@ object Manual:
   val usage
       : String = "Usage: dspy4s-harness [--root DIR] [--session ID | --controller | --resume [--all]] [--script]\n" +
     "                      [--model NAME] [--strategy NAME] [--no-memory-calls] [--cell-wall-minutes N]\n" +
-    "                      [--unattended-turns N] [--no-inspect] [--port N] [FOLDER]\n" +
+    "                      [--unattended-turns N] [--context-tokens N] [--no-inspect] [--port N] [FOLDER]\n" +
     "       dspy4s-harness [--root DIR] --list [--all] [FOLDER]\n" +
     "       dspy4s-harness [--root DIR] --inspect [--port N]\n" +
     "  --root DIR     the root of the host, by default ~/.dspy4s/harness\n" +
@@ -52,8 +52,9 @@ object Manual:
     "  --script       run one line at a time: each line waits for the end of the turn before it, and the end of\n" +
     "                 the input waits for the open turn\n" +
     "  --no-memory-calls\n" +
-    "                 make no compress or merge call of the memory tree: each message of the memory shows its\n" +
-    "                 first 512 bytes. It applies to each session of the host, also to a session that opens again\n" +
+    "                 make no summary call of the memory tree or of the prefix summary: each message of the\n" +
+    "                 memory shows its first 512 bytes, and the prefix summary keeps no summary. It applies to\n" +
+    "                 each session of the host, also to a session that opens again\n" +
     "  --cell-wall-minutes N\n" +
     "                 stop a cell after N minutes of wall time, with its guest API calls, by default 15; 0 gives\n" +
     "                 no wall limit. It applies to each session of the host, also to a session that opens again\n" +
@@ -61,6 +62,9 @@ object Manual:
     "                 after N turns in a row with no message of yours, a message of another session, of a job or\n" +
     "                 of the harness waits for you, by default 8; 0 gives no limit. It applies to each session of\n" +
     "                 the host, also to a session that opens again\n" +
+    "  --context-tokens N\n" +
+    "                 the most tokens of a request to the model, by default 100000; the newest turns that fit come\n" +
+    "                 in full. 0 keeps no turn in full. It applies to each session of the host\n" +
     "  FOLDER         the folder of a new session, and of --list and --resume, by default the current folder"
 
   /** What the model does with the manual. */
@@ -178,12 +182,12 @@ object Manual:
         "This session is a work session: it does the work in its folder. The controller is a session with no folder " +
           "of work: it starts work sessions and follows them. The person opens it with --controller, or with " +
           "/controller when the client started with --controller."
-    s"The controller and the sessions. $kind A work session has a folder and a memory tree, it can have a goal, " +
+    s"The controller and the sessions. $kind A work session has a folder and a context strategy, it can have a goal, " +
       "and it stays open after its turn ends. The host keeps each session under its root, so a restart of the host " +
       "loses no session. --session ID opens a session again, and --list lists the sessions of the root. A message " +
       "of another session, of a job or of the harness reaches the open session as a message. After some turns in a " +
-      "row with no message of the person (--unattended-turns N), such a message waits for the person. The memory " +
-      "tree keeps the turns of a session. A step runs at most one cell, and a cell stops after a wall time " +
+      "row with no message of the person (--unattended-turns N), such a message waits for the person. The context " +
+      "strategy keeps the turns of a session, and /strategy NAME changes it. A step runs at most one cell, and a cell stops after a wall time " +
       "(--cell-wall-minutes N). /goal, /reasoning and /reasoning-display set the goal loop, the reasoning effort and how much " +
       "of the reasoning the client shows."
 

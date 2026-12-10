@@ -1,7 +1,8 @@
 package dspy4s.harness
 
 import dspy4s.adapters.contracts.{Adapter, AdapterInvocation, DelegatingAdapter, FormattedPrompt, ParsedOutput}
-import dspy4s.core.contracts.{DspyError, DynamicValues, ParseError, RuntimeContext, RuntimeError, SignatureLayout}
+import dspy4s.core.contracts.{ConfigurationError, DspyError, DynamicValues, ParseError, RuntimeContext, RuntimeError}
+import dspy4s.core.contracts.SignatureLayout
 import dspy4s.lm.contracts.{LmOutput, MessageRole}
 import dspy4s.programs.runtime.SettingsProgramRuntime
 import zio.blocks.schema.DynamicValue
@@ -21,8 +22,10 @@ import scala.util.matching.Regex
   * Each other member comes from `delegate`. The other leaves of the harness get only the repair of the markers
   * (`MarkerAdapter`), and they keep the fallback of `delegate`.
   *
-  * The format of `delegate` gets one change: the fixed fields (`PolicyAdapter.Fixed`) go to the end of the system
-  * message, so the endpoint can reuse the start of each request of a turn from its cache (`format`).
+  * The format of `delegate` gets one change: the fixed fields (`PolicyAdapter.Fixed`) come one time. The fields of the
+  * session go to the end of the system message, and the memory goes to the start of the first user message. So the
+  * endpoint can reuse the start of each request from its cache (`format`). A policy leaf with demos gets a
+  * `ConfigurationError`, because a demo would be the first user message (finding 14 of the review of 2026-12-09).
   *
   * The rules give the fields of `PolicyStep`. After the parse, the call fills the reasoning field as for each reply:
   * with the native reasoning of the reply, else with the empty text. The adapters of DSPy have no such rules, so they
@@ -35,29 +38,51 @@ private[harness] final case class PolicyAdapter(delegate: Adapter) extends Deleg
   /** None: a policy reply that does not parse goes back to the model at the next step (CODE_HARNESS_DESIGN.md, 9). */
   override def fallback: Option[Adapter] = None
 
-  /** The prompt of `delegate` for the inputs with no fixed field, with the fixed fields that are not empty at the end
-    * of its system message, after `FixedHeader` (docs/code-harness/PROMPT_PARTS.md, 4.4).
+  /** The prompt of `delegate` for the inputs with no fixed field, with the fixed fields that are not empty
+    * (docs/code-harness/PROMPT_PARTS.md, 4.4): the fields of the session (`SessionFields`) at the end of its system
+    * message, after `FixedHeader`, and the memory at the start of its first user message (`withFixed`).
     *
     * The chat adapter leaves out an input field that the values do not have, when the field has no default value, and
-    * the fixed fields of `PolicyInput` have none. The messages of the history hold no fixed field. So no message but
-    * the system message has a fixed field, and the system message and the steps of a turn are the same start of each
-    * request of the turn. The endpoint can reuse that start from its cache. The system message still lists each field
-    * of the signature, because the layout stays whole.
+    * the fixed fields of `PolicyInput` have none. The messages of the history hold no fixed field. So only the system
+    * message and the first user message have a fixed field. The system message is the same in each request of a
+    * session, and the system message and the steps of a turn are the same start of each request of the turn. The
+    * endpoint can reuse that start from its cache. The system message still lists each field of the signature, because
+    * the layout stays whole.
+    *
+    * The memory changes at each turn, so it is not in the system message (2026-12-09). The OpenAI endpoint of the live
+    * sessions de4b77a3 and 0bac937d reused only a system message that it saw before: 144 of 144 requests with a new
+    * system message had no cached token. With the memory at the end of the system message, the first step of each turn
+    * had no cached token. An endpoint that reuses each start that it saw before, for example DeepSeek, gets the same
+    * start as before: the system message, and then the memory and the steps of the turn.
     *
     * The rule of `PolicyAdapter.moved` before 2026-11-29 cut the fixed fields from the text of the last user message.
     * It had to match that text, and in the live sessions of 2026-11-15 and 2026-11-16, 17 requests did not match: a
     * memory with white space at its end kept each fixed field after the history. This rule does not read the text of
     * the delegate, so it holds for each request.
+    *
+    * An invocation with demos gives a `ConfigurationError` (`PolicyAdapter.demosRefused`), and no request goes out (the
+    * review of 2026-12-09, finding 14). `withFixed` puts the memory at the start of the first user message. The chat
+    * adapter puts the demos before the request, so the memory would go into the first demo. No code gives the policy
+    * demos now. An optimizer can give a leaf demos, so the refusal makes the error visible.
     */
   override def format(invocation: AdapterInvocation)(using RuntimeContext): Either[DspyError, FormattedPrompt] =
+    if invocation.demos.nonEmpty then Left(ConfigurationError(PolicyAdapter.demosRefused(invocation.demos.size)))
+    else formatted(invocation)
+
+  /** The prompt of `format` for an invocation with no demos. */
+  private def formatted(invocation: AdapterInvocation)(using RuntimeContext): Either[DspyError, FormattedPrompt] =
     val fixed = PolicyAdapter.Fixed.flatMap(name => invocation.inputs.get(name).map(name -> _))
     val shown = fixed.filterNot((_, value) => DynamicValues.asString(value).contains(""))
     // A program call or an automatic turn can have no user request. Omit the field and its placeholder in that case.
     val layout =
       if invocation.inputs.get("userRequest").flatMap(DynamicValues.asString).exists(_.nonEmpty) then invocation.layout
       else invocation.layout.withInputFields(invocation.layout.inputFields.filterNot(_.name == "userRequest"))
-    val rest = invocation.copy(layout = layout, inputs = invocation.inputs.without(PolicyAdapter.Fixed.toSet))
-    delegate.format(rest).map(prompt => PolicyAdapter.withFixed(prompt, marked(invocation, shown)))
+    val rest    = invocation.copy(layout = layout, inputs = invocation.inputs.without(PolicyAdapter.Fixed.toSet))
+    val session = shown.filter((name, _) => PolicyAdapter.SessionFields.contains(name))
+    val memory  = shown.filterNot((name, _) => PolicyAdapter.SessionFields.contains(name))
+    delegate.format(rest).map(prompt =>
+      PolicyAdapter.withFixed(prompt, marked(invocation, session), marked(invocation, memory))
+    )
 
   /** The marker form of the input fields `fields` of `invocation`, or an empty text for no field. */
   private def marked(invocation: AdapterInvocation, fields: Vector[(String, DynamicValue)]): String =
@@ -93,25 +118,52 @@ private[harness] object PolicyAdapter:
       "Write a shorter reply: a shorter text, and a shorter cell."
 
   /** The input fields that stay the same at each step: `task` and `apiReference` in a session, and `memory` in a turn.
-    * They come one time, at the end of the system message (`format`).
+    * They come one time (`format`).
     */
   val Fixed: Vector[String] = Vector("task", "apiReference", "memory")
 
-  /** The text before the fixed fields in the system message. */
-  val FixedHeader: String =
-    "These fields come here one time, and not in each message: task and apiReference stay the same in this session, " +
-      "and memory stays the same in this turn."
-
-  /** `prompt` with `shown` at the end of its first system message, after `FixedHeader`. An empty `shown`, or a prompt
-    * with no system message, gives `prompt` as it is.
+  /** The fixed fields that stay the same in a session. They come at the end of the system message. The other fixed
+    * field, `memory`, comes at the start of the first user message.
     */
-  def withFixed(prompt: FormattedPrompt, shown: String): FormattedPrompt =
-    val first = prompt.messages.indexWhere(_.role == MessageRole.System)
-    val head  = Option.when(shown.nonEmpty && first >= 0)(()).flatMap(_ => prompt.messages(first).text)
-    head.fold(prompt) { system =>
-      val message = prompt.messages(first).copy(text = Some(s"$system\n\n$FixedHeader\n\n$shown"))
-      prompt.copy(messages = prompt.messages.updated(first, message))
+  val SessionFields: Vector[String] = Vector("task", "apiReference")
+
+  /** The text before the fields of the session in the system message. */
+  val FixedHeader: String =
+    "These fields come one time, and not in each message: task and apiReference come here and stay the same in this " +
+      "session, and memory comes at the start of the first user message and stays the same in this turn."
+
+  /** The message of the error of a policy leaf with `count` demos (`format`). It names the count, the cause and the
+    * repair.
+    */
+  def demosRefused(count: Int): String =
+    s"The policy takes no demos, and this policy leaf has $count. The memory goes at the start of the first user " +
+      "message (PolicyAdapter.withFixed). The chat adapter puts the demos before the request, so a demo would get " +
+      "the memory. Remove the demos of the policy leaf."
+
+  /** `prompt` with `session` at the end of its first system message, after `FixedHeader`, and with `memory` at the
+    * start of its first user message, with an empty line after it. A user message with no text gets `memory` as its
+    * text. An empty text adds nothing. The chat adapter gives a system message and a user message for each prompt. A
+    * prompt with no system message gets no `session`, and a prompt with no user message gets no `memory`.
+    *
+    * The assumption (the review of 2026-12-09, finding 14): the first user message is the request of the turn. That is
+    * the first step of the history of the turn, or the current request when the history is empty. The chat adapter
+    * gives the system message, then the demos, then the history, then the current request
+    * (`ConversationHistory.messages`). So the assumption holds only for a prompt with no demos, and `format` refuses
+    * demos before it calls this function. `withFixed` does not check the assumption: it reads only the roles.
+    */
+  def withFixed(prompt: FormattedPrompt, session: String, memory: String): FormattedPrompt =
+    val system = prompt.messages.indexWhere(_.role == MessageRole.System)
+    val user   = prompt.messages.indexWhere(_.role == MessageRole.User)
+    val head   = Option.when(session.nonEmpty && system >= 0)(()).flatMap(_ => prompt.messages(system).text)
+    val first  = head.fold(prompt.messages) { text =>
+      prompt.messages.updated(system, prompt.messages(system).copy(text = Some(s"$text\n\n$FixedHeader\n\n$session")))
     }
+    val both =
+      if memory.isEmpty || user < 0 then first
+      else
+        val text = first(user).text.filter(_.nonEmpty).fold(memory)(rest => s"$memory\n\n$rest")
+        first.updated(user, first(user).copy(text = Some(text)))
+    prompt.copy(messages = both)
 
   /** `context` with its adapter in a `PolicyAdapter`. The adapter is the adapter of `context`, else a chat adapter, as
     * a predictor gets it (`SettingsProgramRuntime`).
@@ -435,10 +487,15 @@ private[harness] final case class MarkerAdapter(delegate: Adapter) extends Deleg
       RuntimeContext
   ): Either[DspyError, ParsedOutput] =
     if MarkerAdapter.cut(output) then
-      Left(RuntimeError("MarkerAdapter", "The provider cut the reply at its token limit."))
+      Left(RuntimeError("MarkerAdapter", MarkerAdapter.CutMessage))
     else delegate.parse(invocation, MarkerAdapter.marked(invocation, output))
 
 private[harness] object MarkerAdapter:
+
+  /** The message of the error of a reply that the provider cut at its token limit. The prefix summary finds it in the
+    * error of a call, and it refuses the reply for good, because a new call has the same limit.
+    */
+  val CutMessage: String = "The provider cut the reply at its token limit."
 
   /** `output` with its text after `PolicyAdapter.apart`. The names of `apart` are the output fields of the whole layout
     * of `invocation` and the end. The whole layout of a policy call also has the reasoning field that a prompt with

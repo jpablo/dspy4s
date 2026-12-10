@@ -141,4 +141,5 @@ private[inspect] object MemoryPage:
       kind match
         case MessageKind.Heard(_) => "Input message"
         case MessageKind.Cell     => "Cell and its output"
+        case MessageKind.Unparsed => "Reply that did not parse"
         case MessageKind.Reply    => "Turn reply"

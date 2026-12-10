@@ -1,8 +1,8 @@
 package dspy4s.harness
 
-import dspy4s.core.contracts.{DspyError, DynamicValues, TraceEntry}
+import dspy4s.core.contracts.{ContextWindowExceededError, DspyError, DynamicValues, TraceEntry}
 import dspy4s.core.runtime.RuntimeEnvironment
-import dspy4s.harness.guest.Access
+import dspy4s.harness.guest.{Access, Data, Mode, Scope, preamble}
 import dspy4s.harness.kernel.*
 import dspy4s.harness.sandbox.{Backends, HostList}
 import dspy4s.lm.contracts.LanguageModel
@@ -98,6 +98,9 @@ class RlmLaws extends ScalaCheckSuite:
 
   /** The task `FAKE-ONE` or `FAKE-TWO` of a request of the policy of a child. */
   private val Named = raw"\[\[ ## task ## \]\]\s*FAKE-(ONE|TWO)".r
+
+  /** The task `FAKE-CHILD-TASK` or `FAKE-GRANDCHILD-TASK` of a request of the policy of a child. */
+  private val Level = raw"\[\[ ## task ## \]\]\s*FAKE-(CHILD|GRANDCHILD)-TASK".r
 
   /** True when a journal is one turn that ended (4.1). */
   private def closed(log: Vector[Logged]): Boolean =
@@ -303,6 +306,31 @@ class RlmLaws extends ScalaCheckSuite:
   }
 
   test(
+    "Budget: the status of each step of the top session names the shared calls that are left after its call, and the calls that it keeps"
+  ) {
+    // 20 calls and 3 steps. The first step spends 1 and keeps 2, so 17 are left. The cell spends 3 on queries, and the
+    // second step spends 1 and keeps 1, so 14 are left.
+    val model = RequestLm { request =>
+      prompted(request) match
+        case Some(n)                                  => Right(answer(s"A$n"))
+        case None if request.contains("Step 2 of 3.") => Right(policy("done", Some("""submit("FAKE-DONE")""")))
+        case None                                     => Right(policy("ask", Some("""println(llmQueryBatched(Vector("Q1", "Q2", "Q3")).mkString(","))""")))
+    }
+    call(model, HarnessLimits(steps = 3, modelCalls = 20)) { (_, result, journals) =>
+      assertEquals(result, Right(Answer("FAKE-DONE")), journals.mkString("\n"))
+      val steps = model.requests.asScala.toVector.map(_.messages.flatMap(_.text).mkString("\n"))
+        .filter(request => prompted(request).isEmpty)
+      assertEquals(steps.size, 2, steps.mkString("\n---\n"))
+      val first = "The budget of this program call has 17 model calls left for queries and children. It keeps 2 " +
+        "more calls for the next steps of this session."
+      val second = "The budget of this program call has 14 model calls left for queries and children. It keeps 1 " +
+        "more call for the next steps of this session."
+      assert(steps(0).contains(first), steps(0).take(6_000))
+      assert(steps(1).contains(second), steps(1).take(6_000))
+    }
+  }
+
+  test(
     "Budget: a query with a spent budget fails its cell, and a policy call with a spent budget ends the turn Failed"
   ) {
     val model = ScriptLm(policy("ask", Some("""submit(llmQuery("FAKE-QUESTION"))""")), answer("FAKE-ANSWER"))
@@ -372,15 +400,44 @@ class RlmLaws extends ScalaCheckSuite:
     }
   }
 
+  test("RLM: an overflow of a child gives the error at once, so the child spends no second shared call on it") {
+    // Finding 5 of the review of 2026-12-09 (CODE_HARNESS_CONTEXT.md, 8.1, rule 8). A child has the plain window, so no
+    // strategy reads the estimate, and a call again sends the same context and spends one more shared call.
+    val overflow = "This model's maximum context length is 1000 tokens. However, you requested 9000 tokens."
+    val model    = RequestLm(
+      request =>
+        childTask(request) match
+          case Some(_)                                  => Left(overflow)
+          case None if request.contains("Step 2 of 3.") =>
+            Right(policy("recover", Some("""submit("FAKE-RECOVERED")""")))
+          case None => Right(policy("delegate", Some("""println(rlm[String]("FAKE-TASK-1"))"""))),
+      failure = message => ContextWindowExceededError(message)
+    )
+    call(model) { (_, result, journals) =>
+      assertEquals(result, Right(Answer("FAKE-RECOVERED")), journals.mkString("\n"))
+      val child = kids(journals).headOption.getOrElse(fail("no child journal"))
+      assert(
+        ended(child).exists {
+          case TurnOutcome.Failed(error) => error.contains("maximum context length")
+          case _                         => false
+        },
+        ended(child).toString
+      )
+      val asked = model.requests.asScala.toVector.map(StreamLm.textOf).filter(childTask(_).isDefined)
+      assertEquals(asked.size, 1, s"the child sent ${asked.size} requests, with ${asked.distinct.size} different texts")
+    }
+  }
+
   test("RLM: a child below the depth limit can call rlm, and a child at the depth limit cannot compile rlm") {
-    // The default limit is 2: the top session has the depth 0, its child 1, and the child of that child 2.
+    // The limit 2: the top session has the depth 0, its child 1, and the child of that child 2. The default limit is 1,
+    // so this law sets the limit 2 to get a child below the limit.
     val model = ScriptLm(
       policy("delegate", Some("""submit(rlm[String]("FAKE-CHILD-TASK"))""")),
       policy("delegate again", Some("""submit(rlm[String]("FAKE-GRANDCHILD-TASK"))""")),
       policy("deeper", Some("""rlm[String]("FAKE-TOO-DEEP")""")),
       policy("give", Some("""submit("leaf")"""))
     )
-    call(model) { (_, result, journals) =>
+    call(model, HarnessLimits(steps = 3, depth = 2)) { (_, result, journals) =>
       assertEquals(result, Right(Answer("leaf")), journals.mkString("\n"))
       assertEquals(kids(journals).size, 2)
       // The child of the child ends first, so its journal comes first.
@@ -393,6 +450,30 @@ class RlmLaws extends ScalaCheckSuite:
         cells(deepest).mkString("\n")
       )
       assertEquals(kids(journals).map(ops), Vector(Vector.empty, Vector("rlm")))
+    }
+  }
+
+  test("RLM: with the default depth limit 1, a child cannot compile rlm, so a call has no grandchildren") {
+    val model = RequestLm { request =>
+      Level.findFirstMatchIn(request).map(_.group(1)) match
+        case Some("GRANDCHILD")                          => Right(policy("give", Some("""submit("FAKE-GRANDCHILD")""")))
+        case Some(_) if request.contains("Step 2 of 3.") => Right(policy("give", Some("""submit("FAKE-CHILD")""")))
+        case Some(_)                                     => Right(policy("delegate again", Some("""submit(rlm[String]("FAKE-GRANDCHILD-TASK"))""")))
+        case None                                        => Right(policy("delegate", Some("""submit(rlm[String]("FAKE-CHILD-TASK"))""")))
+    }
+    call(model) { (_, result, journals) =>
+      assertEquals(result, Right(Answer("FAKE-CHILD")), journals.mkString("\n"))
+      val child = kids(journals) match
+        case Vector(log) => log
+        case other       => fail(s"the call has ${other.size} child journals")
+      assert(
+        cells(child).headOption.exists {
+          case (_, CellOutcome.CompileError(_)) => true
+          case _                                => false
+        },
+        cells(child).mkString("\n")
+      )
+      assertEquals(ops(child), Vector.empty)
     }
   }
 
@@ -425,7 +506,7 @@ class RlmLaws extends ScalaCheckSuite:
     "RLM: rlmBatched gives the values in the order of the tasks, with at most HarnessLimits.batch children at once"
   ) {
     val tasks = (1 to 5).map(n => s"(\"FAKE-TASK-$n\", Map.empty)").mkString(", ")
-    val code  = s"""submit(rlmBatched[String](Vector($tasks)).mkString(","))"""
+    val code  = s"""submit(rlmBatched[String](Vector($tasks)).map(_.fold(e => s"error: $$e", identity)).mkString(","))"""
     // The first child waits the longest, so the children end in another order than the tasks.
     val model = RequestLm(
       request =>
@@ -442,7 +523,7 @@ class RlmLaws extends ScalaCheckSuite:
 
   test("RLM: each child of rlmBatched gets its own inputs as String vals, as a child of rlm") {
     val code =
-      """submit(rlmBatched[String](Vector(1, 2).map(n => (s"FAKE-TASK-$n", Map("part" -> s"p$n")))).mkString(","))"""
+      """submit(rlmBatched[String](Vector(1, 2).map(n => (s"FAKE-TASK-$n", Map("part" -> s"p$n")))).map(_.fold(e => s"error: $e", identity)).mkString(","))"""
     val model = RequestLm(request =>
       Right(childTask(request).fold(policy("delegate", Some(code)))(_ =>
         policy("give", Some("submit(part.toUpperCase)"))
@@ -457,19 +538,38 @@ class RlmLaws extends ScalaCheckSuite:
     }
   }
 
-  test("RLM: rlmBatched fails when one child fails, with that task in the error") {
-    val code =
-      """println(rlmBatched[String](Vector("FAKE-TASK-1", "FAKE-TASK-2", "FAKE-TASK-3").map(t => (t, Map.empty))).mkString(","))"""
-    val model = RequestLm { request =>
+  /** The code of a cell that runs a batch of the children `FAKE-TASK-1` to `FAKE-TASK-3` and submits one word for each
+    * child: its value, `failed with its text` for a failed child whose error holds `FAKE-NO-VALUE`, or `failed`.
+    */
+  private def threeChildren: String =
+    """submit(rlmBatched[String](Vector("FAKE-TASK-1", "FAKE-TASK-2", "FAKE-TASK-3").map(t => (t, Map.empty))).map(_.fold(e => if e.contains("FAKE-NO-VALUE") then "failed with its text" else "failed", identity)).mkString(","))"""
+
+  /** A model for `threeChildren`: the child of the task `failing` replies `FAKE-NO-VALUE` with no code, so it fails,
+    * and each other child submits `v<n>`. The top session gives up at its second step.
+    */
+  private def oneFails(failing: Int): RequestLm =
+    RequestLm { request =>
       childTask(request) match
-        case Some(2)                                  => Right(policy("FAKE-NO-VALUE", None))
+        case Some(n) if n == failing                  => Right(policy("FAKE-NO-VALUE", None))
         case Some(n)                                  => Right(policy("give", Some(s"""submit("v$n")""")))
         case None if request.contains("Step 2 of 3.") => Right(policy("give up", Some("""submit("none")""")))
-        case None                                     => Right(policy("delegate", Some(code)))
+        case None                                     => Right(policy("delegate", Some(threeChildren)))
     }
-    call(model) { (_, result, journals) =>
-      assertEquals(result, Right(Answer("none")), journals.mkString("\n"))
-      assert(failedWith(top(journals), "\"FAKE-TASK-2\", failed"), cells(top(journals)).mkString("\n"))
+
+  test(
+    "RLM: a failed child of rlmBatched gives its error in its place, and the batch keeps the values of the other children"
+  ) {
+    call(oneFails(2)) { (_, result, journals) =>
+      assertEquals(result, Right(Answer("v1,failed with its text,v3")), journals.mkString("\n"))
+      assertEquals(ops(top(journals)), Vector("rlmBatched"))
+      assertEquals(kids(journals).size, 3)
+    }
+  }
+
+  test("RLM: after a failed child, rlmBatched still runs each later child, also with one child at a time") {
+    call(oneFails(1), HarnessLimits(steps = 3, batch = 1)) { (_, result, journals) =>
+      assertEquals(result, Right(Answer("failed with its text,v2,v3")), journals.mkString("\n"))
+      assertEquals(kids(journals).size, 3)
     }
   }
 
@@ -563,6 +663,84 @@ class RlmLaws extends ScalaCheckSuite:
     finally place.close()
   }
 
+  /** Runs the top session of a tree with `model`, as `Harness.top` does, with the sink `sinks` of the journals of the
+    * children, the mode with `Llm^`, `Children^` and `Store^` only, and no files and no shell. Gives the outcome of the
+    * turn of the top session.
+    */
+  private def topSession(model: LanguageModel, sinks: ChildJournals): Either[DspyError, TurnOutcome] =
+    val limits  = HarnessLimits(steps = 3)
+    val home    = Path.of(System.getProperty("java.io.tmpdir"))
+    val harness = Harness.forTask(signature, HarnessEnv(None, home, HostList.empty, None, Secrets.none), limits)
+    val mode    = Mode(Access.None, Access.None, Access.None, Access.Full, Access.None, Access.Full, Access.Full)
+    val text    = preamble(summon[Data[String]].shape).fold(error => fail(error), identity)
+    withModel(model) {
+      val budget = Budget(limits.modelCalls)
+      val parts  = TreeParts(
+        budget,
+        HostThreads.ofThisThread(),
+        None,
+        None,
+        None,
+        Scope.Scratch(""),
+        Mode.closed,
+        journals = sinks
+      )
+      val facts = (config: SessionConfig) => limits.facts(None, HostList.empty, home, config.env)
+      val tree  = SessionTree(harness.policy, harness.subQuery, limits, Secrets.none, mode, parts, facts)
+      val task  = SessionTree.programTask("FAKE-TOP-TASK", Vector.empty, Some(text))
+      val first = tree.configAt(0, text, Scope.Scratch(""), ModelChoice(model.id, Map.empty))
+      val top   = MemoryJournal(() => System.currentTimeMillis(), Secrets.none)
+      try tree.session(first, task, Vector.empty, 0, top, SessionTree.newId(), Source.User)
+      finally budget.close()
+    }
+
+  test(
+    "RLM: the journal sink of a child gets the rows of each commit while the child runs, and they are its whole journal in the order of seq"
+  ) {
+    val rows                 = ConcurrentLinkedQueue[Logged]()
+    val ends                 = ConcurrentLinkedQueue[Vector[Logged]]()
+    val early                = AtomicReference(Vector.empty[Entry])
+    val sinks: ChildJournals = _ =>
+      new ChildJournal:
+        def committed(more: Vector[Logged]): Unit = more.foreach(row => rows.add(row): Unit)
+        def ended(log     : Vector[Logged]): Unit = ends.add(log): Unit
+    val model = RequestLm { request =>
+      childTask(request) match
+        case Some(_) =>
+          // The first policy call of the child: the sink holds the entries of the child before this call.
+          early.compareAndSet(Vector.empty, rows.asScala.toVector.map(_.entry)): Unit
+          Right(policy("give", Some("""submit("v1")""")))
+        case None => Right(policy("delegate", Some("""submit(rlm[String]("FAKE-TASK-1"))""")))
+    }
+    val outcome = topSession(model, sinks)
+    assert(
+      outcome match
+        case Right(TurnOutcome.Submitted(_)) => true
+        case _                               => false
+      ,
+      outcome.toString
+    )
+    val log = ends.asScala.toVector match
+      case Vector(one) => one
+      case other       => fail(s"the sink got the end of ${other.size} children")
+    assertEquals(rows.asScala.toVector, log)
+    assert(
+      early.get.exists {
+        case Entry.Activated(_, _) => true
+        case _                     => false
+      },
+      early.get.toString
+    )
+    assert(early.get.contains(Entry.TurnStarted), early.get.toString)
+    assert(
+      early.get.exists {
+        case Entry.StepStarted(_) => true
+        case _                    => false
+      },
+      early.get.toString
+    )
+  }
+
   test("RLM: the join of the host threads gives the trace of the tree in the order of the timestamps") {
     // The children of a batch end in another order than they start: here the first child ends last.
     def entry(at: Long) =
@@ -648,6 +826,23 @@ class RlmLaws extends ScalaCheckSuite:
       val seconds = (System.nanoTime() - start) / 1e9
       assert(!batch.isAlive && seconds < 10, s"the batch waited $seconds s")
     finally released.countDown()
+  }
+
+  property(
+    "RLM: a batch of each item runs each item, and gives the error of each failed item in its place and the values of the other items in their order"
+  ) {
+    forAllNoShrink(Gen.choose(0, 10), Gen.choose(1, 4), Gen.listOf(Gen.choose(0, 10))) { (size, width, failing) =>
+      val ran    = AtomicInteger(0)
+      val result = eachInBatch((0 until size).toVector, width) { i =>
+        ran.incrementAndGet(): Unit
+        if failing.contains(i) then throw IllegalStateException(s"FAKE-FAILURE-$i") else i * 2
+      }
+      assertEquals(ran.get(), size)
+      assertEquals(
+        result.map(_.left.map(_.getMessage)),
+        (0 until size).toVector.map(i => if failing.contains(i) then Left(s"FAKE-FAILURE-$i") else Right(i * 2))
+      )
+    }
   }
 
   test("Budget: with no shared call left, rlm starts no child, so no child journal reaches env.journals") {

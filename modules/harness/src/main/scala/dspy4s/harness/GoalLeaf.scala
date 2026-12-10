@@ -56,9 +56,6 @@ object GoalLeaf:
         made => base.copy(layout = made)
       )
 
-  /** The most characters of the text of the last turn in a question. */
-  val TurnChars: Int = 12_000
-
   /** The blocker of a check that failed. Its text does not change, so three failed checks end the loop as blocked. */
   val FailedBlocker: String = "the goal check fails"
 
@@ -69,10 +66,13 @@ object GoalLeaf:
     GoalCheck(met = false, s"the goal check failed: $error", FailedBlocker, same = blocker == FailedBlocker)
 
 /** The text of the last turn of `log` (8.5): each message after the turn before it, the text and the code of each step,
-  * the output of each cell with its outcome, and the outcome of the turn. A text above `max` characters keeps its end,
-  * after a line that says that the start is cut. A log with no turn gives the messages that wait.
+  * the output of each cell with its outcome, each step whose reply did not parse with its parse error and the start of
+  * the reply (`UnparsedNote.step`, 9), and the outcome of the turn. A text above `max` characters keeps its end, after
+  * a line that says that the start is cut. A log with no turn gives the messages that wait. The effects give the size
+  * of the session (`HarnessLimits.turnTextChars`). Before the review of 2026-12-09 (finding 2), the size was a fixed
+  * 12,000 characters, so the check lost the start of an output that the model saw whole.
   */
-def turnText(log: Vector[Logged], max: Int = GoalLeaf.TurnChars): String =
+def turnText(log: Vector[Logged], max: Int): String =
   val start = log.lastIndexWhere(_.entry == Entry.TurnStarted)
   // The turn before the last one ends here, so each message after it belongs to the last turn.
   val from = log.lastIndexWhere(
@@ -95,6 +95,7 @@ private def turnLines(logged: Logged): Vector[String] =
     case Entry.Acted(_, text, code)    => Vector(text).filter(_.nonEmpty).map(t => s"A step: $t") ++
         code.map(c => s"The code of a cell:\n$c")
     case Entry.Observed(output, outcome, _) => Vector(s"The output of the cell (${outcome.words}):\n$output")
+    case Entry.Unparsed(error, start)       => Vector(s"A failed step: ${UnparsedNote.step(error, start)}")
     case Entry.StopRequested(reason)        => Vector(s"A stop: $reason")
     case Entry.TurnEnded(outcome)           => Vector(outcome.report)
     case _                                  => Vector.empty

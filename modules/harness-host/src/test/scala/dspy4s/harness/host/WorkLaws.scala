@@ -1,9 +1,12 @@
 package dspy4s.harness.host
 
-import dspy4s.core.contracts.{DynamicValues, RuntimeContext}
+import dspy4s.core.contracts.{ContextWindowExceededError, DynamicValues, RuntimeContext, RuntimeError}
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.harness.{
-  ClientCommand, HarnessLimits, MemoryTree, Models, Place, PolicyRunner, ProjectFiles, RequestLm, Secrets, StreamLm
+  ClientCommand, HarnessEffects, HarnessLimits, MemoryTree, Models, Place, PolicyRunner, PrefixSummary, ProjectFiles,
+  RequestLm,
+  Secrets,
+  StreamLm, Tail, TailLimit, TokenEstimate, Window
 }
 import dspy4s.harness.Models.policy
 import dspy4s.harness.guest.{Access, JobStatus, Mode, Scope, StrategyName}
@@ -55,14 +58,19 @@ class WorkLaws extends munit.FunSuite:
   /** Runs a work session in a new place with `model`, and gives the folder of the scope and the handle to `check`. The
     * session has the memory tree, because the laws of the builder and of the memory field use this helper.
     */
-  private def work(model: LanguageModel, guard: Option[Guard] = None, settings: HarnessLimits = limits)(
+  private def work(
+      model   : LanguageModel,
+      guard   : Option[Guard] = None,
+      settings: HarnessLimits = limits,
+      strategy: StrategyName  = StrategyName.MemoryTree
+  )(
       check: (Path, SessionHandle) => Unit
   ): Unit =
     val place = Place()
     try withRoot { root =>
         val env     = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
         val runtime = Models.withModel(model)(WorkRuntime.forWork(env, settings))
-        val base    = WorkRuntime.config(place.root, "fake-model", settings, strategy = StrategyName.MemoryTree)
+        val base    = WorkRuntime.config(place.root, "fake-model", settings, strategy = strategy)
         withHost(root, runtime) { host =>
           check(place.root, opened(host, id(1), Some(guard.fold(base)(g => base.copy(guard = g)))))
         }
@@ -447,12 +455,16 @@ class WorkLaws extends munit.FunSuite:
       }
     finally place.close()
 
-  /** The journals of the children of the session `id(1)` under `root` (`WorkRuntime.childPath`). */
+  /** The journals of the children of the session `id(1)` under `root` (`WorkRuntime.childPath`). A child writes its
+    * file while it runs, so the folder can also hold the `-wal` and `-shm` files of SQLite. Only a `.db` file is a
+    * journal, as for the journals of the sessions (`Catalog.journalFiles`).
+    */
   private def childJournals(root: Path): Vector[Vector[Logged]] =
     val folder = root.resolve("children")
     if !Files.isDirectory(folder) then Vector.empty
     else
-      Files.list(folder).iterator().asScala.toVector.filter(_.getFileName.toString.startsWith(s"${id(1).value}."))
+      Files.list(folder).iterator().asScala.toVector
+        .filter(path => path.getFileName.toString.startsWith(s"${id(1).value}.") && path.toString.endsWith(".db"))
         .map { path =>
           val child = SessionId(path.getFileName.toString.stripPrefix(s"${id(1).value}.").stripSuffix(".db"))
           SessionFile.readOnly(path, child).flatMap(file =>
@@ -495,7 +507,8 @@ class WorkLaws extends munit.FunSuite:
         case other       => fail(s"the session has ${other.size} child journals")
       val child  = logged.map(_.entry)
       val config = child.collectFirst { case Entry.Activated(_, c) => c }.getOrElse(fail("no Activated"))
-      assertEquals(config.mode, WorkRuntime.childrenMode.meet(WorkRuntime.childCeiling))
+      // The default depth limit is 1, so the child is at the limit and has no Children^ (8.2).
+      assertEquals(config.mode, WorkRuntime.childrenMode.meet(WorkRuntime.childCeiling).copy(children = Access.None))
       assertEquals(config.owner, Owner.Cell)
       assert(config.host.nonEmpty, config.toString)
       assert(child.exists {
@@ -545,6 +558,81 @@ class WorkLaws extends munit.FunSuite:
         }
       }
     finally place.close()
+  }
+
+  // Before 2026-12-08, the journal of a child reached its file only at the end of the child, so a stop of the JVM
+  // during a child lost it.
+  test(
+    "Work: the journal file of a child holds each entry of the child that committed while the child runs, and its whole journal at its end"
+  ) {
+    val release               = CountDownLatch(1)
+    val held                  = CountDownLatch(1)
+    def isChild(text: String) = text.contains("FAKE-CHILD-TASK") && !text.contains("rlm[String]")
+    val model                 = RequestLm(
+      text =>
+        if isSummary(text) then Right(summaryReply(text))
+        else if isChild(text) then Right(policy("give", Some("""submit("FAKE-CHILD-VALUE")""")))
+        else if text.contains("FAKE-CHILD-VALUE") then Right(policy("FAKE-DONE", None))
+        else Right(policy("delegate", Some("""println(rlm[String]("FAKE-CHILD-TASK"))"""))),
+      text =>
+        if isChild(text) then
+          held.countDown()
+          release.await(30, TimeUnit.SECONDS): Unit
+        0L
+    )
+    try withChildren(model) { (_, root, handle) =>
+        assertEquals(handle.send(message("m1")), Right(()))
+        assert(held.await(30, TimeUnit.SECONDS), entries(handle).toString)
+        // The child waits in its first policy call, so its file holds the entries before that call.
+        val early = childJournals(root) match
+          case Vector(log) => log
+          case other       => fail(s"the session has ${other.size} child journals while the child runs")
+        val kinds = early.map(_.entry)
+        assert(
+          kinds.exists {
+            case Entry.Activated(_, _) => true
+            case _                     => false
+          },
+          kinds.toString
+        )
+        assert(
+          kinds.exists {
+            case Entry.Input(_, _, _, _) => true
+            case _                       => false
+          },
+          kinds.toString
+        )
+        assert(
+          kinds.exists {
+            case Entry.StepStarted(_) => true
+            case _                    => false
+          },
+          kinds.toString
+        )
+        assert(
+          !kinds.exists {
+            case Entry.TurnEnded(_) => true
+            case _                  => false
+          },
+          kinds.toString
+        )
+        release.countDown()
+        assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+        assertEquals(outcomes(handle), Vector(TurnOutcome.Replied("FAKE-DONE")))
+        val whole = childJournals(root) match
+          case Vector(log) => log
+          case other       => fail(s"the session has ${other.size} child journals")
+        assertEquals(whole.take(early.size), early)
+        assertEquals(whole.map(_.seq), whole.map(_.seq).sorted.distinct)
+        assert(
+          whole.exists {
+            case Logged(_, _, Entry.TurnEnded(TurnOutcome.Submitted(_))) => true
+            case _                                                       => false
+          },
+          whole.toString
+        )
+      }
+    finally release.countDown()
   }
 
   test("Work: a stop cuts the policy call of a child that ignores the interrupt, in time, and the REPL stays") {
@@ -727,7 +815,10 @@ class WorkLaws extends munit.FunSuite:
 
   test("Work: a cut preview gives the model a line read that still works after a reopen") {
     sandboxed()
-    val place = Place()
+    // The output has about 8,000 characters, so the law uses the preview of 4,000 characters that came before the
+    // choice of 2026-12-08.
+    val limits = this.limits.copy(maxObservation = 4_000)
+    val place  = Place()
     try withRoot { root =>
         val output = (1 to 100).map { line =>
           val label = line match
@@ -1299,6 +1390,426 @@ class WorkLaws extends munit.FunSuite:
       place.close()
   }
 
+  test("Work: a prefix summary makes its calls in a builder, a turn does not wait for one, and a reopen reads them") {
+    // The choice of 2026-12-08: a background builder makes the summary of the turns that leave the tail, and the
+    // session file keeps it. Before, the summary call ran in the update of the turn, and the turn waited 13 to 22 s.
+    val free                              = CountDownLatch(1)
+    def isPrefix(text: String): Boolean   = text.contains(PrefixSummary.instructions)
+    def prefixReply(text: String): String =
+      s"[[ ## summary ## ]]\nFAKE-SUMMARY-${(text.hashCode & 0x7fffffff) % 100000}\n\n[[ ## completed ## ]]"
+    def texts(lm: RequestLm): Vector[String] = lm.requests.asScala.toVector.map(_.messages.flatMap(_.text).mkString)
+    val first                                = RequestLm { text =>
+      if isPrefix(text) then
+        // The first summary waits, so each turn after it starts while its summary is not ready.
+        free.await(60, TimeUnit.SECONDS): Unit
+        Right(prefixReply(text))
+      else Right(policy("FAKE-DONE", None))
+    }
+    val again    = RequestLm(text => Right(if isPrefix(text) then prefixReply(text) else policy("FAKE-DONE", None)))
+    val room     = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
+    val settings = limits.copy(contextTokens =
+      (limits.budget + room + HarnessLimits.FixedChars + 4_000) / HarnessLimits.CharsPerToken
+    )
+    val tail  = settings.tail(None, room)
+    val place = Place()
+    try
+      withRoot { root =>
+        val env    = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        val config = WorkRuntime.config(place.root, "fake-model", settings, strategy = StrategyName.PrefixSummary)
+        withHost(root, Models.withModel(first)(WorkRuntime.forWork(env, settings))) { host =>
+          val handle = opened(host, id(1), Some(config))
+          (1 to 4).foreach { n =>
+            assertEquals(handle.send(message(s"m$n", s"FAKE-LONG-$n " + "y" * 2_500)), Right(()))
+            assert(eventually(60)(outcomes(handle).size == n), entries(handle).toString)
+          }
+          // Four turns ended while the first summary call waited.
+          assertEquals(texts(first).count(isPrefix), 1)
+          val moves =
+            Tail.starts(Window.turnSizes(handle.read(-1), tail.field), tail).map(_.first).distinct.count(_ > 0)
+          assert(moves >= 2, s"$moves moves")
+          val waited = texts(first).filterNot(isPrefix).exists(_.contains("their summary is not ready"))
+          assert(waited, texts(first).filterNot(isPrefix).mkString("\n---\n"))
+          free.countDown()
+          // The builder makes one call for each move of the tail, and the store keeps each summary.
+          assert(eventually(30)(texts(first).count(isPrefix) == moves), texts(first).count(isPrefix).toString)
+        }
+        // The reopen reads the summaries in the session file, so it makes no call for them again.
+        withHost(root, Models.withModel(again)(WorkRuntime.forWork(env, settings))) { host =>
+          val handle = opened(host, id(1), None)
+          assertEquals(handle.send(message("m5")), Right(()))
+          assert(eventually(60)(outcomes(handle).size == 5), entries(handle).toString)
+          val policyText = texts(again).filterNot(isPrefix).head
+          assert(policyText.contains("FAKE-SUMMARY-"), policyText)
+          assert(!policyText.contains("not ready"), policyText)
+          val before = texts(first).filter(isPrefix).toSet
+          assert(texts(again).filter(isPrefix).forall(!before.contains(_)), "a summary call ran again after the reopen")
+        }
+      }
+    finally
+      free.countDown()
+      place.close()
+  }
+
+  test("Work: a reopen starts from the estimate of the tokens of the activation before, so it finds its summaries") {
+    // Finding 1 of the review of 2026-12-09. Each activation started its estimate at HarnessLimits.CharsPerToken (3),
+    // and the activation before had pinned about 3.9. So the tail of the reopen had another limit, Tail.starts gave
+    // other moves, and no key of the store matched: the first turn showed "their summary is not ready", and the
+    // builder made the whole chain again. The fake model reports one prompt token for each 8 characters of a policy
+    // request, so the estimate pins at its upper bound, TokenEstimate.Max (4), at the end of turn 1.
+    def isPrefix(text: String): Boolean           = text.contains(PrefixSummary.instructions)
+    def texts(lm     : RequestLm): Vector[String] = lm.requests.asScala.toVector.map(_.messages.flatMap(_.text).mkString)
+    // A model that keeps each summary request with its summary, in the order of the calls.
+    def model(made: ConcurrentLinkedQueue[(String, String)]): RequestLm =
+      def reply(text: String): Either[String, String] =
+        if isPrefix(text) then
+          val summary = s"FAKE-SUMMARY-${(text.hashCode & 0x7fffffff) % 100000}"
+          made.add(text -> summary): Unit
+          Right(s"[[ ## summary ## ]]\n$summary\n\n[[ ## completed ## ]]")
+        else Right(policy("FAKE-DONE", None))
+      RequestLm(
+        reply,
+        usage = text =>
+          Option.when(!isPrefix(text))(
+            dspy4s.core.contracts.LmUsage(promptTokens = text.length / 8L, completionTokens = 1)
+          )
+      )
+    val (madeFirst, madeAgain) = (ConcurrentLinkedQueue[(String, String)](), ConcurrentLinkedQueue[(String, String)]())
+    val (first, again)         = (model(madeFirst), model(madeAgain))
+    val room                   = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
+    // At the start value of the estimate (3), the tail has no room. At its upper bound (4), the tail has about 28,000
+    // characters.
+    val settings =
+      limits.copy(contextTokens = (limits.budget + room + HarnessLimits.FixedChars) / HarnessLimits.CharsPerToken)
+    val start                                                        = settings.tail(None, room)
+    val pinned                                                       = settings.tail(None, room, TokenEstimate.Max)
+    def moves(journal: Vector[Logged], tail: TailLimit): Vector[Int] =
+      Tail.starts(Window.turnSizes(journal, tail.field), tail).map(_.first).distinct.filter(_ > 0)
+    val place = Place()
+    try withRoot { root =>
+        val env           = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        val config        = WorkRuntime.config(place.root, "fake-model", settings, strategy = StrategyName.PrefixSummary)
+        val (chain, last) = withHost(root, Models.withModel(first)(WorkRuntime.forWork(env, settings))) { host =>
+          val handle = opened(host, id(1), Some(config))
+          (1 to 6).foreach { n =>
+            assertEquals(handle.send(message(s"m$n", s"FAKE-LONG-$n " + "y" * 6_000)), Right(()))
+            assert(eventually(60)(outcomes(handle).size == n), entries(handle).toString)
+          }
+          val journal       = handle.read(-1)
+          val (kept, other) = (moves(journal, pinned), moves(journal, start))
+          // The chains of the two values differ from their first move. At the start value the tail has no room, so after a
+          // reopen at that value the turns after the stored chain would wait for new summaries.
+          assert(kept.nonEmpty && other.nonEmpty && kept.head != other.head, s"$kept and $other")
+          // The builder makes the chain of the pinned value. The request of its last move holds the message of the last
+          // turn that left the tail.
+          val newest = s"FAKE-LONG-${kept.last} "
+          assert(
+            eventually(30)(madeFirst.asScala.exists(_._1.contains(newest))),
+            s"${madeFirst.size} summary calls for the moves $kept"
+          )
+          val summary = madeFirst.asScala.collectFirst { case (request, made) if request.contains(newest) => made }
+          (kept, summary.getOrElse(fail(s"no summary call for the move ${kept.last}")))
+        }
+        // The reopen reads the summaries of the session file, so its first turn shows the last one, and it makes no
+        // summary call.
+        withHost(root, Models.withModel(again)(WorkRuntime.forWork(env, settings))) { host =>
+          val handle = opened(host, id(1), None)
+          assertEquals(handle.send(message("m7")), Right(()))
+          assert(eventually(60)(outcomes(handle).size == 7), entries(handle).toString)
+          val policyText = texts(again).filterNot(isPrefix).headOption.getOrElse("")
+          // The last memory marker of the request starts the field memory: the system message names the field too.
+          val memory = policyText.drop(policyText.lastIndexOf("[[ ## memory ## ]]").max(0)).take(2_000)
+          assert(
+            policyText.contains(last) && !policyText.contains("not ready"),
+            s"the first policy request after the reopen does not show the stored summary $last. Its memory:\n$memory"
+          )
+          // The turn after the reopen moves no start of the tail, so no summary call is necessary.
+          assertEquals(moves(handle.read(-1), pinned), chain)
+          assertEquals(madeAgain.asScala.toVector.map(_._2), Vector.empty, "the summary calls after the reopen")
+        }
+      }
+    finally place.close()
+  }
+
+  test("Work: after a turn that changes the estimate of the tokens, the builder builds the summary of the next turn") {
+    // The live check of 2026-12-09: the turn pinned the new estimate at its first step, but the builder built after the
+    // end of the turn before, with the old estimate. So the tail of the builder was not the tail of the turn, the
+    // moves differed, and each turn showed "their summary is not ready". The estimate now applies at the end of a turn.
+    def isPrefix(text: String): Boolean   = text.contains(PrefixSummary.instructions)
+    def prefixReply(text: String): String =
+      s"[[ ## summary ## ]]\nFAKE-SUMMARY-${(text.hashCode & 0x7fffffff) % 100000}\n\n[[ ## completed ## ]]"
+    def texts(lm: RequestLm): Vector[String] = lm.requests.asScala.toVector.map(_.messages.flatMap(_.text).mkString)
+    // The model reports no usage until the message FAKE-SWITCH. From then on it reports one token for each character,
+    // so the estimate gets 1 character for each token, and the tail gets no room.
+    val model = RequestLm(
+      text => Right(if isPrefix(text) then prefixReply(text) else policy("FAKE-DONE", None)),
+      usage = text =>
+        Option.when(!isPrefix(text) && text.contains("FAKE-SWITCH"))(
+          dspy4s.core.contracts.LmUsage(promptTokens = text.length.toLong, completionTokens = 1)
+        )
+    )
+    val room     = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
+    val settings = limits.copy(contextTokens =
+      (limits.budget + room + HarnessLimits.FixedChars + 4_000) / HarnessLimits.CharsPerToken
+    )
+    val before                                                       = settings.tail(None, room)
+    val after                                                        = settings.tail(None, room, TokenEstimate.Min)
+    def moves(journal: Vector[Logged], tail: TailLimit): Vector[Int] =
+      Tail.starts(Window.turnSizes(journal, tail.field), tail).map(_.first).distinct.filter(_ > 0)
+    work(model, settings = settings, strategy = StrategyName.PrefixSummary) { (_, handle) =>
+      (1 to 6).foreach { n =>
+        val switch = if n == 6 then "FAKE-SWITCH " else ""
+        assertEquals(handle.send(message(s"m$n", s"FAKE-LONG-$n $switch" + "y" * 1_000)), Right(()))
+        assert(eventually(60)(outcomes(handle).size == n), entries(handle).toString)
+      }
+      val journal     = handle.read(-1)
+      val (old, next) = (moves(journal, before), moves(journal, after))
+      // The chains of the two estimates differ from their first move. The builder keeps the stored chain of the old
+      // estimate, and adds the moves of the new estimate after it (the review of 2026-12-09, finding 3).
+      assert(old.nonEmpty && next.nonEmpty && old.head != next.head, s"$old and $next")
+      // The builder makes the last move of the new estimate before the next turn starts. Its request holds the message
+      // of the last turn that left the tail. No move of the old estimate holds that turn.
+      val newest = s"FAKE-LONG-${next.last} "
+      assert(
+        eventually(30)(texts(model).filter(isPrefix).exists(_.contains(newest))),
+        s"${texts(model).count(isPrefix)} summary calls; no call for the move ${next.last} of $next"
+      )
+      val calls = texts(model).size
+      assertEquals(handle.send(message("m7")), Right(()))
+      assert(eventually(60)(outcomes(handle).size == 7), entries(handle).toString)
+      val policyText = texts(model).drop(calls).filterNot(isPrefix).head
+      assert(policyText.contains("FAKE-SUMMARY-"), policyText)
+      assert(!policyText.contains("not ready"), policyText)
+    }
+  }
+
+  test(
+    "Work: after a change of the tail limit, a turn keeps the stored summaries, and the builder calls only after them"
+  ) {
+    // Finding 3 of the review of 2026-12-09. Each update walked the moves of the tail from the first turn with the limit
+    // of now, and the key of each move holds the summary before it. So after a change of the limit, no key of the store
+    // matched: the memory said that the whole prefix was not ready, and the builder summarized it again. Here the
+    // estimate changes the limit: the model reports no usage until the message FAKE-SWITCH, and from then on one token
+    // for each character, so the end of that turn pins the estimate at TokenEstimate.Min, and the tail gets no room.
+    def isPrefix(text: String): Boolean   = text.contains(PrefixSummary.instructions)
+    def prefixReply(text: String): String =
+      s"[[ ## summary ## ]]\nFAKE-SUMMARY-${(text.hashCode & 0x7fffffff) % 100000}\n\n[[ ## completed ## ]]"
+    def texts(lm: RequestLm): Vector[String] = lm.requests.asScala.toVector.map(_.messages.flatMap(_.text).mkString)
+    val model                                = RequestLm(
+      text => Right(if isPrefix(text) then prefixReply(text) else policy("FAKE-DONE", None)),
+      usage = text =>
+        Option.when(!isPrefix(text) && text.contains("FAKE-SWITCH"))(
+          dspy4s.core.contracts.LmUsage(promptTokens = text.length.toLong, completionTokens = 1)
+        )
+    )
+    val room     = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
+    val settings = limits.copy(contextTokens =
+      (limits.budget + room + HarnessLimits.FixedChars + 4_000) / HarnessLimits.CharsPerToken
+    )
+    val before                                                       = settings.tail(None, room)
+    val after                                                        = settings.tail(None, room, TokenEstimate.Min)
+    def moves(journal: Vector[Logged], tail: TailLimit): Vector[Int] =
+      Tail.starts(Window.turnSizes(journal, tail.field), tail).map(_.first).distinct.filter(_ > 0)
+    val Waiting = """The messages 0\.(\d+) to 0\.(\d+) left, and their summary is not ready""".r
+    work(model, settings = settings, strategy = StrategyName.PrefixSummary) { (_, handle) =>
+      (1 to 7).foreach { n =>
+        assertEquals(handle.send(message(s"m$n", s"FAKE-LONG-$n " + "y" * 1_000)), Right(()))
+        assert(eventually(60)(outcomes(handle).size == n), entries(handle).toString)
+      }
+      // The builder makes the chain of the start value, and the session file keeps each summary of it.
+      val stored = moves(handle.read(-1), before)
+      assert(stored.size >= 2, s"the tail of the start value moved at $stored")
+      assert(
+        eventually(30)(texts(model).count(isPrefix) == stored.size),
+        s"${texts(model).count(isPrefix)} summary calls for the moves $stored"
+      )
+      val made = texts(model).count(isPrefix)
+      // The first message of the log after the turns of the stored chain.
+      val end = PrefixSummary.span(dspy4s.harness.MemoryLog.messages(handle.read(-1)), 0, stored.last)._2
+      assertEquals(handle.send(message("m8", "FAKE-LONG-8 FAKE-SWITCH " + "y" * 1_000)), Right(()))
+      assert(eventually(60)(outcomes(handle).size == 8), entries(handle).toString)
+      // The chain of the new limit differs from its first move, so a walk from the first turn finds no stored key.
+      val next = moves(handle.read(-1), after)
+      assert(next.nonEmpty && next.head != stored.head, s"$stored and $next")
+      // The builder summarizes the turns after the stored chain with the new limit.
+      assert(eventually(30)(texts(model).count(isPrefix) > made), "no summary call after the change of the limit")
+      val calls = texts(model).size
+      assertEquals(handle.send(message("m9")), Right(()))
+      assert(eventually(60)(outcomes(handle).size == 9), entries(handle).toString)
+      // No summary call after the change reads a turn of the stored chain again.
+      val again = texts(model).filter(isPrefix).drop(made)
+        .flatMap(text => (1 to stored.last).filter(n => text.contains(s"FAKE-LONG-$n ")))
+      assertEquals(
+        again.distinct,
+        Vector.empty,
+        s"the turns of the stored chain (the moves $stored) in the summary calls after the change of the limit"
+      )
+      // The first policy request of the next turn shows a summary, and no turn of the stored chain waits for one.
+      val policyText = texts(model).drop(calls).filterNot(isPrefix).head
+      assert(policyText.contains("FAKE-SUMMARY-"), policyText)
+      val waiting = Waiting.findAllMatchIn(policyText).map(_.group(1).toLong).toVector
+      assert(
+        waiting.forall(_ >= end),
+        s"the messages from 0.${waiting.mkString(" and 0.")} wait for a summary, and the stored chain ends before 0.$end"
+      )
+    }
+  }
+
+  test(
+    "Work: after an overflow error, the step calls the policy again one time with a smaller tail, and no cell runs"
+  ) {
+    // CODE_HARNESS_CONTEXT.md, 8.1, rule 8. The error gives the counts, so the estimate gets at least 1 character for
+    // each token, and the window strategy then has no tail: the turn before shows its short form.
+    val overflow =
+      "This model's maximum context length is 1000 tokens. However, your messages resulted in 90000 tokens."
+    val next    = java.util.concurrent.atomic.AtomicInteger(0)
+    val replies = Vector(
+      Right(policy("look", Some("""println("FAKE-OUT-" + "y" * 3000)"""))),
+      Right(policy("FAKE-ONE", None)),
+      Left(overflow),
+      Right(policy("FAKE-TWO", None))
+    )
+    // The provider gives the overflow as a typed error (CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
+    val model = RequestLm(
+      _ => replies.lift(next.getAndIncrement()).getOrElse(Left("the script has no more replies")),
+      failure = message =>
+        if message == overflow then ContextWindowExceededError(message) else RuntimeError("request", message)
+    )
+    work(model, settings = limits.copy(contextTokens = 30_000), strategy = StrategyName.Window) { (_, handle) =>
+      assertEquals(handle.send(message("m1")), Right(()))
+      assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+      assertEquals(handle.send(message("m2")), Right(()))
+      assert(eventually(60)(outcomes(handle).size == 2), entries(handle).toString)
+      assertEquals(outcomes(handle).last, TurnOutcome.Replied("FAKE-TWO"))
+      val texts = model.requests.asScala.toVector.map(_.messages.flatMap(_.text).mkString)
+      assertEquals(texts.size, 4)
+      val full = "y" * 3000
+      assert(texts(2).contains(full), "the first call of turn 2 had no tail")
+      assert(!texts(3).contains(full), "the call after the overflow had the same tail")
+      assert(texts(3).contains("FAKE-ONE"), texts(3))
+      // The cell of turn 1 ran once, and the step of turn 2 ran no cell.
+      assertEquals(outputs(handle).size, 1)
+    }
+  }
+
+  test(
+    "Work: after an overflow error with counts, no later turn sends a request that the window of the error refuses"
+  ) {
+    // Finding 4 of the review of 2026-12-09. The overflow set a smaller estimate, but the call again recorded the real
+    // value of its usage, and the pin at the end of the turn put that value back. The window of the model is not known,
+    // so the next turn got the old tail, the provider refused its request again, and the step spent one more call.
+    def isPrefix(text: String): Boolean = text.contains(PrefixSummary.instructions)
+    // The fake model counts 8 characters as one token, so the estimate pins at its upper bound, TokenEstimate.Max.
+    def tokens(text: String): Long = text.length / 8L
+    val filler                     = "y" * 5_000
+    // The window of the fake model, which the harness does not know: the tokens of its first policy request, and of
+    // one and a half long messages more. So a request with one ended turn in full fits, and a request with two does not.
+    val window                                      = java.util.concurrent.atomic.AtomicLong(0L)
+    val refused                                     = ConcurrentLinkedQueue[String]()
+    def reply(text: String): Either[String, String] =
+      if isPrefix(text) then Right("[[ ## summary ## ]]\nFAKE-SUMMARY\n\n[[ ## completed ## ]]")
+      else
+        window.compareAndSet(0L, tokens(text) + filler.length * 3 / 2 / 8): Unit
+        if tokens(text) <= window.get then Right(policy("FAKE-DONE", None))
+        else
+          refused.add(text): Unit
+          Left(
+            s"This model's maximum context length is ${window.get} tokens. However, you requested ${tokens(text)} " +
+              "tokens."
+          )
+    val model = RequestLm(
+      reply,
+      usage = text =>
+        Option.when(!isPrefix(text))(dspy4s.core.contracts.LmUsage(promptTokens = tokens(text), completionTokens = 1)),
+      failure = message => ContextWindowExceededError(message)
+    )
+    val room = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
+    // At the upper bound of the estimate, the tail holds three long turns, and not four.
+    val settings =
+      limits.copy(contextTokens = (limits.budget + room + HarnessLimits.FixedChars + 18_000) / TokenEstimate.Max.toInt)
+    work(model, settings = settings, strategy = StrategyName.PrefixSummary) { (_, handle) =>
+      (1 to 4).foreach { n =>
+        assertEquals(handle.send(message(s"m$n", s"FAKE-LONG-$n " + filler)), Right(()))
+        assert(eventually(60)(outcomes(handle).size == n), entries(handle).toString)
+      }
+      // Each turn ends with its reply, because the call of the step again fits the window.
+      assertEquals(outcomes(handle), Vector.fill(4)(TurnOutcome.Replied("FAKE-DONE")))
+      // The first request of turn 3 holds turns 1 and 2 in full, and the provider refuses it.
+      val first = Option(refused.peek()).getOrElse("")
+      assert(
+        Vector("FAKE-LONG-1 ", "FAKE-LONG-2 ", "FAKE-LONG-3 ").forall(first.contains),
+        s"the first refused request is not the first request of turn 3: ${first.take(2_000)}"
+      )
+      // The window of the error applies to each later request, so the provider refuses no other request.
+      assertEquals(refused.size, 1, "the number of the requests that the window of the model refused")
+    }
+  }
+
+  test("Work: each model keeps its own estimate and window, and a reopen reads the stored values of each model") {
+    // The review of 2026-12-09, findings 1 and 4. The estimate of the tokens and the window of an overflow error belong
+    // to the model of the call, and the session file keeps them. So a ModelChanged gets the values of the new model,
+    // and a reopen gets the values of the activation before. The fake model counts 8 characters as one token, so each
+    // pinned value is TokenEstimate.Max. The first request with FAKE-OVERFLOW gets an overflow error with the counts
+    // of a window of 50,000 tokens.
+    val overflowed                                  = java.util.concurrent.atomic.AtomicBoolean(false)
+    def reply(text: String): Either[String, String] =
+      if text.contains("FAKE-OVERFLOW") && overflowed.compareAndSet(false, true) then
+        Left("This model's maximum context length is 50000 tokens. However, you requested 60000 tokens.")
+      else Right(policy("FAKE-DONE", None))
+    def model(): RequestLm =
+      RequestLm(
+        reply,
+        usage = text => Some(dspy4s.core.contracts.LmUsage(promptTokens = text.length / 8L, completionTokens = 1)),
+        failure = message => ContextWindowExceededError(message)
+      )
+    val (first, again) = (model(), model())
+    // The window strategy takes the budget of the open turn and its tail (`Window.withTail`).
+    def budget(window: Option[Long], charsPerToken: Double): Int =
+      limits.budget + limits.tail(window, 0, charsPerToken).chars
+    val start   = budget(None, HarnessLimits.CharsPerToken.toDouble)
+    val pinned  = budget(None, TokenEstimate.Max)
+    val learned = budget(Some(50_000L), TokenEstimate.Max)
+    assertEquals(Set(start, pinned, learned).size, 3, s"$start, $pinned and $learned")
+    val other = ModelChoice("fake-other", Map.empty)
+    val place = Place()
+    try withRoot { root =>
+        val env    = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        val config = WorkRuntime.config(place.root, "fake-model", limits, strategy = StrategyName.Window)
+        // The budget of the last projection of the turn `n`.
+        def turn(handle: SessionHandle, n: Int, text: String): Option[Int] =
+          assertEquals(handle.send(message(s"m$n", text)), Right(()))
+          assert(eventually(60)(outcomes(handle).size == n), entries(handle).toString)
+          handle.memoryUse.map(_.budget)
+        withHost(root, Models.withModel(first)(WorkRuntime.forWork(env, limits))) { host =>
+          val handle = opened(host, id(1), Some(config))
+          assertEquals(turn(handle, 1, "a fake message"), Some(start))
+          // The request of turn 2 has the pinned value and gets the error. The short turn 1 fits the tail of the window
+          // of the error too, so the request cannot get smaller: the step makes no call again (finding 5).
+          assertEquals(turn(handle, 2, "FAKE-OVERFLOW"), Some(pinned))
+          assertEquals(
+            outcomes(handle).last,
+            TurnOutcome.Failed(
+              "This model's maximum context length is 50000 tokens. However, you requested 60000 tokens. " +
+                s"(The harness made no call again: ${HarnessEffects.NotSmaller}.)"
+            )
+          )
+          // The next turn of fake-model has the window of the error.
+          assertEquals(turn(handle, 3, "a fake message"), Some(learned))
+          // Another model starts at the start value with no window: the values of fake-model do not apply.
+          assert(handle.run(Command.ChangeModel(other)).isRight)
+          assertEquals(turn(handle, 4, "a fake message"), Some(start))
+        }
+        withHost(root, Models.withModel(again)(WorkRuntime.forWork(env, limits))) { host =>
+          val handle = opened(host, id(1), None)
+          // The reopen has the model fake-other, with its value of turn 4, and not the window of fake-model.
+          assertEquals(turn(handle, 5, "a fake message"), Some(pinned))
+          // After a change back, fake-model has its stored value and the window of its error.
+          assert(handle.run(Command.ChangeModel(config.model)).isRight)
+          assertEquals(turn(handle, 6, "a fake message"), Some(learned))
+        }
+      }
+    finally place.close()
+  }
+
   test("Work: a line that the builder stores during a turn does not change the memory field of a later step") {
     // The summary of the message of turn 1 waits until the first policy call of turn 2, and its line comes to the store
     // during the cell of that step. The memory field stays the same for the whole turn (7.2, choice 2).
@@ -1345,6 +1856,91 @@ class WorkLaws extends munit.FunSuite:
       val second = promptOf(model, 1)
       assert(second.contains("FAKE-HEAD"), second)
       assert(!second.contains("FAKE-TAIL"), second)
+    }
+  }
+
+  test("Work: with summaryCalls 0, the prefix summary makes no call, and the turns that leave the tail have a note") {
+    // Finding 10 of the review of 2026-12-09. The CLI flag --no-memory-calls gives summaryCalls 0, and the default
+    // strategy of a work session is the prefix summary. With no builder, the update of the turn had a budget of 0
+    // calls, so it could never call, and the memory said "their summary is not ready" in each turn for ever. The law
+    // above uses the memory tree, so it did not show this.
+    def isPrefix(text: String): Boolean   = text.contains(PrefixSummary.instructions)
+    def prefixReply(text: String): String =
+      s"[[ ## summary ## ]]\nFAKE-SUMMARY-${(text.hashCode & 0x7fffffff) % 100000}\n\n[[ ## completed ## ]]"
+    def texts(lm: RequestLm): Vector[String] = lm.requests.asScala.toVector.map(_.messages.flatMap(_.text).mkString)
+    // The model replies to each summary request, so a summary call would show in the turns.
+    val model    = RequestLm(text => Right(if isPrefix(text) then prefixReply(text) else policy("FAKE-DONE", None)))
+    val room     = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
+    val settings = limits.copy(
+      summaryCalls = 0,
+      contextTokens = (limits.budget + room + HarnessLimits.FixedChars + 4_000) / HarnessLimits.CharsPerToken
+    )
+    val tail = settings.tail(None, room)
+    work(model, settings = settings, strategy = StrategyName.PrefixSummary) { (_, handle) =>
+      (1 to 4).foreach { n =>
+        assertEquals(handle.send(message(s"m$n", s"FAKE-LONG-$n " + "y" * 2_500)), Right(()))
+        assert(eventually(60)(outcomes(handle).size == n), entries(handle).toString)
+      }
+      val moves = Tail.starts(Window.turnSizes(handle.read(-1), tail.field), tail).map(_.first).distinct.filter(_ > 0)
+      assert(moves.nonEmpty, "the tail did not move")
+      // The first message of the log after the turns that left the tail.
+      val end   = PrefixSummary.span(dspy4s.harness.MemoryLog.messages(handle.read(-1)), 0, moves.last)._2
+      val calls = texts(model).size
+      assertEquals(handle.send(message("m5")), Right(()))
+      assert(eventually(60)(outcomes(handle).size == 5), entries(handle).toString)
+      assertEquals(texts(model).filter(isPrefix), Vector.empty, "the summary calls with summaryCalls 0")
+      // The turns that left the tail have no summary, and the memory says so. No summary is on its way.
+      val policyText = texts(model).drop(calls).filterNot(isPrefix).head
+      assert(!policyText.contains("not ready"), s"the memory of turn 5: ${memoryOf(policyText)}")
+      assert(
+        policyText.contains(s"The messages 0.0 to 0.${end - 1} left with no summary"),
+        s"the memory of turn 5: ${memoryOf(policyText)}"
+      )
+    }
+  }
+
+  test("Work: the builder stops the failed summary calls for one input at their limit, and the turns get a note") {
+    // Finding 9 of the review of 2026-12-09. A summary call that failed for a reason other than a cut stored nothing,
+    // and the walk stopped at its move. Each commit wakes the builder, so a failure that comes again for the same input
+    // made one call in each build of each turn, with no end, and no later move got a summary or a note.
+    def isPrefix(text: String): Boolean = text.contains(PrefixSummary.instructions)
+    // The texts of the requests of `lm`.
+    def texts(lm: RequestLm): Vector[String] = lm.requests.asScala.toVector.map(_.messages.flatMap(_.text).mkString)
+    // The model fails each summary request with an error that is not a cut.
+    val model =
+      RequestLm(text => if isPrefix(text) then Left("FAKE-SUMMARY-FAILS") else Right(policy("FAKE-DONE", None)))
+    val room     = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
+    val settings = limits.copy(contextTokens =
+      (limits.budget + room + HarnessLimits.FixedChars + 4_000) / HarnessLimits.CharsPerToken
+    )
+    val tail = settings.tail(None, room)
+    // True when the model gets no new request for 500 ms.
+    def quiet(): Boolean =
+      val before = model.requests.size
+      Thread.sleep(500)
+      model.requests.size == before
+    work(model, settings = settings, strategy = StrategyName.PrefixSummary) { (_, handle) =>
+      (1 to 8).foreach { n =>
+        assertEquals(handle.send(message(s"m$n", s"FAKE-LONG-$n " + "y" * 2_500)), Right(()))
+        assert(eventually(60)(outcomes(handle).size == n), entries(handle).toString)
+      }
+      val moves = Tail.starts(Window.turnSizes(handle.read(-1), tail.field), tail).map(_.first).distinct.filter(_ > 0)
+      assert(moves.size >= 2 && moves.head <= 3, s"the tail moved at $moves")
+      assert(eventually(30)(quiet()), "the builder did not stop its calls")
+      val tries = texts(model).filter(isPrefix).groupMapReduce(identity)(_ => 1)(_ + _).values.toVector.sorted.reverse
+      assert(
+        tries.nonEmpty && tries.max <= PrefixSummary.MaxFailedCalls,
+        s"the builder made ${tries.sum} summary calls in 8 turns; the calls for each input: ${tries.mkString(", ")}; " +
+          s"the limit for one input is ${PrefixSummary.MaxFailedCalls}"
+      )
+      // The next turn shows a note for the turns of the first move, and they do not wait for a summary.
+      val calls = texts(model).size
+      assertEquals(handle.send(message("m9")), Right(()))
+      assert(eventually(60)(outcomes(handle).size == 9), entries(handle).toString)
+      val policyText = texts(model).drop(calls).filterNot(isPrefix).head
+      val memory     = memoryOf(policyText)
+      assert("""The messages 0\.0 to 0\.\d+ left with no summary""".r.findFirstIn(memory).nonEmpty, memory)
+      assert("""The messages 0\.0 to 0\.\d+ left, and""".r.findFirstIn(memory).isEmpty, memory)
     }
   }
 
@@ -1448,6 +2044,54 @@ class WorkLaws extends munit.FunSuite:
         assertEquals(policies.map(optionText(_, "reasoning_effort")), Vector(Some("high")))
       }
     finally place.close()
+  }
+
+  /** True for a request of the subQuery leaf, which answers `llmQuery` (9). */
+  private def isQuery(text: String): Boolean = text.contains(dspy4s.harness.Harness.subQueryInstructions)
+
+  /** Runs one turn of a work session in `preset` at the effort `high`, with `reply` for each policy request, and gives
+    * the effort of each request of the subQuery leaf. Each query gets the answer `FAKE-ANSWER`.
+    */
+  private def queryEfforts(preset: WorkMode)(reply: String => String): Vector[Option[String]] =
+    val model = RequestLm { text =>
+      if isSummary(text) then Right(summaryReply(text))
+      else if isQuery(text) then Right("[[ ## answer ## ]]\nFAKE-ANSWER\n\n[[ ## completed ## ]]")
+      else Right(reply(text))
+    }
+    val place = Place()
+    try withRoot { root =>
+        val env = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, limits))) { host =>
+          val config = WorkRuntime.config(place.root, "fake-model", limits, high, preset = preset)
+          val handle = opened(host, id(1), Some(config))
+          assertEquals(handle.send(message("m1")), Right(()))
+          assert(eventually(60)(outcomes(handle) == Vector(TurnOutcome.Replied("FAKE-DONE"))), entries(handle).toString)
+        }
+        model.requests.asScala.toVector.filter(r => isQuery(r.messages.flatMap(_.text).mkString))
+          .map(optionText(_, "reasoning_effort"))
+      }
+    finally place.close()
+
+  test("Work: an llmQuery of a cell sends the options of the model of the session, as a call to the policy does") {
+    // A review of 2026-12-03 found an llmQuery with no reasoning_effort in a session at the effort high (9).
+    val asked   = java.util.concurrent.atomic.AtomicBoolean(false)
+    val efforts = queryEfforts(WorkMode.Work) { _ =>
+      if asked.getAndSet(true) then policy("FAKE-DONE", None)
+      else policy("ask", Some("println(llmQuery(\"FAKE-QUESTION\"))"))
+    }
+    assertEquals(efforts, Vector(Some("high")))
+  }
+
+  test("Work: an llmQuery of a child of rlm sends the options of the model of the session, as its parent has them") {
+    // A child starts with the model of its parent and its options (PROVIDERS.md, rule 8), so its queries have them.
+    val child   = "FAKE-CHILD-TASK"
+    val efforts = queryEfforts(WorkMode.Children) { text =>
+      if text.contains(child) && !text.contains("rlm[String]") then
+        policy("ask", Some("submit(llmQuery(\"FAKE-QUESTION\"))"))
+      else if text.contains("rlm[String]") then policy("FAKE-DONE", None)
+      else policy("delegate", Some(s"println(rlm[String](\"$child\"))"))
+    }
+    assertEquals(efforts, Vector(Some("high")))
   }
 
   test("Work: a reopen keeps the effort of a ChangeModel, and its next call to the policy sends it") {
@@ -1609,6 +2253,11 @@ class WorkLaws extends munit.FunSuite:
   /** The recorded fields `task` of the journal of `handle`, in their order. */
   private def recordedTasks(handle: SessionHandle): Vector[PromptField] =
     entries(handle).collect { case Entry.PromptRecorded(fields) => fields.filter(_.name == "task") }.flatten
+
+  /** The field memory of the policy request `text`: the text after its last marker of the field, up to the next field.
+    */
+  private def memoryOf(text: String): String =
+    text.split(java.util.regex.Pattern.quote("[[ ## memory ## ]]"), -1).last.split("\n\n\\[\\[ ## ", 2).head.trim
 
   private def promptOf(model: RequestLm, n: Int): String =
     model.requests.asScala.toVector.map(_.messages.flatMap(_.text).mkString("\n")).filterNot(isSummary).lift(n)
@@ -1791,6 +2440,113 @@ class WorkLaws extends munit.FunSuite:
         }
       }
     finally place.close()
+  }
+
+  test(
+    "Work: an override of the request tokens of a session gives the tail of that session, not the tail of the host"
+  ) {
+    // Finding 7 of the review of 2026-12-09. The form of the inspector stores RuntimeLimit.ContextTokens in the
+    // overrides of a session. The activation copied the limits field by field, with no copy of the tokens, so the tail
+    // kept the tokens of the host (100,000), and the override had no effect.
+    val model = sessionModel(policy("FAKE-DONE", None))
+    val place = Place()
+    try withRoot { root =>
+        val env                                 = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        val base                                = WorkRuntime.config(place.root, "fake-model", limits, strategy = StrategyName.Window)
+        val store                               = SessionOverrideStore(root)
+        val small                               = SessionOverrides(limits = Map(RuntimeLimit.ContextTokens.key -> 32_000))
+        def run(check: LocalHost => Unit): Unit =
+          withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, limits)))(check)
+        run { host =>
+          opened(host, id(1), Some(base)): Unit
+          assertEquals(store.save(id(1), "", small), Right(()))
+        }
+        run { host =>
+          val handle = opened(host, id(1), None)
+          assertEquals(handle.send(message("m1")), Right(()))
+          assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+          // The window strategy has no field memory, so the most characters of its projection are the budget of the
+          // open turn and the tail (`Window.withTail`).
+          val session = limits.copy(contextTokens = 32_000)
+          assertNotEquals(session.tail(None, 0), limits.tail(None, 0))
+          assertEquals(
+            handle.memoryUse.map(_.budget),
+            Some(session.budget + session.tail(None, 0).chars),
+            s"the tail of the host has ${limits.tail(None, 0).chars} characters"
+          )
+        }
+      }
+    finally place.close()
+  }
+
+  test(
+    "Work: an override of each runtime limit of a session reaches the limits of its activation, and no other limit"
+  ) {
+    // Finding 7 of the review of 2026-12-09. The activation copied the facts field by field, and the copy had no field
+    // for `ContextTokens`. Now `RuntimeLimit.activated` has a case for each limit. This law sends an override for each
+    // case through `configure`, as an open does, and reads the limits that the activation uses.
+    val place = Place()
+    try withRoot { root =>
+        val env     = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        val runtime = Models.withModel(sessionModel())(WorkRuntime.forWork(env, limits))
+        val base    = WorkRuntime.config(place.root, "fake-model", limits)
+        val store   = SessionOverrideStore(root)
+        assertEquals(WorkRuntime.activationLimits(limits, base), limits, "a configuration with no facts")
+        // The store keeps overrides only for a session with a journal.
+        withHost(root, runtime)(host =>
+          RuntimeLimit.values.indices.foreach(n => opened(host, id(n + 1), Some(base)): Unit)
+        )
+        RuntimeLimit.values.zipWithIndex.foreach { (limit, n) =>
+          val value = if limit.of(limits) < limit.max then limit.of(limits) + 1 else limit.of(limits) - 1
+          val saved = SessionOverrides(limits = Map(limit.key -> value))
+          assertEquals(store.save(id(n + 1), "", saved), Right(()))
+          val config = runtime.configure(id(n + 1), base).fold(error => fail(s"${limit.key}: $error"), identity)
+          val active = WorkRuntime.activationLimits(limits, config)
+          assertEquals(limit.of(active), value, limit.key)
+          RuntimeLimit.values.filter(_.key != limit.key).foreach(other =>
+            assertEquals(other.of(active), other.of(limits), s"the override of ${limit.key} changed ${other.key}")
+          )
+        }
+      }
+    finally place.close()
+  }
+
+  test(
+    "Work: the facts of an older host hold no tokens of a request, and its activation keeps the tokens of the runtime"
+  ) {
+    // A journal of a host before 2026-12-09 decodes with no `contextTokens` (P3, T14). The tail of that activation
+    // used the tokens of the runtime, and it still does.
+    val place = Place()
+    try withRoot { root =>
+        val env     = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        val runtime = Models.withModel(sessionModel())(WorkRuntime.forWork(env, limits))
+        val config  =
+          runtime.configure(id(1), WorkRuntime.config(place.root, "fake-model", limits)).fold(fail(_), identity)
+        val older = config.copy(host = config.host.map(h => h.copy(limits = h.limits.copy(contextTokens = None))))
+        assertEquals(WorkRuntime.activationLimits(limits.copy(contextTokens = 7), older).contextTokens, 7)
+        assertEquals(
+          WorkRuntime.activationLimits(limits.copy(contextTokens = 7), config).contextTokens,
+          limits.contextTokens
+        )
+      }
+    finally place.close()
+  }
+
+  test("Work: manual gives pieces that fit the cell output of the session, so the model sees each piece whole") {
+    // Finding 13 of the review of 2026-12-09. The size of a piece came from the default limits (16,000 less 400), not
+    // from the limits of the session. So a session with a cell output of 4,000 characters got a piece of about 11,700
+    // characters, and the preview of the output hid its middle.
+    val topic = "inspector/The pages"
+    val model = sessionModel(policy("read", Some(s"""println(manual("$topic"))""")), policy("FAKE-DONE", None))
+    work(model, settings = limits.copy(maxObservation = 4_000), strategy = StrategyName.Window) { (_, handle) =>
+      assertEquals(handle.send(message("m1")), Right(()))
+      assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+      val output = outputs(handle).headOption.getOrElse(fail(s"no output: ${entries(handle)}"))
+      val cut    = output.linesIterator.find(_.contains("characters were cut from the middle"))
+      assert(cut.isEmpty, s"the preview cut the piece of ${output.length} characters: ${cut.mkString}")
+      assert(output.length <= 4_000, output.length.toString)
+      assert(output.contains(s"""manual("$topic#2") gives the next piece."""), output.takeRight(300))
+    }
   }
 
   // ── The files of the project (10.6) ──

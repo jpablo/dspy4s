@@ -33,7 +33,8 @@ import scala.util.control.NonFatal
   * @param stops
   *   true while the work of the tree stops. Then the cell of a child stops, as the cell of its parent (10.3).
   * @param journals
-  *   gets the id and the journal of each child at the end of the child, also after an interrupt
+  *   the sink of the journal of each child: it gets the rows of each commit of the child while the child runs, and the
+  *   whole journal at the end of the child, also after an interrupt (`ChildJournals`)
   * @param contextOf
   *   the context of the model calls of the child with an id, from the context of its start. A work session puts the
   *   link of the child into the exchange sink there (docs/code-harness/OBSERVABILITY.md, 4.2).
@@ -48,9 +49,45 @@ final case class TreeParts(
     ceiling  : Mode,
     runner   : PolicyRunner                                  = PolicyRunner.Direct,
     stops    : () => Boolean                                 = () => false,
-    journals : (SessionId, Vector[Logged]) => Unit           = (_, _) => (),
+    journals : ChildJournals                                 = ChildJournals.none,
     contextOf: (SessionId, RuntimeContext) => RuntimeContext = (_, context) => context
 )
+
+/** Where the journal of each child of a tree goes (CODE_HARNESS_DESIGN.md, 8.2). `open` runs at the start of the child
+  * with its id, before its first entry, and it gives the sink of that child (`ChildJournal`). The sink of a program
+  * call gets the journal at the end of the child only (`atEnd`). A work session writes the rows to the file of the
+  * child as they commit (`ChildFiles` of harness-host), so a stop of the JVM keeps the rows that committed.
+  */
+trait ChildJournals:
+  def open(child: SessionId): ChildJournal
+
+object ChildJournals:
+
+  /** The sink of a program call (`HarnessEnv.journals`): it keeps no row while a child runs, and `journals` gets the id
+    * and the whole journal of the child at its end. The children of `rlmBatched` end on several threads, so `journals`
+    * can run on several threads at the same time.
+    */
+  def atEnd(journals: (SessionId, Vector[Logged]) => Unit): ChildJournals =
+    child =>
+      new ChildJournal:
+        def committed(rows: Vector[Logged]): Unit = ()
+        def ended(log     : Vector[Logged]): Unit = journals(child, log)
+
+  /** No sink: the journal of each child goes nowhere. */
+  val none: ChildJournals = atEnd((_, _) => ())
+
+/** The sink of the journal of one child (`ChildJournals.open`). The child owns it from its start to its end.
+  *
+  *   - `committed` gets the masked rows of each commit of the child, in the order of `seq`, inside the lock of the
+  *     journal of the child (`MemoryJournal`). So it gets each row once, and the rows of two commits never mix. It must
+  *     not throw, and it must not call the journal of the child.
+  *   - `ended` runs once, at the end of the child, also after an exception or an interrupt. `log` is the whole journal
+  *     of the child. After it, the sink releases each resource that it holds, and a later commit, for example of a cell
+  *     thread that did not stop, gets no row into the sink.
+  */
+trait ChildJournal:
+  def committed(rows: Vector[Logged]): Unit
+  def ended(log     : Vector[Logged]): Unit
 
 /** The sessions of one tree (8.1, 8.2): the top session of a program call at the depth 0, and the children of `rlm` at
   * the depth 1 and more. Each session has the same path (`session`): its own journal, a new REPL, the policy leaf
@@ -126,11 +163,18 @@ final class SessionTree(
       val budget   = parts.budget
       val recorder = Recorder(journal, () => budget.closed, secrets.maskJson)
       val store    = SnapshotStore()
-      val llm      = LeafLlm(subQuery, () => budget, parts.host, limits.batch)
+      // A query has the options of the model of the session at the time of the query, as a call to the policy (9).
+      val options  = () => HarnessEffects.optionsOf(journal.state.config.model.options)
+      val llm      = LeafLlm(subQuery, () => budget, parts.host, limits.batch, options)
       val children = ChildTurns(childStart(depth + 1, id, journal), parts.host, limits.batch, () => budget)
       val zooms    = ZoomSource()
       val bindings = Bindings(
-        turn = JournalTurn(journal, () => System.currentTimeMillis(), zooms),
+        turn = JournalTurn(
+          journal,
+          () => System.currentTimeMillis(),
+          HarnessManual.pieceChars(limits.maxObservation),
+          zooms
+        ),
         files = parts.files,
         shell = parts.shell,
         llm = Option.when(config.mode.llm == Access.Full)(llm),
@@ -161,6 +205,9 @@ final class SessionTree(
         limits,
         () => budget,
         Option.when(depth == 0)(parts.host),
+        // The window of a program call and of a child has no tail, so no estimate can make a request smaller (8.1,
+        // rule 8): an overflow ends the step at once.
+        OverflowRule.NoRetry,
         parts.runner,
         zooms,
         top = depth == 0
@@ -180,9 +227,10 @@ final class SessionTree(
         runChild[A](task, inputs, depth, parent, journal)
 
   /** A child of `rlm` at `depth` (5.1, 8.1). A closed budget, or a budget with no shared call left, throws first, so
-    * the child makes no journal and no REPL (8.2). It has its own journal with the secrets of the tree, and
-    * `parts.journals` gets the journal at its end, also after an interrupt. Its model calls have the context of
-    * `parts.contextOf`. Its preamble comes from `Data[A].shape`, with one input of the type `String` for each key of
+    * the child makes no journal and no REPL (8.2). It has its own journal with the secrets of the tree. The sink of the
+    * child (`parts.journals`) opens before the first entry of the journal, gets the rows of each commit as they commit,
+    * and gets the whole journal at the end, also after an interrupt (`ChildJournal`). Its model calls have the context
+    * of `parts.contextOf`. Its preamble comes from `Data[A].shape`, with one input of the type `String` for each key of
     * `inputs`, and the `Input` entry holds the values. The task of the policy has the task text, the input fields and
     * the preamble, as the task of the top session. Only `submit` gives the value (5.1). A child that ends with
     * `Replied` or `Exhausted` throws, and the message has the last text of the child. `Failed`, `Aborted`, `Crashed`
@@ -208,11 +256,12 @@ final class SessionTree(
       e => throw IllegalArgumentException(s"rlm: the type of the child has no preamble: $e"),
       identity
     )
-    val id      = SessionTree.newId()
-    val journal = MemoryJournal(() => System.currentTimeMillis(), secrets)
+    val id = SessionTree.newId()
     // A child starts with the model of its parent, with its options (PROVIDERS.md, rule 8).
     val config  = configAt(depth, text, parts.scope, parentJournal.state.config.model)
     val inChild = parts.contextOf(id, context)
+    val sink    = parts.journals.open(id)
+    val journal = MemoryJournal(() => System.currentTimeMillis(), secrets, sink.committed)
     val outcome =
       try
         val source = Source.Parent(parent, SessionTree.openCall(parentJournal))
@@ -221,7 +270,7 @@ final class SessionTree(
             inChild
           )
         )
-      finally parts.journals(id, journal.log)
+      finally sink.ended(journal.log)
     outcome.flatMap(SessionTree.submitted(_, journal.log, data)) match
       case Right(Some(value)) => value
       case Right(None)        => throw IllegalStateException(

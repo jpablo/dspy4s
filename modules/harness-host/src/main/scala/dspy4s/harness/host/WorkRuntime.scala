@@ -103,8 +103,9 @@ object WorkEnv:
   *     `rlmBatched`. Each call makes a tree of read-only children (`SessionTree`, `childCeiling`): they read the files
   *     of the scope with no fork, and they have no shell and no network. They spend the shared calls of the budget of
   *     the turn, their policy calls run through the runner of the activation, so a hard stop cuts them, and their cells
-  *     stop when the session stops. The journal of each child goes to `<root>/children/<session>.<child>.db` at its end
-  *     (`childPath`), and the exchanges of a child have its name (`ExchangeFile.forChild`).
+  *     stop when the session stops. The journal of each child goes to `<root>/children/<session>.<child>.db`
+  *     (`childPath`) as its rows commit (`ChildFiles`), and the exchanges of a child have its name
+  *     (`ExchangeFile.forChild`).
   *   - The REPL lives as long as the activation, so a value of a turn stays for the next turns. A new activation has a
   *     new REPL, and the store comes back from the journal (11, scenario 3). The window gives the first step after a
   *     new activation the note of the names that the new REPL lost (6, `NewReplNote.afterActivation`).
@@ -116,6 +117,13 @@ object WorkEnv:
   *     a new meter, so `memoryUse` is none until its first call to the policy.
   *   - Each activation has its `Drafts`, and the effects write the draft of each call to the policy there while the
   *     model writes it (CLI_SCREEN.md, 13). `draft` reads it with no wait for the call.
+  *   - Each activation has one `SessionEstimate`, the owner of the estimates of the tokens of the session, one for each
+  *     model (CODE_HARNESS_CONTEXT.md, 8.1, rules 1 and 8). Its values come from the table `estimate` of the session
+  *     file (`FileEstimates`), so a reopen gets the tail of the activation before. The commit that ends a turn pins it.
+  *   - The prefix summary keeps its results in the table `summary` of the session file (`FileSummaries`). A failed open
+  *     of that store fails the activation of a session that starts with that strategy. After a `StrategyChanged` to it,
+  *     the failed open fails the call to the policy. This is a choice (finding 12 of the review of 2026-12-09): a
+  *     session with no store would make summaries that it cannot keep.
   *   - A mode with `Sessions` gets the handler `HostSessions` with `peers` and a `HarnessProbe` with the leaves of the
   *     runtime (8.7). The task of a step comes from `taskOf`: the controller, a session with a session as its owner, or
   *     a session of the person. Each call to the policy reads the debt of 8.6 from the journal so far (`owes`), so the
@@ -176,37 +184,11 @@ final class WorkRuntime(
       )
     }
 
-  private def activeLimits(config: SessionConfig): HarnessLimits =
-    config.host.flatMap(facts => facts.settings.map(settings => facts.limits -> settings)).fold(limits) {
-      (used, settings) =>
-        val codeTime =
-          if used.cellMillis == limits.cellTimeout.toMillis then limits.cellTimeout else used.cellMillis.millis
-        val wallTime =
-          if used.cellWallMillis == limits.cellWallTime.map(_.toMillis) then limits.cellWallTime
-          else used.cellWallMillis.map(_.millis)
-        limits.copy(
-          steps = config.steps,
-          budget = used.memoryChars,
-          viewChars = settings.memoryViewChars,
-          cellTimeout = codeTime,
-          execTimeout = used.commandSeconds,
-          maxObservation = used.observationChars,
-          cellLimit = used.cellsPerRepl,
-          modelCalls = used.modelCalls,
-          depth = used.depth,
-          batch = used.batch,
-          summaryCalls = used.summaryCalls,
-          callsPerCell = used.callsPerCell,
-          cellWallTime = wallTime,
-          unattendedTurns = config.unattendedLimit
-        )
-    }
-
   /** The draft of the call to the policy of the activation of `session` that runs now (`Drafts.current`), or none. */
   override def draft(session: SessionId): Option[Draft] = Option(drafts.get(session)).flatMap(_.current)
 
   def activate(session: SessionId, config: SessionConfig, journal: Journal, jobs: JobTable): Activation =
-    val used            = activeLimits(config)
+    val used            = WorkRuntime.activationLimits(limits, config)
     val settings        = config.host.flatMap(_.settings)
     val policyOfSession = WorkRuntime.policyOf(session, policy, env.controllerInstructions)
     val sessionPolicy   = settings.fold(policyOfSession)(s =>
@@ -231,6 +213,8 @@ final class WorkRuntime(
       var layout  = Option.empty[Layout]
       var shell   = Option.empty[SandboxedShell]
       var lines   = Option.empty[FileLines]
+      var results = Option.empty[FileSummaries]
+      var rows    = Option.empty[FileEstimates]
       var owned   = Option.empty[ActivationStrategies]
       var started = false
       try
@@ -253,9 +237,30 @@ final class WorkRuntime(
         val meter    = MemoryMeter()
         val written  = Drafts()
         val summary  = TurnBudget(journal, used.summaryCalls)
+        // The estimates of the tokens of a request (CODE_HARNESS_CONTEXT.md, 8.1, rules 1 and 8), one for each model:
+        // the effects record each call and each overflow, the end of a turn pins them, and the tail of the strategy
+        // reads the value of the model of the session. The scope is the session: the table `estimate` of the session
+        // file keeps them, so a reopen starts from the values of the activation before (the review of 2026-12-09).
+        val stored = FileEstimates.open(SessionFile.pathOf(env.journals, session), session)
+          .fold(error => throw IllegalStateException(error), identity)
+        rows = Some(stored)
+        val estimate = SessionEstimate(stored)
         val file     = () =>
           FileLines.open(SessionFile.pathOf(env.journals, session), session).map { opened =>
             lines = Some(opened)
+            opened
+          }
+        // The summaries of the prefix summary, in the session file, so a reopen makes no call again (the choice of
+        // 2026-12-08). The activation opens the table only for that strategy.
+        //
+        // A failed open is an error, not a strategy with no store (a choice, finding 12 of the review of 2026-12-09).
+        // With no store, the builder would make summaries that it cannot keep, and each reopen would make them again.
+        // The strategy of the start fails the activation (`strategies.of(config.strategy)` below). After a
+        // `StrategyChanged` to PrefixSummary, the call to the policy fails with the error, and the next call opens the
+        // store again. A failed read or write of a row is different: it only loses derived data (`FileSummaries`).
+        val summaryFile = () =>
+          FileSummaries.open(SessionFile.pathOf(env.journals, session), session).map { opened =>
+            results = Some(opened)
             opened
           }
         // The builder of the memory tree (7.2, choice 5). Its summary calls have a runner of their own, so a stop of a
@@ -276,6 +281,7 @@ final class WorkRuntime(
             WorkRuntime.strategyOf(
               name,
               file,
+              summaryFile,
               calls,
               () => summary.current,
               used.batch,
@@ -283,10 +289,10 @@ final class WorkRuntime(
               meter,
               used.viewChars,
               Option.when(used.summaryCalls > 0)((leaves, zooms)),
-              // The tail of the memory tree for the model of the session now (7.3, choice 22): a `ModelChanged` of
-              // this activation applies to the next update, and a model with a small context window gets a small tail.
-              // The limits of the session give the budget and the room of the view.
-              () => used.tail(env.models.flatMap(_.window(chosen())))
+              // The tail for the model of the session now (7.3, choice 22): a `ModelChanged` of this activation
+              // applies to the next update, and a model with a small context window gets a small tail. The limits of
+              // the session give the budget, and the strategy gives the room of its field memory.
+              room => estimate.tail(chosen().fullName, used, env.models.flatMap(_.window(chosen())), room)
             ),
           () => journal.state.config.strategy,
           derivation => Builder(derivation, () => journal.log, inSession, stopCalls, session.value)
@@ -313,7 +319,7 @@ final class WorkRuntime(
               WorkRuntime.childCeiling,
               gated,
               () => journal.state.stopping,
-              (child, log) => WorkRuntime.keepChild(env.journals, session, child, log),
+              ChildFiles(env.journals, session),
               (child, context) => WorkRuntime.childContext(context, session, child)
             )
             SessionTree(
@@ -333,13 +339,17 @@ final class WorkRuntime(
           turn = JournalTurn(
             journal,
             () => System.currentTimeMillis(),
+            HarnessManual.pieceChars(used.maxObservation),
             zooms,
             line =>
               env.client.run(session, line).fold(error => throw IllegalArgumentException(s"command: $error"), identity)
           ),
           files = reader,
           shell = Option.when(config.mode.shell == Access.Full)(JobShell(commands, jobs, journal)),
-          llm = Option.when(config.mode.llm == Access.Full)(LeafLlm(subQuery, () => turns.current, host, used.batch)),
+          // A query has the options of the model of the session now, as a call to the policy (CLI_SCREEN.md, 14.4).
+          llm = Option.when(config.mode.llm == Access.Full)(
+            LeafLlm(subQuery, () => turns.current, host, used.batch, () => HarnessEffects.optionsOf(chosen().options))
+          ),
           store = Option.when(config.mode.store != Access.None)(store),
           children = Option.when(config.mode.children == Access.Full)(
             ChildTurns(start, host, used.batch, () => turns.current)
@@ -396,6 +406,9 @@ final class WorkRuntime(
           used,
           () => turns.current,
           Some(host),
+          // Each strategy of a work session reads the estimate through its tail (`strategyOf`), so an overflow can make
+          // the next request smaller (CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
+          OverflowRule.Learn(estimate),
           gated,
           zooms,
           meter,
@@ -410,12 +423,13 @@ final class WorkRuntime(
           commands,
           calls,
           Vector(turns, summary),
-          () => lines,
+          () => lines.toVector ++ results.toVector ++ rows.toVector,
           made,
           inSession,
           forget,
           strategies,
-          background
+          background,
+          estimate
         )
         // The last step of the start, so a failed start keeps no meter. A later activation of the session puts its own.
         meters.put(session, meter): Unit
@@ -429,26 +443,29 @@ final class WorkRuntime(
           owned.foreach(s => Try(s.close()): Unit)
           shell.foreach(s => Try(s.close()): Unit)
           lines.foreach(l => Try(l.close()): Unit)
+          results.foreach(r => Try(r.close()): Unit)
+          rows.foreach(r => Try(r.close()): Unit)
           layout.foreach(l => WorkRuntime.remove(l.temp))
     }
 
 /** The live part of one activation of a work session. Each call of the effects runs in the context of the runtime. The
   * close removes the meter of the memory of the activation from the runtime (`forget`). The builders of the strategies
-  * wake after each commit, and they close first, before the store of the lines (7.2, choice 5). A strategy can open the
-  * store of the lines after the start (CODE_HARNESS_CONTEXT.md, 8.1, rule 9), so the close reads `lines` after the
-  * close of `strategies`, and then no strategy starts.
+  * wake after each commit, and they close first, before the stores of the session file (7.2, choice 5). A strategy can
+  * open its store after the start (CODE_HARNESS_CONTEXT.md, 8.1, rule 9), so the close reads `stores` after the close
+  * of `strategies`, and then no strategy starts.
   */
 private final class WorkActivation(
     inner                  : HarnessEffects[WorkTask],
     private[host] val shell: SandboxedShell,
     calls                  : StoppablePolicy,
     turns                  : Vector[TurnBudget],
-    lines                  : () => Option[FileLines],
+    stores                 : () => Vector[AutoCloseable],
     layout                 : Layout,
     context                : RuntimeContext,
     forget                 : () => Unit,
     strategies             : ActivationStrategies,
-    background             : StoppablePolicy
+    background             : StoppablePolicy,
+    estimate               : SessionEstimate
 ) extends Activation:
 
   val effects: TurnEffects = new TurnEffects:
@@ -467,7 +484,15 @@ private final class WorkActivation(
 
   def unclean: Boolean = inner.unclean
 
-  override def committed(): Unit = strategies.wake()
+  /** The builder wakes after each commit. A commit that ends a turn first applies the estimate of the tokens of the
+    * turn (CODE_HARNESS_CONTEXT.md, 8.1, rule 1). So the builder builds with the tail of the next turn, and the next
+    * turn finds its summaries (the live check of 2026-12-09). This is the only pin of the estimate of a work session.
+    */
+  override def committed(state: SessionState): Unit =
+    state.position match
+      case Position.NoTurn | Position.Answered(_) | Position.Finished(_)            => estimate.pin()
+      case Position.BeforeStep(_) | Position.InPolicy(_) | Position.InCell(_, _, _) => ()
+    strategies.wake()
 
   def close(): Unit =
     Try(strategies.close()): Unit
@@ -476,7 +501,7 @@ private final class WorkActivation(
     turns.foreach(_.close())
     calls.close()
     Try(inner.close()): Unit
-    lines().foreach(l => Try(l.close()): Unit)
+    stores().foreach(s => Try(s.close()): Unit)
     Try(shell.close()): Unit
     WorkRuntime.remove(layout.temp)
 
@@ -603,17 +628,6 @@ object WorkRuntime:
     */
   def childPath(root: Path, session: SessionId, child: SessionId): Path =
     root.resolve("children").resolve(s"${childName(session, child)}.db")
-
-  /** Writes the journal `log` of the child `child` of `session` to its file under `root` (`childPath`). A failed write
-    * does not change the value of the child.
-    */
-  def keepChild(root: Path, session: SessionId, child: SessionId, log: Vector[Logged]): Unit =
-    val path = childPath(root, session, child)
-    Try(JFiles.createDirectories(path.getParent)): Unit
-    SessionFile.open(path, child).foreach { file =>
-      try file.append(log, flush = true): Unit
-      finally file.close()
-    }
 
   /** `context` with the name of the child `child` of `session` in the lines of its exchanges, when the sink of
     * `context` is an exchange file (`ExchangeFile.forChild`). So a client does not count a policy call of a child as a
@@ -821,16 +835,34 @@ object WorkRuntime:
       env = Set.empty
     )
 
+  /** The limits of an activation of `config` on a runtime with the limits `limits`: each runtime limit from the facts
+    * of the host in `config` (`RuntimeLimit.activated`), the wall time of a cell from the facts, and the limit of the
+    * unattended turns from the configuration. A configuration with no settings of the host, for example one that no
+    * `configure` made, gets `limits`. A pure function: the fold covers each case of `RuntimeLimit`, and its match gives
+    * a compile error for a limit with no place (the review of 2026-12-09, finding 7: the copy before had no
+    * `contextTokens`, so an override of the tokens of a request had no effect).
+    */
+  def activationLimits(limits: HarnessLimits, config: SessionConfig): HarnessLimits =
+    config.host.flatMap(host => host.settings.map(host.limits -> _)).fold(limits) { (facts, settings) =>
+      val each = RuntimeLimit.values.foldLeft(limits)((all, limit) => limit.activated(all, config, facts, settings))
+      val wall =
+        if facts.cellWallMillis == limits.cellWallTime.map(_.toMillis) then limits.cellWallTime
+        else facts.cellWallMillis.map(_.millis)
+      each.copy(cellWallTime = wall, unattendedTurns = config.unattendedLimit)
+    }
+
   /** The strategy of the name `name` for an activation (7.1, CODE_HARNESS_CONTEXT.md, 8.1, rule 9): the window, or the
     * memory tree with `lines`, a view of at most `viewChars` characters, at most `width` summaries at a time with the
     * option bag `options`, the runner of the activation, the budget of the summaries of the turn, and the progress of
     * the activation for a client. `lines` is the table `memory` of the session file, and the activation opens it only
     * for the memory tree, and closes it in its `close`. `PrefixSummary` gets the tail and one summary of the turns that
-    * leave it (`PrefixSummary`).
+    * leave it, with the results in `results`, the table `summary` of the session file (the choice of 2026-12-08).
     *
     * With `background`, the runner of the builder and the source of `zoom`, the memory tree of the turn only reads, and
     * the second value is its builder (7.2, choice 5): a tree with the leaves, `background._1` as its runner, and the
-    * same store. The turn tree then makes no LM call, and a turn never waits for a summary (choice 1).
+    * same store. The turn tree then makes no LM call, and a turn never waits for a summary (choice 1). The prefix
+    * summary has the same form. The activation gives no `background` only when the session has no summary calls
+    * (summaryCalls 0). Then the memory tree has a budget of 0 calls, and the prefix summary has `SummaryCalls.Off`.
     *
     * `tail` gives the limit of the tail of the memory tree at the time of a call (7.3, choice 22). The turn tree and
     * the tree of the builder get the same limit, so the builder makes the lines of the view of the turn. The default is
@@ -839,6 +871,7 @@ object WorkRuntime:
   def strategyOf(
       name      : StrategyName,
       lines     : () => Either[String, LineStore],
+      results   : () => Either[String, SummaryStore],
       leafRunner: PolicyRunner,
       summaries : () => Budget,
       width     : Int,
@@ -846,34 +879,48 @@ object WorkRuntime:
       progress  : MemoryProgress                     = MemoryProgress.none,
       viewChars : Int                                = MemoryTree.DefaultViewChars,
       background: Option[(PolicyRunner, ZoomSource)] = None,
-      tail      : () => TailLimit                    = () => TailLimit.none
+      tail      : Int => TailLimit                   = _ => TailLimit.none
   ): Either[String, (ContextStrategy, Option[BuiltDerivation])] =
     name match
-      case StrategyName.Window     => Right((Window, None))
+      // The window strategy has no field memory, so its tail gets the room of the view too (the choice of 2026-12-08).
+      case StrategyName.Window     => Right((Window.withTail(() => tail(0)), None))
       case StrategyName.MemoryTree => lines().map { store =>
+          val treeTail = () => tail(MemoryTree.room(viewChars))
           background match
             case Some((leafCalls, zooms)) =>
               val tree =
-                MemoryTree.withLeaves(store, viewChars, leafCalls, summaries, width, options, progress, tail = tail)
-              val turns = MemoryTree.withLeaves(store, viewChars, readOnly = true, tail = tail)
+                MemoryTree.withLeaves(store, viewChars, leafCalls, summaries, width, options, progress, tail = treeTail)
+              val turns = MemoryTree.withLeaves(store, viewChars, readOnly = true, tail = treeTail)
               (turns, Some(MemoryBuilder(tree, store, zooms)))
             case None =>
-              val tree =
-                MemoryTree.withLeaves(store, viewChars, leafRunner, summaries, width, options, progress, tail = tail)
+              val tree = MemoryTree.withLeaves(
+                store,
+                viewChars,
+                leafRunner,
+                summaries,
+                width,
+                options,
+                progress,
+                tail = treeTail
+              )
               (tree, None)
         }
-      case StrategyName.PrefixSummary =>
-        // The summary call runs in the update of the turn, with the runner of the activation (CODE_HARNESS_CONTEXT.md,
-        // 8.4, step 3). The store is in memory, so a reopen makes the summaries again.
-        val strategy = PrefixSummary.withLeaf(
-          SummaryStore.inMemory(),
-          tail,
-          background.fold(leafRunner)(_._1),
-          summaries,
-          options = options,
-          progress = progress
-        )
-        Right((strategy, None))
+      case StrategyName.PrefixSummary => results().map { store =>
+          val prefixTail = () => tail(PrefixSummary.room(PrefixSummary.DefaultSummaryChars))
+          background match
+            // With a builder, the strategy of the turn only reads the store, so a turn never waits for a summary (the
+            // choice of 2026-12-08). The builder makes the calls with its runner, at the gate of the policy calls. The
+            // two strategies share the failed calls of this activation, so the turn sees a key past its limit (the
+            // review of 2026-12-09, finding 9).
+            case Some((leafCalls, _)) =>
+              val failures = FailedCalls()
+              val own      = SummaryCalls.Own(leafCalls, summaries, failures)
+              val calls    = PrefixSummary.withLeaf(store, prefixTail, own, options = options, progress = progress)
+              (PrefixSummary.withLeaf(store, prefixTail, SummaryCalls.ReadOnly(failures)), Some(PrefixBuilder(calls)))
+            // No builder means no summary calls (summaryCalls 0, the CLI flag --no-memory-calls). So no summary is on
+            // its way, and the turns that leave the tail leave with no summary (finding 10).
+            case None => (PrefixSummary.withLeaf(store, prefixTail, SummaryCalls.Off), None)
+        }
 
   /** `context` with the exchange file of `session` as its exchange sink (docs/code-harness/OBSERVABILITY.md, 4.2), or
     * `context` itself when `env.exchanges` is off. The file gives each exchange the last `seq` of `journal` at its

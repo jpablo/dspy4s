@@ -147,16 +147,26 @@ enum ModelSearch derives CanEqual:
 
 /** The providers and the models of a home folder (PROVIDERS.md): the provider files, the caches and the settings. Each
   * function is pure. `ProviderStore` reads and writes the files.
+  *
+  * `broken` holds each provider file that does not read or that fails the checks (`problems`), by the name of the
+  * provider, with its problem: the path of the file and the words of the problem. Such a provider is not in
+  * `providers`, so no call and no view uses it. `removeProvider` takes it away, so the store deletes its file, and each
+  * other edit and `resolve` give its problem (PROVIDERS.md, 6.3).
   */
 final case class ModelCatalog(
     providers: Map[String, ProviderFile] = Map.empty,
     listed   : Map[String, ListedModels] = Map.empty,
-    settings : ModelSettings             = ModelSettings()
+    settings : ModelSettings             = ModelSettings(),
+    broken   : Map[String, String]       = Map.empty
 ) derives CanEqual:
   import ModelCatalog.*
 
   /** The names of the providers, in order. */
   def names: Vector[String] = providers.keys.toVector.sorted
+
+  /** The provider file of `name`, or the error of a provider that is not in `providers` (`unknownProvider`). */
+  def provider(name: String): Either[String, ProviderFile] =
+    providers.get(name).toRight(unknownProvider(name, ListHint))
 
   /** The known models of `provider`: its listed models and its entries, in the order of the ids. */
   def knownOf(provider: String): Vector[ModelPair] =
@@ -206,7 +216,7 @@ final case class ModelCatalog(
     */
   def resolve(pair: ModelPair): Either[String, (ProviderFile, ModelEntry)] =
     providers.get(pair.provider) match
-      case None       => Left(s"The provider ${pair.provider} does not exist. $PickHint")
+      case None       => Left(unknownProvider(pair.provider, PickHint))
       case Some(file) => file.models.get(pair.model).map(file -> _).toRight(
           s"The provider ${pair.provider} has no model ${pair.model}. $PickHint"
         )
@@ -239,8 +249,7 @@ final case class ModelCatalog(
 
   /** The model `id` of `provider` added by hand and enabled, for a model that the endpoint does not list. */
   def add(provider: String, id: String): Either[String, ModelCatalog] =
-    if !providers.contains(provider) then
-      Left(s"The provider $provider does not exist. Type /providers to see each one.")
+    if !providers.contains(provider) then Left(unknownProvider(provider, ListHint))
     else if id.trim.isEmpty || id.exists(c => c.isControl || c.isWhitespace) then
       Left("A model id has no space and no control character.")
     else Right(withEntry(ModelPair(provider, id))(_.copy(enabled = true)))
@@ -257,7 +266,10 @@ final case class ModelCatalog(
   /** A new provider `name` with the URL `url` and the key `key`, enabled and with no model. */
   def addProvider(name: String, url: String, key: Option[String]): Either[String, ModelCatalog] =
     if providers.contains(name) then Left(s"The provider $name exists already.")
-    else checked(name, ProviderFile(url.trim, key = key.filter(_.nonEmpty)))
+    else
+      broken.get(name).map(brokenText(name, _)).toLeft(()).flatMap { _ =>
+        checked(name, ProviderFile(url.trim, key = key.filter(_.nonEmpty)))
+      }
 
   /** The provider `name` with the key `key` in its file, and no `keyEnv`. */
   def withKey(name: String, key: String): Either[String, ModelCatalog] =
@@ -275,12 +287,14 @@ final case class ModelCatalog(
       Left(s"The provider $name holds the default model ${settings.defaultModel.fold("")(_.fullName)}. $DefaultHint")
     else edit(name)(_.copy(enabled = on))
 
-  /** The catalog with no provider `name` and no cache of it. A provider that holds the default stays (rule 9). */
+  /** The catalog with no provider `name` and no cache of it. A provider that holds the default stays (rule 9). A
+    * provider whose file fails the checks (`broken`) goes too, so the store deletes its file (6.3).
+    */
   def removeProvider(name: String): Either[String, ModelCatalog] =
-    if !providers.contains(name) then Left(s"The provider $name does not exist.")
+    if !providers.contains(name) && !broken.contains(name) then Left(s"The provider $name does not exist.")
     else if settings.defaultModel.exists(_.provider == name) then
       Left(s"The provider $name holds the default model ${settings.defaultModel.fold("")(_.fullName)}. $DefaultHint")
-    else Right(copy(providers = providers - name, listed = listed - name))
+    else Right(copy(providers = providers - name, listed = listed - name, broken = broken - name))
 
   /** The provider `name` with the header `header` and the value `value` in `headers`. */
   def withHeader(name: String, header: String, value: String): Either[String, ModelCatalog] =
@@ -366,8 +380,13 @@ final case class ModelCatalog(
     }
 
   private def edit(name: String)(change: ProviderFile => ProviderFile): Either[String, ModelCatalog] =
-    providers.get(name).toRight(s"The provider $name does not exist. Type /providers to see each one.")
-      .flatMap(file => checked(name, change(file)))
+    provider(name).flatMap(file => checked(name, change(file)))
+
+  /** The error for the provider `name` that is not in `providers`: the problem of its file when the file fails the
+    * checks (`broken`), else the words that the provider does not exist and `hint`.
+    */
+  private def unknownProvider(name: String, hint: String): String =
+    broken.get(name).fold(s"The provider $name does not exist. $hint")(brokenText(name, _))
 
   private def checked(name: String, file: ProviderFile): Either[String, ModelCatalog] =
     problems(name, file).headOption.toLeft(copy(providers = providers.updated(name, file)))
@@ -388,6 +407,14 @@ object ModelCatalog:
 
   val PickHint: String    = "Type /model to pick another model."
   val DefaultHint: String = "Set another default first with /models default NAME."
+  val ListHint: String    = "Type /providers to see each one."
+
+  /** The error for the provider `name` whose file fails the checks with `problem` (PROVIDERS.md, 6.3): the path of the
+    * file and its problem, and the two ways out. The person fixes the file by hand, or removes the provider.
+    */
+  def brokenText(name: String, problem: String): String =
+    s"The file of the provider $name fails the checks: ${problem.stripSuffix(".")}. Fix the file, or type " +
+      s"/providers remove $name to delete it."
 
   /** The text of a provider name: lower-case letters, digits, `.`, `_` and `-`, and a letter or a digit first. */
   private val ProviderName = "[a-z0-9][a-z0-9._-]*".r

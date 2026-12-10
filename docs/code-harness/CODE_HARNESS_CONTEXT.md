@@ -315,7 +315,8 @@ This is the common strategy of [section 4](#4-the-strategies-in-families), and
 stays the source of truth. The rules of 8.1 answer the questions of section 7. Each number is a start value for
 tests.
 
-A step adds at most 4,000 characters of cell output, so a session comes to the trigger only after many steps. The
+A step adds at most 16,000 characters of cell output (4,000 before the choice of 2026-12-08), so a session comes to
+the trigger only after many steps. The
 prefix summary makes no summary call before the trigger.
 
 ### 8.1 The rules
@@ -327,11 +328,28 @@ prefix summary makes no summary call before the trigger.
    and the history. Before a policy call, the count is an estimate: the characters divided by 4, times a factor from
    the prompt tokens of the last call (`ContextUse`), as in atc. The harness checks the count before each policy
    call, also before the first call after a change of the model. For this strategy, the budget takes the place of
-   `HarnessLimits.budget`. The limit of 4,000 characters of a cell output stays.
+   `HarnessLimits.budget`. The limit of a cell output is 16,000 characters (the choice of 2026-12-08). The estimate is
+   built (`TokenEstimate`, 2026-12-08): 3 characters for each token at the start, then the characters for each prompt
+   token of the last policy call, from 1 to 4. The value of the last call applies at the first step of a turn, so the
+   tail stays the same during a turn. The live check of 2026-12-09 showed that this is not sufficient for a builder.
+   The builder built after the end of a turn with the old value, and the next turn pinned a new one. So the tail of
+   the turn was not the tail of the builder, and each turn showed "their summary is not ready". Now a work session
+   pins at the commit that ends a turn, before its builder wakes. Also, a pin keeps the value when the new one
+   differs by at most 10 % (`TokenEstimate.Tolerance`). The calls of one session gave 3.79 to 4.05 characters for each
+   token, and each such change can move the start of the tail. The review of 2026-12-09 (finding 1) found that each
+   activation started at 3 again, so a reopen got another tail, no stored summary matched, and the builder made the
+   whole chain again. Now the scope of the estimate is the session: one owner (`SessionEstimate`) holds a value for
+   each model, and the table `estimate` of the session file (`FileEstimates`) keeps the ratio, the window and the
+   part of rule 8 of each model. A reopen starts from these values. A value applies only to its model, so a
+   `ModelChanged` gets the value of the new model, or 3 for a model with no value. The commit that ends a turn is the
+   only pin, and the pin and an overflow store each value that changed. A row has a version (`FileEstimates.Version`).
+   A file of an older build has no table, and a row of another version gives no value: then the model starts at 3.
 2. **The trigger and the target (questions 3 and 7).** A compaction starts when the count passes 85% of the budget. It ends
    when the count is at or below 50% of the budget (the choice of 2026-12-05). Between two compactions, the prompt
    changes only at its end, so the prompt cache holds. The standing instructions do not change between two
-   compactions.
+   compactions. Since 2026-12-09 the memory field, which holds the summary, starts the first user message, so a new
+   summary does not change the system message. An endpoint that reuses only a system message that it saw before then
+   reuses it at the first step of each turn too ([PROMPT_PARTS.md](PROMPT_PARTS.md), 4.4).
 3. **The cut of old cell outputs comes first (question 5).** Each cell output before the last two turns takes a short
    form, oldest first, until the count is at or below the target. The short form is the note of
    `Window.leftOutNote`, which gives the size of the output, with the reference of the output added. The step needs no
@@ -340,10 +358,19 @@ prefix summary makes no summary call before the trigger.
    the target, and the summary before it. It writes one new summary, as pi, opencode and deepseek-harness do. The
    summary holds the goal, the corrections of the person, the open work, and a reference for each detail that it
    leaves out. The harness stores it as derived data, with the range of journal entries that it covers. Each newer
-   turn stays word for word, and a cell stays with its output.
+   turn stays word for word, and a cell stays with its output. A field of a message has a limit (an eighth of the
+   budget, `Window.fieldChars`), so a long output keeps its start and its end there. The messages that a step heard
+   after its cell stay apart from the output, and each of the two keeps at least half of the field (the review of
+   2026-12-09, finding 2: before, one cut of the two texts removed each message after an output of 5,000 characters).
 5. **A summary that fails.** The harness uses a summary only when the new count is at or below the target. It
    refuses a summary that is not smaller than its source, as atc and deepseek-harness do. After a refusal or a failed
    call, the oldest turns leave the prompt as in the window strategy, and a note gives the range of their references.
+   Since 2026-12-08 a background builder makes the summary, so a turn does not wait for it. Until the summary is
+   ready, the note says that the summary of the range is not ready. Since 2026-12-09 a failed call counts: after
+   `PrefixSummary.MaxFailedCalls` (3) failed calls for the same input in one activation, the turns leave with no
+   summary. With no summary calls (`--no-memory-calls`), the turns leave with no summary at once. Adjacent ranges
+   give one note, and the notes take at most `PrefixSummary.NotesChars`, with the count of the ranges that they
+   leave out.
 6. **The open turn.** A summary never covers a part of the open turn. When the open turn alone passes the trigger,
    its messages take the order of `Window.openTurn` ([CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md#7-the-context),
    7, "The messages of a long turn"): the newest step, then each step that heard a message, whole or in its short
@@ -351,14 +378,30 @@ prefix summary makes no summary call before the trigger.
 7. **The detail comes back with `zoom` (question 6).** A reference names one message of the journal. The memory tree
    has this form already: `0.6` is a reference of level 0, and `zoom` reads its message with no summary line. The
    prefix summary uses the same references in its notes and in its summary. The journal has each text that the model
-   saw (section 6), so `zoom` gives back each detail that a compaction removes. A cell shows the first 4,000
-   characters of a `zoom` text, and the note of the cut tells the model to print a part of the value. In a live run
+   saw (section 6), so `zoom` gives back each detail that a compaction removes. A cell shows the first 16,000
+   characters of a `zoom` text (4,000 before 2026-12-08), and the note of the cut tells the model to print a part of the value. In a live run
    of 2026-11-15, a model printed only the first 400 characters of a `zoom` text and gave a wrong answer
    ([CODE_HARNESS_DESIGN.md](CODE_HARNESS_DESIGN.md#72-the-builder-choice-20), 7.2). If the tests show this again,
    `zoom` gets the pieces of `manual` (`ref#n`).
 8. **An overflow error.** When the provider refuses a request as too long, the harness compacts and makes the policy
    call of the step again, one time, as pi and deepseek-harness do. The error comes before the cell of the step, so
-   no cell runs again.
+   no cell runs again. Built on 2026-12-08: the estimate of rule 1 gets smaller at once, from the counts of the error
+   when it has them, else to half. The derived data gets an update with the smaller tail, and the call runs again.
+   The review of 2026-12-09 (finding 4) found that the record of the call again, and the pin at the end of the turn,
+   put the old value back. With a window that is not known, each later turn then sent a request that the provider
+   refused. Now the error teaches facts that a record and a pin never change. The counts of an error give the
+   context window of the model (`TokenEstimate.window`), and the tail uses the smaller of the known window and this
+   one. An error with no counts halves the part of its tokens that the tail takes (`TokenEstimate.part`, at least
+   `TokenEstimate.MinPart`). Both belong to the model of the call, and the session file keeps them (rule 1).
+   The same review (findings 5 and 6) found two more faults. The harness found an overflow in the text of each
+   error, so a rate limit with the words "too many tokens" made a call again. Also, a call again could send the same
+   request. Now `Overflow.of` reads the typed error of the model before it becomes a text. An overflow is a
+   `ContextWindowExceededError`, or an `LmInvalidRequestError` with the status 400 or 413 and an overflow word. A
+   rate limit is never an overflow. The counts in the parentheses of the Gemini text give the window too. The call
+   again goes out only when its context is smaller than the context of the refused request (`Smaller`). Else the step
+   ends at once with the error, and it spends no second call. A parameter of the effects gives the rule
+   (`OverflowRule`): a work session learns and calls again (`Learn`). A program call and a child give the error at
+   once (`NoRetry`), because their window has no tail. An update commits its reads only when its request goes out.
 9. **The choice (question 2).** `SessionConfig.strategy` already holds the strategy of a session. A flag of the client
    gives the strategy of a new session, and a command changes it in a live session. The change is a journal entry, as
    `ModelChanged` is for the model, and it applies from the next policy call. Each strategy derives its data from the
@@ -634,3 +677,88 @@ seconds. That replay had another question, which named `zoom`. The baseline with
 - The inspector shows the entry, and the configuration page folds it with `ModelChanged` and `GoalChanged`.
 - The override file of a session still applies at the next activation. When it names a strategy, that strategy wins
   over the last `StrategyChanged` at a reopen, as an override of the model does.
+
+**The build of the open points (2026-12-08).** The person asked to finish the open points, and chose the
+recommended option of each question. The parts of the build:
+
+- **The window strategy has the tail.** The newest turns that ended come in full, with old outputs in their short
+  form, as for the other two strategies (`Window.withTail`). The window has no field memory, so its tail also gets
+  the room of the view. Each older turn keeps its short form. So the three strategies differ only in what takes the
+  place of the turns that leave the tail: nothing but notes and `search`, one summary, or the lines of the tree.
+- **The room of the tail.** `HarnessLimits.tail` subtracts the room of the field memory of the strategy:
+  `MemoryTree.room(viewChars)`, `PrefixSummary.room(summaryChars)`, or 0 for the window.
+- **The prefix summary in the background.** A builder (`PrefixBuilder`, `DerivationName.Summary`) makes the
+  `summarize` calls, and the strategy of a turn only reads the store. The table `summary` of the session file keeps
+  each result (`FileSummaries`), also a refusal, so a reopen makes no call again. The summary follows the moves of
+  the tail: one call for each move, keyed by the summary before it and its source, so a run of many turns at one
+  time gives the same summary as a run turn by turn. A cut reply counts as a refusal. A failed call, a stopped call
+  or a spent budget gives no result, and a later update calls again. A failed call has a limit (the next bullet).
+
+  A failed open of the store is an error, not a strategy with no store. This is a choice of the review of 2026-12-09
+  (finding 12). A session with no store would make summaries that it cannot keep, and each reopen would make them
+  again. So the activation of a session that starts with the prefix summary fails. After a `StrategyChanged` to it,
+  the call to the policy fails with the error, and the next call opens the store again. A failed read or write of a
+  row only loses derived data, and the turn goes on.
+- **The chain of the summaries.** The review of 2026-12-09 (finding 3) found a defect. After a change of the limit of
+  the tail, an update gave other moves from the first turn. A change comes from a new estimate, a model with another
+  window, an overflow or a reopen. So no stored summary matched, the memory said that the whole prefix was not ready,
+  and the builder made the whole chain again. Now the chain never goes back.
+
+  The table `chain` of the session file (`FileSummaries.ChainVersion`) links each move that has a result to its place
+  (`ChainPlace`): the number of the turns that left, and the digest of their summary. An update follows the stored
+  links first, with one read of the table for each move. Then it adds the moves of the limit of now after the last
+  stored move. A smaller limit adds moves after the stored chain. A larger limit undoes no stored move, because the
+  stored summary holds its turns.
+
+  A file of an older build has no table `chain`. Its first walk takes the moves of the limit of now, and the builder
+  links the results that it finds. Each step of a turn projects with the limit of the update of the turn
+  (`PrefixState.limit`, finding 15). So a `ModelChanged` during a turn changes the history only at the next turn.
+- **The outcome of a summary call.** The review of 2026-12-09 found three defects. A call that failed for a
+  reason other than a cut kept no result. Each commit woke the builder, so a failure for the same input made one
+  call in each build with no end (finding 9). With `--no-memory-calls`, the update of the turn had a budget of 0
+  calls, so the memory said "not ready" in each turn for ever (finding 10). The memory had one note for each range
+  with no summary and no limit. After about 24 refusals, it took the room of the tail (finding 11).
+
+  Now `SummaryCalls` tells who makes the calls. With `Own`, the update makes them with its own runner and budget, as
+  the builder does. With `ReadOnly`, a turn only reads, and the builder makes them. With `Off` (summaryCalls 0),
+  nobody makes them. Each move has one outcome of a closed enum (`PrefixSummary.Outcome`). A failed call adds one to `FailedCalls`, and a stop or a spent budget adds
+  nothing. After `MaxFailedCalls` (3) failed calls for one key, the move leaves with no summary, as after a refusal,
+  and the walk goes on. The builder and the turn of an activation share one `FailedCalls`, so the turn sees a key
+  past its limit. The counts are in memory only, and the session file keeps no failure. So a reopen tries each key
+  again, and the person can fix the model or its options before it. One activation makes at most 3 failed calls for
+  each key. With `Off`, each move with no stored result leaves with no summary at once.
+
+  The field memory merges adjacent ranges with no summary into one note. The notes take at most
+  `PrefixSummary.NotesChars`: the oldest notes that fit, then one line with the count of the other ranges ("N more
+  ranges of messages from 0.a to 0.b"). The state keeps one range for each move. So the field memory fits in
+  `PrefixSummary.room(summaryChars)`, the room that `HarnessLimits.tail` subtracts.
+- **The field texts.** The descriptions of `memory` and `history` are true for each strategy, and the first line of
+  the field memory tells its form.
+- **Rules 1 and 8.** `TokenEstimate` gives the characters for each token, and an overflow error makes the call of
+  the step again with a smaller tail. Since 2026-12-09 `SessionEstimate` owns the value of each model of a session,
+  the table `estimate` of the session file keeps it for a reopen, and the window or the part of an overflow error
+  stays after the next record and pin. An overflow is a typed fact of the error (`Overflow`), and the call again goes
+  out only with a smaller request (`Smaller`, `OverflowRule`).
+- **The setting of the tokens of a request.** The limit `contextTokens` is on the configuration pages, with the
+  other limits (`RuntimeLimit.ContextTokens`). The flag `--context-tokens N` sets it for each session of a host. The
+  review of 2026-12-09 (finding 7) found that the override of one session had no effect: the activation copied the
+  facts field by field, and the copy had no field for the tokens. Now the facts of an activation hold the tokens
+  (`Limits.contextTokens`), and `RuntimeLimit` has a total match for the value, the override and the activation of
+  each limit. A law sends an override of each limit and reads it in the limits of the activation. A journal of an
+  older host has no such fact, and its activation keeps the tokens of the runtime, as before.
+- **The controller search.** `search(session, words)` finds the messages of another session, as `search(words)`
+  does for the own session. The review of 2026-12-09 (finding 8) found a defect. The hits said `zoom("0.i")`, but
+  in a cell of the controller that call reads the memory of the controller. The text with no hit ("this session")
+  and the hint of a query with no word named the wrong session too.
+
+  Now each caller gives the reader of the hits (`SearchOf`). The own search names `zoom("0.i")` and
+  `search("model list")`. The search of another session names `zoom(SessionRef("<id>"), "0.i")`,
+  `search(SessionRef("<id>"), "model list")` and "the session <id>". A law compiles each of these calls in a cell
+  of the controller.
+
+  The lower case of the query and of each message uses `Locale.ROOT`. So a default locale such as tr-TR does not
+  change a match. The excerpt of a hit finds the match in the text itself. So a text whose lower case is longer, for
+  example with İ, gives no error.
+- **The cell preview.** A cell output shows at most 16,000 characters (`HarnessLimits.maxObservation`).
+
+The live checks of these parts are open.

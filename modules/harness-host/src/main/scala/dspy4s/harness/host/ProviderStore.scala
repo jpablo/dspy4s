@@ -57,24 +57,24 @@ final class ProviderStore(val folder: Path):
     }
 
   /** The catalog of the files, and a problem for each file that does not read or that is not right. A provider file
-    * with a problem is not in the catalog. A cache with a problem is not in it either, and the next refresh makes it
-    * again.
+    * with a problem is not in the providers of the catalog: it is in `broken`, with its path as a person types it
+    * (`shownPath`) and its problem, so `/providers remove` can delete it. A cache with a problem is not in the catalog,
+    * and the next refresh makes it again.
     */
   def read(): (ModelCatalog, Vector[String]) =
-    val providers = jsonFiles(providersDir).map { (name, path) =>
-      readProvider(name, path).map(name -> _)
-    }
-    val listed = jsonFiles(cacheDir).map { (name, path) =>
+    val providers = jsonFiles(providersDir).map((name, path) => (name, path, readProvider(name, path)))
+    val listed    = jsonFiles(cacheDir).map { (name, path) =>
       decoded(path, listedCodec).map(name -> _)
     }
     val settings = readSettings()
     val catalog  = ModelCatalog(
-      providers.collect { case Right(p) => p }.toMap,
+      providers.collect { case (name, _, Right(file)) => name -> file }.toMap,
       listed.collect { case Right(l) => l }.toMap,
-      settings.getOrElse(ModelSettings())
+      settings.getOrElse(ModelSettings()),
+      providers.collect { case (name, _, Left(rest)) => name -> s"${shownPath(name)}$rest" }.toMap
     )
-    val problems = providers.collect { case Left(p) => p } ++ listed.collect { case Left(p) => p } ++
-      settings.left.toOption
+    val problems = providers.collect { case (_, path, Left(rest)) => s"${relative(path)}$rest" } ++
+      listed.collect { case Left(p) => p } ++ settings.left.toOption
     (catalog, problems)
 
   /** Updates the defaults from the current files. The settings lock covers the read and the atomic replacement. */
@@ -109,7 +109,8 @@ final class ProviderStore(val folder: Path):
   /** The provider file of `name`, or none when it has no file. */
   def provider(name: String): Either[String, Option[ProviderFile]] =
     val path = providerPath(name)
-    if !JFiles.exists(path) then Right(None) else readProvider(name, path).map(Some(_))
+    if !JFiles.exists(path) then Right(None)
+    else readProvider(name, path).map(Some(_)).left.map(rest => s"${relative(path)}$rest")
 
   /** A stamp of each file of the store, by its kind and name, for example `providers/NAME` (`ModelResolver`). A stamp
     * holds the time of the last change, the file key and the size of the file. A write of the client puts a new file in
@@ -129,7 +130,8 @@ final class ProviderStore(val folder: Path):
     )
 
   /** Writes each file that differs between `before` and `after`, and deletes the files of a provider that `after` does
-    * not hold. A provider file with a problem gives an error, and no write.
+    * not hold. A provider file with a problem gives an error, and no write. A file that failed the checks in `before`
+    * (`broken`) and that `after` does not hold goes away too, unless a person fixed it after the read of `before`.
     */
   def save(before: ModelCatalog, after: ModelCatalog): Either[String, Unit] =
     val bad = after.providers.toVector.sortBy(_._1).flatMap((name, file) => ModelCatalog.problems(name, file))
@@ -137,7 +139,8 @@ final class ProviderStore(val folder: Path):
       val settingsChanged = before.settings != after.settings
       val providerChanges = (before.providers.keySet ++ after.providers.keySet)
         .filter(name => before.providers.get(name) != after.providers.get(name))
-      if settingsChanged || providerChanges.nonEmpty then
+      val brokenGone = before.broken.keySet -- after.broken.keySet
+      if settingsChanged || providerChanges.nonEmpty || brokenGone.nonEmpty then
         withSettingsLock {
           val current         = readSettings().getOrElse(before.settings)
           val hidesNewDefault = current.defaultModel.filterNot(before.settings.defaultModel.contains).exists { pair =>
@@ -147,7 +150,7 @@ final class ProviderStore(val folder: Path):
           else if hidesNewDefault then Left(ModelCatalog.DefaultHint)
           else if providerChanges.exists(name =>
               provider(name).fold(_ => before.providers.contains(name), _ != before.providers.get(name))
-            )
+            ) || brokenGone.exists(name => provider(name).exists(_.isDefined))
           then Left("A provider changed. Review the current values and try the command again.")
           else saveFiles(before, after)
         }
@@ -159,7 +162,8 @@ final class ProviderStore(val folder: Path):
       after.providers.foreach { (name, file) =>
         if !before.providers.get(name).contains(file) then writeSecret(providerPath(name), providerCodec, file)
       }
-      (before.providers.keySet -- after.providers.keySet).foreach(name => JFiles.deleteIfExists(providerPath(name)))
+      (before.providers.keySet -- after.providers.keySet ++ (before.broken.keySet -- after.broken.keySet))
+        .foreach(name => JFiles.deleteIfExists(providerPath(name)))
       after.listed.foreach { (name, models) =>
         if !before.listed.get(name).contains(models) then write(cachePath(name), listedCodec, models)
       }
@@ -200,14 +204,21 @@ final class ProviderStore(val folder: Path):
             .toLeft(settings)
       }
 
+  /** The provider file of `name` at `path`, or its problem: the words that come after the path of the file, as
+    * ` is not right: ...` or `: ...`. So `read` puts the problem after the path that each reader needs.
+    */
   private def readProvider(name: String, path: Path): Either[String, ProviderFile] =
-    decoded(path, providerCodec).flatMap { file =>
-      ModelCatalog.problems(name, file).headOption.map(p => s"${relative(path)}: $p").toLeft(file)
+    decodedRest(path, providerCodec).flatMap { file =>
+      ModelCatalog.problems(name, file).headOption.map(p => s": $p").toLeft(file)
     }
 
   private def decoded[A](path: Path, codec: JsonCodec[A]): Either[String, A] =
-    Try(JFiles.readString(path, UTF_8)).toEither.left.map(e => s"${relative(path)}: ${e.getMessage}").flatMap { text =>
-      codec.decode(text).left.map(e => s"${relative(path)} is not right: ${placeOf(e.getMessage)}")
+    decodedRest(path, codec).left.map(rest => s"${relative(path)}$rest")
+
+  /** The value of the file `path`, or its problem: the words that come after the path of the file. */
+  private def decodedRest[A](path: Path, codec: JsonCodec[A]): Either[String, A] =
+    Try(JFiles.readString(path, UTF_8)).toEither.left.map(e => s": ${e.getMessage}").flatMap { text =>
+      codec.decode(text).left.map(e => s" is not right: ${placeOf(e.getMessage)}")
     }
 
   /** The first line of the error `message` of the codec, up to its dump of the text. A dump of a provider file can show

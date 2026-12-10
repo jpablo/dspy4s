@@ -16,7 +16,6 @@ import dspy4s.harness.host.{
   HostError,
   LocalHost,
   ModelCatalog,
-  ModelPair,
   ModelResolver,
   ProviderStore,
   SessionDefaults,
@@ -257,10 +256,12 @@ object Cli:
                   )
                   // `--model` with a session that opens again: the same change as `/model NAME`.
                   if cli.session.nonEmpty || cli.controller then
-                    cli.model.foreach(name => console.print(printable(switchTo(models, handle, name))))
+                    cli.model.foreach(name =>
+                      console.print(wrapText(printable(switchTo(models, handle, name)), console.width))
+                    )
                     // `--strategy` with a session that opens again: the same change as `/strategy NAME`.
                     cli.strategy.foreach(name =>
-                      strategyTo(handle, name).foreach(text => console.print(printable(text)))
+                      strategyTo(handle, name).foreach(text => console.print(wrapText(printable(text), console.width)))
                     )
                   val client                                 = ClientFacts(cli.root, endpointOf(resolver), exchanges, cli.port, cli.noInspect)
                   def register(registered: Registered): Unit =
@@ -318,10 +319,11 @@ object Cli:
     val now                      = handle.state.config.model
     def change(to: String): Unit =
       models.switch(to, now) match
-        case Left(error)              => print(error)
-        case Right((None, text))      => print(text)
-        case Right((Some(choice), _)) => handle.run(Command.ChangeModel(choice)).left.foreach(e =>
-            print(s"The session refused the command: ${e.words}")
+        case Left(error)                               => print(error)
+        case Right(ModelSwitch(None, text, _))         => print(text)
+        case Right(ModelSwitch(Some(choice), _, note)) => handle.run(Command.ChangeModel(choice)).fold(
+            e => print(s"The session refused the command: ${e.words}"),
+            _ => note.foreach(print)
           )
     name match
       case Some(to) => change(to)
@@ -352,11 +354,11 @@ object Cli:
 
   private[cli] def switchTo(models: ModelDesk, handle: SessionHandle, name: String): String =
     models.switch(name, handle.state.config.model) match
-      case Left(error)              => error
-      case Right((None, text))      => text
-      case Right((Some(choice), _)) => handle.run(Command.ChangeModel(choice)).fold(
+      case Left(error)                                  => error
+      case Right(ModelSwitch(None, text, _))            => text
+      case Right(ModelSwitch(Some(choice), text, note)) => handle.run(Command.ChangeModel(choice)).fold(
           e => s"The session refused the command: ${e.words}",
-          _ => ModelDesk.changedText(ModelPair(choice.provider, choice.model))
+          _ => (text +: note.toVector).mkString(" ")
         )
 
   /** The console of the client: the line editor at a terminal, with its history at `<root>/history`. Plain streams in
@@ -546,8 +548,9 @@ object Cli:
     val look  = AtomicReference(Look(Detail.Compact, start, console.glyphs))
     // The look with the width of the console now, so the rows of the Markdown of the model wrap at the width of the
     // terminal at the time of their print (CLI_SCREEN.md, 15).
-    def lookNow(): Look           = look.get.copy(width = console.width)
-    def print(text: String): Unit = console.print(printable(text))
+    def lookNow(): Look = look.get.copy(width = console.width)
+    // A text breaks at spaces at the width of the console, so the terminal does not break it inside a word.
+    def print(text: String): Unit = console.print(wrapText(printable(text), console.width))
     // True while the reader runs a desk line. A release ends the session that the client shows, and then the client
     // shows the controller, so the printer prints no end notice for that session.
     val atDesk = AtomicBoolean(false)

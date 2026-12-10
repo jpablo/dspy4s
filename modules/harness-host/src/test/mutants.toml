@@ -428,11 +428,13 @@ new = "val fresh = newest * 0 + 1"
 name = "Mutant: the policy calls of a work session pass no gate"
 [[mutant.edit]]
 file = "WorkRuntime.scala"
-old = "          Some(host),\n          gated,\n"
-new = "          Some(host),\n          Option(gated).filter(_ => false).getOrElse(calls),\n"
+old = "          OverflowRule.Learn(estimate),\n          gated,\n"
+new = "          OverflowRule.Learn(estimate),\n          Option(gated).filter(_ => false).getOrElse(calls),\n"
 
 [[mutant]]
 name = "Mutant: a work session starts no builder"
+# The laws of the builder wait up to 60 s each before they fail, so the whole run takes more than 300 s.
+timeout = 900
 [[mutant.edit]]
 file = "WorkRuntime.scala"
 old = "Option.when(used.summaryCalls > 0)((leaves, zooms))"
@@ -440,9 +442,11 @@ new = "Option.when(used.summaryCalls < 0)((leaves, zooms))"
 
 [[mutant]]
 name = "Mutant: the writer does not wake the builder"
+# The laws of the builder wait up to 60 s each before they fail, so the whole run takes more than 300 s.
+timeout = 900
 [[mutant.edit]]
 file = "SessionHost.scala"
-old = "        activation.foreach((_, live) => Try(live.committed()): Unit)\n"
+old = "        activation.foreach((_, live) => Try(live.committed(s)): Unit)\n"
 new = ""
 
 # ── The work task on the boundary (docs/signatures/PROMPT_FORMS.md, 7.8, round 5) ──
@@ -651,8 +655,8 @@ new = 's"${a.lastModifiedTime.to(TimeUnit.SECONDS)}/${a.size}"'
 name = "Mutant: (models) a removed provider keeps its file"
 [[mutant.edit]]
 file = "ProviderStore.scala"
-old = "(before.providers.keySet -- after.providers.keySet).foreach(name => JFiles.deleteIfExists(providerPath(name)))"
-new = "Set.empty[String].foreach(name => JFiles.deleteIfExists(providerPath(name)))"
+old = "(before.providers.keySet -- after.providers.keySet ++ (before.broken.keySet -- after.broken.keySet))"
+new = "(Set.empty[String] ++ (before.broken.keySet -- after.broken.keySet))"
 
 [[mutant]]
 name = "Mutant: (models) the resolver does not read the files again after a change"
@@ -877,28 +881,28 @@ new = "chunk.error.fold(chunk)(e => chunk.copy(error = Some(refused(e)))).copy(e
 name = "Mutant: (tail) a work session has no tail"
 [[mutant.edit]]
 file = "WorkRuntime.scala"
-old = "() => used.tail(env.models.flatMap(_.window(chosen())))"
-new = "() => TailLimit.none"
+old = "room => estimate.tail(chosen().fullName, used, env.models.flatMap(_.window(chosen())), room)"
+new = "_ => TailLimit.none"
 
 [[mutant]]
 name = "Mutant: (tail) the tail of a work session does not read the window of its model"
 [[mutant.edit]]
 file = "WorkRuntime.scala"
-old = "() => used.tail(env.models.flatMap(_.window(chosen())))"
-new = "() => used.tail(None)"
+old = "room => estimate.tail(chosen().fullName, used, env.models.flatMap(_.window(chosen())), room)"
+new = "room => estimate.tail(chosen().fullName, used, None, room)"
 
 [[mutant]]
 name = "Mutant: (tail) the builder of a work session has no tail, so it makes the lines of each turn"
 [[mutant.edit]]
 file = "WorkRuntime.scala"
-old = "MemoryTree.withLeaves(store, viewChars, leafCalls, summaries, width, options, progress, tail = tail)"
+old = "MemoryTree.withLeaves(store, viewChars, leafCalls, summaries, width, options, progress, tail = treeTail)"
 new = "MemoryTree.withLeaves(store, viewChars, leafCalls, summaries, width, options, progress)"
 
 [[mutant]]
 name = "Mutant: (tail) the turn tree of a work session with a builder has no tail"
 [[mutant.edit]]
 file = "WorkRuntime.scala"
-old = "val turns = MemoryTree.withLeaves(store, viewChars, readOnly = true, tail = tail)"
+old = "val turns = MemoryTree.withLeaves(store, viewChars, readOnly = true, tail = treeTail)"
 new = "val turns = MemoryTree.withLeaves(store, viewChars, readOnly = true)"
 
 [[mutant]]
@@ -935,8 +939,15 @@ new = "            val parts = TreeParts(\n              Budget(used.modelCalls)
 name = "Mutant: (children) the journal of a child of a work session is lost"
 [[mutant.edit]]
 file = "WorkRuntime.scala"
-old = "(child, log) => WorkRuntime.keepChild(env.journals, session, child, log),"
-new = "(_, _) => (),"
+old = "ChildFiles(env.journals, session),"
+new = "ChildJournals.none,"
+
+[[mutant]]
+name = "Mutant: (children) the file of a child gets its rows only at the end of the child"
+[[mutant.edit]]
+file = "ChildFiles.scala"
+old = "      if !failed then write(rows, flush = rows.exists(row => needsFlush(row.entry)))"
+new = "      if failed then write(rows, flush = rows.exists(row => needsFlush(row.entry)))"
 
 [[mutant]]
 name = "Mutant: (children) the policy calls of a child pass no gate, so a stop does not cut them"
@@ -974,3 +985,304 @@ name = "Mutant: each use starts its strategy again"
 file = "ActivationStrategies.scala"
 old = "made = made.updated(name, strategy)"
 new = "made = made.updated(name, strategy).empty"
+
+# ── The choices of 2026-12-08: the window tail, the prefix summary in the background, the estimate, search ──
+
+[[mutant]]
+name = "Mutant: the table summary keeps the last result of a key"
+[[mutant.edit]]
+file = "FileSummaries.scala"
+old = "insert or ignore into summary"
+new = "insert or replace into summary"
+
+[[mutant]]
+name = "Mutant: search of another session reads no message"
+[[mutant.edit]]
+file = "HostSessions.scala"
+old = ".flatMap(journal => MemorySearch.search(MemoryLog.messages(journal), query, of))"
+new = ".flatMap(journal => MemorySearch.search(MemoryLog.messages(journal.take(0)), query, of))"
+
+[[mutant]]
+name = "Mutant: the tail of a work session ignores the estimate of the tokens"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "room => estimate.tail(chosen().fullName, used, env.models.flatMap(_.window(chosen())), room)"
+new = "room => used.tail(env.models.flatMap(_.window(chosen())), room)"
+
+[[mutant]]
+name = "Mutant: the window of a work session has no tail"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "Window.withTail(() => tail(0))"
+new = "Window.withTail(() => dspy4s.harness.TailLimit.none)"
+
+[[mutant]]
+name = "Mutant: a turn of a prefix summary with a builder makes the summary calls itself"
+# The law waits up to 60 s for each turn, and the blocked call waits up to 60 s, so the run takes more than 300 s.
+timeout = 900
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "(PrefixSummary.withLeaf(store, prefixTail, SummaryCalls.ReadOnly(failures)), Some(PrefixBuilder(calls)))"
+new = "(calls, Some(PrefixBuilder(calls)))"
+
+# ── The options of llmQuery (docs/code-harness/PROVIDERS.md, item 5 of the calls) ──
+
+[[mutant]]
+name = "Mutant: (llmQuery options) an llmQuery of a cell sends no options"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "() => HarnessEffects.optionsOf(chosen().options)"
+new = "() => HarnessEffects.optionsOf(Map.empty)"
+
+# SessionTree is in the harness module, but only WorkLaws of the host runs a child of rlm with a real model choice.
+[[mutant]]
+name = "Mutant: (llmQuery options) an llmQuery of a child of rlm sends no options"
+[[mutant.edit]]
+file = "../../../../../../../harness/src/main/scala/dspy4s/harness/SessionTree.scala"
+old = "val options  = () => HarnessEffects.optionsOf(journal.state.config.model.options)"
+new = "val options  = () => HarnessEffects.optionsOf(Map.empty)"
+
+# ── A provider file that fails the checks (docs/code-harness/PROVIDERS.md, 4.1 and 6.3) ──
+
+[[mutant]]
+name = "Mutant: (broken provider) the catalog does not hold a provider file that fails the checks"
+[[mutant.edit]]
+file = "ProviderStore.scala"
+old = '''providers.collect { case (name, _, Left(rest)) => name -> s"${shownPath(name)}$rest" }.toMap'''
+new = '''providers.collect { case (name, _, Left(rest)) => name -> s"${shownPath(name)}$rest" }.toMap.empty'''
+
+[[mutant]]
+name = "Mutant: (broken provider) removeProvider refuses a provider whose file fails the checks"
+[[mutant.edit]]
+file = "Providers.scala"
+old = "if !providers.contains(name) && !broken.contains(name) then Left(s\"The provider $name does not exist.\")"
+new = "if !providers.contains(name) then Left(s\"The provider $name does not exist.\")"
+
+[[mutant]]
+name = "Mutant: (broken provider) the store keeps the file of a removed provider whose file fails the checks"
+[[mutant.edit]]
+file = "ProviderStore.scala"
+old = "(before.providers.keySet -- after.providers.keySet ++ (before.broken.keySet -- after.broken.keySet))"
+new = "(before.providers.keySet -- after.providers.keySet)"
+
+[[mutant]]
+name = "Mutant: (broken provider) the error of an edit does not name the file and its problem"
+[[mutant.edit]]
+file = "Providers.scala"
+old = '''broken.get(name).fold(s"The provider $name does not exist. $hint")(brokenText(name, _))'''
+new = '''s"The provider $name does not exist. $hint"'''
+
+# ── The estimate applies at the end of a turn, before the builder wakes (the live check of 2026-12-09) ──
+
+[[mutant]]
+name = "Mutant: (estimate) the end of a turn does not pin the estimate, so the builder builds with the old tail"
+timeout = 900
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "case Position.NoTurn | Position.Answered(_) | Position.Finished(_)            => estimate.pin()"
+new = "case Position.NoTurn | Position.Answered(_) | Position.Finished(_)            => estimate.hashCode(): Unit"
+
+# ── The estimate of a session in its file (the review of 2026-12-09, findings 1 and 4) ──
+
+[[mutant]]
+name = "Mutant: (estimates) a work session does not read or write the session file"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "val estimate = SessionEstimate(stored)"
+new = "val estimate = SessionEstimate(dspy4s.harness.EstimateStore.none)"
+
+[[mutant]]
+name = "Mutant: (estimates) the tail of a work session reads the value of another model"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "room => estimate.tail(chosen().fullName, used,"
+new = "room => estimate.tail(\"another-model\", used,"
+
+[[mutant]]
+name = "Mutant: (estimates) a row of another version gives a value"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "Option.when(rows.next() && rows.getInt(1) == FileEstimates.Version) {"
+new = "Option.when(rows.next()) {"
+
+[[mutant]]
+name = "Mutant: (estimates) a row out of its bounds gives a value"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "TokenEstimate.stored(ratio, known, rows.getDouble(4)).toOption"
+new = "TokenEstimate.stored(ratio.min(TokenEstimate.Max), known, rows.getDouble(4)).toOption"
+
+[[mutant]]
+name = "Mutant: (estimates) the row of another session gives a value"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "private val Select = \"select version, ratio, window_tokens, part from estimate where session = ? and model = ?\""
+new = "private val Select = \"select version, ratio, window_tokens, part from estimate where (session = ? or 1 = 1) and model = ?\""
+
+[[mutant]]
+name = "Mutant: (estimates) the row of another model gives a value"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "private val Select = \"select version, ratio, window_tokens, part from estimate where session = ? and model = ?\""
+new = "private val Select = \"select version, ratio, window_tokens, part from estimate where session = ? and (model = ? or 1 = 1)\""
+
+[[mutant]]
+name = "Mutant: (estimates) a stored window is lost"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "value.window.fold(insert.setNull(5, Types.INTEGER))(insert.setLong(5, _))"
+new = "insert.setNull(5, Types.INTEGER)"
+
+[[mutant]]
+name = "Mutant: (estimates) a stored part is lost"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "insert.setDouble(6, value.part)"
+new = "insert.setDouble(6, 1.0)"
+
+[[mutant]]
+name = "Mutant: (estimates) a new value does not take the place of the row before"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "\"insert or replace into estimate"
+new = "\"insert or ignore into estimate"
+
+# HarnessEffects is in the harness module, but only WorkLaws of the host runs the effects with a session estimate.
+[[mutant]]
+name = "Mutant: (estimates) the usage of a call goes to another model"
+[[mutant.edit]]
+file = "../../../../../../../harness/src/main/scala/dspy4s/harness/HarnessEffects.scala"
+old = "estimate.observed(model.fullName,"
+new = "estimate.observed(model.fullName + \"-other\","
+
+[[mutant]]
+name = "Mutant: (estimates) an overflow error goes to another model"
+[[mutant.edit]]
+file = "../../../../../../../harness/src/main/scala/dspy4s/harness/HarnessEffects.scala"
+old = "        estimate.overflowed(model.fullName, overflow)\n        // The data stays"
+new = "        estimate.overflowed(model.fullName + \"-other\", overflow)\n        // The data stays"
+
+[[mutant]]
+name = "Mutant: (overflow) a work session makes no call again after an overflow"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "          OverflowRule.Learn(estimate),\n"
+new = "          OverflowRule.NoRetry,\n"
+
+# The laws of the host see the progress and the usage of a work session (`memoryUse`, the pinned estimate).
+[[mutant]]
+name = "Mutant: (overflow) the progress gets the size of a request that does not go out"
+[[mutant.edit]]
+file = "../../../../../../../harness/src/main/scala/dspy4s/harness/HarnessEffects.scala"
+old = "    progress.projected(request.view.size, request.strategy.maxSize(limits.budget))\n"
+new = ""
+[[mutant.edit]]
+file = "../../../../../../../harness/src/main/scala/dspy4s/harness/HarnessEffects.scala"
+old = "      val view  = withCalls(projected)\n"
+new = "      val view  = withCalls(projected)\n      progress.projected(view.size, strategy.maxSize(limits.budget))\n"
+
+[[mutant]]
+name = "Mutant: (overflow) a work session records no usage in its estimate"
+[[mutant.edit]]
+file = "../../../../../../../harness/src/main/scala/dspy4s/harness/HarnessEffects.scala"
+old = "estimate.observed(model.fullName, HarnessEffects.requestChars(policy.signature, input), u.promptTokens)"
+new = "estimate.observed(model.fullName, HarnessEffects.requestChars(policy.signature, input), 0L)"
+
+# ── The table chain of the prefix summary (the review of 2026-12-09, finding 3) ──
+
+[[mutant]]
+name = "Mutant: (chain) the open makes no table chain"
+[[mutant.edit]]
+file = "FileSummaries.scala"
+old = "statement.execute(ChainTable): Unit"
+new = "ChainTable.hashCode(): Unit"
+
+[[mutant]]
+name = "Mutant: (chain) a row of another version gives a link"
+[[mutant.edit]]
+file = "FileSummaries.scala"
+old = "Option.when(rows.next() && rows.getInt(1) == FileSummaries.ChainVersion)(rows.getInt(2))"
+new = "Option.when(rows.next())(rows.getInt(2))"
+
+[[mutant]]
+name = "Mutant: (chain) a link of another session applies"
+[[mutant.edit]]
+file = "FileSummaries.scala"
+old = "\"select version, first from chain where session = ? and covered = ? and before = ?\""
+new = "\"select version, first from chain where (session = ? or 1 = 1) and covered = ? and before = ?\""
+
+[[mutant]]
+name = "Mutant: (chain) a link of another summary applies"
+[[mutant.edit]]
+file = "FileSummaries.scala"
+old = "\"select version, first from chain where session = ? and covered = ? and before = ?\""
+new = "\"select version, first from chain where session = ? and covered = ? and (before = ? or 1 = 1)\""
+
+[[mutant]]
+name = "Mutant: (chain) a new link takes the place of the link before"
+[[mutant.edit]]
+file = "FileSummaries.scala"
+old = "\"insert or ignore into chain (session, covered, before, version, first) values (?, ?, ?, ?, ?)\""
+new = "\"insert or replace into chain (session, covered, before, version, first) values (?, ?, ?, ?, ?)\""
+
+[[mutant]]
+name = "Mutant: (chain) a link keeps no number of the turns of its place"
+[[mutant.edit]]
+file = "FileSummaries.scala"
+old = "insert.setInt(2, place.covered)"
+new = "insert.setInt(2, 0)"
+
+# ── A typed summary outcome (the review of 2026-12-09, findings 9 and 10) ──
+
+[[mutant]]
+name = "Mutant: (outcome) the turn of a prefix summary does not see the failed calls of its builder"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "SummaryCalls.ReadOnly(failures)"
+new = "SummaryCalls.ReadOnly(FailedCalls())"
+
+[[mutant]]
+name = "Mutant: (outcome) with summaryCalls 0, the turn of a prefix summary waits for a builder"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "case None => (PrefixSummary.withLeaf(store, prefixTail, SummaryCalls.Off), None)"
+new = "case None => (PrefixSummary.withLeaf(store, prefixTail, SummaryCalls.ReadOnly(FailedCalls())), None)"
+
+# ── The limits of an activation from the facts of the session (the review of 2026-12-09, findings 7 and 13) ──
+
+[[mutant]]
+name = "Mutant: (limits) the activation keeps the tokens of a request of the runtime, not of the session"
+[[mutant.edit]]
+file = "SessionDefaults.scala"
+old = "case ContextTokens    => limits.copy(contextTokens = facts.contextTokens.getOrElse(limits.contextTokens))"
+new = "case ContextTokens    => limits"
+
+[[mutant]]
+name = "Mutant: (limits) the activation of an older host has no tail"
+[[mutant.edit]]
+file = "SessionDefaults.scala"
+old = "facts.contextTokens.getOrElse(limits.contextTokens)"
+new = "facts.contextTokens.getOrElse(0)"
+
+[[mutant]]
+name = "Mutant: (limits) an override of the tokens of a request does not reach the session"
+[[mutant.edit]]
+file = "SessionDefaults.scala"
+old = "case ContextTokens    => limits.copy(contextTokens = value)"
+new = "case ContextTokens    => limits"
+
+[[mutant]]
+name = "Mutant: (limits) a piece of manual in a work session has the size of the default limits"
+[[mutant.edit]]
+file = "WorkRuntime.scala"
+old = "HarnessManual.pieceChars(used.maxObservation)"
+new = "HarnessManual.pieceChars(HarnessLimits().maxObservation)"
+
+# ── The calls that the texts of a search of another session name (the review of 2026-12-09, finding 8) ──
+
+[[mutant]]
+name = "Mutant: (search) the search of another session names the calls of the own memory of the caller"
+[[mutant.edit]]
+file = "HostSessions.scala"
+old = "val of  = SearchOf.Peer(SessionRef(row.session.value))"
+new = "val of  = SearchOf.Own"

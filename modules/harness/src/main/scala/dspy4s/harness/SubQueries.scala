@@ -3,7 +3,7 @@ package dspy4s.harness
 import dspy4s.core.contracts.RuntimeContext
 import dspy4s.harness.guest.Llm
 import dspy4s.programs.strategies.Predict
-import zio.blocks.schema.Schema
+import zio.blocks.schema.{DynamicValue, Schema}
 
 /** The input of the `subQuery` leaf (CODE_HARNESS_DESIGN.md, 9): the prompt of an `llmQuery` of a cell.
   *
@@ -21,8 +21,11 @@ final case class SubAnswer(answer: String) derives Schema
   *     program call, or of the turn of a work session (phase 7). It runs the leaf through `host`, so the call has the
   *     context of the program call and its trace reaches the trace of the call. The call has the adapter of that
   *     context in a `MarkerAdapter`, so a near-marker of the reply, for example `[[ ## completed ##]]`, counts as the
-  *     exact marker and is no part of the answer. A spent budget and a failed model call throw an exception with a
-  *     plain message, so the cell fails.
+  *     exact marker and is no part of the answer. The call has the options that `options` gives at the time of the
+  *     call: the options of the model of the session, for example `reasoning_effort`, as a call to the policy has them
+  *     (CLI_SCREEN.md, 14.4). A review of 2026-12-03 found an `llmQuery` with no `reasoning_effort` in a session at the
+  *     effort `high`. A spent budget and a failed model call throw an exception with a plain message, so the cell
+  *     fails.
   *   - `queryBatched` runs at most `width` queries at the same time on host threads, and keeps the order of the
   *     prompts. Each prompt spends one call of the budget. When one query fails, it throws, and the message has the
   *     index of that prompt. A cell cannot start a thread, but the host can (6).
@@ -31,12 +34,18 @@ final case class SubAnswer(answer: String) derives Schema
   *     prompts. Before this check, a batch made each call that the budget allowed, and then the cell failed with no
   *     answer, so the batch spent the budget for nothing.
   */
-final class LeafLlm(leaf: Predict[SubQuery, SubAnswer], budget: () => Budget, host: HostThreads, width: Int)
-    extends Llm:
+final class LeafLlm(
+    leaf   : Predict[SubQuery, SubAnswer],
+    budget : () => Budget,
+    host   : HostThreads,
+    width  : Int,
+    options: () => DynamicValue.Record
+) extends Llm:
 
   def query(prompt: String): String =
     budget().spendShared().left.foreach(error => throw IllegalStateException(s"llmQuery: $error"))
-    host.run(leaf(SubQuery(prompt))(using MarkerAdapter.leafContext(summon[RuntimeContext]))) match
+    val now = options()
+    host.run(leaf(SubQuery(prompt), now)(using MarkerAdapter.leafContext(summon[RuntimeContext]))) match
       case Right(prediction) => prediction.output.answer
       case Left(error)       => throw IllegalStateException(s"llmQuery: the model call failed: ${error.message}")
 
@@ -59,13 +68,15 @@ object LeafLlm:
       val left = budget.left
       if size > left then
         throw IllegalStateException(
-          s"$op: ${count(size, item, items)} need at least ${count(size, "model call", "model calls")}, and the " +
-            s"budget has only ${count(left, "call", "calls")} left for queries and children. No call ran. Send at " +
-            s"most $left, for example only the parts that grep found."
+          s"$op: ${counted(size, item, items)} need at least ${counted(size, "model call", "model calls")}, and " +
+            s"the budget has only ${counted(left, "call", "calls")} left for queries and children. No call ran. " +
+            s"Send at most $left, for example only the parts that grep found."
         )
 
-  /** For example `1 prompt` and `2 prompts`. */
-  private def count(n: Int, one: String, more: String): String = if n == 1 then s"1 $one" else s"$n $more"
+/** For example `1 prompt` and `2 prompts`: `n` with the word `one` for 1, and with the word `more` for each other
+  * number.
+  */
+private[harness] def counted(n: Int, one: String, more: String): String = if n == 1 then s"1 $one" else s"$n $more"
 
 /** The message of an exception, or its name when it has no message. */
 private[harness] def plainMessage(e: Exception): String = Option(e.getMessage).getOrElse(e.toString)

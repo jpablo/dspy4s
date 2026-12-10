@@ -123,8 +123,9 @@ class ControllerLaws extends munit.FunSuite:
     */
   private final class FakePeers(
       val rows: Vector[CatalogRow],
-      refused : Set[Scope]   = Set.empty,
-      after   : SessionState = SessionState.initial
+      refused : Set[Scope]    = Set.empty,
+      after   : SessionState  = SessionState.initial,
+      log     : Vector[Entry] = Vector(Entry.TurnStarted)
   ) extends Peers:
     val calls: ConcurrentLinkedQueue[String]                                                 = ConcurrentLinkedQueue()
     val runs: ConcurrentLinkedQueue[(SessionId, Command, Source)]                            = ConcurrentLinkedQueue()
@@ -144,7 +145,9 @@ class ControllerLaws extends munit.FunSuite:
       Right(after)
     def journalOf(id: SessionId): Either[String, Vector[Logged]] =
       calls.add(s"journalOf ${id.value}"): Unit
-      Right(Vector(Logged(0L, Meta(0L, Source.User, Taint.Trusted, required = true), Entry.TurnStarted)))
+      Right(log.zipWithIndex.map((entry, i) =>
+        Logged(i.toLong, Meta(0L, Source.User, Taint.Trusted, required = true), entry)
+      ))
     def zoomInto(id: SessionId, ref: String): Either[String, String] =
       calls.add(s"zoomInto ${id.value}"): Unit
       if ref == "9.9" then Left("the node 9.9 is not in the memory") else Right(s"line $ref of ${id.value}")
@@ -201,7 +204,13 @@ class ControllerLaws extends munit.FunSuite:
       (goal, scope, strategy) =>
         WorkRuntime.ownedConfig(goal, scope, strategy, Controller.id, config, limits)
     )(using RuntimeContext())
-    val bound = recorded(Bindings(turn = JournalTurn(journal, () => 5L), sessions = Some(inner)), recorder)
+    val bound = recorded(
+      Bindings(
+        turn = JournalTurn(journal, () => 5L, dspy4s.harness.HarnessManual.pieceChars(HarnessLimits().maxObservation)),
+        sessions = Some(inner)
+      ),
+      recorder
+    )
     (bound.sessions.getOrElse(fail("no sessions")), journal)
 
   /** The id of the last effect of `journal`. */
@@ -396,6 +405,60 @@ class ControllerLaws extends munit.FunSuite:
     assertEquals(sessions.zoom(SessionRef(id(1).value), "1.0"), s"line 1.0 of ${id(1).value}")
     val error = failure(sessions.zoom(SessionRef(id(1).value), "9.9"))
     assert(error.exists(_.contains("9.9")), error.toString)
+  }
+
+  test("Sessions: search finds the messages of the journal of that session by their words, and fails with no word") {
+    // CODE_HARNESS_CONTEXT.md, 8.4, step 4: the controller finds a detail of the work of a session.
+    val log = Vector(
+      Entry.TurnStarted,
+      Entry.Input(RequestId("m1"), "Fix the FAKE-BUILD of the app", Map.empty, Source.User),
+      Entry.TurnEnded(TurnOutcome.Replied("The FAKE-BUILD passes now")),
+      Entry.TurnStarted,
+      Entry.Input(RequestId("m2"), "Add a test", Map.empty, Source.User),
+      Entry.TurnEnded(TurnOutcome.Replied("Done"))
+    )
+    val peers         = FakePeers(Vector(row(1)), log = log)
+    val (sessions, _) = handler(peers)
+    val hits          = sessions.search(SessionRef(id(1).value), "fake-build")
+    assert(hits.startsWith("2 messages match, newest first."), hits)
+    assert(hits.contains("[0.1] The model replied: The FAKE-BUILD passes now"), hits)
+    assert(hits.contains("[0.0] The person wrote: Fix the FAKE-BUILD of the app"), hits)
+    assert(!hits.contains("Add a test"), hits)
+    assert(peers.calls.asScala.toVector.contains(s"journalOf ${id(1).value}"))
+    assert(failure(sessions.search(SessionRef(id(1).value), "  ")).exists(_.contains("no word")))
+    assert(failure(sessions.search(SessionRef(id(9).value), "test")).exists(_.contains("there is no session")))
+  }
+
+  // The review of 2026-12-09 (finding 8): the hits said zoom("0.i"), but zoom(ref) of the controller reads the memory of
+  // the controller. The text with no hit and the hint of a query with no word named the wrong session too.
+
+  /** The handler of the controller with one session, `id(1)`, whose journal has one message with FAKE-BUILD. */
+  private def searchOne(): Sessions =
+    val log = Vector(
+      Entry.TurnStarted,
+      Entry.Input(RequestId("m1"), "Fix the FAKE-BUILD of the app", Map.empty, Source.User),
+      Entry.TurnEnded(TurnOutcome.Replied("Done"))
+    )
+    handler(FakePeers(Vector(row(1)), log = log))._1
+
+  /** The ref of `id(1)` as the code of a cell writes it. */
+  private def refCode: String = s"""SessionRef("${id(1).value}")"""
+
+  test("Sessions: the hits of search name zoom of the controller for that session, with its id") {
+    val hits = searchOne().search(SessionRef(id(1).value), "fake-build")
+    assert(hits.contains(s"""zoom($refCode, "0.i")"""), hits)
+    assert(!hits.contains("""zoom("0.i")"""), hits)
+  }
+
+  test("Sessions: the text of a search with no hit names that session by its id") {
+    val none = searchOne().search(SessionRef(id(1).value), "fake-nothing")
+    assert(none.contains(id(1).value) && !none.contains("this session"), none)
+  }
+
+  test("Sessions: the error of a search with no word gives the search call of the controller for that session") {
+    val noWord =
+      failure(searchOne().search(SessionRef(id(1).value), "  ")).getOrElse(fail("a query with no word did not fail"))
+    assert(noWord.contains(s"search($refCode, ") && !noWord.contains("""search("model list")"""), noWord)
   }
 
   test("Sessions: observe gives the answer of the probe about that session, with the link and the budget of the turn") {

@@ -9,8 +9,15 @@ import dspy4s.harness.kernel.{Command, Logged, Meta, Rejection, SessionState, So
   * The state is the fold of the masked entries, so the state and the log always agree (4.7, Fold). A command whose
   * masked entries do not fold adds nothing, and gets `Rejection.OutOfOrder` with the first entry that does not fold. A
   * cell thread and a stop can call `run` at the same time, so `run` holds a lock.
+  *
+  * `committed` gets the masked rows of each command that the journal takes, after the rows join the log and inside the
+  * lock. So it gets each row of the log once, in the order of `seq`, and a command that adds no row does not call it. A
+  * child of `rlm` gives its rows to the sink of its tree there (`ChildJournal.committed`), so a work session writes
+  * them to the file of the child as they commit (CODE_HARNESS_DESIGN.md, 8.2). It must not throw, and it must not call
+  * this journal.
   */
-final class MemoryJournal(clock: () => Long, secrets: Secrets) extends Journal:
+final class MemoryJournal(clock: () => Long, secrets: Secrets, committed: Vector[Logged] => Unit = _ => ())
+    extends Journal:
   private var entries = Vector.empty[Logged]
   private var current = SessionState.initial
 
@@ -32,6 +39,7 @@ final class MemoryJournal(clock: () => Long, secrets: Secrets) extends Journal:
           .map { now =>
             entries = entries ++ rows
             current = now
+            if rows.nonEmpty then committed(rows)
             now
           }
       }

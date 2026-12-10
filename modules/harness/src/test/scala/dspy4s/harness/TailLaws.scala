@@ -461,3 +461,67 @@ class TailLaws extends ScalaCheckSuite:
       assert(tree.zoom(d, s"0.$cell").exists(_.contains("fake-model-050")), tree.zoom(d, s"0.$cell").toString)
     }
   }
+
+  // ── The tail of the window strategy (the choice of 2026-12-08) ──
+
+  test("Window tail: the cell of the turn before is whole in the next turn, and with no tail it is left out") {
+    // Session 7a79b11c (2026-12-07): the cell of step 9 of turn 1 did not compile. The window strategy showed turn 1
+    // only as the message of the person and the reply, so turn 2 did not see the error.
+    val error   = "Line 48: ')' expected, but 'def' found"
+    val journal = withOpen(chat(1, _ => error), turn(1, "short"), 3)
+    val window  = Window.withTail(() => TailLimit(100_000, 5_000))
+    val p       = window.project(journal, window.empty, 40_000)
+    assert(historyOf(p).contains(error), historyOf(p))
+    assert(historyOf(p).contains("look <0>"), historyOf(p))
+    assertEquals(p.memory, "")
+    assertEquals(window.name, guest.StrategyName.Window)
+    val before = Window.project(journal, Window.empty, 40_000)
+    assert(!historyOf(before).contains(error), historyOf(before))
+    assert(historyOf(before).contains("reply <0>"), historyOf(before))
+  }
+
+  test("Window tail: the turns before the tail keep their short form, and the turns of the tail come in full") {
+    val field = 5_000
+    val big   = Window.turnSizes(chat(1, n => output(n, 3_000)), field).head.at(0)
+    val limit = TailLimit(2 * big + big / 2, field)
+    // The open turn has one step that acted, so the history ends with its message.
+    val journal = withOpen(chat(4, n => output(n, 3_000)), turn(4, "short"), 5)
+    val start   = Tail.fold(Window.turnSizes(journal, field), limit)
+    assert(start.first >= 1, start.toString)
+    val window  = Window.withTail(() => limit)
+    val history = historyOf(window.project(journal, window.empty, 40_000))
+    // The newest turn that ended is in full, with its whole output.
+    assert(history.contains("out-end <3>"), history)
+    // The oldest turn left the tail: its reply stays, and its cell is out, with the note that names zoom.
+    assert(history.contains("reply <0>"), history)
+    assert(!history.contains("out-start <0>"), history)
+    assert(history.contains("left out"), history)
+    // The messages come oldest first: the short form of turn 0, then the tail, then the open turn.
+    assert(history.indexOf("reply <0>") < history.indexOf("out-end <3>"), history)
+    assert(history.indexOf("out-end <3>") < history.indexOf("look <4>"), history)
+    // The size of a request counts the tail on top of the budget.
+    assertEquals(window.maxSize(40_000), 40_000 + limit.chars)
+    assertEquals(Window.maxSize(40_000), 40_000)
+  }
+
+  test("Tail room: each strategy keeps the room of its own memory field, and the tail gets the rest") {
+    val limits = HarnessLimits()
+    val chars  = 100_000 * HarnessLimits.CharsPerToken - limits.budget - HarnessLimits.FixedChars
+    assertEquals(limits.tail(None, room = 0).chars, chars)
+    assertEquals(limits.tail(None).chars, chars - MemoryTree.room(limits.viewChars))
+    // The prefix summary keeps the room of its summary and its notes, not the room of the view of the memory tree.
+    val prefix = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
+    assert(prefix < MemoryTree.room(limits.viewChars), prefix.toString)
+    assertEquals(limits.tail(None, room = prefix).chars, chars - prefix)
+  }
+
+  test("Harness: the texts of the fields memory and history are true for each context strategy") {
+    // Session 7a79b11c: the texts described the memory tree in a window session, so the model looked for lines that
+    // the session did not have.
+    val memory  = Harness.policyFields("memory")
+    val history = Harness.policyFields("history")
+    assert(!memory.contains("one line for each part"), memory)
+    assert(memory.contains("summary") && memory.contains("lines") && memory.contains("empty"), memory)
+    assert(!history.contains("in full, then"), history)
+    assert(history.contains("left out"), history)
+  }

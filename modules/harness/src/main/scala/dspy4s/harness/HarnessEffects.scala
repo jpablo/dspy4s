@@ -4,14 +4,14 @@ import dspy4s.core.contracts.{DspyError, DynamicValues, LmUsage, ParseError, Run
 import dspy4s.core.runtime.{UsageScope, UsageTracker}
 import dspy4s.core.prompt.Doc
 import dspy4s.harness.kernel.{
-  CellOutcome, Command, DerivationName, Entry, GoalCheck, Logged, Position, PromptField, PromptPart, Running, Source,
-  TurnKind
+  CellOutcome, Command, DerivationName, Entry, GoalCheck, Logged, ModelChoice, Position, PromptField, PromptPart,
+  Running, Source, TurnKind
 }
 import dspy4s.harness.kernel.Moves.*
 import dspy4s.harness.repl.{CellRun, ScalaRepl, lostNames, topLevelNames}
 import dspy4s.programs.strategies.Predict
 import dspy4s.signatures.Signature
-import zio.blocks.schema.DynamicValue
+import zio.blocks.schema.{DynamicValue, PrimitiveValue}
 import zio.blocks.schema.json.Json
 
 /** The effects of a turn of a harness (CODE_HARNESS_DESIGN.md, 4.6 and 9).
@@ -28,24 +28,30 @@ import zio.blocks.schema.json.Json
   *     as the text of the request does (docs/signatures/PROMPT_FORMS.md, 7.8, H2), so the effects never render the task
   *     themselves. A spent budget fails the call with a plain error, so the turn ends `Failed` (8.2). With `top`, the
   *     call is a call of the top session (`Budget.spend`), and after it the budget keeps the calls of the next steps of
-  *     the turn (`Budget.keep`, `stepsAfter`). Else it is a call of a child (`Budget.spendShared`). The status says
-  *     when a step is the last one, and the code of a step that must answer does not run. The call has the adapter of
-  *     the context in a `PolicyAdapter`, so a reply with no text field gets a step from the rules of
-  *     `PolicyAdapter.values`. A marker at the end of a line, after other text, starts its field, and a near-marker,
-  *     for example `[[ ## completed ##]]`, counts as the exact marker of its name (`PolicyAdapter.apart`). The
-  *     `PolicyAdapter` has no fallback, so a call makes one model call. A reply that did not parse after these rules
-  *     gives an `UnparsedReply`: the message of the parse error and the start of the reply (`unparsed`, 9). The code of
-  *     a step is a `Code["scala"]` (docs/signatures/PROMPT_FORMS.md, 7.9): its read takes the body of a fence, and a
-  *     null text is no code. An empty code, for example an empty fence, is no cell (`PolicyStep.cell`). So `Acted`
-  *     holds the code with no fence. The trace of the call goes to the `RuntimeContext`, so an optimizer sees it. The
-  *     call of `policy` runs through `runner`, so a work session can cut it (10.3). After the update, `zooms` gets the
-  *     reader `strategy.zoom` of the new derived data, so `zoom` of a cell reads it (7.1). After the projection,
-  *     `progress` gets its size and the budget, so a client shows them (10.6). With `drafts`, the call streams: each
-  *     model call of the policy writes its draft there while it runs, and the draft goes away at the end of the call
-  *     (CLI_SCREEN.md, 13). The stream is a preview, so the step is the same as with no `drafts`. Each call has the
-  *     options of the model of the session in the state of the journal, so a `ModelChanged` of this activation applies
-  *     to the next call (CLI_SCREEN.md, 14.4). At the end of the call, `progress` gets the prompt and completion tokens
-  *     of its last model call, when the reply had a usage.
+  *     the turn (`Budget.keep`, `stepsAfter`). Else it is a call of a child (`Budget.spendShared`). With `top`, the
+  *     status of the projection ends with the calls of the budget after the call of the step (`CallsLeft`): the calls
+  *     that the queries and the children of its cell can spend, and the calls that the session keeps. The budget is not
+  *     in the journal, so the effects add this note, and not the strategy. The status says when a step is the last one,
+  *     and the code of a step that must answer does not run. The call has the adapter of the context in a
+  *     `PolicyAdapter`, so a reply with no text field gets a step from the rules of `PolicyAdapter.values`. A marker at
+  *     the end of a line, after other text, starts its field, and a near-marker, for example `[[ ## completed ##]]`,
+  *     counts as the exact marker of its name (`PolicyAdapter.apart`). The `PolicyAdapter` has no fallback, so a call
+  *     makes one model call. A reply that did not parse after these rules gives an `UnparsedReply`: the message of the
+  *     parse error and the start of the reply (`unparsed`, 9). The code of a step is a `Code["scala"]`
+  *     (docs/signatures/PROMPT_FORMS.md, 7.9): its read takes the body of a fence, and a null text is no code. An empty
+  *     code, for example an empty fence, is no cell (`PolicyStep.cell`). So `Acted` holds the code with no fence. The
+  *     trace of the call goes to the `RuntimeContext`, so an optimizer sees it. The call of `policy` runs through
+  *     `runner`, so a work session can cut it (10.3). After the update, `zooms` gets the reader `strategy.zoom` of the
+  *     new derived data, so `zoom` of a cell reads it (7.1). After the projection, `progress` gets the size of the view
+  *     with the calls note and the budget of the strategy, so a client shows them (10.6). With `drafts`, the call
+  *     streams: each model call of the policy writes its draft there while it runs, and the draft goes away at the end
+  *     of the call (CLI_SCREEN.md, 13). The stream is a preview, so the step is the same as with no `drafts`. Each call
+  *     has the options of the model of the session in the state of the journal, so a `ModelChanged` of this activation
+  *     applies to the next call (CLI_SCREEN.md, 14.4). At the end of the call, `progress` gets the prompt and
+  *     completion tokens of its last model call, when the reply had a usage. With `OverflowRule.Learn`, the estimate
+  *     records the characters of the request and its prompt tokens for the model of the call (CODE_HARNESS_CONTEXT.md,
+  *     8.1, rule 1). The effects do not pin the estimate: the owner of the activation pins it at the end of a turn.
+  *     `onOverflow` gives what the step does after an overflow error of the provider (rule 8, `afterOverflow`).
   *   - `runCell` starts the calls of the cell in `recorder`, takes the snapshot of the store, and runs the code in the
   *     current REPL. The writes of the store go into the result only when the cell completes. The output in the journal
   *     is `CellRun.text`, the text that the MCP server also shows (6): the hints of a compile error, and a note of a
@@ -77,6 +83,7 @@ final class HarnessEffects[T](
     limits    : HarnessLimits,
     budget    : () => Budget,
     host      : Option[HostThreads],
+    onOverflow: OverflowRule,
     runner    : PolicyRunner                              = PolicyRunner.Direct,
     zooms     : ZoomSource                                = ZoomSource(),
     progress  : MemoryProgress                            = MemoryProgress.none,
@@ -111,22 +118,29 @@ final class HarnessEffects[T](
   /** The context of a call of the goal leaf: the context of the effects, with the adapter in a `MarkerAdapter` (9). */
   private val goalContext: RuntimeContext = MarkerAdapter.leafContext(summon[RuntimeContext])
 
-  /** The projection for this step, with its strategy. The first step of a turn updates the derived data and records the
-    * build and the nodes selected for the memory field. The later steps project from the same derived data, so it stays
-    * the same for the whole turn (7.2, choice 2). A step after a `StrategyChanged` updates the data of the new strategy
-    * (CODE_HARNESS_CONTEXT.md, 8.1, rule 9).
+  /** The projection for this step, with its strategy and the reads of its update (`update`). The first step of a turn
+    * updates the derived data. The later steps project from the same derived data, so it stays the same for the whole
+    * turn (7.2, choice 2), and they have no reads. A step after a `StrategyChanged` updates the data of the new
+    * strategy (CODE_HARNESS_CONTEXT.md, 8.1, rule 9).
     */
-  private def project(log: Vector[Logged]): Either[String, (ContextStrategy, Projection)] =
+  private def project(log: Vector[Logged]): Either[String, (ContextStrategy, Projection, Vector[Entry.DerivedRead])] =
     val turn = HarnessEffects.turnStart(log)
     strategies.of(journal.state.config.strategy).flatMap { strategy =>
       derived.filter(_.strategy.name == strategy.name) match
         case Some(last) if turn.isDefined && last.turn == turn =>
-          Right((last.strategy, last.strategy.project(log, last.data, limits.budget)))
-        case last => update(log, turn, last.getOrElse(Derived(strategy))).map(view => (strategy, view))
+          Right((last.strategy, last.strategy.project(log, last.data, limits.budget), Vector.empty))
+        case last => update(log, turn, last.getOrElse(Derived(strategy))).map((view, reads) => (strategy, view, reads))
     }
 
-  /** Updates the data of `last` for the turn `turn`, and gives the projection of the new data. */
-  private def update(log: Vector[Logged], turn: Option[Long], last: Derived): Either[String, Projection] =
+  /** Updates the data of `last` for the turn `turn`, and gives the projection of the new data with the reads of the
+    * update: the build of each derivation, and the nodes selected for the memory field. The effects commit the reads
+    * when they send the request (`send`).
+    */
+  private def update(
+      log : Vector[Logged],
+      turn: Option[Long],
+      last: Derived
+  ): Either[String, (Projection, Vector[Entry.DerivedRead])] =
     val strategy: last.strategy.type = last.strategy
     strategy.update(log, last.data).left.map(_.message).map { data =>
       derived = Some(last.next(data, turn))
@@ -137,69 +151,175 @@ final class HarnessEffects[T](
         val refs = if derivation == DerivationName.Memory then view.memoryNodes.map(_.map(_.ref)) else None
         Entry.DerivedRead(derivation, build, refs): Entry.DerivedRead
       }
-      if reads.nonEmpty then
-        journal.state.asPolicy.flatMap(t => Running.of(t)).foreach(policy =>
-          journal.commit(notes(policy, reads)*): Unit
-        )
-      view
+      (view, reads)
     }
 
-  def callPolicy(mustAnswer: Boolean): Either[String | UnparsedReply, PolicyReply] =
+  /** A request of a step before its call (`prepare`): the strategy, its projection, the view with the calls note
+    * (`withCalls`), the input of the policy, its recorded fields, and the reads of the update of the strategy. The
+    * effects commit the reads and the fields only when they send the request, so a request that does not go out leaves
+    * no record.
+    */
+  private final case class Prepared(
+      strategy : ContextStrategy,
+      projected: Projection,
+      view     : Projection,
+      input    : PolicyInput[T],
+      fields   : Vector[PromptField],
+      reads    : Vector[Entry.DerivedRead]
+  )
+
+  /** The request of this step from the journal now. */
+  private def prepare(): Either[String, Prepared] =
     val log = journal.log
-    project(log).flatMap { (strategy, view) =>
-      progress.projected(view.size, strategy.maxSize(limits.budget))
+    project(log).flatMap { (strategy, projected, reads) =>
+      val view  = withCalls(projected)
       val input =
         PolicyInput(task(log), reference, view.memory, view.userRequest, view.status, view.observation, view.history)
-      HarnessEffects.recordedFields(policy.signature, input).left.map(_.message).flatMap { fields =>
-        if fields.nonEmpty then record(fields)
-        ask(input, mustAnswer)
-      }
+      HarnessEffects.recordedFields(policy.signature, input).left.map(_.message)
+        .map(fields => Prepared(strategy, projected, view, input, fields, reads))
     }
 
-  /** The call of `policy` with `input`, after its record. A reply that did not parse is the result of its step, so the
-    * call gives it in the place of an error, and a stop that cuts the call still gives the error of the runner (9).
+  /** Sends `request` with the options of `model`: commits the reads of its update and its recorded fields, gives the
+    * size of its view to `progress`, and calls the policy (`ask`).
     */
-  private def ask(input: PolicyInput[T], mustAnswer: Boolean): Either[String | UnparsedReply, PolicyReply] =
+  private def send(
+      request   : Prepared,
+      mustAnswer: Boolean,
+      model     : ModelChoice
+  ): Either[String | UnparsedReply | Overflow, PolicyReply] =
+    if request.reads.nonEmpty then
+      journal.state.asPolicy.flatMap(t => Running.of(t)).foreach(policy =>
+        journal.commit(notes(policy, request.reads)*): Unit
+      )
+    progress.projected(request.view.size, request.strategy.maxSize(limits.budget))
+    if request.fields.nonEmpty then record(request.fields)
+    ask(request.input, mustAnswer, model)
+
+  def callPolicy(mustAnswer: Boolean): Either[String | UnparsedReply, PolicyReply] =
+    // The model of the session now: a `ModelChanged` of this activation changes the next call (CLI_SCREEN.md, 14).
+    val model = journal.state.config.model
+    prepare().flatMap { sent =>
+      send(sent, mustAnswer, model) match
+        case Left(overflow: Overflow)      => afterOverflow(sent, overflow, mustAnswer, model)
+        case Left(error: String)           => Left(error)
+        case Left(unparsed: UnparsedReply) => Left(unparsed)
+        case Right(reply)                  => Right(reply)
+    }
+
+  /** The end of a step whose request `sent` got the overflow error `overflow` (CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
+    * With `OverflowRule.NoRetry`, the error ends the step at once. With `OverflowRule.Learn`, the estimate of the model
+    * of the call learns from the error, and the derived data gets an update with the smaller tail. The step then calls
+    * again one time, but only with the proof that the new projection has fewer characters than the projection of `sent`
+    * (`Smaller`). Else the error ends the step with no second call, because the same request would get the same error
+    * (the review of 2026-12-09, finding 5). Each error with no call again says so. The error comes before the cell of
+    * the step, so no cell runs again. The call again spends one more call of the budget.
+    */
+  private def afterOverflow(
+      sent      : Prepared,
+      overflow  : Overflow,
+      mustAnswer: Boolean,
+      model     : ModelChoice
+  ): Either[String | UnparsedReply, PolicyReply] =
+    onOverflow match
+      case OverflowRule.NoRetry         => Left(HarnessEffects.noCallAgain(overflow, HarnessEffects.NoTail))
+      case OverflowRule.Learn(estimate) =>
+        estimate.overflowed(model.fullName, overflow)
+        // The data stays, and the next projection updates it with the smaller tail.
+        derived = derived.map(last => last.next(last.data, None))
+        prepare().flatMap { retry =>
+          Smaller.below(sent, retry)(_.projected.size) match
+            case Some(smaller) => again(smaller, mustAnswer, model, estimate)
+            case None          => Left(HarnessEffects.noCallAgain(overflow, HarnessEffects.NotSmaller))
+        }
+
+  /** The call again of a step after an overflow, with the proof that its request is smaller. A second overflow ends the
+    * step: the estimate learns from it too, and no third call goes out.
+    */
+  private def again(
+      smaller   : Smaller[Prepared],
+      mustAnswer: Boolean,
+      model     : ModelChoice,
+      estimate  : SessionEstimate
+  ): Either[String | UnparsedReply, PolicyReply] =
+    send(smaller.request, mustAnswer, model) match
+      case Left(overflow: Overflow) =>
+        estimate.overflowed(model.fullName, overflow)
+        Left(overflow.message)
+      case Left(error: String)           => Left(error)
+      case Left(unparsed: UnparsedReply) => Left(unparsed)
+      case Right(reply)                  => Right(reply)
+
+  /** The call of `policy` with `input` and the options of `model`. A reply that did not parse is the result of its
+    * step, so the call gives it in the place of an error, and a stop that cuts the call still gives the error of the
+    * runner (9). The call decides from the typed error of the LM layer if it is an overflow (`Overflow.of`), before the
+    * error becomes a text (the review of 2026-12-09, finding 6). With `OverflowRule.Learn`, the usage of the call goes
+    * to the estimate of `model`.
+    */
+  private def ask(
+      input     : PolicyInput[T],
+      mustAnswer: Boolean,
+      model     : ModelChoice
+  ): Either[String | UnparsedReply | Overflow, PolicyReply] =
     val number  = drafts.map(d => d -> d.begin())
     val context = number.fold(policyContext)((d, n) => PolicyStream.around(policyContext, d, n))
-    // The model of the session now: a `ModelChanged` of this activation changes the next call (CLI_SCREEN.md, 14).
-    val options = HarnessEffects.optionsOf(journal.state.config.model.options)
+    val options = HarnessEffects.optionsOf(model.options)
     val tokens  = UsageTracker()
     val call    = () =>
       UsageScope.track(tokens)(policy(input, options)(using context)) match
-        case Left(error: ParseError) => Right(Left(HarnessEffects.unparsed(error)))
-        case Left(error)             => Left(error.message)
+        case Left(error: ParseError) => Right(Left(HarnessEffects.unparsed(error, recorder.maskOutput)))
+        case Left(error)             => Overflow.of(error).map(overflow => Right(Left(overflow))).getOrElse(Left(error.message))
         case Right(step)             => Right(Right(step))
     try
       spendOne().flatMap(_ => runner.run(call)).flatMap {
-        case Left(unparsed) => Left(unparsed)
-        case Right(step)    =>
+        case Left(refused) => Left(refused)
+        case Right(step)   =>
           val code = step.output.cell
           // The code of the last step of a chat does not run (4.3).
           Right(PolicyReply(step.output.reasoning, step.output.text, if mustAnswer then None else code))
       }
     finally
       number.foreach((d, n) => d.end(n))
-      HarnessEffects.lastUsage(tokens).foreach(u => progress.used(u.promptTokens, u.completionTokens))
+      HarnessEffects.lastUsage(tokens).foreach { u =>
+        progress.used(u.promptTokens, u.completionTokens)
+        onOverflow match
+          case OverflowRule.Learn(estimate) =>
+            estimate.observed(model.fullName, HarnessEffects.requestChars(policy.signature, input), u.promptTokens)
+          case OverflowRule.NoRetry => ()
+      }
+
+  /** `view` with the calls that are left after the call of this step at the end of its status, for a step of the top
+    * session (8.2, `CallsLeft`). `spendOne` spends that call, and then the budget keeps the calls of the next steps, so
+    * the note gives the calls that the cell of this step can spend. A child gets no note.
+    */
+  private def withCalls(view: Projection): Projection =
+    if !top then view
+    else
+      val now   = budget()
+      val calls = keptAfter()
+      view.copy(status = s"${view.status} ${CallsLeft(now.leftAfterStep(calls), calls, now.of).render}")
+
+  /** The calls that the top session keeps after the call of the open step: the steps that it can still make. */
+  private def keptAfter(): Int =
+    val state = journal.state
+    HarnessEffects.stepsAfter(state.config.kind, state.config.steps, state.position)
 
   /** Spends the call of a policy step: a call of the top session that keeps the calls of its next steps, or a shared
     * call of a child (8.2, the reserve).
     */
   private def spendOne(): Either[String, Unit] =
-    val now   = budget()
-    val state = journal.state
-    if top then
-      now.spend().map(_ => now.keep(HarnessEffects.stepsAfter(state.config.kind, state.config.steps, state.position)))
+    val now = budget()
+    if top then now.spend().map(_ => now.keep(keptAfter()))
     else now.spendShared()
 
   /** The answer of `goalLeaf` about `goal` after the last turn of the journal (8.5): one call with the text of the last
-    * turn (`turnText`), `blocker`, and the options of the model of the session. It runs through `runner`, so a stop of
-    * the session cuts it. Effects with no leaf give an error. The call has the adapter of the context in a
-    * `MarkerAdapter`, so a near-marker of the reply, for example `[[ ## completed ##]]`, counts as the exact marker.
+    * turn in `limits.turnTextChars` characters (`turnText`), `blocker`, and the options of the model of the session. It
+    * runs through `runner`, so a stop of the session cuts it. Effects with no leaf give an error. The call has the
+    * adapter of the context in a `MarkerAdapter`, so a near-marker of the reply, for example `[[ ## completed ##]]`,
+    * counts as the exact marker.
     */
   override def checkGoal(goal: String, blocker: String): Either[String, GoalCheck] =
     goalLeaf.toRight("this session has no goal leaf").flatMap { leaf =>
-      val question = GoalQuestion(goal, turnText(journal.log), blocker)
+      val question = GoalQuestion(goal, turnText(journal.log, limits.turnTextChars), blocker)
       val options  = HarnessEffects.optionsOf(journal.state.config.model.options)
       runner.run(() => leaf(question, options)(using goalContext).map(_.output.check).left.map(_.message))
     }
@@ -267,7 +387,50 @@ private[harness] object Derived:
       val data: s.D        = d
       val turn             = at
 
+/** What the effects of a session do after an overflow error of the provider (CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
+  * Each session gives its rule explicitly (the review of 2026-12-09, finding 6), so no session gets an estimate that no
+  * strategy reads.
+  */
+enum OverflowRule:
+
+  /** The error ends the step at once, with no second call. The strategy of the session reads no estimate, so a call
+    * again would send the same request. A program call and a child of `rlm` have this rule: the plain window has no
+    * tail.
+    */
+  case NoRetry
+
+  /** The estimate of the tokens of the session learns from each call and from each overflow error, and the strategy of
+    * the session reads it. After an overflow, the step calls again one time when its new request is smaller
+    * (`Smaller`), else the error ends the step at once. A work session has this rule.
+    */
+  case Learn(estimate: SessionEstimate)
+
+/** A request `request` for a call again after an overflow error, whose context has fewer characters than the context of
+  * the refused request (CODE_HARNESS_CONTEXT.md, 8.1, rule 8). Only `below` makes a value, so each call again after an
+  * overflow has this proof (the review of 2026-12-09, finding 5).
+  */
+private[harness] final class Smaller[A] private (val request: A)
+
+private[harness] object Smaller:
+
+  /** `retry` with the proof, when the characters of its context (`chars`) are fewer than those of `refused`, else none.
+    */
+  def below[A](refused: A, retry: A)(chars: A => Int): Option[Smaller[A]] =
+    Option.when(chars(retry) < chars(refused))(new Smaller(retry))
+
 object HarnessEffects:
+
+  /** The reason of an overflow with no call again in a session with `OverflowRule.NoRetry`. */
+  private[harness] val NoTail = "this session has no tail, so its context cannot get smaller"
+
+  /** The reason of an overflow with no call again when the new projection is not smaller (`Smaller`). */
+  private[harness] val NotSmaller = "the context of the step did not get smaller after the overflow"
+
+  /** The error of the overflow `overflow` after which the step makes no call again, for the reason `reason`
+    * (CODE_HARNESS_CONTEXT.md, 8.1, rule 8). The text of the provider comes first.
+    */
+  private[harness] def noCallAgain(overflow: Overflow, reason: String): String =
+    s"${overflow.message} (The harness made no call again: $reason.)"
 
   /** The policy calls that a session can still make after the call of the step at `position` of a turn of the kind
     * `kind` with `steps` steps (8.2, the reserve). A program turn has the steps 0 to `steps - 1`. A chat turn has one
@@ -301,6 +464,18 @@ object HarnessEffects:
   private[harness] def optionsOf(options: Map[String, Json]): DynamicValue.Record =
     DynamicValues.recordFromEntries(options.toVector.sortBy(_._1).map((key, value) => key -> value.toDynamicValue))
 
+  /** The characters of a policy request with `input`: the instructions of `signature` and each text of the input. The
+    * adapter adds the names of the fields and its markers, so the request has a few more characters (8.1, rule 1).
+    */
+  private[harness] def requestChars[I](signature: Signature[I, ?], input: I): Long =
+    def texts(value: DynamicValue): Long =
+      value match
+        case DynamicValue.Primitive(PrimitiveValue.String(text)) => text.length.toLong
+        case record: DynamicValue.Record                         => DynamicValues.recordEntries(record).map((_, v) => texts(v)).sum
+        case sequence: DynamicValue.Sequence                     => sequence.elements.toVector.map(texts).sum
+        case _                                                   => 0L
+    signature.instructions.fold(0L)(_.length.toLong) + texts(signature.inputShape.encode(input))
+
   /** The usage of the last model call of `tokens`, or none. The policy has no fallback adapter since 2026-12-03, so a
     * step makes one model call (9). When a call makes more, the prompt of the last call is the context of the step.
     */
@@ -312,11 +487,12 @@ object HarnessEffects:
 
   /** The reply of a policy call that did not parse (9): the message of the parse error, and the start of the reply. The
     * parse error of an adapter does not show the reply, so the start has at most `ReplyStart` characters of it, and the
-    * model and a person see what the model wrote. An empty reply has an empty start. The journal masks the known
-    * secrets of the two texts, as it does for each entry (5.6).
+    * model and a person see what the model wrote. An empty reply has an empty start. `mask` masks the known secrets of
+    * the whole reply before the cut, so the cut cannot keep a part of a secret that the mask does not find (5.6). The
+    * journal masks the two texts again, as it does for each entry.
     */
-  private def unparsed(error: ParseError): UnparsedReply =
-    val start = error.raw.fold("")(_.strip)
+  private def unparsed(error: ParseError, mask: String => String): UnparsedReply =
+    val start = mask(error.raw.fold("")(_.strip))
     // A surrogate pair stays whole, because the writer of a session file refuses a surrogate with no pair.
     val shown = if start.length <= ReplyStart then start else s"${textPrefix(start, ReplyStart)} [cut]"
     UnparsedReply(error.message, shown)

@@ -137,8 +137,10 @@ the cache has no entry for the model, the client runs a refresh of that provider
 a timeout of 5 s. The start of the client does not wait for it. The `window` of the model entry wins over the window
 of the cache. When the client knows no window, the footer has no window.
 
-A change of the model with `/model` gives new levels and a new window to the footer, `/reasoning` and `/status`. The
-change runs no refresh, so a model with no entry in the cache has no levels until `/models refresh`.
+A change of the model with `/model` gives new levels and a new window to the footer, `/reasoning` and `/status`. When
+the cache has no entry for the new model, `/model NAME` first reads the list of its provider, as `/models refresh`
+does, so the levels of the list apply. When the list still has no entry, for example after a failed request, the client
+tells you, and `/reasoning` takes the common levels.
 [Providers and models](providers.md) tells more.
 
 The levels that `/reasoning` takes are `none` and the levels of the endpoint. When the endpoint gives no levels, they are
@@ -215,8 +217,8 @@ gets the same text.
     session, the line is `To go back to this session, run: dspy4s-harness --session <id>`. For the controller, it is
     `To go back to the controller, run: dspy4s-harness --controller`. A session that another session started opens
     only in the controller, so its line names `--controller` and `/open <id>`, or `/reopen <id>` after its end. The
-    command also holds `--root`, `--no-memory-calls`, `--cell-wall-minutes`, `--unattended-turns` and `--port` when
-    the client had them. A word with a space or another special character of the shell goes in single quotes.
+    command also holds `--root`, `--no-memory-calls`, `--cell-wall-minutes`, `--unattended-turns`,
+    `--context-tokens` and `--port` when the client had them. A word with a space or another special character of the shell goes in single quotes.
 
 ## The commands that the model runs
 
@@ -286,6 +288,7 @@ Limits
   wall time of a cell: 15 min
   guest API calls of a cell: 10,000
   characters of the memory: 40,000
+  tokens of a request: 100,000
   summary calls of a turn: 64
 Sandbox
   network: off

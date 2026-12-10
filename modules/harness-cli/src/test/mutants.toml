@@ -749,8 +749,8 @@ new = "=> Some(ModelsLine.Visible)"
 name = "Mutant: (models) /model NAME with the model of the session sends a change (rule 4)"
 [[mutant.edit]]
 file = "ModelDesk.scala"
-old = 'if c.pairOf(current).contains(pair) then Right((None, s"The session already uses ${pair.fullName}."))'
-new = 'if false then Right((None, s"The session already uses ${pair.fullName}."))'
+old = 'if catalog.pairOf(current).contains(pair) then'
+new = 'if false then'
 
 [[mutant]]
 name = "Mutant: (models) /providers shows the key"
@@ -1016,3 +1016,79 @@ name = "Mutant: /strategy NAME gives no command"
 file = "Lines.scala"
 old = "strategyNamed(word).map(name => Vector(Command.ChangeStrategy(name)))"
 new = "strategyNamed(word).map(_ => Vector.empty)"
+
+[[mutant]]
+name = "Mutant: --context-tokens does not reach the limits"
+[[mutant.edit]]
+file = "CliArgs.scala"
+old = "limitOverrides = defaults.limitOverrides ++ contextTokens.map(RuntimeLimit.ContextTokens.key -> _)"
+new = "limitOverrides = defaults.limitOverrides"
+
+[[mutant]]
+name = "Mutant: the way back loses --context-tokens"
+[[mutant.edit]]
+file = "CliArgs.scala"
+old = 'contextTokens.map(tokens => Vector("--context-tokens", tokens.toString)),'
+new = 'contextTokens.filter(_ => false).map(tokens => Vector("--context-tokens", tokens.toString)),'
+
+# ── A provider file that fails the checks (docs/code-harness/PROVIDERS.md, 6.3) ──
+
+[[mutant]]
+name = "Mutant: (broken provider) /providers key of a provider whose file fails the checks says that it does not exist"
+[[mutant.edit]]
+file = "ModelDesk.scala"
+old = "private def known(name: String): Either[String, ProviderFile] = catalog.provider(name)"
+new = "private def known(name: String): Either[String, ProviderFile] = catalog.providers.get(name).toRight(s\"The provider $name does not exist.\")"
+
+# ── The wrap of a command text (docs/code-harness/CLI_SCREEN.md, 15) ──
+
+[[mutant]]
+name = "Mutant: (wrap) the text of a command does not break at the width of the console"
+[[mutant.edit]]
+file = "Cli.scala"
+old = "def print(text: String): Unit = console.print(wrapText(printable(text), console.width))"
+new = "def print(text: String): Unit = console.print(wrapText(printable(text), Int.MaxValue))"
+
+[[mutant]]
+name = "Mutant: (wrap) a row takes a word that does not fit"
+[[mutant.edit]]
+file = "EntryText.scala"
+old = "if fill.current.nonEmpty && fill.used + size <= width then"
+new = "if fill.current.nonEmpty && fill.used + size <= width + 1 then"
+
+[[mutant]]
+name = "Mutant: (wrap) a word on a new row keeps the space before it"
+[[mutant.edit]]
+file = "EntryText.scala"
+old = "val word   = if rows.isEmpty && size <= width then spaced else spaced.dropWhile(_ == ' ')"
+new = "val word   = if size <= width then spaced else spaced.dropWhile(_ == ' ')"
+
+[[mutant]]
+name = "Mutant: (wrap) a word wider than the width does not break"
+[[mutant.edit]]
+file = "EntryText.scala"
+old = "if last.nonEmpty && MarkdownRows.columns(last + point) > width then pieces :+ point"
+new = "if last.nonEmpty && MarkdownRows.columns(last + point) > width.max(Int.MaxValue) then pieces :+ point"
+
+# ── The refresh of /model NAME (docs/code-harness/PROVIDERS.md, 6.1) ──
+
+[[mutant]]
+name = "Mutant: (model refresh) /model NAME runs no refresh for a model with no cache entry"
+[[mutant.edit]]
+file = "ModelDesk.scala"
+old = "val refreshed = Option.when(catalog.listedOf(pair).isEmpty)(refresh(Some(pair.provider)).merge)"
+new = "val refreshed = Option.when(catalog.listedOf(pair).isEmpty)(\"\")"
+
+[[mutant]]
+name = "Mutant: (model refresh) the check of a /model cell runs the refresh"
+[[mutant.edit]]
+file = "ModelCommands.scala"
+old = "d.target(name, state.config.model).map(_ =>"
+new = "d.switch(name, state.config.model).map(_ =>"
+
+[[mutant]]
+name = "Mutant: (model refresh) a refresh that leaves no cache entry gives no note"
+[[mutant.edit]]
+file = "ModelDesk.scala"
+old = "val note   = refreshed.filter(_ => listed.isEmpty).map { text =>"
+new = "val note   = refreshed.filter(_ => listed.isDefined).map { text =>"

@@ -370,6 +370,11 @@ enum DerivationName derives Schema, CanEqual:
   /** The built lines of the memory tree (7.1). */
   case Memory
 
+  /** The summaries of the prefix summary (CODE_HARNESS_CONTEXT.md, 8.4, step 3). A builder makes them, and no
+    * `DerivedRead` names them.
+    */
+  case Summary
+
 /** One line of the journal: an entry with its `seq` and its meta (4.1). */
 final case class Logged(seq: Long, meta: Meta, entry: Entry) derives Schema, CanEqual
 

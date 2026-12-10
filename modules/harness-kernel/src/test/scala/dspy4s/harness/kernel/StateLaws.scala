@@ -111,6 +111,7 @@ class StateLaws extends ScalaCheckSuite:
       "callsPerCell",
       "summaryCalls",
       "unattendedTurns",
+      "contextTokens",
       "backend",
       "secretNames",
       "env"
@@ -131,6 +132,17 @@ class StateLaws extends ScalaCheckSuite:
     assertEquals(facts.map(_.limits.unattendedTurns), Right(None))
     val old = Fixtures.config().copy(host = facts.toOption)
     assertEquals(old.unattendedLimit, TurnLimit.AtMost(8))
+    // A host before the review of 2026-12-09 (finding 7) recorded no tokens of a request.
+    assertEquals(facts.map(_.limits.contextTokens), Right(None))
+  }
+
+  test("Journal codec: each value of the tokens of a request comes back from the text of the facts") {
+    val codec = Schema[Logged].jsonCodec
+    Vector(Some(100_000), Some(0), None).foreach { tokens =>
+      val facts = Fixtures.hostFacts.copy(limits = Fixtures.hostFacts.limits.copy(contextTokens = tokens))
+      val now   = Logged(0L, Fixtures.meta, Fixtures.activated(Fixtures.config().copy(host = Some(facts))))
+      assertEquals(codec.decode(codec.encode(now)), Right(now))
+    }
   }
 
   test("Journal codec: a model choice keeps its provider, and a choice from before the providers decodes with none") {
@@ -203,6 +215,11 @@ class StateLaws extends ScalaCheckSuite:
     assertEquals(TurnLimit.AtMost(1_000).words, "1,000")
     assertEquals(TurnLimit.NoLimit.words, "none")
     assertEquals(limits("summary calls of a turn"), "64")
+    val tokens = (value: Option[Int]) =>
+      limitLines(Fixtures.hostFacts.limits.copy(contextTokens = value)).toMap.apply("tokens of a request")
+    assertEquals(limits("tokens of a request"), "100,000")
+    assertEquals(tokens(Some(0)), "0 (no tail)")
+    assertEquals(tokens(None), "not in the facts of this host")
     assertEquals(
       limitLines(Fixtures.hostFacts.limits.copy(summaryCalls = 0)).toMap.apply("summary calls of a turn"),
       "0 (no compress or merge call)"

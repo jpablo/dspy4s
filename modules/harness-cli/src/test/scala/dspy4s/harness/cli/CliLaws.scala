@@ -4,7 +4,7 @@ import dspy4s.harness.{Draft, HarnessLimits, Support}
 import dspy4s.harness.guest.{Access, JobStatus, Mode, StrategyName}
 import dspy4s.harness.host.{
   Behind, Catalog, Feed, HostError, ListedModel, ListedModels, ModelCatalog, ModelEntry, ModelPair, ModelSettings,
-  ProviderFile, ProviderStore, SessionDefaults, SessionFile, SessionHandle, WorkMode
+  ProviderFile, ProviderStore, RuntimeLimit, SessionDefaults, SessionFile, SessionHandle, WorkMode
 }
 import dspy4s.harness.kernel.*
 import dspy4s.harness.kernel.TestStates.*
@@ -142,6 +142,27 @@ class CliLaws extends munit.FunSuite:
       Vector("--inspect", "--unattended-turns", "5")
     ).foreach(args => assert(CliArgs.parse(args, home, cwd).isLeft, args.toString))
     assert(CliArgs.usage.contains("--unattended-turns"), CliArgs.usage)
+  }
+
+  test("CLI: parse reads --context-tokens, which wins over the settings, and 0 gives no tail (CONTEXT.md, 8.1)") {
+    def tokens(args: String*) = CliArgs.parse(args.toVector, home, cwd).map(_.limits.contextTokens)
+    assertEquals(tokens(), Right(100_000))
+    assertEquals(tokens("--context-tokens", "40000"), Right(40_000))
+    assertEquals(tokens("--context-tokens", "0"), Right(0))
+    assertEquals(tokens("--context-tokens", "0").map(t => HarnessLimits(contextTokens = t).tail(None).chars), Right(0))
+    val saved = SessionDefaults(limitOverrides = Map(RuntimeLimit.ContextTokens.key -> 50_000, "steps" -> 7))
+    val plain = CliArgs.parse(Vector.empty, home, cwd).map(_.limitsUsing(saved))
+    assertEquals(plain.map(l => (l.contextTokens, l.steps)), Right((50_000, 7)))
+    val flag = CliArgs.parse(Vector("--context-tokens", "20000"), home, cwd).map(_.limitsUsing(saved))
+    assertEquals(flag.map(l => (l.contextTokens, l.steps)), Right((20_000, 7)))
+    Vector(
+      Vector("--context-tokens"),
+      Vector("--context-tokens", "-1"),
+      Vector("--context-tokens", "fake"),
+      Vector("--context-tokens", (RuntimeLimit.MaxContextTokens + 1).toString),
+      Vector("--inspect", "--context-tokens", "5")
+    ).foreach(args => assert(CliArgs.parse(args, home, cwd).isLeft, args.toString))
+    assert(CliArgs.usage.contains("--context-tokens"), CliArgs.usage)
   }
 
   test("CLI: parse reads --no-memory-calls, which is off by default, and its limits give no summary call") {
@@ -657,6 +678,48 @@ class CliLaws extends munit.FunSuite:
     finally
       console.release()
       ended.await(10, TimeUnit.SECONDS): Unit
+  }
+
+  // ── The wrap of a text at the width of the console (CLI_SCREEN.md, 15) ──
+
+  test("CLI: wrapText breaks a long line at its spaces, keeps the indent of the line, and breaks only a long word") {
+    assertEquals(wrapText("This client has no provider files.", 16), "This client has\nno provider\nfiles.")
+    assertEquals(wrapText("  m1  enabled, window 128,000 tokens", 20), "  m1  enabled,\nwindow 128,000\ntokens")
+    assertEquals(wrapText("short\n\nlines stay", 16), "short\n\nlines stay")
+    assertEquals(
+      wrapText("a https://fake.test/a/very/long/path b", 10),
+      "a\nhttps://fa\nke.test/a/\nvery/long/\npath b"
+    )
+    // A wide character counts two columns, as in the terminal.
+    assertEquals(wrapText("界界界界 ab", 5), "界界\n界界\nab")
+    assertEquals(wrapText("no wrap at all", Int.MaxValue), "no wrap at all")
+  }
+
+  test("CLI: each row of wrapText fits the width, and a word breaks only when it is wider than the width") {
+    val random = scala.util.Random(7)
+    for _ <- 1 to 500 do
+      val words = Vector.fill(random.nextInt(12))(random.alphanumeric.take(1 + random.nextInt(14)).mkString)
+      // The first word has an indent of 0 to 2 spaces, and each other word 1 or 2 spaces before it.
+      val text =
+        words.zipWithIndex.map((w, i) => " " * (if i == 0 then random.nextInt(3) else 1 + random.nextInt(2)) + w)
+          .mkString
+      val width = 1 + random.nextInt(20)
+      val rows  = wrapText(text, width).split("\n", -1).toVector
+      val shown = s"$width: [$text]\n${rows.mkString("\n")}"
+      assert(rows.forall(MarkdownRows.columns(_) <= width), shown)
+      assertEquals(rows.mkString.filterNot(_ == ' '), text.filterNot(_ == ' '), shown)
+      if words.forall(_.length <= width) then
+        assertEquals(rows.flatMap(_.split(" ").filter(_.nonEmpty)), words, shown)
+  }
+
+  test("CLI: the text of a command breaks at spaces at the width of the console, and not inside a word") {
+    // The terminal broke the text of /providers add in the middle of a word (2026-12-08).
+    val console = RecordingConsole(Vector("/providers"), columns = 16)
+    try
+      assert(Cli.loop(EntriesHandle(Vector.empty, feedEnds = false), console, script = false))
+      val printed = console.printed.asScala.toVector
+      assert(printed.contains("This client has\nno provider\nfiles."), printed.mkString("\n---\n"))
+    finally console.release()
   }
 
   // ── /inspect (docs/code-harness/OBSERVABILITY.md, 5.6) ──

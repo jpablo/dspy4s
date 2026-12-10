@@ -94,6 +94,7 @@ The mode of the controller gives `Files` (read only), `Llm^`, `Sessions^` and `S
 | `tell(session, message): Delivery` | It sends a message, and it returns after the session keeps it. It gives `InTurn` when a turn of that session reads the message, and `WaitsForPerson(turns, limit)` when the message waits for the person of that session. A session that has ended gives an error. |
 | `observe(session, question): String` | A probe: a read-only program reads the journal of the session and answers. |
 | `zoom(session, ref): String` | It gives a part of the memory of the session. See [Memory](memory.md). |
+| `search(session, query): String` | It gives the messages of the session that hold each word of the query, newest first, each with its reference for `zoom(session, ref)`. |
 
 A cell of the controller that starts a scratch session:
 

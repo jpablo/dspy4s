@@ -71,7 +71,8 @@ The REPL gets a fake handler for each capability. Each cell runs in-process, so 
 - store: `FakeStore`, in memory. A `load` sees each earlier `store` of the same cell file. The value goes in at once.
 - sessions: `FakeSessions`. `sessions()` gives one idle session `s-1`. `start` gives `s-2`, then `s-3`. `tell`
   gives `Delivery.InTurn`. `observe` and `zoom` give a text.
-- children: `FakeChildren`. `rlm[String]` gives `the result of <task>`. Another type fails at run time.
+- children: `FakeChildren`. `rlm[String]` gives `the result of <task>`, and `rlmBatched[String]` gives it as `Right`
+  for each task. Another type fails at run time in `rlm`, and gives `Left` with the error in `rlmBatched`.
 
 The preamble is the preamble of a session of the terminal client: `submit(value: String)` and no input. Read
 `DocCellLaws.scala` and the fakes in `ScalaReplLaws.scala` for the exact values.

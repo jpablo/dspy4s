@@ -17,11 +17,13 @@ import scala.annotation.tailrec
   *
   * The projection of a step:
   *   - the status of the state after the journal, with the times of the open turn (`TurnTimes`);
-  *   - the observation: the output of the last cell of the open turn, cut to half of the budget;
+  *   - the observation: the output of the last cell of the open turn, its start and its end in half of the budget;
   *   - the history: one message for each earlier step with an `Acted` or an `Unparsed`. A message holds the input field
-  *     `observation`, the output before that step, and the output fields `text` and `code` of the step. Each of the
-  *     three is cut to an eighth of the budget, so the last step fits when the status is short (9). The output field
-  *     `reasoning` is empty.
+  *     `observation`, the output before that step and the messages that the step heard, and the output fields `text`
+  *     and `code` of the step. Each of the three has about an eighth of the budget (`fieldChars`), so the last step
+  *     fits when the status is short (9). An output keeps its start and its end, and the messages that the step heard
+  *     stay apart from it (`seen`). The output field `reasoning` is empty.
+  *   - the relation of these sizes to the limit of a cell output is in the doc of `HarnessLimits`.
   *   - a step whose reply did not parse (`Unparsed`, 9): its message has the text of `UnparsedNote.placeholder` and no
   *     code, and its output is the note of `UnparsedNote.text`, with no time note. So the next step sees that note in
   *     its observation, and a later step sees it in the history, as the output of a cell.
@@ -48,13 +50,34 @@ object Window extends ContextStrategy:
 
   def project(journal: Vector[Logged], d: Unit, budget: Int): Projection = projection(journal, budget, earlier = true)
 
-  /** The projection of `journal` in `budget`, with the earlier turns of a chat when `earlier` is true. A chat and a
-    * program call get the same status, with the times of the open turn.
+  /** The window strategy with the tail of `tail` (the choice of 2026-12-08, CODE_HARNESS_CONTEXT.md, 8.4): the newest
+    * turns of a chat that ended come in full, with the cuts of the old outputs of step 2 (`Tail.fold`), as in the
+    * memory tree and the prefix summary. The turns before the tail keep the short form of `chat`, while they fit the
+    * budget. So the three strategies differ only in what takes the place of the turns that leave the tail. A limit of
+    * no characters gives the window with no tail. The tail takes its own room, on top of the budget.
     */
-  private def projection(journal: Vector[Logged], budget: Int, earlier: Boolean): Projection =
+  def withTail(tail: () => TailLimit): ContextStrategy =
+    new ContextStrategy:
+      type D = Unit
+      val name: StrategyName                                                                      = StrategyName.Window
+      def empty: Unit                                                                             = ()
+      def update(journal: Vector[Logged], d: Unit)(using RuntimeContext): Either[DspyError, Unit] = Right(())
+      def project(journal: Vector[Logged], d: Unit, budget: Int): Projection                      =
+        projection(journal, budget, earlier = true, tail())
+      override def maxSize(budget: Int): Int = budget + tail().chars
+
+  /** The projection of `journal` in `budget`, with the earlier turns of a chat when `earlier` is true, and the turns of
+    * the tail of `tail` in full. A chat and a program call get the same status, with the times of the open turn.
+    */
+  private def projection(
+      journal: Vector[Logged],
+      budget : Int,
+      earlier: Boolean,
+      tail   : TailLimit = TailLimit.none
+  ): Projection =
     val now    = foldedPrefix(journal)
     val status = Status.of(now, journal).render
-    if now.config.kind == TurnKind.Chat then chat(journal, status, budget, earlier)
+    if now.config.kind == TurnKind.Chat then chat(journal, status, budget, earlier, tail)
     else program(journal, status, budget)
 
   /** The projection of a program call: the steps of its one turn. The task of the policy holds the input. */
@@ -73,7 +96,9 @@ object Window extends ContextStrategy:
       History(newest(messages, budget - status.length - observation.length)(Projection.text))
     )
 
-  /** The most characters of one field of a message of the history with `budget`: an eighth of the budget. */
+  /** The most characters of one field of a message of the history with `budget`: an eighth of the budget. An output of
+    * an earlier step and the messages that the step heard share the field `observation` (`seen`).
+    */
   def fieldChars(budget: Int): Int = budget / 8
 
   /** The first `max` characters of `text`, and a note with the number of characters that the cut removed. A text of
@@ -121,20 +146,46 @@ object Window extends ContextStrategy:
   /** The note of the time of a cell, for example `The cell took 12.3 s.` (`TurnTimes.seconds`). */
   def cellNote(millis: Long): String = s"The cell took ${TurnTimes.seconds(millis)} s."
 
-  /** The text that the model sees of `cell` and of the texts `after` it, joined with new lines and cut to `max`
-    * characters. The time note of the cell comes after the cut of its output, so a cut does not remove it: the note
-    * comes right after a whole output, or after the note of the cut when the cut is in the output. An empty output
-    * gives only the note. With no cell, only the texts after it are cut.
+  /** The start and the end of `text` in at most `max` characters, with the text `note(n)` between them, where `n` is
+    * the number of characters that the cut removed. A text of `max` characters or less stays as it is. When the note
+    * does not fit, `…` takes its place, and `max` of 0 or less gives an empty text.
+    */
+  def ends(text: String, max: Int, note: Int => String): String =
+    if text.length <= max then text
+    else if max <= 0 then ""
+    else
+      // The note of the whole text is at least as long as the note of the cut, so the result fits `max`.
+      val showNote = note(text.length).length + 2 <= max
+      val room     = max - (if showNote then note(text.length).length else 1)
+      val start    = textPrefix(text, room / 2)
+      val end      = textSuffix(text, room - room / 2)
+      start + (if showNote then note(text.length - start.length - end.length) else "…") + end
+
+  /** The output of a cell, or the note of a failed reply, in at most `max` characters: its start and its end (`ends`),
+    * as the preview of an output keeps them (`cellPreview`). The note of the cut names `zoom` with the reference `ref`
+    * of the output in the memory log, when the output has one.
+    */
+  private[harness] def outputCut(output: String, max: Int, ref: Option[Long]): String =
+    val how = ref.fold("Print a smaller part of the value to see them.")(i => s"zoom(\"0.$i\") reads the whole output.")
+    ends(output, max, omitted => s"\n[$omitted characters were cut from the middle. $how]\n")
+
+  /** The text that the model sees of `cell` and of the texts `after` it, in about `max` characters: the output of the
+    * cell, its time note, and the texts after it, each part on its own lines (CODE_HARNESS_CONTEXT.md, 8.1, rule 4: a
+    * cell stays with its output). The output and the texts after it are cut apart, so a long output does not remove a
+    * message that the step heard after the cell (the review of 2026-12-09, finding 2). Each of the two keeps at least
+    * half of `max` when it needs it, and one gets the room that the other leaves. The output keeps its start and its
+    * end (`outputCut`). The texts after it keep their start, with a note of the cut (`cut`). The time note is not in
+    * `max`, so a cut does not remove it. An empty output gives only the time note, and a failed reply has no time note.
     */
   private def seen(cell: Option[Cell | FailedReply], after: Vector[String], max: Int): String =
-    cell match
-      case None                        => cut(after.mkString("\n"), max)
-      case Some(FailedReply(note))     => cut((note +: after).mkString("\n"), max)
-      case Some(Cell(output, took, _)) =>
-        val note = cellNote(took)
-        val kept = cut((output +: after).mkString("\n"), max)
-        if output.length > max then s"$kept\n$note"
-        else Vector(output, note).filter(_.nonEmpty).mkString("\n") + kept.drop(output.length)
+    val (output, ref, time) = cell match
+      case None                          => ("", None, None)
+      case Some(FailedReply(note))       => (note, None, None)
+      case Some(Cell(output, took, ref)) => (output, ref, Some(cellNote(took)))
+    val heard     = after.mkString("\n")
+    val heardRoom = max - output.length.min(max / 2)
+    val kept      = outputCut(output, max - heard.length.min(heardRoom), ref)
+    (Vector(kept) ++ time.toVector :+ cut(heard, heardRoom)).filter(_.nonEmpty).mkString("\n")
 
   /** The projection of a chat (phase 7). The messages that a step sees come before its observation, and each earlier
     * turn is one message of the history before the steps of the open turn:
@@ -163,23 +214,33 @@ object Window extends ContextStrategy:
     *   - In a live run of 2026-11-19, a turn ran 9 steps with large outputs. The question of the person was in the
     *     first step, and it went out of the history at step 8. The model then answered only 7 of its 10 questions.
     */
-  private def chat(journal: Vector[Logged], status: String, budget: Int, earlier: Boolean): Projection =
+  private def chat(
+      journal: Vector[Logged],
+      status : String,
+      budget : Int,
+      earlier: Boolean,
+      tail   : TailLimit
+  ): Projection =
     val (turns, open) = chatTurns(journal)
-    val acted         = open.filter(_.acted)
-    val current       = open.lastOption.filterNot(_.acted)
-    val heardNow      = current.toVector.flatMap(_.messages.filterNot(_.from == Source.User).map(quoted))
-    val notes         = (NewReplNote.afterActivation(journal) ++ RefusedCallNote.afterTurnStart(journal)).toVector
-    val observation   = seen(acted.flatMap(_.cell).lastOption, notes ++ heardNow, budget / 2)
-    val before        = None +: acted.map(_.cell)
-    val max           = fieldChars(budget)
-    val room          = (budget - status.length - observation.length).max(0)
+    // The turns from `start.first` on are the tail: they come in full, in their own room (the choice of 2026-12-08).
+    val start =
+      if earlier && tail.chars > 0 then Tail.fold(turnSizes(journal, tail.field), tail) else TailStart(turns.size, 0)
+    val tailMessages = turnMessages(journal, start.first, fieldChars(budget), start.cut)
+    val acted        = open.filter(_.acted)
+    val current      = open.lastOption.filterNot(_.acted)
+    val heardNow     = current.toVector.flatMap(_.messages.filterNot(_.from == Source.User).map(quoted))
+    val notes        = (NewReplNote.afterActivation(journal) ++ RefusedCallNote.afterTurnStart(journal)).toVector
+    val observation  = seen(acted.flatMap(_.cell).lastOption, notes ++ heardNow, budget / 2)
+    val before       = None +: acted.map(_.cell)
+    val max          = fieldChars(budget)
+    val room         = (budget - status.length - observation.length).max(0)
     // Allow a new user message as much room as the first observation had. Bound repeats like a history field.
     val requestLimit = if current.exists(_.messages.exists(_.from == Source.User)) then budget / 2 else max
     val request      = userRequest(open, requestLimit.min(room))
     val turnParts    =
       if !earlier then Vector.empty
       else
-        turns.zipWithIndex.map { (turn, i) =>
+        turns.take(start.first).zipWithIndex.map { (turn, i) =>
           // A turn with cells shows no cell, so a note says how to find them (CODE_HARNESS_CONTEXT.md, 8.4, step 4).
           val note = Option.when(turn.steps.exists(_.code.nonEmpty))(leftOutCells(turn)).toVector
           Part(i, heard = false, message(seen(None, turn.heard ++ note, max), turn.reply, None, max), None)
@@ -195,7 +256,9 @@ object Window extends ContextStrategy:
         }
       Part(turnParts.size + k, step.heard.nonEmpty, whole, short)
     }
-    val history = fitted(turnParts, stepParts, room - request.length)
+    val chosen  = fitted(turnParts, stepParts, room - request.length)
+    val history = chosen.filter(_._1 < turnParts.size).map(_._2) ++ tailMessages ++
+      chosen.filter(_._1 >= turnParts.size).map(_._2)
     Projection(status, observation, History(history), userRequest = request)
 
   /** The messages of the person in this turn. A cut keeps the start of the request and the latest correction. */
@@ -240,7 +303,7 @@ object Window extends ContextStrategy:
     * form stays out, and an older step can come. Then the other steps and the earlier turns come whole, newest first,
     * until one does not fit.
     */
-  private def fitted(turns: Vector[Part], steps: Vector[Part], room: Int): Vector[DynamicValue.Record] =
+  private def fitted(turns: Vector[Part], steps: Vector[Part], room: Int): Vector[(Int, DynamicValue.Record)] =
     val older        = steps.dropRight(1)
     val first        = steps.takeRight(1) ++ older.filter(_.heard).reverse
     val (left, kept) = first.foldLeft((room, Vector.empty[(Int, DynamicValue.Record)])) { case ((free, chosen), part) =>
@@ -249,7 +312,7 @@ object Window extends ContextStrategy:
         case None    => (free, chosen)
     }
     val rest = newest(turns ++ older.filterNot(_.heard), left)(p => Projection.text(p.whole))
-    (kept ++ rest.map(p => p.order -> p.whole)).sortBy(_._1).map(_._2)
+    (kept ++ rest.map(p => p.order -> p.whole)).sortBy(_._1)
 
   /** The projection of the open turn of a chat in `budget`, with no earlier turn: the part of the memory tree (7.1).
     * The view of the memory tree holds the earlier turns. A program call gives its one turn, as `project` does.
@@ -477,7 +540,7 @@ object Window extends ContextStrategy:
   /** The newest messages whose characters (`size`) fit `room`, in their order. The first message that does not fit ends
     * the list, so the oldest messages go first.
     */
-  private def newest[A](messages: Vector[A], room: Int)(size: A => Int): Vector[A] =
+  private[harness] def newest[A](messages: Vector[A], room: Int)(size: A => Int): Vector[A] =
     @tailrec
     def take(rest: List[A], left: Int, kept: List[A]): Vector[A] =
       rest match

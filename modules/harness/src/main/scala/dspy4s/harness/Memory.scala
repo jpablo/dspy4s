@@ -7,11 +7,12 @@ import java.security.MessageDigest
 import scala.annotation.tailrec
 
 /** What one message of the memory log is (CODE_HARNESS_DESIGN.md, 7.1): a message of the person or of the harness, a
-  * cell with its output, or the reply of a turn.
+  * cell with its output, a step whose reply did not parse (9), or the reply of a turn.
   */
 enum MessageKind derives CanEqual:
   case Heard(source: Source)
   case Cell
+  case Unparsed
   case Reply
 
 /** One message of the memory log (7.1): one step of the session. `at` is the time of its last entry, in milliseconds.
@@ -325,6 +326,8 @@ object MemoryLog:
     *     output, at the place of the `Observed`, as `The model ran a cell: ...`. So an `Input` that comes during the
     *     cell, for example the report of a job, comes before the `Cell` message. A cell that did not end, also after a
     *     crash, gives no message;
+    *   - each `Unparsed`, a step whose reply did not parse (9), as one `Unparsed` message with the text of
+    *     `UnparsedNote.step`, as `The model wrote a failed step: ...`;
     *   - each `TurnEnded`, as `Reply` with the text of `Replied` as `The model replied: ...`, or the text of the report
     *     of another outcome (`TurnOutcome.report`). So the model reads the outcome in words, and not as a Scala value.
     *
@@ -387,6 +390,8 @@ object MemoryLog:
             message(logged, MessageKind.Cell, body)
           }
           cell = None
+        case Entry.Unparsed(error, start) =>
+          message(logged, MessageKind.Unparsed, s"The model wrote a failed step: ${UnparsedNote.step(error, start)}")
         case Entry.TurnEnded(outcome) =>
           val reply = outcome match
             case TurnOutcome.Replied(text) => s"The model replied: $text"

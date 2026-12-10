@@ -53,12 +53,17 @@ class StrategyChangeLaws extends munit.FunSuite:
         Predict(leaf, name = Some("policy")),
         of,
         journal,
-        () => ScalaRepl(none, Bindings(JournalTurn(journal, () => 0L, zooms))),
+        () =>
+          ScalaRepl(
+            none,
+            Bindings(JournalTurn(journal, () => 0L, HarnessManual.pieceChars(HarnessLimits().maxObservation), zooms))
+          ),
         Recorder(journal),
         SnapshotStore(),
         HarnessLimits(),
         () => Budget(10),
         None,
+        OverflowRule.NoRetry,
         PolicyRunner.Direct,
         zooms
       )

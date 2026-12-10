@@ -138,8 +138,11 @@ object PromptView:
       if mark.before.isEmpty then "the first policy call of the page"
       else s"changed: ${mark.changes.mkString(", ")}"
     val place =
-      if prompt.inSystem then "at the end of the system message"
-      else "in the last user message, so the endpoint cannot reuse the start of the request from its cache"
+      if !prompt.inSystem then
+        "in the last user message, so the endpoint cannot reuse the start of the request from its cache"
+      else if Prompt.memoryFirst(mark.call) then
+        "task and apiReference at the end of the system message, and memory at the start of the first user message"
+      else "at the end of the system message"
     val plain =
       Vector(Some("reason" -> reason), mark.call.at.map(at => "time" -> Html.time(at)), Some("url" -> prompt.url))
         .flatten ++ prompt.options.map((name, value) => name -> Prompt.words(value)) ++

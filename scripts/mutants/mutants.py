@@ -9,7 +9,8 @@ edits, runs `sbt <project>/test`, and restores the code, also after an error or 
 whole suite takes minutes. A mutant is killed
 when a law fails, and it survives when all laws pass. A mutant that does not compile is an error in the list. The
 tests of one mutant have a time limit (300 s by default): past it, the script stops the whole sbt run, also the JVM of
-the tests, and the mutant is killed. Before that stop, the script keeps the processes of the run, two thread dumps of
+the tests, and the mutant is killed. A mutant whose laws fail slowly can have the key `timeout` with a longer limit in
+seconds, so a failed law, and not the limit, kills it; the longer of the key and `--timeout` applies. Before that stop, the script keeps the processes of the run, two thread dumps of
 each JVM and the output of the run in modules/<module>/target/mutants-late/<time>-<name>, so a run that hangs shows the
 thread that waits. After a SIGKILL of the script itself, a mutant can stay in the code, and `--check` shows it, because
 the old text of that mutant is gone.
@@ -245,7 +246,8 @@ def main() -> None:
             f"the laws of {module} do not pass with no mutant, so no mutant can run.{where} sbt said:\n{tail}")
     results = []
     for m in mutants:
-        result = run_one(project, sources, m, args.timeout, tests, evidence_folder(module, m["name"]))
+        limit = max(args.timeout, float(m.get("timeout", 0)))
+        result = run_one(project, sources, m, limit, tests, evidence_folder(module, m["name"]))
         results.append(result)
         print(f"{result.status:8} {result.name} ({result.seconds:.0f} s): {result.detail}", flush=True)
     # The last run had a mutant, so its test reports are not the reports of the code. A run on the restored code

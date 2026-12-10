@@ -10,6 +10,8 @@ What is built:
   docs/signatures/PROMPT_FORMS.md (commit 0a853998). The text is the same as before for each kind of task.
 - 2026-11-29: the record of the parts (4.3) and the inspector view of the record (4.5), commit 63cb7ff5.
 - 2026-11-29: the fixed place of the fixed fields (4.4), with the laws P6 and P7 in `PolicyPromptLaws`.
+- 2026-12-09: the memory goes to the start of the first user message, and not to the end of the system message
+  (4.4). The laws P6 and P7 have new statements.
 - 2026-11-29: the task of the policy is a typed value on the boundary of dspy4s (PROMPT_FORMS.md, 7.8, round 5,
   steps 1 and 2). The task of a program call has parts too (`ProgramTask`), and the record comes from the view of the
   policy signature.
@@ -137,12 +139,34 @@ case PromptRecorded(fields: Vector[PromptField])
 ### 4.4 A fixed place for the fixed fields
 
 `PolicyAdapter.format` changes. It does not cut text from the formatted prompt. It formats the prompt with no fixed
-field, and it then adds the fixed fields to the system message:
+field, and it then adds the fixed fields:
 
 1. Remove `task`, `apiReference` and `memory` from the inputs of the invocation.
 2. Call `delegate.format` with that invocation. The layout stays whole, so the system message still lists each field.
-3. Add `FixedHeader` and the marker text of the fixed fields that are not empty (`formatUserMessageContent`) to the
-   end of the system message.
+3. Add `FixedHeader` and the marker text of the fields of the session that are not empty (`task` and `apiReference`,
+   `PolicyAdapter.SessionFields`, with `formatUserMessageContent`) to the end of the system message.
+4. Add the marker text of the memory, when it is not empty, and an empty line to the start of the first user message
+   (since 2026-12-09). At the first step of a turn, that message is the last message. At a later step, it is the
+   first step of the history.
+
+Step 4 assumes that the first user message is the request of the turn. The chat adapter puts the demos before the
+history, so a demo would get the memory (the review of 2026-12-09, finding 14). No code gives the policy demos, but
+an optimizer can give a leaf demos. So before step 1, an invocation with demos gets a `ConfigurationError` that names
+the count of the demos, and no request goes out (`PolicyAdapter.demosRefused`).
+
+The memory changes at each turn, so it does not go to the system message. The OpenAI endpoint of the live sessions
+de4b77a3 and 0bac937d reused only a system message that it saw before. 144 of 144 requests with a new system message
+had no cached token, also when the first 93.7 to 99.6 percent of the bytes were the same as in the request before. A
+request with the same system message got the size of that system message from the cache, and no more, also after 19
+messages that were the same. So with the memory at the end of the system message, the first step of each turn had no
+cached token. Now the system message stays the same in a session. An estimate on the two sessions gives 2.1 and 1.13
+times the cached tokens. DeepSeek reuses each start that it saw before, so it gets the same start as before: the
+system message, the memory, and the steps of the turn.
+
+A live check on 2026-12-09 (gpt-6.1-terra, the replay of session 3e49e531 with three turns, the prefix summary and
+the memory tree): the first step of the second and of the third turn got 8,180 cached tokens, and 0 before the change.
+A later step gets less than before, because the memory is no longer a part of the system message: 8,180 and not 9,185.
+Each run got 32,720 cached tokens in all, and 18,370 and 17,938 before the change. Both answers were right.
 
 The chat adapter skips an input field that the values do not have, when the field has no default value
 (`AdapterTextSupport.withInputDefaults`). The fields of `PolicyInput` have no default value. The history messages
@@ -182,8 +206,8 @@ The numbers are for this proposal. They get final numbers when the work is built
 | P3 | `PromptRecorded` has a round trip through the codec of the journal. |
 | P4 | A journal with and without `PromptRecorded` entries folds to the same state. The entry is valid only during a policy call. |
 | P5 | An activation records the fields at its first policy call, and again only when they change. |
-| P6 | Each policy request with a fixed field that is not empty has the fixed fields at the end of the system message, after `FixedHeader`. No other message has the marker of a fixed field. |
-| P7 | For each request where `moved` matched, the new adapter gives the same messages. |
+| P6 | Each policy request has the fields of the session that are not empty at the end of the system message, after `FixedHeader`, and a memory that is not empty at the start of the first user message. No other place has the marker of a fixed field. Since 2026-12-09. |
+| P7 | The memory changes only the start of the first user message: the system message and each other message are the same as in the request with no memory. Since 2026-12-09. From 2026-11-29 to 2026-12-08, P7 was: for each request where `moved` matched, the new adapter gives the same messages. |
 | P8 | The recorded text of the task is the text of the field `task` in the request. The inspector shows a warning for a difference. |
 | P9 | The mask of a `PromptRecorded` masks the text and each part, and each part still covers the same piece of the text. A secret that crosses the edge of a part gives the mask of the whole text and no part. |
 
@@ -195,7 +219,7 @@ The numbers are for this proposal. They get final numbers when the work is built
 3. **The inspector.** Done on 2026-11-29: the `Parts` view, the check, the changed parts and the line of the Entries
    view, with P8 (law L36 of OBSERVABILITY.md, `PromptLaws`).
 4. **The adapter.** Done on 2026-11-29: `PolicyAdapter.format` and `withFixed` (4.4), with P6 and P7. `moved` is
-   gone, and `PolicyPromptLaws` keeps its code as the reference of P7.
+   gone. On 2026-12-09 the memory went to the start of the first user message, and P6 and P7 got new statements.
 5. **A live run.** Check the record of a real session in the inspector, and the share of the prompt tokens that the
    endpoint reuses from its cache. The record is checked on 2026-11-30 (PROMPT_FORMS.md, 7.8, step 4): the inspector
    shows the parts of the task and of the API reference, and each request has the recorded texts. The cache share is

@@ -37,6 +37,7 @@ class BackLaws extends ScalaCheckSuite:
       calls  <- Gen.oneOf(true, false)
       wall   <- Gen.option(Gen.choose(0, 120))
       turns  <- Gen.option(Gen.choose(0, 50))
+      tokens <- Gen.option(Gen.choose(0, 1_000_000))
       port   <- Gen.oneOf(Gen.const(Inspector.DefaultPort), Gen.choose(0, 65535))
       script <- Gen.oneOf(true, false)
     yield CliArgs(
@@ -47,12 +48,13 @@ class BackLaws extends ScalaCheckSuite:
       memoryCalls = calls,
       cellWallMinutes = wall,
       unattendedTurns = turns,
-      port = port
+      port = port,
+      contextTokens = tokens
     )
 
   /** The settings of the host that a new client must get back. */
-  private def settings(cli: CliArgs): (Path, Boolean, Option[Int], Option[Int], Int) =
-    (cli.root, cli.memoryCalls, cli.cellWallMinutes, cli.unattendedTurns, cli.port)
+  private def settings(cli: CliArgs): (Path, Boolean, Option[Int], Option[Int], Int, Option[Int]) =
+    (cli.root, cli.memoryCalls, cli.cellWallMinutes, cli.unattendedTurns, cli.port, cli.contextTokens)
 
   property("Back: the arguments of again give a new client the same root and the same settings of the host") {
     Prop.forAll(args) { cli =>

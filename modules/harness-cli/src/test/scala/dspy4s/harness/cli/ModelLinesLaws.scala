@@ -200,25 +200,28 @@ class ModelLinesLaws extends munit.FunSuite:
   ) {
     withDesk { d =>
       val high = ModelChoice("m1", effort("high"), "a")
-      assertEquals(d.desk.switch("m1", high), Right((None, "The session already uses a/m1.")))
-      assertEquals(d.desk.switch("a/m1", high), Right((None, "The session already uses a/m1.")))
+      assertEquals(d.desk.switch("m1", high), Right(ModelSwitch(None, "The session already uses a/m1.")))
+      assertEquals(d.desk.switch("a/m1", high), Right(ModelSwitch(None, "The session already uses a/m1.")))
       // An old choice with no provider finds its pair by the name.
-      assertEquals(d.desk.switch("a/m1", ModelChoice("m1", Map.empty)).map(_._1), Right(None))
+      assertEquals(d.desk.switch("a/m1", ModelChoice("m1", Map.empty)).map(_.choice), Right(None))
       assertEquals(
         d.desk.switch("m4", high),
-        Right((Some(ModelChoice("m4", effort("high"), "b")), "The model is now b/m4. The next step uses it."))
+        Right(ModelSwitch(
+          Some(ModelChoice("m4", effort("high"), "b")),
+          "The model is now b/m4. The next step uses it."
+        ))
       )
       // The cache of b lists no level medium for m4, so the start effort of its entry applies.
       assertEquals(
-        d.desk.switch("b/m4", ModelChoice("m1", effort("medium"), "a")).map(_._1),
+        d.desk.switch("b/m4", ModelChoice("m1", effort("medium"), "a")).map(_.choice),
         Right(Some(ModelChoice("m4", effort(ModelCatalog.DefaultEffort), "b")))
       )
       // A model with no effort gets no effort.
-      assertEquals(d.desk.switch("m5", high).map(_._1), Right(Some(ModelChoice("m5", Map.empty, "b"))))
+      assertEquals(d.desk.switch("m5", high).map(_.choice), Right(Some(ModelChoice("m5", Map.empty, "b"))))
       // The levels of rule 7 are the levels that /reasoning takes: `none` and the levels of the cache, or the common
       // levels when the cache lists none for the model.
       assertEquals(
-        d.desk.switch("b/m4", ModelChoice("m1", effort(Effort.Off), "a")).map(_._1),
+        d.desk.switch("b/m4", ModelChoice("m1", effort(Effort.Off), "a")).map(_.choice),
         Right(Some(ModelChoice("m4", effort(Effort.Off), "b")))
       )
       val withM8 = d.catalog.copy(providers =
@@ -231,7 +234,7 @@ class ModelLinesLaws extends munit.FunSuite:
       )
       assertEquals(d.store.save(d.catalog, withM8), Right(()))
       assertEquals(
-        d.desk.switch("m8", ModelChoice("m1", effort("medium"), "a")).map(_._1),
+        d.desk.switch("m8", ModelChoice("m1", effort("medium"), "a")).map(_.choice),
         Right(Some(ModelChoice("m8", effort("medium"), "b")))
       )
       // A known model that is not visible gives the lines that enable it. An unknown name gives the general error.
@@ -262,6 +265,65 @@ class ModelLinesLaws extends munit.FunSuite:
           ModelItem(ModelPair("b", "m5"), "", current = false)
         )
       )
+    }
+  }
+
+  test("/model: NAME with no cache entry refreshes its provider first, so the levels of the list apply (6.1)") {
+    withDesk { d =>
+      // The provider a loses its cache, so a/m1 has no cache entry. Its list now gives m1 the level max only.
+      assertEquals(d.store.save(d.catalog, d.catalog.copy(listed = d.catalog.listed - "a")), Right(()))
+      val asked                                                         = ConcurrentLinkedQueue[String]()
+      def fetch(connection: ProviderConnection): Either[String, String] =
+        asked.add(connection.url): Unit
+        if connection.url.endsWith("/a") then Right("""{"data":[{"id":"m1","reasoning_effort_levels":["max"]}]}""")
+        else Left("FAKE-STATUS-500")
+      val desk =
+        ModelDesk(d.store, ModelResolver(d.store, env), env, d.secrets, fetch, () => d.clock.get, ZoneOffset.UTC)
+      val maxB4 = ModelChoice("m4", effort("max"), "b")
+      // The check of a cell finds the pair, and fetches nothing (7).
+      val handle = LogHandle(
+        Vector.empty,
+        SessionState.initial.edit(config = Support.config().copy(model = maxB4)),
+        Map.empty,
+        endAfter = false
+      )
+      val cells =
+        ModelCommands(_ => Right(handle), desk.facts, ClientFacts.unknown, "/tmp/fake-home", (_, _) => "", Some(desk))
+      assertEquals(cells.check(handle.id, "/model a/m1"), Right(()))
+      assertEquals(asked.asScala.toVector, Vector.empty)
+      // The change refreshes a first, so the effort max of the session stays: the list of a gives m1 that level.
+      assertEquals(
+        desk.switch("a/m1", maxB4),
+        Right(ModelSwitch(Some(ModelChoice("m1", effort("max"), "a")), "The model is now a/m1. The next step uses it."))
+      )
+      assertEquals(asked.asScala.toVector, Vector("http://127.0.0.1:9/a"))
+      assertEquals(d.catalog.listedOf(ModelPair("a", "m1")).map(_.levels), Some(Vector("max")))
+      assertEquals(desk.facts(ModelChoice("m1", Map.empty, "a")).levels, Vector("max"))
+      // A model with a cache entry needs no refresh.
+      assert(desk.switch("b/m4", ModelChoice("m1", Map.empty, "a")).isRight)
+      assertEquals(asked.size, 1)
+      // A refresh that fails keeps no cache entry, and the note tells it: the common levels apply.
+      assertEquals(d.store.save(d.catalog, d.catalog.copy(listed = d.catalog.listed - "b")), Right(()))
+      assertEquals(
+        desk.switch("b/m4", ModelChoice("m1", effort("max"), "a")),
+        Right(
+          ModelSwitch(
+            Some(ModelChoice("m4", effort(ModelCatalog.DefaultEffort), "b")),
+            "The model is now b/m4. The next step uses it.",
+            Some(
+              "The refresh of the provider b failed: FAKE-STATUS-500. The cache has no entry for b/m4, so /reasoning " +
+                "takes the common levels."
+            )
+          )
+        )
+      )
+      assertEquals(asked.size, 2)
+      // A cell gets the text and the note, and the session gets the change.
+      assertEquals(
+        cells.run(handle.id, "/model a/m1"),
+        Right("The model is now a/m1. The next step uses it.")
+      )
+      assertEquals(handle.ran.asScala.toVector, Vector(Command.ChangeModel(ModelChoice("m1", effort("max"), "a"))))
     }
   }
 
@@ -531,6 +593,42 @@ class ModelLinesLaws extends munit.FunSuite:
       assert(!Files.exists(d.store.providerPath("b")) && !Files.exists(d.store.cachePath("b")))
       assertEquals(asked.get, 2)
       assertEquals(d.desk.providers(ProvidersLine.Remove("zz"), confirm(true)), Left("The provider zz does not exist."))
+    }
+  }
+
+  test("/providers: remove deletes a provider file that fails the checks, and another line names the file") {
+    withDesk { d =>
+      Files.writeString(d.store.providerPath("lab"), """{"url": "ftp://fake.test"}"""): Unit
+      val problem = s"${d.store.shownPath("lab")}: The URL of lab is not right"
+      val url     = d.desk.providers(ProvidersLine.Url("lab", "http://127.0.0.1:9/lab"), Answers.none)
+      assert(url.left.exists(_.startsWith(s"The file of the provider lab fails the checks: $problem")), url)
+      assert(url.left.exists(_.endsWith("Fix the file, or type /providers remove lab to delete it.")), url)
+      val refresh = d.desk.models(ModelsLine.Refresh(Some("lab")))
+      assert(refresh.left.exists(_.contains(problem)), refresh)
+      // A line that asks for a key or a header names the file first, and asks for nothing.
+      val asked  = AtomicInteger(0)
+      val masked = Answers(
+        true,
+        _ =>
+          asked.incrementAndGet(); Some("sk-fake-key-labb0000")
+        ,
+        _ => true
+      )
+      val lines = Vector(ProvidersLine.Key("lab"), ProvidersLine.Header("lab", "X-Fake-Lab"))
+      lines.foreach { line =>
+        val text = d.desk.providers(line, masked)
+        assert(text.left.exists(_.startsWith(s"The file of the provider lab fails the checks: $problem")), text)
+      }
+      assertEquals(asked.get, 0)
+      assertEquals(
+        d.desk.providers(ProvidersLine.Remove("lab"), Answers(false, _ => None, _ => true)),
+        Right(
+          "The provider lab is deleted. A session that uses one of its models fails at its next call until it gets " +
+            "another model."
+        )
+      )
+      assert(!Files.exists(d.store.providerPath("lab")))
+      assertEquals(d.store.read()._2, Vector.empty)
     }
   }
 

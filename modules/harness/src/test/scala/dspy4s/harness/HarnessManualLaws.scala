@@ -28,7 +28,11 @@ class HarnessManualLaws extends munit.FunSuite:
   private def headings(text: String): Vector[String] =
     text.linesIterator.filter(_.startsWith("## ")).map(_.stripPrefix("## ").trim).toVector
 
-  private def read(topic: String): String = HarnessManual.read(topic).fold(e => fail(s"$topic: $e"), identity)
+  /** The size of a piece with the default limit of a cell output. */
+  private def pieces: Int = HarnessManual.pieceChars(HarnessLimits().maxObservation)
+
+  private def read(topic: String, size: Int = pieces): String =
+    HarnessManual.read(topic, size).fold(e => fail(s"$topic: $e"), identity)
 
   test("Manual: the bundle holds each page of site/docs/harness, and no other page") {
     assertEquals(HarnessManual.pages.map(_.name).toSet, sources.keySet)
@@ -90,6 +94,14 @@ class HarnessManualLaws extends munit.FunSuite:
   // A live check of 2026-12-02: manual("memory") gave all of the page, and the model saw only its first 4,000
   // characters, so it missed the part that answered the question of the person.
   test("Manual: a long part comes in pieces that name the next piece, and the pieces give the whole part") {
+    // With the default limit of 16,000 characters, no part of the manual needs pieces. The law uses the old limit.
+    val size                        = 3_600
+    def read(topic: String): String = HarnessManual.read(topic, size).fold(e => fail(s"$topic: $e"), identity)
+    def full(topic: String): String =
+      read(topic) match
+        case Note(text, "1", count, _) =>
+          (text +: (2 to count.toInt).map(n => noteless(read(s"$topic#$n")))).mkString("\n")
+        case text => text
     val topic = "inspector/The pages"
     val first = read(topic)
     val count = first match
@@ -104,26 +116,34 @@ class HarnessManualLaws extends munit.FunSuite:
     val at     = source.indexOf("## The pages")
     val part   = source.substring(at, source.indexOf("\n## ", at + 1)).stripTrailing()
     assertEquals(full(topic), part)
-    Vector(s"$topic#0", s"$topic#${count + 1}", s"$topic#x").foreach(t => assert(HarnessManual.read(t).isLeft, t))
+    Vector(s"$topic#0", s"$topic#${count + 1}", s"$topic#x").foreach(t => assert(HarnessManual.read(t, size).isLeft, t))
+    assert(HarnessManual.read(s"$topic#2", pieces).isLeft, "the default limit gave more than one piece")
   }
 
   test("Manual: an unknown topic gives an error that names the topics") {
     Vector("no-such-page", "sessions/No such part", "sessions/").foreach { topic =>
-      val error = HarnessManual.read(topic).fold(identity, text => fail(s"$topic gave a text:\n$text"))
+      val error = HarnessManual.read(topic, pieces).fold(identity, text => fail(s"$topic gave a text:\n$text"))
       assert(error.contains("manual()") && error.contains("sessions"), s"$topic: $error")
     }
   }
 
-  test("Manual: each answer of manual fits the output of a cell that the model sees") {
-    // The model sees at most maxObservation characters of the output of a cell, and println adds a line end.
-    val limit   = HarnessLimits().maxObservation - 100
-    val answers =
-      for
-        page  <- HarnessManual.pages
-        topic <- "" +: page.name +: headings(page.text).map(title => s"${page.name}/$title")
-        piece <- read(topic) match
-                   case Note(_, "1", count, _) => (1 to count.toInt).map(n => read(s"$topic#$n"))
-                   case text                   => Vector(text)
-      yield topic -> piece
-    answers.foreach((topic, text) => assert(text.length <= limit, s"$topic has ${text.length} characters"))
+  test("Manual: for each limit of a cell output, each answer of manual fits the output of a cell that the model sees") {
+    // The model sees at most maxObservation characters of the output of a cell, and println adds a line end. The size
+    // of a piece comes from the limit of the session (the review of 2026-12-09, finding 13). Below 900 characters, the
+    // pieces keep their least size (`HarnessManual.MinPieceChars`).
+    Vector(900, 4_000, HarnessLimits().maxObservation, 40_000).foreach { maxObservation =>
+      val size    = HarnessManual.pieceChars(maxObservation)
+      val answers =
+        for
+          page  <- HarnessManual.pages
+          topic <- "" +: page.name +: headings(page.text).map(title => s"${page.name}/$title")
+          piece <- read(topic, size) match
+                     case Note(_, "1", count, _) => (1 to count.toInt).map(n => read(s"$topic#$n", size))
+                     case text                   => Vector(text)
+        yield topic -> piece
+      answers.foreach((topic, text) =>
+        assert(text.length <= maxObservation - 100, s"limit $maxObservation: $topic has ${text.length} characters")
+      )
+    }
+    assertEquals(HarnessManual.pieceChars(1), HarnessManual.MinPieceChars)
   }

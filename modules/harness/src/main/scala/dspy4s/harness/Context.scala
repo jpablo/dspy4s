@@ -304,6 +304,15 @@ object UnparsedNote:
         )
     (head ++ Option.when(start.nonEmpty)(s"The start of the reply: $start")).mkString("\n")
 
+  /** The failed step with the parse error `error` and the start of the reply `start`, for a reader other than the
+    * policy: the transcript of the finisher, the memory log and the text of a turn for the goal leaf. It has the text
+    * of `placeholder`, the line of the parse error, and the line of the start when the start is not empty. A reply that
+    * the provider cut (`cut`) has no line of the parse error, because the placeholder says the same.
+    */
+  def step(error: String, start: String): String =
+    (Vector(placeholder(error)) ++ Option.unless(cut(error))(s"The parse error: $error") ++
+      Option.when(start.nonEmpty)(s"The start of the reply: $start")).mkString("\n")
+
   /** True when `error` is the parse error of a policy reply that the provider cut at its token limit
     * (`PolicyAdapter.CutMessage`).
     */

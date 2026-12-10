@@ -54,6 +54,19 @@ class BudgetLaws extends ScalaCheckSuite:
     }
   }
 
+  property("Spend: leftAfterStep is the shared calls that are left after one call of the top session and its keep") {
+    forAll(limits, keeps, tries, keeps) { (limit, keep, n, next) =>
+      val budget = Budget(limit)
+      budget.keep(keep)
+      spends(n)(budget.spendShared()): Unit
+      val before = budget.leftAfterStep(next)
+      assertEquals(budget.spent, n.min((limit - keep).max(0)), "leftAfterStep changed the budget")
+      budget.spend(): Unit
+      budget.keep(next)
+      assertEquals(before, budget.left)
+    }
+  }
+
   test("Spend: the error of a shared spend names the kept calls, and a spent budget says that it is spent") {
     val budget = Budget(4, "this turn")
     budget.spend(): Unit

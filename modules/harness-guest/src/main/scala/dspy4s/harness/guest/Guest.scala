@@ -88,10 +88,16 @@ import caps.assumeSafe
     */
   def zoom(session: SessionRef, ref: String): String
 
+  /** The messages of a session that hold each word of `query`, as `search(query)` gives for this session. */
+  def search(session: SessionRef, query: String): String
+
 /** A child inside the cell. A closed session has this capability, and it can only look at the other sessions. */
 @assumeSafe trait Children extends Cap:
   update def rlm[A: Data](task: String, inputs: Map[String, String]): A
-  update def rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[A]
+
+  /** One result for each task, in the order of the tasks: the value of the child, or the error of a child that failed.
+    */
+  update def rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[Either[String, A]]
 
 /** What a cell gets from the host with no capability: the clock and the input values of the session. The
   * preamble of each mode binds it as a given, so a cell cannot make one. `now` is a guest API call, so the journal
@@ -291,6 +297,13 @@ final case class NeedsApproval(op: String, argument: String)
     */
   def zoom(session: SessionRef, ref: String)(using s: Sessions): String            = s.zoom(session, ref)
 
+  /** The messages of `session` that hold each word of `query`, with no regard to case, newest first: at most 10, each
+    * as its reference `0.i` and a short excerpt, as `search(query)` gives for this session. `zoom(session, "0.i")`
+    * reads the whole message. Use it to find a detail in the work of a session, for example
+    * `println(search(session, "test failed"))`.
+    */
+  def search(session: SessionRef, query: String)(using s: Sessions): String = s.search(session, query)
+
   /** A part of the memory of this session. `ref` is a reference of the memory, for example `3.5`: the message of
     * a reference `0.i`, or the two lines under a summary line. It needs no capability, because it reads only this
     * session.
@@ -345,9 +358,12 @@ final case class NeedsApproval(op: String, argument: String)
   def rlm[A: Data](task: String, inputs: Map[String, String] = Map.empty)(using c: Children^): A =
     c.rlm[A](task, inputs)
 
-  /** Runs one child for each task and its inputs, some at the same time, and gives the values in the order of the
-    * tasks. The children share the files of this session, so give each child its own file to write. Example:
-    * `rlmBatched[Int](parts.map(part => ("Count the errors in text.", Map("text" -> part))))`.
+  /** Runs one child for each task and its inputs, some at the same time. It gives one result for each task, in the
+    * order of the tasks: `Right` with the value of the child, or `Left` with the error of a child that failed. A
+    * failed child does not stop the other children, so use the values of the children that did not fail. The children
+    * share the files of this session, so give each child its own file to write. Example:
+    * `val counts = rlmBatched[Int](parts.map(part => ("Count the errors in text.", Map("text" -> part))))`, then
+    * `counts.collect { case Right(n) => n }.sum`.
     */
-  def rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])])(using c: Children^): Vector[A] =
+  def rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])])(using c: Children^): Vector[Either[String, A]] =
     c.rlmBatched[A](tasks)

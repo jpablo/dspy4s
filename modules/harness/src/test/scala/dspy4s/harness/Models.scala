@@ -46,13 +46,16 @@ final class ThinkingLm(thought: String, replies: String*) extends LanguageModel:
 
 /** A model whose reply is a function of the text of its request, not of the order of the calls. So calls at the same
   * time get the right replies (6). `pause` gives the milliseconds that a call waits before its reply, and `most` counts
-  * the most calls that ran at the same time. A `Left` reply is a failed call. `usage` gives the usage of a reply.
+  * the most calls that ran at the same time. A `Left` reply is a failed call, with the error that `failure` makes of
+  * its text: a `RuntimeError` by default, or a typed error of a provider, for example a `ContextWindowExceededError`.
+  * `usage` gives the usage of a reply.
   */
 final class RequestLm(
-    reply : String => Either[String, String],
-    pause : String => Long            = _ => 0L,
-    usage : String => Option[LmUsage] = _ => None,
-    finish: String => Option[String]  = _ => None
+    reply  : String => Either[String, String],
+    pause  : String => Long            = _ => 0L,
+    usage  : String => Option[LmUsage] = _ => None,
+    finish : String => Option[String]  = _ => None,
+    failure: String => DspyError       = message => RuntimeError("request", message)
 ) extends LanguageModel:
   override val id: String                        = "request"
   override val mode: LmMode                      = LmMode.Chat
@@ -66,7 +69,7 @@ final class RequestLm(
     try
       val text = request.messages.flatMap(_.text).mkString("\n")
       Thread.sleep(pause(text))
-      reply(text).left.map(RuntimeError("request", _))
+      reply(text).left.map(failure)
         .map { t =>
           val metadata = finish(text).fold(DynamicValue.Record.empty)(reason =>
             DynamicValues.recordFromEntries(Vector("finish_reason" ->

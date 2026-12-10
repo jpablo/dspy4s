@@ -83,7 +83,13 @@ class HandlerLaws extends FunSuite:
     )(throw IllegalStateException("no result"))): Unit
     recorder.call("exec", Json.Null)("two\nmore"): Unit
 
-    val bound = recorded(Bindings(turn = JournalTurn(j, () => 5L), shell = ReferenceLaws.bindings.shell), recorder)
+    val bound = recorded(
+      Bindings(
+        turn = JournalTurn(j, () => 5L, HarnessManual.pieceChars(HarnessLimits().maxObservation)),
+        shell = ReferenceLaws.bindings.shell
+      ),
+      recorder
+    )
     val shell = bound.shell.getOrElse(fail("no shell"))
     assertEquals(shell.execOutput(cell, 2, 2, 1), "«secret:FAKE_KEY»\nthird")
     assertEquals(shell.execOutput(cell, 1, 1, 2), "two")
@@ -231,10 +237,17 @@ class HandlerLaws extends FunSuite:
       def start(goal     : String, scope       : Scope, strategy: StrategyName, loop: Int): SessionRef = SessionRef("s3")
       def observe(session: SessionRef, question: String)(using Llm): String                            = "an answer"
       def zoom(session   : SessionRef, ref     : String): String                                       = "a line"
+      def search(session : SessionRef, query   : String): String                                       = "a hit"
     val llm = new Llm:
       def query(prompt        : String): String                 = ""
       def queryBatched(prompts: Vector[String]): Vector[String] = prompts
-    val bound = recorded(Bindings(turn = JournalTurn(j, () => 5L), sessions = Some(inner)), recorder)
+    val bound = recorded(
+      Bindings(
+        turn = JournalTurn(j, () => 5L, HarnessManual.pieceChars(HarnessLimits().maxObservation)),
+        sessions = Some(inner)
+      ),
+      recorder
+    )
     bound.sessions.foreach { s =>
       assertEquals(s.list(), Vector(card))
       assertEquals(s.tell(SessionRef("s2"), "go on"), waits)
@@ -271,7 +284,11 @@ class HandlerLaws extends FunSuite:
       recorder.startCell(cell)
       store.begin(Map.empty)
       val bound = recorded(
-        Bindings(turn = JournalTurn(j, () => 5L), files = Some(files(place)), store = Some(store)),
+        Bindings(
+          turn = JournalTurn(j, () => 5L, HarnessManual.pieceChars(HarnessLimits().maxObservation)),
+          files = Some(files(place)),
+          store = Some(store)
+        ),
         recorder
       )
       bound.files.foreach { f =>
@@ -298,8 +315,17 @@ class HandlerLaws extends FunSuite:
     val j        = journal()
     val recorder = Recorder(j)
     recorder.startCell(inCell(j))
-    val bound = recorded(Bindings(turn = JournalTurn(j, () => 5L)), recorder)
-    assertEquals(bound.turn.manual("sessions/Scopes"), HarnessManual.read("sessions/Scopes").fold(fail(_), identity))
+    val bound = recorded(
+      Bindings(turn = JournalTurn(j, () => 5L, HarnessManual.pieceChars(HarnessLimits().maxObservation))),
+      recorder
+    )
+    assertEquals(
+      bound.turn.manual("sessions/Scopes"),
+      HarnessManual.read(
+        "sessions/Scopes",
+        HarnessManual.pieceChars(HarnessLimits().maxObservation)
+      ).fold(fail(_), identity)
+    )
     val started = effects(j).collect { case Entry.EffectStarted(_, op, args) => (op, args) }
     assertEquals(started.map(_._1), Vector("manual"))
     assert(started.head._2.toString.contains("sessions/Scopes"), started.toString)
@@ -314,8 +340,14 @@ class HandlerLaws extends FunSuite:
       val j        = journal()
       val recorder = Recorder(j)
       recorder.startCell(inCell(j))
-      val bound =
-        recorded(Bindings(turn = JournalTurn(j, () => 5L), files = Some(files(place))), recorder, Some(place.root))
+      val bound = recorded(
+        Bindings(
+          turn = JournalTurn(j, () => 5L, HarnessManual.pieceChars(HarnessLimits().maxObservation)),
+          files = Some(files(place))
+        ),
+        recorder,
+        Some(place.root)
+      )
       bound.files.foreach { f =>
         f.write("log.txt", "one\nERROR two\nthree\n")
         assertEquals(f.fileSize("log.txt"), 20L)
@@ -505,7 +537,7 @@ class HandlerLaws extends FunSuite:
   test("Turn: input reads the values of the Input entries, and now reads the clock") {
     val j = journal()
     open(j, values = Map("q" -> Json.String("v")))
-    val t = JournalTurn(j, () => 42L)
+    val t = JournalTurn(j, () => 42L, HarnessManual.pieceChars(HarnessLimits().maxObservation))
     assertEquals(t.input("q"), Some(Json.String("v")))
     assertEquals(t.input("none"), None)
     assertEquals(t.now(), 42L)

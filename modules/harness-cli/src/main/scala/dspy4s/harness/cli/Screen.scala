@@ -560,6 +560,7 @@ object Screen:
         case "load"     => "read the store"
         case "store"    => "wrote the store"
         case "zoom"     => "read the memory"
+        case "search"   => "searched the memory"
         case "jobs"     => s"looked at ${count(same.size, "job")}"
         case "sessions" => "listed the sessions"
         case "tell"     => s"sent ${count(same.size, "message")}"
@@ -636,6 +637,7 @@ object Screen:
       case "store"           => s"store ${arg("key")}"
       case "keys"            => "keys of the store"
       case "zoom"            => Vector(arg("session"), arg("ref")).filter(_.nonEmpty).mkString("zoom ", ": ", "")
+      case "search"          => Vector(arg("session"), arg("query")).filter(_.nonEmpty).mkString("search ", ": ", "")
       case "stopJob"         => "stop a job"
       case "jobOutput"       => "read the output of a job"
       case "sessions"        => "list the sessions"

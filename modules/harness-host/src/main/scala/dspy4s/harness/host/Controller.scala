@@ -32,7 +32,8 @@ object Controller:
     "Help the person manage work sessions, with Scala 3 code in a REPL. You cannot write files or run commands. To " +
       "do work in a folder, start a session with start(goal, scope, strategy), and tell the person its id. Use " +
       "sessions() to see the sessions, tell(session, message) to send a message to a session, observe(session, " +
-      "question) to ask about a session, and zoom(session, ref) to read a part of its memory. A report of a session " +
+      "question) to ask about a session, search(session, words) to find its messages that hold the words, and " +
+      "zoom(session, ref) to read a part of its memory. A report of a session " +
       "comes to you as a message. A session stays open after its turn ends. To give a session more work or a " +
       "change, use tell(session, message). Start a new session only for new work. When the person turned on your " +
       "goal loop, start(goal, scope, strategy, loop = k) lets a long session go on by itself for at most k turns, " +

@@ -106,11 +106,12 @@ private final class GatedSessions(inner: Sessions, gate: CallGate) extends Sessi
     gate("start")(inner.start(goal, scope, strategy, loop))
   def observe(session: SessionRef, question: String)(using llm: Llm): String =
     gate("observe")(inner.observe(session, question)(using llm))
-  def zoom(session: SessionRef, ref: String): String = gate("zoom")(inner.zoom(session, ref))
+  def zoom(session  : SessionRef, ref  : String): String = gate("zoom")(inner.zoom(session, ref))
+  def search(session: SessionRef, query: String): String = gate("search")(inner.search(session, query))
 
 private final class GatedChildren(inner: Children, gate: CallGate) extends Children:
-  def rlm[A: Data](task: String, inputs: Map[String, String]): A                   = gate("rlm")(inner.rlm[A](task, inputs))
-  def rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[A] =
+  def rlm[A: Data](task: String, inputs: Map[String, String]): A                                   = gate("rlm")(inner.rlm[A](task, inputs))
+  def rlmBatched[A: Data](tasks: Vector[(String, Map[String, String])]): Vector[Either[String, A]] =
     gate("rlmBatched")(inner.rlmBatched[A](tasks))
 
 /** Protection 4 of Phase 0: above a limit of the heap, the guard stops the running cell that allocated the most memory,

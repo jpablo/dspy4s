@@ -10,5 +10,8 @@ val tasks  = errors.map { hit =>
   (task, Map("log" -> log, "near" -> near))
 }
 val causes = rlmBatched[String](tasks)
-errors.zip(causes).foreach((hit, cause) => println(s"line ${hit.line}: $cause"))
+errors.zip(causes).foreach {
+  case (hit, Right(cause)) => println(s"line ${hit.line}: $cause")
+  case (hit, Left(error))  => println(s"line ${hit.line}: the child failed: $error")
+}
 // --8<-- [end:a-child-for-each-error]

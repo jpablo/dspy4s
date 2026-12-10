@@ -24,10 +24,13 @@ import scala.concurrent.duration.*
   * check fails with a plain error, and the recorder of each session of the tree refuses each guest API call. So a child
   * that outlives its parent cannot make a model call, write or exec.
   *
+  * The status of each step of the top session names the calls that are left (`leftAfterStep`, `CallsLeft`), so the
+  * model knows them before it sends a batch.
+  *
   * A proposal for the review: the design gives no number. `HarnessLimits.modelCalls` is 200 since step 2 of the RLM
   * plan (2026-12-07), in place of 60.
   */
-final class Budget(val limit: Int, of: String = "this program call"):
+final class Budget(val limit: Int, val of: String = "this program call"):
   private val used  = AtomicInteger(0)
   private val held  = AtomicInteger(0)
   private val ended = AtomicBoolean(false)
@@ -69,6 +72,12 @@ final class Budget(val limit: Int, of: String = "this program call"):
   /** The calls that a query, a child or a probe can still spend: the calls that are not spent and not kept. */
   def left: Int = (limit - held.get() - used.get()).max(0)
 
+  /** The calls that a query, a child or a probe can spend after one more call of the top session that then keeps
+    * `calls` calls: `left` after `spend()` and `keep(calls)`, for a budget that is not closed. It changes nothing. The
+    * status of a step gives this number before the call of the step (`CallsLeft`), so the cell of the step sees it.
+    */
+  def leftAfterStep(calls: Int): Int = (limit - calls.max(0) - used.get() - 1).max(0)
+
   /** The calls that the tree spent. */
   def spent: Int = used.get()
 
@@ -87,6 +96,23 @@ final class Budget(val limit: Int, of: String = "this program call"):
         s"spent, and the last ${held.get()} stay for the next steps of the session"
 
   private def closedError: String = s"$of ended, so its tree can make no more calls"
+
+/** The model calls of the budget of a tree after the call of a step of its top session, for the status of the step
+  * (CODE_HARNESS_DESIGN.md, 7 and 8.2). The queries and the children of the cells can spend `shared` calls
+  * (`Budget.leftAfterStep`), and the top session keeps `kept` calls for its next steps (`Budget.keep`). `of` names the
+  * work of the budget, for example `this turn`.
+  *
+  * Before 2026-12-08, the model saw no count of the calls that were left. Only the error of a batch with too many items
+  * told it the count, after a cell that failed.
+  */
+final case class CallsLeft(shared: Int, kept: Int, of: String) derives CanEqual:
+
+  /** For example `The budget of this turn has 17 model calls left for queries and children. It keeps 2 more calls for
+    * the next steps of this session.`
+    */
+  def render: String =
+    s"The budget of $of has ${counted(shared, "model call", "model calls")} left for queries and children. It " +
+      s"keeps ${counted(kept, "more call", "more calls")} for the next steps of this session."
 
 /** The work of a program call on a thread that is not the thread of the call (6, 9). A query runs on the thread of its
   * cell, a child runs on the thread of the cell of its parent, and a batch runs on host threads. `run` gives its body
@@ -137,19 +163,53 @@ private[harness] val BatchStop: FiniteDuration = 3.seconds
 /** Runs `task` for each item, at most `width` items at the same time, each on a host thread (6: "the host runs its work
   * at the same time, with a limit"). Safe mode rejects a thread in a cell, and the host can start one. The result keeps
   * the order of the items: all the values, or the first failure in that order with the index of its item. After a
-  * failure, an item that did not start does not run. Each item that started ends before the result.
+  * failure, an item that did not start does not run. Each item that started ends before the result. `llmQueryBatched`
+  * and the rounds of the memory tree use it.
   *
   * The batch ends early after an interrupt of its thread, for example when the REPL stops the cell (9), or after an
-  * `Error` of an item. Then it interrupts its items, waits for them at most `BatchStop`, and the exception goes on. So
-  * an item that stops ends before the cell, and an item that does not stop cannot hold the cell with no limit.
+  * `Error` of an item (`batchOf`).
   *
   * A proposal for the review: a batch does not stop an item that runs after a failure of another item, because a query
   * or a child has its own limits.
   */
 def inBatch[A, B](items: Vector[A], width: Int)(task: A => B): Either[(Int, Exception), Vector[B]] =
-  if items.isEmpty then Right(Vector.empty)
+  val failed  = AtomicBoolean(false)
+  val results = batchOf(items, width) { item =>
+    if failed.get() then None
+    else
+      try Some(Right(task(item)))
+      catch
+        case e: Exception =>
+          failed.set(true)
+          Some(Left(e))
+  }
+  results.zipWithIndex.collectFirst { case (Some(Left(error)), i) => (i, error) }
+    .toLeft(results.collect { case Some(Right(value)) => value })
+
+/** Runs `task` for each item, at most `width` items at the same time, each on a host thread, as `inBatch` does. Each
+  * item runs, also after a failure of another item. The result has one value for each item, in the order of the items:
+  * `Right` with the value of the item, or `Left` with the exception of an item that failed. `rlmBatched` uses it (8.2),
+  * so a failed child does not lose the values of the other children.
+  *
+  * An interrupt of the thread of the batch and an `Error` of an item end the batch early, as for `inBatch` (`batchOf`).
+  * Each other exception of an item is the `Left` of that item.
+  */
+def eachInBatch[A, B](items: Vector[A], width: Int)(task: A => B): Vector[Either[Exception, B]] =
+  batchOf(items, width) { item =>
+    try Right(task(item))
+    catch case e: Exception => Left(e)
+  }
+
+/** Runs `job` for each item, at most `width` items at the same time, each on a host thread, and gives the results in
+  * the order of the items. Each item that started ends before the result.
+  *
+  * The batch ends early after an interrupt of its thread, for example when the REPL stops the cell (9), or after an
+  * `Error` of an item. Then it interrupts its items, waits for them at most `BatchStop`, and the exception goes on. So
+  * an item that stops ends before the cell, and an item that does not stop cannot hold the cell with no limit.
+  */
+private def batchOf[A, R](items: Vector[A], width: Int)(job: A => R): Vector[R] =
+  if items.isEmpty then Vector.empty
   else
-    val failed                 = AtomicBoolean(false)
     val threads: ThreadFactory = body =>
       val thread = Thread(body, "harness-batch")
       thread.setDaemon(true)
@@ -157,23 +217,13 @@ def inBatch[A, B](items: Vector[A], width: Int)(task: A => B): Either[(Int, Exce
     val pool = Executors.newFixedThreadPool(width.max(1).min(items.size), threads)
     try
       val futures = items.map { item =>
-        val job: Callable[Option[Either[Exception, B]]] = () =>
-          if failed.get() then None
-          else
-            try Some(Right(task(item)))
-            catch
-              case e: Exception =>
-                failed.set(true)
-                Some(Left(e))
-        pool.submit(job)
+        val run: Callable[R] = () => job(item)
+        pool.submit(run)
       }
-      val results =
-        try futures.map(_.get())
-        catch
-          case early @ (_: InterruptedException | _: ExecutionException) =>
-            pool.shutdownNow(): Unit
-            pool.awaitTermination(BatchStop.toMillis, TimeUnit.MILLISECONDS): Unit
-            throw early
-      results.zipWithIndex.collectFirst { case (Some(Left(error)), i) => (i, error) }
-        .toLeft(results.collect { case Some(Right(value)) => value })
+      try futures.map(_.get())
+      catch
+        case early @ (_: InterruptedException | _: ExecutionException) =>
+          pool.shutdownNow(): Unit
+          pool.awaitTermination(BatchStop.toMillis, TimeUnit.MILLISECONDS): Unit
+          throw early
     finally pool.shutdownNow(): Unit

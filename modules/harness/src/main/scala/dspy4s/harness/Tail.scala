@@ -50,24 +50,31 @@ object Tail:
     * A turn with no output that can take the short form gives the start of `start`.
     */
   def fold(turns: Vector[TurnSize], limit: TailLimit): TailStart =
+    starts(turns, limit).lastOption.getOrElse(TailStart(0, 0))
+
+  /** The state of `fold` after each turn of `turns`, oldest first: the element `k` is `fold(turns.take(k + 1), limit)`.
+    * So the prefix summary finds each move of the start, as the turns ended one after the other, also when an update
+    * reads many turns at one time.
+    */
+  def starts(turns: Vector[TurnSize], limit: TailLimit): Vector[TailStart] =
     // outputsBefore(i) is the number of the outputs of the turns before the turn i.
     val outputsBefore = turns.map(_.outputs).scanLeft(0)(_ + _)
-    turns.indices.foldLeft(TailStart(0, 0)) { (state, newest) =>
+    turns.indices.scanLeft(TailStart(0, 0)) { (at, newest) =>
       def held(first: Int, cut: Int): Long = (first to newest).iterator.map(i =>
         turns(i).at(TailStart.cutOf(turns, cut, i)).toLong
       ).sum
-      if held(state.first, state.cut) <= limit.chars then state
+      if held(at.first, at.cut) <= limit.chars then at
       else
         // The outputs of the turns before the two newest turns can take the short form.
-        val from     = state.cut.max(outputsBefore(state.first))
+        val from     = at.cut.max(outputsBefore(at.first))
         val eligible = outputsBefore((newest - 1).max(0)).max(from)
-        (from to eligible).find(held(state.first, _) <= limit.target) match
-          case Some(cut) => TailStart(state.first, cut)
+        (from to eligible).find(held(at.first, _) <= limit.target) match
+          case Some(cut) => TailStart(at.first, cut)
           case None      =>
-            val first = (state.first to newest).find(held(_, eligible) <= limit.target)
+            val first = (at.first to newest).find(held(_, eligible) <= limit.target)
               .getOrElse(if turns(newest).at(0) <= limit.chars then newest else newest + 1)
             TailStart(first, eligible)
-    }
+    }.toVector.drop(1)
 
 /** The characters of the full messages of a turn that ended, with the outputs of its cells cut
   * (CODE_HARNESS_CONTEXT.md, 8.4, step 2). `chars(k)` is the size when the first `k` outputs of the turn have their

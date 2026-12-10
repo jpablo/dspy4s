@@ -477,7 +477,8 @@ object WorkTask:
   records it. It does not render the task itself.
 - The order of the adapters: `PredictEngine` puts the `ViewAdapter` around the adapter of the context, which is the
   `PolicyAdapter` of the call. So the view first gives the text of the task, and then `PolicyAdapter` moves the fixed
-  fields to the end of the system message, as now. The parse goes the other way: `PolicyAdapter`, with its rule for a
+  fields of the session to the end of the system message, and the memory to the start of the first user message
+  (since 2026-12-09). The parse goes the other way: `PolicyAdapter`, with its rule for a
   reply with no markers, and then `view.read`.
 
 **The laws**
@@ -748,7 +749,8 @@ last open item of that step.
   That count reads only the messages, because the line of a part can come later (CODE_HARNESS_DESIGN.md, 7.2, choice
   9).
 - `PolicyAdapter` leaves out a fixed field whose value is the empty text. An empty memory is such a field, so a request
-  with no memory has no `memory` marker in its system message.
+  with no memory has no `memory` marker. Since 2026-12-09 a memory that is not empty starts the first user message,
+  and it is not in the system message (PROMPT_PARTS.md, 4.4).
 - The record (`PromptRecorded`) holds `task` and `apiReference`. The memory is not recorded (C2 of PROMPT_PARTS.md), and
   the status has no parts (C7). `HarnessEffects.record` commits all the recorded fields when one of them changes.
 - The trace of a policy call holds the status and the memory as texts. So the step, the keys of the store, the times and
@@ -890,7 +892,7 @@ val render: Render[MemoryText] = Render { m =>
 | W1 | For each projection of each strategy: `size` is `chars(status) + observation.length`, plus the strings of the history, plus `chars(memory)`. `chars(status)` and `chars(memory)` are the lengths of the texts of the two fields in `view.show(encode(input))` of the policy signature. So the budget counts the texts of the request. |
 | W2 | The budget of a strategy holds as now, with the new size: `size <= maxSize(budget)` for the window (`WindowLaws`, `ChatWindowLaws`), and for the memory tree `chars(memory) <= MemoryTree.room(viewChars)` and `size - chars(memory) <= budget` when the view fits its limit (`MemoryTreeLaws`). |
 | W3 | The limit of a view counts at least the layout of each part. For each part of the view with a line, the span of its label and one newline have at most `ViewLimit.lineChars(m, id)` characters. A message of level 0 that is its own line has exactly that number. |
-| H5 | For each kind of task, the request of a policy call has the same bytes as the request before round 7. The reference is the policy input with the texts of `OldStatus` and `OldMemory` as `String` fields (`InputBefore` of `PolicyPromptLaws`). The law runs on the statuses and the memories of the generators, and on the projections of the journals of `WindowLaws`, `ChatWindowLaws` and `MemoryTreeLaws` with their budgets, so the history is the same too. An empty memory gives no `memory` field in the system message. |
+| H5 | For each kind of task, the request of a policy call has the same bytes as the request before round 7. The reference is the policy input with the texts of `OldStatus` and `OldMemory` as `String` fields (`InputBefore` of `PolicyPromptLaws`). The law runs on the statuses and the memories of the generators, and on the projections of the journals of `WindowLaws`, `ChatWindowLaws` and `MemoryTreeLaws` with their budgets, so the history is the same too. An empty memory gives no `memory` field. |
 | H6 | A policy call records the field `n` with the Doc `d` of `docs(encode(input))` when `field(n, d)` differs from the last record of `n` in the activation. The record has these fields in the order of the input. A call with no such field commits no record. The inspector gives a call the last record of each field at or before it, in the activation, and P8 holds for each field. |
 | H7 | `decode(encode(input)) == Right(input)` for `PolicyInput[ProgramTask]` and `PolicyInput[WorkTask]`, with each status and each memory of the generators. The trace of a policy call holds the structural status and memory. |
 | L2 | Live, with DeepSeek: the same three turns as in 7.8, step 4, and in L1 of 7.9. The journal has the records of H6, each request has the recorded texts, and the run gives no more fallback calls and the same answers as the reference. |

@@ -138,7 +138,7 @@ final case class Harness[I, O](
       case None         =>
         val finish = FinishInput(
           Harness.task(Harness.instructions(signature), fields),
-          Harness.transcript(journal.log, limits.budget)
+          Harness.transcript(journal.log, limits.turnTextChars)
         )
         finisher(finish)(using MarkerAdapter.leafContext(summon[RuntimeContext]))
     }
@@ -168,14 +168,24 @@ object Harness extends HarnessGivens:
   val policyFields: Map[String, String] = Map(
     "task"         -> "What to do, and the facts of the place of the work.",
     "apiReference" -> "The calls that a cell can make: Scala source with comments.",
-    "memory"       -> "The older turns of this session, oldest first, with one line for each part. zoom(ref) reads a part.",
-    "userRequest"  -> "The person's messages for this turn, oldest first. Later messages can change the request.",
-    "status"       -> "The number of this step, and the keys of the store.",
-    "observation"  -> "The latest cell output, harness notes, and other incoming messages. History labels each speaker.",
-    "history"      -> "The steps before this one, oldest first: the newest earlier turns in full, then this turn.",
-    "reasoning"    -> "Your thoughts before the text and the code.",
-    "text"         -> "A short text for the person about this step.",
-    "code"         -> "The Scala 3 code of one cell. A step with no code ends the turn."
+    "memory"       -> (
+      "What the context strategy keeps of the turns before the history: lines or a summary, with references, " +
+        "or empty. Its first line tells its form. zoom(ref) reads a part, and search(words) finds a message."
+    ),
+    "userRequest" -> "The person's messages for this turn, oldest first. Later messages can change the request.",
+    "status"      -> (
+      "The number of this step and the keys of the store. In a chat, also the times of the turn. In a top " +
+        "session, also the model calls that are left for queries and children."
+    ),
+    "observation" -> "The latest cell output, harness notes, and other incoming messages. History labels each speaker.",
+    "history"     -> (
+      "The steps before this one, oldest first: earlier turns, then this turn. The newest earlier turns are " +
+        "complete while they fit. A note can take the place of a part that was left out, and the note tells how to " +
+        "read it."
+    ),
+    "reasoning" -> "Your thoughts before the text and the code.",
+    "text"      -> "A short text for the person about this step.",
+    "code"      -> "The Scala 3 code of one cell. A step with no code ends the turn."
   )
 
   /** The signature of the policy leaf with `instructions` and the descriptions of `policyFields`, for a task of type
@@ -222,8 +232,9 @@ object Harness extends HarnessGivens:
     context.lm.collect { case model: LanguageModel => model.id }.getOrElse("none")
 
   /** The parts of the tree of a program call (`TreeParts`): `budget`, `host`, `scope` and the sink `journals` of the
-    * journals of the children, with no files and no shell yet. A child gets `Mode.closed` as its ceiling (5.2), and its
-    * policy calls run on its thread (`PolicyRunner.Direct`).
+    * journals of the children, which gets the journal of each child at its end (`ChildJournals.atEnd`), with no files
+    * and no shell yet. A child gets `Mode.closed` as its ceiling (5.2), and its policy calls run on its thread
+    * (`PolicyRunner.Direct`).
     */
   private[harness] def programParts(
       budget  : Budget,
@@ -231,7 +242,7 @@ object Harness extends HarnessGivens:
       scope   : Scope,
       journals: (SessionId, Vector[Logged]) => Unit
   ): TreeParts =
-    TreeParts(budget, host, None, None, None, scope, Mode.closed, journals = journals)
+    TreeParts(budget, host, None, None, None, scope, Mode.closed, journals = ChildJournals.atEnd(journals))
 
   /** A harness for `signature` with the first leaves: a policy with `policyInstructions`, a finisher that gives the
     * output fields of `signature`, and a subQuery leaf with `subQueryInstructions`. The three leaves have the names
@@ -299,16 +310,39 @@ object Harness extends HarnessGivens:
   private[harness] def task(head: String, fields: Vector[(String, Json)], preamble: Option[String] = None): String =
     ProgramTask.render.render(SessionTree.programTask(head, fields, preamble)).layout
 
-  /** The steps of a call as text for the finisher, cut to `budget` characters. A step gives its text and its code. The
-    * output of a cell comes after a label with the outcome of the cell in words (`CellOutcome.words`), for example
-    * `Output (the cell did not compile):`. So the finisher reads the outcome in words, and not as a Scala value.
+  /** The steps of a call as text for the finisher, in about `max` characters (`HarnessLimits.turnTextChars`). A step
+    * gives its text and its code. The output of a cell comes after a label with the outcome of the cell in words
+    * (`CellOutcome.words`), for example `Output (the cell did not compile):`. So the finisher reads the outcome in
+    * words, and not as a Scala value. A step whose reply did not parse gives the text of `UnparsedNote.step`, with the
+    * parse error and the start of the reply (9).
+    *
+    * Each of these texts is a part. A transcript that does not fit keeps its newest parts whole, and its first line is
+    * the note of the cut (`transcriptCut`), so the finisher sees the last steps of the work and knows that the start is
+    * gone. When the newest part alone does not fit, it keeps its start and its end (`Window.ends`). Before the review
+    * of 2026-12-09 (finding 2), the cut kept the start of the work, so a call with long outputs gave the finisher only
+    * its first steps.
     */
-  private[harness] def transcript(log: Vector[Logged], budget: Int): String =
-    val steps = log.map(_.entry).collect {
+  private[harness] def transcript(log: Vector[Logged], max: Int): String =
+    val parts = log.map(_.entry).collect {
       case Entry.Acted(_, text, code)         => (Vector(text) ++ code.map(c => s"```scala\n$c\n```")).mkString("\n")
       case Entry.Observed(output, outcome, _) => s"Output (${outcome.words}):\n$output"
+      case Entry.Unparsed(error, start)       => UnparsedNote.step(error, start)
     }
-    Window.cut(steps.mkString("\n\n"), budget)
+    val whole = parts.mkString("\n\n")
+    if whole.length <= max then whole
+    else
+      // The note of all the parts is at least as long as the note of the cut, so the kept parts and the note fit.
+      val room  = max - transcriptCut(parts.size).length - 2
+      val kept  = Window.newest(parts, room)(_.length + 2)
+      val shown = if kept.nonEmpty then kept else parts.lastOption.toVector.map(last => Window.ends(last, room, cutOf))
+      s"${transcriptCut(parts.size - shown.size)}\n\n${shown.mkString("\n\n")}"
+
+  /** The first line of a transcript that does not fit: the number of the oldest parts that the cut left out. */
+  private[harness] def transcriptCut(parts: Int): String =
+    s"[The $parts oldest parts of the work are cut, so that the newest parts fit.]"
+
+  /** The note in a part of a transcript that alone does not fit, with the number of characters that the cut removed. */
+  private def cutOf(omitted: Int): String = s"\n[$omitted characters were cut from the middle.]\n"
 
   /** Gives the result of `body` for `folder`, and deletes the folder after it. */
   private def inFolder[A](folder: Path)(body: Path => A): A =

@@ -13,8 +13,8 @@ text with `zoom`, and what the summary calls cost.
 
 | Strategy | Sessions | The earlier turns in the projection |
 |---|---|---|
-| Window | a program call (by default), a child of `rlm`, and a session whose configuration has the strategy `Window` | one message for each earlier turn, with its messages and its reply. The newest messages that fit the budget stay, but the steps of the open turn that heard a message come first, so a long turn keeps its question. |
-| Prefix summary | each new work session of the terminal client (by default) | the newest turns in full (the tail). Before them, one summary of the older turns. `zoom("0.i")` gives the full text of a message. |
+| Window | a program call (by default), a child of `rlm`, and a session whose configuration has the strategy `Window` | in a work session, the newest turns in full (the tail). Before them, one short message for each older turn, with its messages and its reply. The newest messages that fit the budget stay, but the steps of the open turn that heard a message come first, so a long turn keeps its question. `search(words)` finds a message that is not there any more. |
+| Prefix summary | each new work session of the terminal client (by default) | the newest turns in full (the tail). Before them, one summary of the older turns. A background builder writes the summary, so a turn never waits for it. Until the summary is ready, a note gives the references of the turns that it will cover. `zoom("0.i")` gives the full text of a message. |
 | Memory tree | the controller, and a session whose configuration has the strategy `MemoryTree` | the newest turns in full (the tail). Before them, a view of summary lines, oldest first. `zoom(ref)` gives the full text of a part. |
 
 Each strategy cuts a long output, text or code with no model call. It adds a note with the number of characters
@@ -40,7 +40,11 @@ session and what each strategy keeps.
 › /strategy MemoryTree
   → The context strategy of the session is now MemoryTree. The next step uses it.
 ``` `StrategyName.PrefixSummary` keeps the same tail, and puts one summary
-of the older turns in the field memory in place of the lines.
+of the older turns in the field memory in place of the lines. The limit of the tail can change, for example after a
+change of the model. Then the summary keeps the turns that it holds, and the next summaries add the turns after them.
+The session file keeps each summary, so a reopen makes no summary again. When a summary call fails 3 times for the
+same turns in one run of the session, those turns leave with no summary, and the field memory names their messages. A
+reopen tries them again, so you can fix the model or its options first.
 
 ## The tail
 
@@ -50,7 +54,8 @@ open turn. So the turn after a long output sees all of that output, with no `zoo
 - A turn of the tail has the same messages that it had while it was open: one message for each step, with the
   messages that the step heard, the output of the cell before it, and its text and code. A turn that ended with no
   reply has one more message, with the report of its outcome.
-- Each field of a message has at most 5,000 characters, an eighth of the budget. A longer text is cut, with a note.
+- Each field of a message has about 5,000 characters, an eighth of the budget. A longer text is cut, with a note. A
+  long output keeps its start and its end, and the messages that the step heard after the cell stay apart from it.
 - A turn that ends adds its messages at the end of the history. No earlier message changes, so the provider keeps its
   prompt cache.
 
@@ -61,9 +66,19 @@ The tail has a limit in characters. The harness makes it from a limit in tokens:
 | The tokens of a request (`HarnessLimits.contextTokens`) | 100,000 |
 | The characters of these tokens, at 3 characters for each token | 300,000 |
 | Minus the open turn (`HarnessLimits.budget`) | 40,000 |
-| Minus the room of the view | 100,117 |
+| Minus the room of the field memory: the view of the memory tree (100,117), the summary of the prefix summary (14,091), or none for the window | 100,117 |
 | Minus the fixed parts: the instructions, the task and the API reference | 30,000 |
-| The limit of the tail | 129,883 |
+| The limit of the tail of the memory tree | 129,883 |
+
+The limit of the tail is 215,909 characters for the prefix summary, and 230,000 for the window. A new work session
+counts 3 characters for each token at its first turn. At the end of each turn, it takes the characters for each prompt
+token of its last policy call, from 1 to 4, when that value differs by more than 10 %. The session file keeps the value
+of each model, so a reopened session starts from it, and a change of the model uses the value of the new model. When
+the provider refuses a request as too long, the step makes its call again one time with a smaller tail. The call again
+goes out only when its request is smaller. Else the step ends with the error of the provider, and the error says that
+the harness made no call again. A rate limit is not a refusal of this kind. The numbers of the error give the context
+window of the model. An error with no numbers halves the tokens of the tail. The session keeps this for the model too,
+so the next turns do not get the old tail.
 
 - When the tail and a new turn take more than the limit, the oldest turns leave the tail. They leave until the tail
   takes at most half of its limit. Then these turns are parts of the view, as summary lines.
@@ -73,7 +88,8 @@ The tail has a limit in characters. The harness makes it from a limit in tokens:
   less than 100,000 tokens. The window is the `window` of the model entry, else the window of the listed model (see
   [Providers and models](providers.md#the-files)). With a window of 73,089 tokens or less, the session has no tail.
 - A session with no tail shows each turn that ended only as lines of the view.
-- To give a session a smaller tail, set a smaller `window` in the model entry.
+- To give a session a smaller tail, start the client with `--context-tokens N`, or set the limit "Request tokens" on
+  the inspector page `/config`, tab Modes and limits. A smaller `window` in the model entry also gives a smaller tail.
 
 ## What the memory tree keeps
 
@@ -84,6 +100,7 @@ The memory log has one message for each step of the session. The text of each me
 | A message of the person | `The person wrote: ...` |
 | A message of the harness, for example the end of a job | `The harness wrote: ...` |
 | A cell and its output | `The model ran a cell: ...`, then the text, the code and the output |
+| A step whose reply did not follow the field format | `The model wrote a failed step: ...`, then the parse error and the start of the reply |
 | The end of a turn | `The model replied: ...` |
 
 A turn that ends in another way gives the text of its report. The control entries of the journal give no message.
@@ -179,6 +196,10 @@ In the terminal client, each `zoom` call of a cell has a line such as `zoom 0.0`
 10, each as its reference `0.i` and a short excerpt. `zoom("0.i")` then gives the whole message. The search reads the
 journal, so it works with each strategy, and it finds a detail that no summary line names.
 
+The controller uses `search(session, words)` for another session. Its text then names the calls for that session,
+for example `zoom(SessionRef("s-1"), "0.i")`. In a cell of the controller, `zoom("0.i")` reads the memory of the
+controller.
+
 ## When the summary calls run
 
 - A builder makes the summary calls in the background, on a thread of the session. It starts with the first turn of
@@ -219,6 +240,8 @@ dspy4s-harness --no-memory-calls
 
 - The memory tree makes no summary call. A message of more than 512 bytes shows its first 512 bytes in
   the view. A part above level 0 shows the start of the lines of its two halves.
+- The prefix summary makes no summary call. Each turn that leaves the tail leaves with no summary, and the field memory
+  names its messages, so the model reads them with `zoom`.
 - The flag does not change the tail: the newest turns stay in full.
 - `zoom` still gives the whole text of a message. So the model must use `zoom` to read a fact after byte 512.
 - The store does not keep these lines. A later run without the flag builds the summaries.
