@@ -64,23 +64,27 @@ The tail has a limit in characters. The harness makes it from a limit in tokens:
 | Part | Default |
 |---|---|
 | The tokens of a request (`HarnessLimits.contextTokens`) | 100,000 |
-| The characters of these tokens, at 3 characters for each token | 300,000 |
+| The characters of these tokens, at 4 characters for each token | 400,000 |
 | Minus the open turn (`HarnessLimits.budget`) | 40,000 |
 | Minus the room of the field memory: the view of the memory tree (100,117), the summary of the prefix summary (14,091), or none for the window | 100,117 |
 | Minus the fixed parts: the instructions, the task and the API reference | 54,000 |
-| The limit of the tail of the memory tree | 105,883 |
+| The limit of the tail of the memory tree | 205,883 |
 
-The limit of the tail is 191,909 characters for the prefix summary, and 206,000 for the window. A new work session
-counts 3 characters for each token at its first turn. At the end of each turn, it takes the characters for each prompt
-token of its last policy call, from 1 to 4, when that value differs by more than 10 %. The characters are the text of
-each message of the request, because the provider counts each message. The session file keeps the value
-of each model, so a reopened session starts from it, and a change of the model uses the value of the new model. When
-the provider refuses a request as too long, the step makes its call again one time with a smaller tail. The call again
-goes out only when its request is smaller. Else the step ends with the error of the provider, and the error says that
-the harness made no call again. A rate limit is not a refusal of this kind. The numbers of the error give the context
-window of the model. An error with no numbers halves the tokens of the tail. The session keeps this for the model too,
-so the next turns do not get the old tail. The journal records each refusal, and the terminal prints one line for it:
-the numbers of the error, what the tail uses now, and what the step did.
+The limit of the tail is 291,909 characters for the prefix summary, and 306,000 for the window. A new work session
+counts 4 characters for each token at its first turn. After the first turn with a usage, it takes the characters for
+each prompt token of its last policy call, from 1 to 4. After that, it takes a new value only when the value differs
+by more than 10 %. The characters are the text of each message of the request, because the provider counts each
+message. A program call and a child count 3 characters for each token, because they make no call again after a refusal.
+
+The session file keeps the value of each model. So a reopened session starts from it, and a change of the model uses
+the value of the new model. When the provider refuses a request as too long, the step makes its call again one time
+with a smaller tail. The call again goes out only when its request is smaller. Else the step ends with the error of
+the provider, and the error says that the harness made no call again. A rate limit is not a refusal of this kind.
+
+The numbers of the error give the context window of the model. With the size of the refused request, they also give
+its characters for each token. An error with no numbers halves the tokens of the tail. The session keeps this for the
+model too, so the next turns do not get the old tail. The journal records each refusal, and the terminal prints one
+line for it. The line gives the numbers of the error, what the tail uses now, and what the step did.
 
 - When the tail and a new turn take more than the limit, the oldest turns leave the tail. They leave until the tail
   takes at most half of its limit. Then these turns are parts of the view, as summary lines.
@@ -88,7 +92,8 @@ the numbers of the error, what the tail uses now, and what the step did.
 - The newest turn stays in the tail when it fits the limit alone.
 - A model with a small context window gets a smaller limit: its window minus 16,384 tokens for a reply, if that is
   less than 100,000 tokens. The window is the `window` of the model entry, else the window of the listed model (see
-  [Providers and models](providers.md#the-files)). With a window of 81,089 tokens or less, the session has no tail.
+  [Providers and models](providers.md#the-files)). At the start of a session with the memory tree, a window of 64,913
+  tokens or less gives no tail.
 - A session with no tail shows each turn that ended only as lines of the view.
 - To give a session a smaller tail, start the client with `--context-tokens N`, or set the limit "Request tokens" on
   the inspector page `/config`, tab Modes and limits. A smaller `window` in the model entry also gives a smaller tail.

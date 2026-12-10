@@ -255,7 +255,8 @@ session 3e49e531.
 - **The limits.** A projection has a budget of 40,000 characters (`HarnessLimits.budget`). The view of the memory tree
   has at most 100,000 more (`MemoryTree.DefaultViewChars`). The model sees at most 4,000 characters of a cell output
   (`HarnessLimits.maxObservation`). A request has at most 100,000 tokens (`HarnessLimits.contextTokens`). The harness
-  counts characters, and a token counts as 3 characters (`HarnessLimits.CharsPerToken`).
+  counts characters, and a token counts as 3 characters (`HarnessLimits.CharsPerToken`). Since 2026-12-10 a work
+  session starts at 4 (`TokenEstimate.Start`, 8.1, rule 1).
 - **The tokens.** The host has the prompt tokens of the last policy call, from the usage of the provider
   (`ContextUse`). It has the window of a model from the provider file or from `GET /models`, when one of them gives it
   ([PROVIDERS.md](PROVIDERS.md)). The memory tree uses the window for the limit of its tail (`HarnessLimits.tail`). No
@@ -341,9 +342,11 @@ prefix summary makes no summary call before the trigger.
    whole chain again. Now the scope of the estimate is the session: one owner (`SessionEstimate`) holds a value for
    each model, and the table `estimate` of the session file (`FileEstimates`) keeps the ratio, the window and the
    part of rule 8 of each model. A reopen starts from these values. A value applies only to its model, so a
-   `ModelChanged` gets the value of the new model, or 3 for a model with no value. The commit that ends a turn is the
-   only pin, and the pin and an overflow store each value that changed. A row has a version (`FileEstimates.Version`).
-   A file of an older build has no table, and a row of another version gives no value: then the model starts at 3.
+   `ModelChanged` gets the value of the new model, or the start value for a model with no value. The commit that
+   ends a turn is the only pin, and the pin and an overflow store each value that changed. A row has a version
+   (`FileEstimates.Version`).
+   A file of an older build has no table, and a row of another version gives no value. Then the model starts at the
+   start value.
    A second live check of 2026-12-09 found that the estimate counted only the instructions and the input texts of
    the policy signature, but the provider counts each message of the request. So a request of 40,759 characters of
    body and 10,448 prompt tokens gave 2.26 characters for each token, not about 3.9. Also, `HarnessLimits.tail`
@@ -356,6 +359,19 @@ prefix summary makes no summary call before the trigger.
    it. A law of the host measures the fixed parts of a policy request for each mode of the client, with no project
    files and with two long ones: 28,270 to 51,742 characters. The value before, 30,000, was too small, so
    `FixedChars` is now 54,000. The law fails when a mode passes the constant.
+   The decision of 2026-12-10 ("Start at 4, learn ratio") changed the start value. A model with no stored value
+   starts at 4 characters for each token (`TokenEstimate.Start`). This applies to a new session, a reopen with no
+   stored value, and a `ModelChanged` to a model with no value. The live requests of 2026-12-09 had 3.69 to 4.08
+   characters for each prompt token. So the start at 3 gave a tail about 25 % too small. A start value that is too
+   high can cause an overflow error, and rule 8 repairs it in the same step. The ratio has a kind (`TokenRatio`): the
+   start value or a measure. The first record always takes the place of the start value, also when it differs by at
+   most 10 %. The tolerance applies only between two measures. The table `estimate` keeps the kind in the column
+   `kind`, so its rows have version 3. A row can hold the start value next to a learned window or part. An example is
+   an overflow error with no counts before the first record. A table of version 2 has no column `kind`. The
+   open makes it again, so the model starts at the start value. A caller with no estimate keeps 3
+   (`HarnessLimits.CharsPerToken`, the default of `HarnessLimits.tail`). A program call and a child are such callers
+   (`OverflowRule.NoRetry`). They cannot call again after an overflow, so they cannot repair a value that is too
+   high.
 2. **The trigger and the target (questions 3 and 7).** A compaction starts when the count passes 85% of the budget. It ends
    when the count is at or below 50% of the budget (the choice of 2026-12-05). Between two compactions, the prompt
    changes only at its end, so the prompt cache holds. The standing instructions do not change between two
@@ -427,6 +443,24 @@ prefix summary makes no summary call before the trigger.
    the estimate learns nothing. The client prints one line for the entry (`OverflowFacts.words`): a note with `↳`
    for a call again, else a warning with `⚠`. The inspector shows it as a part of its step, with the text of the
    error in its card (the story title `Overflow`). The projections of the model leave it out.
+   The decision of 2026-12-10 found a fault in the lesson of an error with counts: it set only the window. When the
+   estimate already knew that window and its ratio was too high, the tail did not change. Then the step ended with
+   `NotSmaller`. Now the measure of the call (`RequestMeasure`) keeps the characters of each request before it goes
+   out, also of a refused request. So an error with counts also gives the ratio of the refused request
+   (`RequestSize.refused`). The ratio is its characters divided by the requested tokens of the counts, from 1 to 4.
+   That ratio is a measure, and it applies at once. The record of an earlier call goes away. So the pin at the end of
+   the turn does not put back a value that is older than the refusal. A later record takes its place as usual, when
+   it differs by more than 10 %. The requested tokens can hold the tokens of the reply too ("N in the messages, M in the
+   completion"). Then the ratio is too low, and the tail is smaller than necessary. The live refusals of 2026-12-09
+   had no tokens of the reply. Their ratio was 3.006, and the requests that passed after them had 3.014. The
+   `Overflowed` entry holds the lesson (`OverflowLesson`). `WindowAndRatio` has the counts, the characters of the
+   refused request, the window that the tail uses now and the ratio. `ContextWindow` has the counts and the window,
+   and `Part` has the new part. The counts are a part of the lesson, so `OverflowFacts` has no field of its own for
+   them. So an `Overflowed` entry of d61faa07 does not decode. The client line and the card of the inspector give
+   the ratio with two decimals, and the card gives the size of the refused request. Each model call of a policy call
+   goes through the measure, so each error with counts gives `WindowAndRatio`. Only an error with counts of a
+   request that the measure did not see gives `ContextWindow` (`RefusedRequest.Counted`). No path of the harness
+   gives that case now, and the lesson then sets only the window, as before.
 9. **The choice (question 2).** `SessionConfig.strategy` already holds the strategy of a session. A flag of the client
    gives the strategy of a new session, and a command changes it in a live session. The change is a journal entry, as
    `ModelChanged` is for the model, and it applies from the next policy call. Each strategy derives its data from the

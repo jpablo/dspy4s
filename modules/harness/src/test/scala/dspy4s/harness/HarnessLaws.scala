@@ -195,7 +195,10 @@ class HarnessLaws extends FunSuite:
   /** Two short turns that ended: each smaller tail of an overflow still holds both. */
   private def shortTurns: Vector[String] = Vector("FAKE-SHORT-ONE " * 20, "FAKE-SHORT-TWO " * 20)
 
-  /** An overflow error with the counts of a window of 90,000 tokens. */
+  /** An overflow error with the counts of a window of 90,000 tokens. The counts do not agree with the requests of the
+    * laws, so the ratio of a refused request is not a real ratio. The laws that use this text do not read the lesson.
+    * The laws that read it use counts that agree (`agreeing`).
+    */
   private def counted: String =
     "This model's maximum context length is 90000 tokens. However, you requested 95000 tokens."
 
@@ -296,7 +299,8 @@ class HarnessLaws extends FunSuite:
   ).foreach { (name, text, atFloor) =>
     test(s"Harness: an overflow whose smaller tail holds each ended turn gives the error with one call: $name") {
       val stored = Option.when(atFloor)(
-        TokenEstimate.stored(TokenEstimate.Min, None, TokenEstimate.MinPart).fold(error => fail(error), identity)
+        TokenEstimate.stored(TokenRatio.Measured(TokenEstimate.Min), None, TokenEstimate.MinPart)
+          .fold(error => fail(error), identity)
       )
       val refused = RequestLm(_ => Left(text), failure = message => ContextWindowExceededError(message))
       withTail(refused, SessionEstimate(OneValue(stored)), shortTurns) { (result, budget, _) =>
@@ -340,7 +344,7 @@ class HarnessLaws extends FunSuite:
     val store    = OneValue(None)
     val estimate = SessionEstimate(store)
     withTail(model, estimate, shortTurns) { (result, budget, _) =>
-      assertEquals(estimate.of("fake-model"), TokenEstimate.start(), "the rate limit changed the estimate")
+      assertEquals(estimate.of("fake-model"), TokenEstimate.start, "the rate limit changed the estimate")
       assertEquals(store.writes.get, 0)
       assertEquals(model.requests.size, 1, "the rate limit made a call again at once")
       assertEquals(budget.spent, 1)
@@ -379,7 +383,7 @@ class HarnessLaws extends FunSuite:
       withTail(model, estimate, shortTurns) { (result, _, _) =>
         assert(failedWith(result, "Input is too long"), result.toString)
         assert(
-          estimate.of("fake-model").storedDiffers(TokenEstimate.start()),
+          estimate.of("fake-model").storedDiffers(TokenEstimate.start),
           s"the overflow did not change the estimate: ${estimate.of("fake-model")}"
         )
       }
@@ -392,11 +396,12 @@ class HarnessLaws extends FunSuite:
     // The provider counts each message of a request, but the estimate counted only the instructions and the input
     // texts of the policy signature (the function `requestChars` before the fix). In the live replay, the first
     // request had 40,759 characters of body and 10,448 prompt tokens, and the estimate counted 23,598 characters: its
-    // ratio was 2.26, and not about 3.9. The fake model counts one prompt token for each 4 characters of the messages
-    // of its request, with and with no stream (CLI_SCREEN.md, 13), so the ratio after one turn must be 4.
+    // ratio was 2.26, and not about 3.9. The fake model counts one prompt token for each 3 characters of the messages
+    // of its request, with and with no stream (CLI_SCREEN.md, 13). So the ratio after one turn must be 3. The start
+    // value is 4 since 2026-12-10, so a measure that records nothing does not give 3.
     Vector(false, true).foreach { streams =>
       RuntimeEnvironment.resetForTests()
-      val model    = CountingLm(policy("FAKE-DONE", None), charsPerToken = 4L)
+      val model    = CountingLm(policy("FAKE-DONE", None), charsPerToken = 3L)
       val estimate = SessionEstimate(EstimateStore.none)
       withTail(model, estimate, shortTurns, drafts = Option.when(streams)(Drafts())) { (result, _, _) =>
         assert(result.isRight, result.toString)
@@ -404,10 +409,10 @@ class HarnessLaws extends FunSuite:
         // The commit that ends a turn pins the estimate (`WorkRuntime`).
         val recorded = estimate.of("fake-model")
         estimate.pin()
-        val ratio = estimate.of("fake-model").ratio
+        val ratio = estimate.of("fake-model").ratioChars
         assert(
-          math.abs(ratio - 4.0) < 0.05,
-          s"the ratio after one turn is $ratio, and not about 4 (stream: $streams, before the pin: $recorded)"
+          math.abs(ratio - 3.0) < 0.05,
+          s"the ratio after one turn is $ratio, and not about 3 (stream: $streams, before the pin: $recorded)"
         )
       }
     }
@@ -421,24 +426,56 @@ class HarnessLaws extends FunSuite:
   private def overflows(log: Vector[Logged]): Vector[OverflowFacts] =
     log.collect { case Logged(_, _, Entry.Overflowed(facts)) => facts }
 
-  /** The facts of the overflow `counted`, after which the estimate has its window, with the result `result`. */
-  private def countedFacts(result: OverflowResult): OverflowFacts =
-    OverflowFacts(
-      "fake-model",
-      Some(OverflowCounts(90_000L, 95_000L)),
-      OverflowLesson.ContextWindow(90_000L),
-      result,
-      counted
-    )
+  // The decision of 2026-12-10 (finding F4 of phase A): the laws below read the lesson, and the lesson has the ratio of
+  // the refused request. So their counts agree with their requests. The fake provider counts one token for each 4
+  // characters of a request (`agreeing`). The live requests of 2026-12-09 had about 3.9.
+
+  /** The refusal of a provider with the window `window` for the request with the text `text`: one token for each 4
+    * characters. The text has a new line between two messages, so the ratio of the lesson is about 4.
+    */
+  private def agreeing(window: Long)(text: String): String = CountingLm.refusal(window, text.length / 4L)
+
+  /** The request `i` of `model`, from 0. */
+  private def requestOf(model: RequestLm, i: Int): dspy4s.lm.contracts.LmRequest =
+    model.requests.asScala.toVector.lift(i).getOrElse(fail(s"the model got no request $i"))
+
+  /** The refusal `agreeing(window)` of the request `i` of `model`. */
+  private def refusalOf(model: RequestLm, i: Int, window: Long): String =
+    agreeing(window)(StreamLm.textOf(requestOf(model, i)))
+
+  /** The lesson of the refusal `agreeing(window)` of the request `i` of `model`, after which the tail uses the window
+    * `uses`: the counts of the error, the characters of the request and its ratio, in the bounds of the estimate.
+    */
+  private def lessonOf(model: RequestLm, i: Int, window: Long, uses: Long): OverflowLesson =
+    val counts = OverflowCounts(window, StreamLm.textOf(requestOf(model, i)).length / 4L)
+    val chars  = CountingLm.chars(requestOf(model, i))
+    val ratio  = (chars.toDouble / counts.requested).max(TokenEstimate.Min).min(TokenEstimate.Max)
+    OverflowLesson.WindowAndRatio(counts, chars, uses, ratio)
+
+  /** The facts of the refusal `agreeing(window)` of the request `i` of `model`, with the result `result`. */
+  private def factsOf(model: RequestLm, i: Int, window: Long, uses: Long, result: OverflowResult): OverflowFacts =
+    OverflowFacts("fake-model", lessonOf(model, i, window, uses), result, refusalOf(model, i, window))
+
+  /** The window of the refusal of `longTurns`. At 4 characters for each token, its tail has no room for one of them,
+    * and the request of `longTurns` has more tokens.
+    */
+  private def longWindow: Long = 40_000L
+
+  /** A value with a measured ratio of 4 and a window of `window` tokens. The tail of a window of fewer tokens than
+    * `HarnessLimits.ReplyTokens` has no room, so an overflow with a smaller window does not change the request.
+    */
+  private def atFloor(window: Long): TokenEstimate =
+    TokenEstimate.stored(TokenRatio.Measured(4.0), Some(window), 1.0).fold(e => fail(e), identity)
 
   test("Harness: an overflow with a smaller call again writes an Overflowed with the learned window and CalledAgain") {
     val model = RequestLm(
-      text => if text.contains("FAKE-TURN-0:") then Left(counted) else Right(policy("FAKE-DONE", None)),
+      text =>
+        if text.contains("FAKE-TURN-0:") then Left(agreeing(longWindow)(text)) else Right(policy("FAKE-DONE", None)),
       failure = message => ContextWindowExceededError(message)
     )
     withTail(model, SessionEstimate(EstimateStore.none), longTurns, readingWindow) { (result, _, log) =>
       assert(result.isRight, result.toString)
-      assertEquals(overflows(log), Vector(countedFacts(OverflowResult.CalledAgain)))
+      assertEquals(overflows(log), Vector(factsOf(model, 0, longWindow, longWindow, OverflowResult.CalledAgain)))
       // The entry comes in the step, after the read of the refused request and before the read of the call again.
       val kinds = log.map(_.entry).dropWhile(_ != Entry.StepStarted(0)).collect {
         case Entry.DerivedRead(_, _, _) => "read"
@@ -452,58 +489,52 @@ class HarnessLaws extends FunSuite:
     "Harness: an overflow with no smaller request writes an Overflowed with what the estimate learned and NotSmaller"
   ) {
     // The error of the failed turn already tells the refusal. The entry also tells what the estimate learned, which
-    // the next turns use.
-    Vector(
-      (counted, Some(OverflowCounts(90_000L, 95_000L)), OverflowLesson.ContextWindow(90_000L)),
-      ("OpenAI HTTP 400: the request is too long for the context window", None, OverflowLesson.Part(0.5))
-    ).foreach { (text, counts, learned) =>
-      RuntimeEnvironment.resetForTests()
-      val refused = RequestLm(_ => Left(text), failure = message => ContextWindowExceededError(message))
-      withTail(refused, SessionEstimate(EstimateStore.none), shortTurns) { (result, _, log) =>
-        assert(failedWith(result, HarnessEffects.NotSmaller), result.toString)
-        assertEquals(
-          overflows(log),
-          Vector(OverflowFacts("fake-model", counts, learned, OverflowResult.NotSmaller, text))
-        )
-      }
+    // the next turns use. With counts that agree with the request, the tail of the window of the error has no room for
+    // the ended turns. So the request is the same only when the tail had no room before the error too (`atFloor`).
+    val counts =
+      RequestLm(text => Left(agreeing(1_000L)(text)), failure = message => ContextWindowExceededError(message))
+    withTail(counts, SessionEstimate(OneValue(Some(atFloor(1_000L)))), shortTurns) { (result, _, log) =>
+      assert(failedWith(result, HarnessEffects.NotSmaller), result.toString)
+      assertEquals(overflows(log), Vector(factsOf(counts, 0, 1_000L, 1_000L, OverflowResult.NotSmaller)))
+    }
+    RuntimeEnvironment.resetForTests()
+    val text    = "OpenAI HTTP 400: the request is too long for the context window"
+    val refused = RequestLm(_ => Left(text), failure = message => ContextWindowExceededError(message))
+    withTail(refused, SessionEstimate(EstimateStore.none), shortTurns) { (result, _, log) =>
+      assert(failedWith(result, HarnessEffects.NotSmaller), result.toString)
+      assertEquals(
+        overflows(log),
+        Vector(OverflowFacts("fake-model", OverflowLesson.Part(0.5), OverflowResult.NotSmaller, text))
+      )
     }
   }
 
   test("Harness: an overflow of the call again writes a second Overflowed with the new window and RefusedAgain") {
-    val second = "This model's maximum context length is 80000 tokens. However, you requested 85000 tokens."
-    val twice  = RequestLm(
-      text => Left(if text.contains("FAKE-TURN-0:") then counted else second),
+    // The call again has fewer turns, and a window of 2,000 tokens refuses it too.
+    val twice = RequestLm(
+      text => Left(agreeing(if text.contains("FAKE-TURN-0:") then longWindow else 2_000L)(text)),
       failure = message => ContextWindowExceededError(message)
     )
     withTail(twice, SessionEstimate(EstimateStore.none), longTurns) { (result, _, log) =>
-      assertEquals(result, Left(second))
+      assertEquals(result, Left(refusalOf(twice, 1, 2_000L)))
       assertEquals(
         overflows(log),
         Vector(
-          countedFacts(OverflowResult.CalledAgain),
-          OverflowFacts(
-            "fake-model",
-            Some(OverflowCounts(80_000L, 85_000L)),
-            OverflowLesson.ContextWindow(80_000L),
-            OverflowResult.RefusedAgain,
-            second
-          )
+          factsOf(twice, 0, longWindow, longWindow, OverflowResult.CalledAgain),
+          factsOf(twice, 1, 2_000L, 2_000L, OverflowResult.RefusedAgain)
         )
       )
     }
   }
 
   test("Harness: the learned window of an Overflowed is the window of the estimate, the smaller of the two") {
-    // The estimate already knows a window of 80,000 tokens, and the error gives 90,000. The tail keeps the smaller
-    // window, so the entry gives 80,000: what the tail uses now. The tail does not change, so no call again goes out.
-    val known   = TokenEstimate.stored(3.0, Some(80_000L), 1.0).fold(e => fail(e), identity)
-    val refused = RequestLm(_ => Left(counted), failure = message => ContextWindowExceededError(message))
-    withTail(refused, SessionEstimate(OneValue(Some(known))), shortTurns) { (result, _, log) =>
+    // The estimate already knows a window of 1,000 tokens, and the error gives 2,000. The tail keeps the smaller
+    // window, so the entry gives 1,000: what the tail uses now. The tail does not change, so no call again goes out.
+    val refused =
+      RequestLm(text => Left(agreeing(2_000L)(text)), failure = message => ContextWindowExceededError(message))
+    withTail(refused, SessionEstimate(OneValue(Some(atFloor(1_000L)))), shortTurns) { (result, _, log) =>
       assert(failedWith(result, HarnessEffects.NotSmaller), result.toString)
-      assertEquals(
-        overflows(log),
-        Vector(countedFacts(OverflowResult.NotSmaller).copy(learned = OverflowLesson.ContextWindow(80_000L)))
-      )
+      assertEquals(overflows(log), Vector(factsOf(refused, 0, 2_000L, 1_000L, OverflowResult.NotSmaller)))
     }
   }
 
@@ -523,11 +554,12 @@ class HarnessLaws extends FunSuite:
           if updates.incrementAndGet() == 1 then Right(()) else Left(RuntimeError("update", "FAKE-UPDATE-ERROR"))
         def project(journal: Vector[Logged], d: Unit, budget: Int): Projection =
           inner.project(journal, inner.empty, budget)
-    val refused = RequestLm(_ => Left(counted), failure = message => ContextWindowExceededError(message))
+    val refused =
+      RequestLm(text => Left(agreeing(longWindow)(text)), failure = message => ContextWindowExceededError(message))
     withTail(refused, SessionEstimate(EstimateStore.none), longTurns, failing) { (result, budget, log) =>
       assert(failedWith(result, "FAKE-UPDATE-ERROR"), result.toString)
       assertEquals((refused.requests.size, budget.spent), (1, 1))
-      assertEquals(overflows(log), Vector(countedFacts(OverflowResult.NoRequest)))
+      assertEquals(overflows(log), Vector(factsOf(refused, 0, longWindow, longWindow, OverflowResult.NoRequest)))
     }
   }
 
@@ -554,6 +586,67 @@ class HarnessLaws extends FunSuite:
       assert(errors.head.startsWith(text.take(190)), errors.head)
       assert(errors.head.endsWith(" [cut]"), errors.head)
       assert(!errors.head.contains(secret.take(4)), errors.head)
+    }
+  }
+
+  // The decision of 2026-12-10, "Start at 4, learn ratio" (CODE_HARNESS_CONTEXT.md, 8.1, rule 8). The counts of an
+  // overflow error give the tokens of the refused request, and the measure of the call can know its characters. So
+  // the refused request gives its real ratio. Before, the estimate learned only the window of the counts. A known
+  // window can come with a ratio that is too high, for example when a turn reads JSON or CJK text after English text.
+  // Then the window did not change, the call again was not smaller, and the step ended with NotSmaller.
+
+  /** The window of the model of `ratioCase`, in tokens. */
+  private def ratioWindow: Long = 100_000L
+
+  /** 60 turns of 4,500 characters. At the ratio 4, they fill the tail of a window of `ratioWindow` tokens, and the
+    * request has more than 2 times `ratioWindow` characters. At the ratio 2, the tail keeps about 15 of them.
+    */
+  private def manyTurns: Vector[String] = (0 until 60).toVector.map(i => s"FAKE-TURN-$i: " + ("x" * 4_500))
+
+  /** `body` after one policy call of a model that counts 2 characters as one token and refuses a request of more than
+    * `ratioWindow` tokens. The estimate of the model has the ratio 4 (`TokenEstimate.Max`) and the window
+    * `ratioWindow`, as after an earlier overflow. So the counts of the error give no smaller window, and only the ratio
+    * of the refused request can make the call again smaller.
+    */
+  private def ratioCase[A](
+      body: (CountingLm, SessionEstimate, Either[String | UnparsedReply, PolicyReply], Budget, Vector[Logged]) => A
+  ): A =
+    val known =
+      TokenEstimate.stored(TokenRatio.Measured(TokenEstimate.Max), Some(ratioWindow), 1.0).fold(e => fail(e), identity)
+    val estimate = SessionEstimate(OneValue(Some(known)))
+    val model    = CountingLm(policy("FAKE-DONE", None), charsPerToken = 2L, window = Some(ratioWindow))
+    withTail(model, estimate, manyTurns)((result, budget, log) => body(model, estimate, result, budget, log))
+
+  test("Harness: an overflow with counts teaches the ratio of the refused request, so the call again is smaller") {
+    ratioCase { (model, estimate, result, budget, log) =>
+      assert(result.isRight, s"the step ended with $result")
+      val sent = model.sent.asScala.toVector
+      assertEquals(sent.size, 2, s"the requests had $sent characters")
+      assert(sent(1) < sent(0), s"the call again sent ${sent(1)} of ${sent(0)} characters")
+      assertEquals(budget.spent, 2)
+      assertEquals(overflows(log).map(_.result), Vector(OverflowResult.CalledAgain))
+      // The commit that ends a turn pins the estimate (`WorkRuntime`). The record of the call again is about 2 too.
+      val after = estimate.of("fake-model")
+      assert(math.abs(after.ratioChars - 2.0) < 0.05, s"the ratio after the overflow and the call again: $after")
+      estimate.pin()
+      val pinned = estimate.of("fake-model")
+      assert(math.abs(pinned.ratioChars - 2.0) < 0.05, s"the ratio after the pin: $pinned")
+    }
+  }
+
+  test("Harness: the Overflowed of an overflow with counts holds the ratio lesson of the refused request") {
+    ratioCase { (model, _, _, _, log) =>
+      val refused   = model.sent.asScala.headOption.getOrElse(fail("the model got no request"))
+      val requested = refused / 2
+      overflows(log) match
+        case Vector(facts) =>
+          facts.learned match
+            case OverflowLesson.WindowAndRatio(counts, chars, window, ratio) =>
+              assertEquals((counts, chars, window), (OverflowCounts(ratioWindow, requested), refused, ratioWindow))
+              assert(math.abs(ratio - refused.toDouble / requested) < 1e-9, s"the ratio $ratio")
+            case other => fail(s"the lesson has no ratio: $other")
+          assertEquals(facts.result, OverflowResult.CalledAgain)
+        case other => fail(s"the entries of the overflow: $other")
     }
   }
 

@@ -2060,3 +2060,26 @@ name = "Mutant: (overflow) the error text in the card of an Overflowed is not es
 file = "EntryViews.scala"
 old = "escape(o.error)"
 new = "o.error"
+
+# ── The ratio lesson of an Overflowed (the decision of 2026-12-10) ──
+
+[[mutant]]
+name = "Mutant: (ratio) the card of an Overflowed has no size of the refused request"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "\"refused request\" -> refusedWords(o.learned),"
+new = "\"refused request\" -> refusedWords(o.learned).take(0),"
+
+[[mutant]]
+name = "Mutant: (ratio) the card gives no requested tokens of the refused request"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "s\"${grouped(chars)} characters for ${grouped(counts.requested)} requested tokens\""
+new = "s\"${grouped(chars)} characters for ${grouped(counts.window)} requested tokens\""
+
+[[mutant]]
+name = "Mutant: (ratio) the words of a ratio lesson take a locale with a decimal comma"
+[[mutant.edit]]
+file = "../../../../../../../harness-kernel/src/main/scala/dspy4s/harness/kernel/Entry.scala"
+old = "\"%.2f\".formatLocal(Locale.ROOT, lesson.ratio)"
+new = "\"%.2f\".formatLocal(Locale.GERMANY, lesson.ratio)"

@@ -1115,3 +1115,19 @@ name = "Mutant: (overflow) an overflow that ended the step is a note"
 file = "Screen.scala"
 old = "case OverflowResult.NotSmaller | OverflowResult.RefusedAgain | OverflowResult.NoRequest => (g.warn, Tone.Warn)"
 new = "case OverflowResult.NotSmaller | OverflowResult.RefusedAgain | OverflowResult.NoRequest => (g.arrow, Tone.Dim)"
+
+# ── The ratio lesson of an Overflowed (the decision of 2026-12-10) ──
+
+[[mutant]]
+name = "Mutant: (ratio) the line of a ratio lesson has no ratio"
+[[mutant.edit]]
+file = "../../../../../../../harness-kernel/src/main/scala/dspy4s/harness/kernel/Entry.scala"
+old = "val ratio = \"%.2f\".formatLocal(Locale.ROOT, lesson.ratio)"
+new = "val ratio = \"%.2f\".formatLocal(Locale.ROOT, lesson.ratio).take(0)"
+
+[[mutant]]
+name = "Mutant: (ratio) the line of a lesson gives the counts of the error in place of the window that the tail uses"
+[[mutant.edit]]
+file = "../../../../../../../harness-kernel/src/main/scala/dspy4s/harness/kernel/Entry.scala"
+old = "case ContextWindow(_, tokens) => s\"${OverflowLesson.windowWords(tokens)}.\""
+new = "case ContextWindow(counts, _) => s\"${OverflowLesson.windowWords(counts.window)}.\""

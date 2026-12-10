@@ -600,11 +600,14 @@ Entries view use the whole width of the window (2026-11-28), and the chat view k
 policy call in its step (`Overflowed`, CODE_HARNESS_CONTEXT.md, 8.1, rule 8). The views show it as a part of the step:
 
 - The trajectory shows a `NOTE` row with the title `Overflow` and the words of the entry (`OverflowFacts.words`): the
-  refusal with the counts of the error, what the tail of the model uses now, and what the step did. The row is a part
+  refusal with the counts of the error, what the tail of the model uses now, and what the step did. Since 2026-12-10
+  the words also give the ratio that the refused request taught (`OverflowLesson.WindowAndRatio`). The row is a part
   of the step of the refused call.
-- In the Entries view, the line of an `Overflowed` gives its words, and its card gives the words, the model, the
-  counts, what the estimate learned, the result of the step, and the start of the text of the error. Its depth is the
-  depth of a part of a step.
+- In the Entries view, the line of an `Overflowed` gives its words. Its card gives the words, the model, the counts
+  and what the estimate learned. It also gives the size of the refused request, the result of the step and the start
+  of the text of the error. The size is the characters of the refused request for its requested tokens. A lesson with no
+  ratio says why: the measure of the call did not see the request, or the error has no counts. Its depth is the depth
+  of a part of a step.
 - The chat view leaves it out, as it leaves out the other entries of a turn.
 
 An `HTTP` row has the time, the tokens in and out, the cached part of the prompt, and the tokens per second of the

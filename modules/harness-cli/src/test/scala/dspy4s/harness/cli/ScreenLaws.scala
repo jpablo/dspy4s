@@ -347,28 +347,37 @@ class ScreenLaws extends munit.FunSuite:
     val cases = Vector(
       OverflowFacts(
         model,
-        Some(OverflowCounts(131_072L, 140_000L)),
-        OverflowLesson.ContextWindow(131_072L),
+        OverflowLesson.ContextWindow(OverflowCounts(131_072L, 140_000L), 131_072L),
         OverflowResult.CalledAgain,
         error
       ) ->
         (s"$head: the request had 140,000 tokens, and the window has 131,072. The tail of this model now uses a " +
           "window of at most 131,072 tokens. The step sent a smaller request."),
-      OverflowFacts(model, None, OverflowLesson.Part(0.5), OverflowResult.NotSmaller, error) ->
+      OverflowFacts(model, OverflowLesson.Part(0.5), OverflowResult.NotSmaller, error) ->
         (s"$head, with no counts in the error. The tail of this model now takes 50% of its tokens. The request did " +
           "not get smaller, so the step ended with the error."),
+      // The estimate knew a smaller window before this error, so the tail keeps it, and the line gives it.
       OverflowFacts(
         model,
-        Some(OverflowCounts(65_536L, 70_000L)),
-        OverflowLesson.ContextWindow(65_536L),
+        OverflowLesson.ContextWindow(OverflowCounts(65_536L, 70_000L), 40_000L),
         OverflowResult.RefusedAgain,
         error
       ) ->
         (s"$head: the request had 70,000 tokens, and the window has 65,536. The tail of this model now uses a " +
-          "window of at most 65,536 tokens. The smaller request got this error too, so the step ended with it."),
-      OverflowFacts(model, None, OverflowLesson.Part(0.25), OverflowResult.NoRequest, error) ->
+          "window of at most 40,000 tokens. The smaller request got this error too, so the step ended with it."),
+      OverflowFacts(model, OverflowLesson.Part(0.25), OverflowResult.NoRequest, error) ->
         (s"$head, with no counts in the error. The tail of this model now takes 25% of its tokens. The step could " +
-          "not make a new request, so it ended with the error of that request.")
+          "not make a new request, so it ended with the error of that request."),
+      // The decision of 2026-12-10: the counts and the characters of the refused request give its ratio.
+      OverflowFacts(
+        model,
+        OverflowLesson.WindowAndRatio(OverflowCounts(131_072L, 140_000L), 280_350L, 131_072L, 280_350.0 / 140_000),
+        OverflowResult.CalledAgain,
+        error
+      ) ->
+        (s"$head: the request had 140,000 tokens, and the window has 131,072. The tail of this model now uses a " +
+          "window of at most 131,072 tokens, and 2.00 characters for each token: the refused request had 280,350 " +
+          "characters. The step sent a smaller request.")
     )
     cases.foreach { (facts, words) =>
       val log = Vector(at(1, 0, Entry.TurnStarted), at(2, 0, Entry.StepStarted(0)), at(3, 0, Entry.Overflowed(facts)))

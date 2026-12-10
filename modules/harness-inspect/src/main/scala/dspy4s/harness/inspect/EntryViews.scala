@@ -2,7 +2,7 @@ package dspy4s.harness.inspect
 
 import dspy4s.harness.host.{SessionFile, jobName, jobStatusOf, jobStatusWords}
 import dspy4s.harness.kernel.{DerivationName, EffectResult, Entry, Logged, PromptField, SessionId, Source, Taint}
-import dspy4s.harness.kernel.{EffectId, ModelChoice, grouped, limitLines, modeWords, sandboxLines}
+import dspy4s.harness.kernel.{EffectId, ModelChoice, OverflowLesson, grouped, limitLines, modeWords, sandboxLines}
 import zio.blocks.schema.json.Json
 
 import Html.escape
@@ -133,16 +133,27 @@ object EntryViews:
       case Entry.Unparsed(error, start) => paragraph(s"$UnparsedWords, so no cell ran.") +
           s"""<p class="error">${escape(error)}</p>""" + (if start.isEmpty then "" else s"<pre>${escape(start)}</pre>")
       // The record of an overflow error of a policy call (CODE_HARNESS_CONTEXT.md, 8.1, rule 8): its words, its facts,
-      // and the start of the text of the error, which is the only proof for an error with no counts.
+      // and the start of the text of the error, which is the only proof for an error with no counts. The fact "refused
+      // request" gives the size of the refused request when the measure of the call saw it (the decision of
+      // 2026-12-10).
       case Entry.Overflowed(o) => paragraph(o.words) +
           facts(
             "model"  -> o.model,
             "counts" -> o.counts.fold("none in the error") { c =>
               s"the request had ${grouped(c.requested)} tokens, and the window has ${grouped(c.window)}"
             },
-            "learned" -> o.learned.words,
-            "result"  -> o.result.words
+            "refused request" -> refusedWords(o.learned),
+            "learned"         -> o.learned.words,
+            "result"          -> o.result.words
           ) + s"""<p class="error">${escape(o.error)}</p>"""
+
+  /** The size of the refused request of an overflow, as the lesson `learned` has it. */
+  private def refusedWords(learned: OverflowLesson): String =
+    learned match
+      case OverflowLesson.WindowAndRatio(counts, chars, _, _) =>
+        s"${grouped(chars)} characters for ${grouped(counts.requested)} requested tokens"
+      case OverflowLesson.ContextWindow(_, _) => "the measure of the call did not see it"
+      case OverflowLesson.Part(_)             => "the error has no counts, so the ratio is not known"
 
   /** The words of a reply that did not parse (docs/code-harness/CODE_HARNESS_DESIGN.md, 9). The card, the line, the
     * MODEL row and the list of the steps use them.

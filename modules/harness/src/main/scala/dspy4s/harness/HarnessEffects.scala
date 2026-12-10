@@ -210,7 +210,9 @@ final class HarnessEffects[T](
 
   /** The end of a step whose request `sent` got the overflow error `overflow` (CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
     * With `OverflowRule.NoRetry`, the error ends the step at once. With `OverflowRule.Learn`, the estimate of the model
-    * of the call learns from the error, and the derived data gets an update with the smaller tail. The step then calls
+    * of the call learns from the error (`TokenEstimate.learn`). It learns the window of the counts, and the ratio of
+    * the refused request when the measure saw it (the decision of 2026-12-10). So a known window with a ratio that is
+    * too high still gives a smaller tail. The derived data gets an update with the smaller tail. The step then calls
     * again one time, but only with the proof that the new projection has fewer characters than the projection of `sent`
     * (`Smaller`). Else the error ends the step with no second call, because the same request would get the same error
     * (the review of 2026-12-09, finding 5). Each error with no call again says so. The error comes before the cell of
@@ -271,7 +273,7 @@ final class HarnessEffects[T](
       result  : OverflowResult
   ): Unit =
     val error = HarnessEffects.start(overflow.message, recorder.maskOutput)
-    val facts = OverflowFacts(model.fullName, overflow.counts, learned, result, error)
+    val facts = OverflowFacts(model.fullName, learned, result, error)
     journal.state.asPolicy.flatMap(t => Running.of(t)).foreach(policy =>
       journal.commit(policy.note(Entry.Overflowed(facts))): Unit
     )
@@ -279,8 +281,10 @@ final class HarnessEffects[T](
   /** The call of `policy` with `input` and the options of `model`. A reply that did not parse is the result of its
     * step, so the call gives it in the place of an error, and a stop that cuts the call still gives the error of the
     * runner (9). The call decides from the typed error of the LM layer if it is an overflow (`Overflow.of`), before the
-    * error becomes a text (the review of 2026-12-09, finding 6). With `OverflowRule.Learn`, the size of the request of
-    * the last model call with a usage goes to the estimate of `model` (`RequestMeasure`).
+    * error becomes a text (the review of 2026-12-09, finding 6). The overflow gets the characters of the refused
+    * request from the measure of the call (`RequestMeasure.sent`, the decision of 2026-12-10). With
+    * `OverflowRule.Learn`, the size of the request of the last model call with a usage goes to the estimate of `model`
+    * (`RequestMeasure`).
     */
   private def ask(
       input     : PolicyInput[T],
@@ -295,8 +299,9 @@ final class HarnessEffects[T](
     val call               = () =>
       UsageScope.track(tokens)(policy(input, options)(using context)) match
         case Left(error: ParseError) => Right(Left(HarnessEffects.unparsed(error, recorder.maskOutput)))
-        case Left(error)             => Overflow.of(error).map(overflow => Right(Left(overflow))).getOrElse(Left(error.message))
-        case Right(step)             => Right(Right(step))
+        case Left(error)             =>
+          Overflow.of(error, measure.sent).map(overflow => Right(Left(overflow))).getOrElse(Left(error.message))
+        case Right(step) => Right(Right(step))
     try
       spendOne().flatMap(_ => runner.run(call)).flatMap {
         case Left(refused) => Left(refused)
@@ -420,7 +425,8 @@ enum OverflowRule:
 
   /** The error ends the step at once, with no second call. The strategy of the session reads no estimate, so a call
     * again would send the same request. A program call and a child of `rlm` have this rule: the plain window has no
-    * tail.
+    * tail. Such a session cannot repair a ratio that is too high. So a tail that a caller gives it with no estimate
+    * counts `HarnessLimits.CharsPerToken` (3). That is fewer than the start of a work session (`TokenEstimate.Start`).
     */
   case NoRetry
 

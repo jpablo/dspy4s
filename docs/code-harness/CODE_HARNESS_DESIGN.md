@@ -2054,11 +2054,11 @@ nearly full. This harness made a line of each message at once.
    | Part | Default |
    |---|---|
    | The tokens of a request: `contextTokens`, or the window minus 16,384 tokens for a reply, if that is less | 100,000 |
-   | The characters of these tokens, at 3 characters for each token | 300,000 |
+   | The characters of these tokens, at 4 characters for each token, the start of a work session | 400,000 |
    | Minus the open turn (`budget`) | 40,000 |
    | Minus the room of the field memory of the memory tree (`MemoryTree.room(viewChars)`) | 100,117 |
    | Minus the fixed parts: the instructions, the task with its project files, the API reference | 54,000 |
-   | The limit of the tail | 105,883 |
+   | The limit of the tail | 205,883 |
 
    The harness counts characters, as before. The recorded summary requests of 2026-12 had 3.1 to 3.8 characters for each
    prompt token, so 3 keeps a request below its limit of tokens. Since 2026-12-08 a work session uses the value of its
@@ -2070,9 +2070,12 @@ nearly full. This harness made a line of each message at once.
    `estimate` of the session file keeps it (`FileEstimates`), so a reopen gets the tail of the activation before, and
    the window or the part of an overflow error stays after the next pin (CODE_HARNESS_CONTEXT.md, 8.1, rules 1 and 8).
    Only a work session reads the estimate (`OverflowRule.Learn`). A program call and a child use the window with no
-   tail, so an overflow gives the error at once (`OverflowRule.NoRetry`). The room of the field memory comes from the
-   strategy: `PrefixSummary.room(summaryChars)` for the prefix summary, and none for the window. A model with a window
-   of 81,089 tokens or less gets no tail. The window comes from the provider files (`ModelResolver.window`): the
+   tail, so an overflow gives the error at once (`OverflowRule.NoRetry`). Since 2026-12-10 a work session starts at 4
+   characters for each token (`TokenEstimate.Start`). An overflow error with counts also teaches the ratio of the
+   refused request. A caller with no estimate keeps 3, the default of `HarnessLimits.tail`. It cannot repair a value
+   that is too high (CODE_HARNESS_CONTEXT.md, 8.1, rules 1 and 8). The room of the field memory comes from the
+   strategy: `PrefixSummary.room(summaryChars)` for the prefix summary, and none for the window. At the start value, a
+   model with a window of 64,913 tokens or less gets no tail (81,089 at 3 characters for each token). The window comes from the provider files (`ModelResolver.window`): the
    `window` of the model entry, else the window of the listed model. A session with limits of its own (the session
    settings of the configuration pages) gets its tail from those limits: a larger budget or a larger view gives a
    smaller tail.

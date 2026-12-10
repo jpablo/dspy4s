@@ -302,8 +302,7 @@ class InspectorLaws extends ScalaCheckSuite:
     // overflow of a policy call, what the estimate learned, and what the step did.
     val facts = OverflowFacts(
       "deepseek/deepseek-chat",
-      Some(OverflowCounts(131_072L, 140_000L)),
-      OverflowLesson.ContextWindow(131_072L),
+      OverflowLesson.ContextWindow(OverflowCounts(131_072L, 140_000L), 131_072L),
       OverflowResult.CalledAgain,
       "FAKE-ERROR: the request <is> too long"
     )
@@ -321,6 +320,34 @@ class InspectorLaws extends ScalaCheckSuite:
     assert(EntryViews.summary(logged.entry).startsWith(Html.escape(words.take(150))), EntryViews.summary(logged.entry))
     val row = SessionFile.Row(7L, true, "", Right(logged))
     assertEquals(Story.words(row), Some(("Overflow", s"${Html.minute(Start)} · $words")))
+  }
+
+  test("Inspect: the card of an Overflowed with a ratio lesson gives the size of the refused request and the ratio") {
+    // The decision of 2026-12-10 (CODE_HARNESS_CONTEXT.md, 8.1, rule 8): the measure of the call saw the refused
+    // request, so the estimate learned its ratio, and the card shows the characters and the requested tokens.
+    val facts = OverflowFacts(
+      "deepseek/deepseek-chat",
+      OverflowLesson.WindowAndRatio(OverflowCounts(131_072L, 140_000L), 280_350L, 131_072L, 280_350.0 / 140_000),
+      OverflowResult.CalledAgain,
+      "FAKE-ERROR: the request is too long"
+    )
+    val words = "The provider refused a request to deepseek/deepseek-chat as too long: the request had 140,000 " +
+      "tokens, and the window has 131,072. The tail of this model now uses a window of at most 131,072 tokens, and " +
+      "2.00 characters for each token: the refused request had 280,350 characters. The step sent a smaller request."
+    val card = EntryViews.card(Logged(7L, Meta(Start, Source.Harness, Taint.Trusted, true), Entry.Overflowed(facts)))
+    assert(card.startsWith(s"<p>${Html.escape(words)}</p>"), card)
+    assert(card.contains("<dt>refused request</dt><dd>280,350 characters for 140,000 requested tokens</dd>"), card)
+    // A lesson with no characters says why the ratio did not change.
+    val windowOnly = facts.copy(learned = OverflowLesson.ContextWindow(OverflowCounts(131_072L, 140_000L), 131_072L))
+    val other      =
+      EntryViews.card(Logged(8L, Meta(Start, Source.Harness, Taint.Trusted, true), Entry.Overflowed(windowOnly)))
+    assert(other.contains("<dt>refused request</dt><dd>the measure of the call did not see it</dd>"), other)
+    // The default locale does not change the numbers of the words: de-DE writes 2,00 for 2.00.
+    val before = java.util.Locale.getDefault
+    try
+      java.util.Locale.setDefault(java.util.Locale.GERMANY)
+      assertEquals(facts.words, words)
+    finally java.util.Locale.setDefault(before)
   }
 
   test("Inspect: the card of an Activated gives the mode, the guard, the limits and the sandbox of the activation") {
@@ -1442,14 +1469,22 @@ object InspectorLaws:
       for e <- text; s <- text yield Entry.Unparsed(e, s),
       for
         m       <- text
-        counts  <- Gen.option(Gen.choose(1L, 1_000_000L).map(w => OverflowCounts(w, w + 1)))
+        counts  <- Gen.choose(1L, 1_000_000L).map(w => OverflowCounts(w, w + 1))
         learned <- Gen.oneOf(
-                     Gen.choose(1L, 1_000_000L).map(OverflowLesson.ContextWindow(_)),
-                     Gen.const(OverflowLesson.Part(0.5))
+                     Gen.const(OverflowLesson.ContextWindow(counts, counts.window)),
+                     Gen.const(OverflowLesson.Part(0.5)),
+                     Gen.choose(1L, 4_000_000L).map(chars =>
+                       OverflowLesson.WindowAndRatio(
+                         counts,
+                         chars,
+                         counts.window,
+                         (chars.toDouble / counts.requested).max(1.0).min(4.0)
+                       )
+                     )
                    )
         result <- Gen.oneOf(OverflowResult.values.toSeq)
         error  <- text
-      yield Entry.Overflowed(OverflowFacts(m, counts, learned, result, error)),
+      yield Entry.Overflowed(OverflowFacts(m, learned, result, error)),
       text.map(t => Entry.Releasing(Vector(ReleaseItem.Keep(t, "fake")))),
       text.map(t => Entry.Released(ReleaseStep(ReleaseItem.Keep(t, "fake"), ReleaseResult.Failed(t)))),
       Gen.oneOf(

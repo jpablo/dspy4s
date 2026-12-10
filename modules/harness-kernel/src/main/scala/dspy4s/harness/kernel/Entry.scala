@@ -5,6 +5,8 @@ import dspy4s.harness.guest.StrategyName
 import zio.blocks.schema.Schema
 import zio.blocks.schema.json.Json
 
+import java.util.Locale
+
 /** The sender of an entry (4.1). */
 enum Source derives Schema, CanEqual:
   case User, Controller, Harness, Policy
@@ -323,17 +325,20 @@ enum Entry derives Schema, CanEqual:
   case Overflowed(facts: OverflowFacts)
 
 /** The facts of an overflow error of a policy call (CODE_HARNESS_CONTEXT.md, 8.1, rule 8): the model of the call
-  * (`ModelChoice.fullName`), the counts of the error when it has them, what the estimate of the tokens learned, what
-  * the step did, and the start of the text of the error. For an error with no counts, that text is the only proof of
-  * the reason that the harness called the error an overflow.
+  * (`ModelChoice.fullName`), what the estimate of the tokens learned, what the step did, and the start of the text of
+  * the error. The counts of the error are a part of the lesson (the decision of 2026-12-10). So an entry has counts
+  * exactly when the error had counts. For an error with no counts, the text is the only proof of the reason that the
+  * harness called the error an overflow.
   */
 final case class OverflowFacts(
     model  : String,
-    counts : Option[OverflowCounts],
     learned: OverflowLesson,
     result : OverflowResult,
     error  : String
 ) derives Schema, CanEqual:
+
+  /** The counts of the error, or none for an error with no counts. */
+  def counts: Option[OverflowCounts] = learned.errorCounts
 
   /** The line of the client and of the story of the inspector: the refusal, what the tail of the model uses now, and
     * what the step did.
@@ -350,20 +355,51 @@ final case class OverflowFacts(
   */
 final case class OverflowCounts(window: Long, requested: Long) derives Schema, CanEqual
 
-/** What the estimate of the tokens of a model learned from an overflow error (CODE_HARNESS_CONTEXT.md, 8.1, rule 8). */
+/** What the estimate of the tokens of a model learned from an overflow error (CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
+  * Each case has each fact that it always has, and no other (the decision of 2026-12-10).
+  */
 enum OverflowLesson derives Schema, CanEqual:
 
-  /** The context window of the model in tokens, from the counts of the error. */
-  case ContextWindow(tokens: Long)
+  /** An error with the counts `counts`, of a request whose characters the harness did not measure: the window of the
+    * estimate after the error, `tokens`. The ratio of the estimate did not change.
+    */
+  case ContextWindow(counts: OverflowCounts, tokens: Long)
 
   /** The part of its tokens that the tail takes, after an error with no counts. */
   case Part(part: Double)
 
-  /** The lesson in words, for example `The tail of this model now takes 50% of its tokens.` */
+  /** An error with the counts `counts`, of a request of `chars` characters: the window of the estimate after the error,
+    * `tokens`, and its ratio, `ratio` characters for each token. The ratio is `chars` divided by the requested tokens
+    * of the counts, in the bounds of the estimate.
+    */
+  case WindowAndRatio(counts: OverflowCounts, chars: Long, tokens: Long, ratio: Double)
+
+  /** The counts of the error, or none for an error with no counts. */
+  def errorCounts: Option[OverflowCounts] =
+    this match
+      case ContextWindow(counts, _)        => Some(counts)
+      case Part(_)                         => None
+      case WindowAndRatio(counts, _, _, _) => Some(counts)
+
+  /** The lesson in words, for example `The tail of this model now takes 50% of its tokens.` A ratio has two decimals,
+    * and the default locale does not change the text.
+    */
   def words: String =
     this match
-      case ContextWindow(tokens) => s"The tail of this model now uses a window of at most ${grouped(tokens)} tokens."
-      case Part(part)            => s"The tail of this model now takes ${math.round(part * 100)}% of its tokens."
+      case ContextWindow(_, tokens) => s"${OverflowLesson.windowWords(tokens)}."
+      case Part(part)               => s"The tail of this model now takes ${math.round(part * 100)}% of its tokens."
+      case lesson: WindowAndRatio   =>
+        val ratio = "%.2f".formatLocal(Locale.ROOT, lesson.ratio)
+        s"${OverflowLesson.windowWords(lesson.tokens)}, and $ratio characters for each token: the refused request had " +
+          s"${grouped(lesson.chars)} characters."
+
+object OverflowLesson:
+
+  /** The words of the window that the tail uses now, for example `The tail of this model now uses a window of at most
+    * 65,536 tokens`.
+    */
+  private def windowWords(tokens: Long): String =
+    s"The tail of this model now uses a window of at most ${grouped(tokens)} tokens"
 
 /** What a step did after an overflow error of its policy call (CODE_HARNESS_CONTEXT.md, 8.1, rule 8). */
 enum OverflowResult derives Schema, CanEqual:

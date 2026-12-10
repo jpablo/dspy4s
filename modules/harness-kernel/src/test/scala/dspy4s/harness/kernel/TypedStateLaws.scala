@@ -188,8 +188,7 @@ class TypedStateLaws extends ScalaCheckSuite:
       Entry.Overflowed(
         OverflowFacts(
           "probe",
-          Some(OverflowCounts(1000L, 2000L)),
-          OverflowLesson.ContextWindow(1000L),
+          OverflowLesson.ContextWindow(OverflowCounts(1000L, 2000L), 1000L),
           OverflowResult.CalledAgain,
           "probe"
         )

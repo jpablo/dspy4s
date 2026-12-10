@@ -1,7 +1,9 @@
 package dspy4s.harness
 
 import dspy4s.adapters.ChatAdapter
-import dspy4s.core.contracts.{DspyError, DynamicValues, LmUsage, RuntimeContext, RuntimeError}
+import dspy4s.core.contracts.{
+  ContextWindowExceededError, DspyError, DynamicValues, LmUsage, RuntimeContext, RuntimeError
+}
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.lm.contracts.{LanguageModel, LmChunk, LmMode, LmOutput, LmRequest, LmResponse, StreamingLanguageModel}
 import dspy4s.signatures.Signature
@@ -130,30 +132,49 @@ object StreamLm:
 /** A model whose usage has one prompt token for each `charsPerToken` characters of the text of the messages of its
   * request, as a provider counts each message of a request (CODE_HARNESS_CONTEXT.md, 8.1, rule 1). Each reply is
   * `reply`. A `call` gives the reply, and a stream gives it in one chunk with the usage. `calls` and `streams` count
-  * them, so a law knows which path a call took.
+  * them, so a law knows which path a call took. `sent` keeps the characters of each request, in order. With `window`,
+  * the model refuses a request of more tokens than the window, as a provider does. The error is a
+  * `ContextWindowExceededError` with the counts of OpenAI (`CountingLm.refusal`).
   */
-final class CountingLm(reply: String, charsPerToken: Long) extends StreamingLanguageModel:
-  override val id: String    = "counting"
-  override val mode: LmMode  = LmMode.Chat
-  val calls: AtomicInteger   = AtomicInteger(0)
-  val streams: AtomicInteger = AtomicInteger(0)
+final class CountingLm(reply: String, charsPerToken: Long, window: Option[Long] = None)
+    extends StreamingLanguageModel:
+  override val id: String               = "counting"
+  override val mode: LmMode             = LmMode.Chat
+  val calls: AtomicInteger              = AtomicInteger(0)
+  val streams: AtomicInteger            = AtomicInteger(0)
+  val sent: ConcurrentLinkedQueue[Long] = ConcurrentLinkedQueue()
+
+  /** The prompt tokens of `request`. */
+  private def tokens(request: LmRequest): Long = CountingLm.chars(request) / charsPerToken
 
   /** The usage of a reply to `request`. */
-  private def usage(request: LmRequest): LmUsage =
-    LmUsage(promptTokens = CountingLm.chars(request) / charsPerToken, completionTokens = 1L)
+  private def usage(request: LmRequest): LmUsage = LmUsage(promptTokens = tokens(request), completionTokens = 1L)
+
+  /** The overflow error of `request`, when it has more tokens than the window. */
+  private def refused(request: LmRequest): Option[DspyError] =
+    sent.add(CountingLm.chars(request)): Unit
+    window.filter(tokens(request) > _).map(w => ContextWindowExceededError(CountingLm.refusal(w, tokens(request))))
 
   override def call(request: LmRequest)(using RuntimeContext): Either[DspyError, LmResponse] =
     calls.incrementAndGet(): Unit
-    Right(LmResponse(outputs = Vector(LmOutput(text = reply)), usage = Some(usage(request))))
+    refused(request).toLeft(LmResponse(outputs = Vector(LmOutput(text = reply)), usage = Some(usage(request))))
 
   override def stream(request: LmRequest)(using RuntimeContext): Iterator[LmChunk] =
     streams.incrementAndGet(): Unit
-    Iterator.single(LmChunk(text = reply, finishReason = Some("stop"), usage = Some(usage(request))))
+    refused(request).fold(
+      Iterator.single(LmChunk(text = reply, finishReason = Some("stop"), usage = Some(usage(request))))
+    )(error => Iterator.single(LmChunk.failure(error)))
 
 object CountingLm:
 
-  /** The characters of the text of each message of `request`. */
+  /** The characters of the text of each message of `request`. The laws count them here, and not with
+    * `RequestSize.chars`, so a fault of the measure does not change the counts of the fake model too.
+    */
   def chars(request: LmRequest): Long = request.messages.flatMap(_.text).map(_.length.toLong).sum
+
+  /** The text of OpenAI for a request of `requested` tokens and a window of `window` tokens. */
+  def refusal(window: Long, requested: Long): String =
+    s"This model's maximum context length is $window tokens. However, you requested $requested tokens."
 
 /** The helpers of the tests that call a model. */
 object Models:

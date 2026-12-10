@@ -1109,36 +1109,36 @@ new = "Option.when(rows.next()) {"
 name = "Mutant: (estimates) a row out of its bounds gives a value"
 [[mutant.edit]]
 file = "FileEstimates.scala"
-old = "TokenEstimate.stored(ratio, known, rows.getDouble(4)).toOption"
-new = "TokenEstimate.stored(ratio.min(TokenEstimate.Max), known, rows.getDouble(4)).toOption"
+old = "FileEstimates.ratioOf(kind, ratio).flatMap(TokenEstimate.stored(_, known, part).toOption)"
+new = "FileEstimates.ratioOf(kind, ratio.map(_.min(TokenEstimate.Max))).flatMap(TokenEstimate.stored(_, known, part).toOption)"
 
 [[mutant]]
 name = "Mutant: (estimates) the row of another session gives a value"
 [[mutant.edit]]
 file = "FileEstimates.scala"
-old = "private val Select = \"select version, ratio, window_tokens, part from estimate where session = ? and model = ?\""
-new = "private val Select = \"select version, ratio, window_tokens, part from estimate where (session = ? or 1 = 1) and model = ?\""
+old = "from estimate where session = ? and model = ?"
+new = "from estimate where (session = ? or 1 = 1) and model = ?"
 
 [[mutant]]
 name = "Mutant: (estimates) the row of another model gives a value"
 [[mutant.edit]]
 file = "FileEstimates.scala"
-old = "private val Select = \"select version, ratio, window_tokens, part from estimate where session = ? and model = ?\""
-new = "private val Select = \"select version, ratio, window_tokens, part from estimate where session = ? and (model = ? or 1 = 1)\""
+old = "from estimate where session = ? and model = ?"
+new = "from estimate where session = ? and (model = ? or 1 = 1)"
 
 [[mutant]]
 name = "Mutant: (estimates) a stored window is lost"
 [[mutant.edit]]
 file = "FileEstimates.scala"
-old = "value.window.fold(insert.setNull(5, Types.INTEGER))(insert.setLong(5, _))"
-new = "insert.setNull(5, Types.INTEGER)"
+old = "value.window.fold(insert.setNull(6, Types.INTEGER))(insert.setLong(6, _))"
+new = "insert.setNull(6, Types.INTEGER)"
 
 [[mutant]]
 name = "Mutant: (estimates) a stored part is lost"
 [[mutant.edit]]
 file = "FileEstimates.scala"
-old = "insert.setDouble(6, value.part)"
-new = "insert.setDouble(6, 1.0)"
+old = "insert.setDouble(7, value.part)"
+new = "insert.setDouble(7, 1.0)"
 
 [[mutant]]
 name = "Mutant: (estimates) a new value does not take the place of the row before"
@@ -1293,7 +1293,7 @@ new = "val of  = SearchOf.Own"
 name = "Mutant: (gap A) the table estimate keeps the version 1 of its rows"
 [[mutant.edit]]
 file = "FileEstimates.scala"
-old = "val Version = 2"
+old = "val Version = 3"
 new = "val Version = 1"
 
 [[mutant]]
@@ -1302,3 +1302,40 @@ name = "Mutant: (gap A) the fixed parts of a request stay at 30,000 characters"
 file = "../../../../../../../harness/src/main/scala/dspy4s/harness/HarnessConfig.scala"
 old = "val FixedChars = 54_000"
 new = "val FixedChars = 30_000"
+
+# ── The kind of the stored ratio (the decision of 2026-12-10, version 3 of the table estimate) ──
+
+[[mutant]]
+name = "Mutant: (start) the table estimate keeps the version 2 of its rows"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "val Version = 3"
+new = "val Version = 2"
+
+[[mutant]]
+name = "Mutant: (start) a stored start value is a measure"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "insert.setString(4, FileEstimates.StartKind)"
+new = "insert.setString(4, FileEstimates.MeasuredKind)"
+
+[[mutant]]
+name = "Mutant: (start) a reopen does not read the kind of a row"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "FileEstimates.ratioOf(kind, ratio)"
+new = "FileEstimates.ratioOf(kind.take(0) + FileEstimates.MeasuredKind, ratio)"
+
+[[mutant]]
+name = "Mutant: (start) a row whose kind and ratio do not agree gives a value"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "      case _                           => None"
+new = "      case (_, value)                  => Some(value.fold(TokenRatio.Start)(TokenRatio.Measured(_)))"
+
+[[mutant]]
+name = "Mutant: (start) the open keeps a table of version 2, with no column kind"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "if columns.nonEmpty && !columns.contains(\"kind\") then"
+new = "if columns.nonEmpty && columns.isEmpty then"

@@ -35,6 +35,11 @@ class WorkLaws extends munit.FunSuite:
 
   private val limits = HarnessLimits(steps = 3)
 
+  /** The characters for each token at the start of a model in a work session, as a whole number (`TokenEstimate.Start`,
+    * the decision of 2026-12-10).
+    */
+  private def startRatio: Int = TokenEstimate.Start.toInt
+
   /** The limits of a session with no tail (7.3, choice 22): each turn that ended is a part of the memory at once, so
     * the builder makes its lines after the turn. The laws of the lines and of the builder use these limits.
     */
@@ -1407,11 +1412,9 @@ class WorkLaws extends munit.FunSuite:
     }
     val again    = RequestLm(text => Right(if isPrefix(text) then prefixReply(text) else policy("FAKE-DONE", None)))
     val room     = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
-    val settings = limits.copy(contextTokens =
-      (limits.budget + room + HarnessLimits.FixedChars + 4_000) / HarnessLimits.CharsPerToken
-    )
-    val tail  = settings.tail(None, room)
-    val place = Place()
+    val settings = limits.copy(contextTokens = (limits.budget + room + HarnessLimits.FixedChars + 4_000) / startRatio)
+    val tail     = settings.tail(None, room, TokenEstimate.Start)
+    val place    = Place()
     try
       withRoot { root =>
         val env    = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
@@ -1451,11 +1454,11 @@ class WorkLaws extends munit.FunSuite:
   }
 
   test("Work: a reopen starts from the estimate of the tokens of the activation before, so it finds its summaries") {
-    // Finding 1 of the review of 2026-12-09. Each activation started its estimate at HarnessLimits.CharsPerToken (3),
-    // and the activation before had pinned about 3.9. So the tail of the reopen had another limit, Tail.starts gave
-    // other moves, and no key of the store matched: the first turn showed "their summary is not ready", and the
-    // builder made the whole chain again. The fake model reports one prompt token for each 8 characters of a policy
-    // request, so the estimate pins at its upper bound, TokenEstimate.Max (4), at the end of turn 1.
+    // Finding 1 of the review of 2026-12-09. Each activation started its estimate at the start value, and the
+    // activation before had pinned about 3.9. So the tail of the reopen had another limit, and Tail.starts gave other
+    // moves. No key of the store matched: the first turn showed "their summary is not ready", and the builder made the
+    // whole chain again. The fake model reports one prompt token for each 3.5 characters of a policy request. So the
+    // estimate pins at about 3.5 at the end of turn 1, below the start value TokenEstimate.Start (4).
     def isPrefix(text: String): Boolean           = text.contains(PrefixSummary.instructions)
     def texts(lm     : RequestLm): Vector[String] = lm.requests.asScala.toVector.map(_.messages.flatMap(_.text).mkString)
     // A model that keeps each summary request with its summary, in the order of the calls.
@@ -1470,18 +1473,26 @@ class WorkLaws extends munit.FunSuite:
         reply,
         usage = text =>
           Option.when(!isPrefix(text))(
-            dspy4s.core.contracts.LmUsage(promptTokens = text.length / 8L, completionTokens = 1)
+            dspy4s.core.contracts.LmUsage(promptTokens = text.length * 2L / 7L, completionTokens = 1)
           )
       )
     val (madeFirst, madeAgain) = (ConcurrentLinkedQueue[(String, String)](), ConcurrentLinkedQueue[(String, String)]())
     val (first, again)         = (model(madeFirst), model(madeAgain))
     val room                   = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
-    // At its upper bound (4), the estimate gives a tail of 28,000 characters. At the start value (3), the tail has no
-    // room, because the rest of a request (HarnessLimits.tail) has more than 3 times 28,000 characters.
-    val settings =
-      limits.copy(contextTokens = (limits.budget + room + HarnessLimits.FixedChars + 28_000) / TokenEstimate.Max.toInt)
-    val start                                                        = settings.tail(None, room)
-    val pinned                                                       = settings.tail(None, room, TokenEstimate.Max)
+    // At 3.5 characters for each token, the estimate gives a tail of 9,000 characters: one and a half long turns. At
+    // the start value (4), the tail has one seventh of the rest of a request more (HarnessLimits.tail). So it holds
+    // more turns.
+    val rest     = limits.budget + room + HarnessLimits.FixedChars
+    val settings = limits.copy(contextTokens = (rest + 9_000) * 2 / 7)
+    val start    = settings.tail(None, room, TokenEstimate.Start)
+    // The tail of the value that the end of turn 1 stores in the session file.
+    def pinned(root: Path): TailLimit =
+      val stored = FileEstimates.open(SessionFile.pathOf(root, id(1)), id(1)).fold(e => fail(e), identity)
+      val value  =
+        try stored.get("fake-model").getOrElse(fail("no stored estimate"))
+        finally stored.close()
+      assert(math.abs(value.charsPerToken - 3.5) < 0.01, s"the stored estimate: $value")
+      settings.tail(None, room, value.charsPerToken)
     def moves(journal: Vector[Logged], tail: TailLimit): Vector[Int] =
       Tail.starts(Window.turnSizes(journal, tail.field), tail).map(_.first).distinct.filter(_ > 0)
     val place = Place()
@@ -1495,9 +1506,9 @@ class WorkLaws extends munit.FunSuite:
             assert(eventually(60)(outcomes(handle).size == n), entries(handle).toString)
           }
           val journal       = handle.read(-1)
-          val (kept, other) = (moves(journal, pinned), moves(journal, start))
-          // The chains of the two values differ from their first move. At the start value the tail has no room, so after a
-          // reopen at that value the turns after the stored chain would wait for new summaries.
+          val (kept, other) = (moves(journal, pinned(root)), moves(journal, start))
+          // The chains of the two values differ from their first move. So after a reopen at the start value, the turns
+          // after the stored chain would wait for new summaries.
           assert(kept.nonEmpty && other.nonEmpty && kept.head != other.head, s"$kept and $other")
           // The builder makes the chain of the pinned value. The request of its last move holds the message of the last
           // turn that left the tail.
@@ -1523,7 +1534,7 @@ class WorkLaws extends munit.FunSuite:
             s"the first policy request after the reopen does not show the stored summary $last. Its memory:\n$memory"
           )
           // The turn after the reopen moves no start of the tail, so no summary call is necessary.
-          assertEquals(moves(handle.read(-1), pinned), chain)
+          assertEquals(moves(handle.read(-1), pinned(root)), chain)
           assertEquals(madeAgain.asScala.toVector.map(_._2), Vector.empty, "the summary calls after the reopen")
         }
       }
@@ -1547,11 +1558,9 @@ class WorkLaws extends munit.FunSuite:
           dspy4s.core.contracts.LmUsage(promptTokens = text.length.toLong, completionTokens = 1)
         )
     )
-    val room     = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
-    val settings = limits.copy(contextTokens =
-      (limits.budget + room + HarnessLimits.FixedChars + 4_000) / HarnessLimits.CharsPerToken
-    )
-    val before                                                       = settings.tail(None, room)
+    val room                                                         = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
+    val settings                                                     = limits.copy(contextTokens = (limits.budget + room + HarnessLimits.FixedChars + 4_000) / startRatio)
+    val before                                                       = settings.tail(None, room, TokenEstimate.Start)
     val after                                                        = settings.tail(None, room, TokenEstimate.Min)
     def moves(journal: Vector[Logged], tail: TailLimit): Vector[Int] =
       Tail.starts(Window.turnSizes(journal, tail.field), tail).map(_.first).distinct.filter(_ > 0)
@@ -1601,11 +1610,9 @@ class WorkLaws extends munit.FunSuite:
           dspy4s.core.contracts.LmUsage(promptTokens = text.length.toLong, completionTokens = 1)
         )
     )
-    val room     = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
-    val settings = limits.copy(contextTokens =
-      (limits.budget + room + HarnessLimits.FixedChars + 4_000) / HarnessLimits.CharsPerToken
-    )
-    val before                                                       = settings.tail(None, room)
+    val room                                                         = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
+    val settings                                                     = limits.copy(contextTokens = (limits.budget + room + HarnessLimits.FixedChars + 4_000) / startRatio)
+    val before                                                       = settings.tail(None, room, TokenEstimate.Start)
     val after                                                        = settings.tail(None, room, TokenEstimate.Min)
     def moves(journal: Vector[Logged], tail: TailLimit): Vector[Int] =
       Tail.starts(Window.turnSizes(journal, tail.field), tail).map(_.first).distinct.filter(_ > 0)
@@ -1657,24 +1664,30 @@ class WorkLaws extends munit.FunSuite:
   test(
     "Work: after an overflow error, the step calls the policy again one time with a smaller tail, and no cell runs"
   ) {
-    // CODE_HARNESS_CONTEXT.md, 8.1, rule 8. The error gives the counts, so the estimate gets at least 1 character for
-    // each token, and the window strategy then has no tail: the turn before shows its short form.
-    val overflow =
-      "This model's maximum context length is 1000 tokens. However, your messages resulted in 90000 tokens."
-    val next    = java.util.concurrent.atomic.AtomicInteger(0)
-    val replies = Vector(
-      Right(policy("look", Some("""println("FAKE-OUT-" + "y" * 3000)"""))),
-      Right(policy("FAKE-ONE", None)),
-      Left(overflow),
-      Right(policy("FAKE-TWO", None))
+    // CODE_HARNESS_CONTEXT.md, 8.1, rule 8. The error gives counts that agree with the request: one token for each 4
+    // characters. So the estimate learns a window of 1,000 tokens and about 4 characters for each token. Then the
+    // window strategy has no tail, and the turn before shows its short form.
+    val head                                              = "This model's maximum context length is 1000 tokens."
+    def overflow(text: String): String                    = s"$head However, your messages resulted in ${text.length / 4} tokens."
+    val next                                              = java.util.concurrent.atomic.AtomicInteger(0)
+    val replies: Vector[String => Either[String, String]] = Vector(
+      _ => Right(policy("look", Some("""println("FAKE-OUT-" + "y" * 3000)"""))),
+      _ => Right(policy("FAKE-ONE", None)),
+      text => Left(overflow(text)),
+      _ => Right(policy("FAKE-TWO", None))
     )
     // The provider gives the overflow as a typed error (CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
     val model = RequestLm(
-      _ => replies.lift(next.getAndIncrement()).getOrElse(Left("the script has no more replies")),
+      text =>
+        replies.lift(next.getAndIncrement()).fold[Either[
+          String,
+          String
+        ]](Left("the script has no more replies"))(_(text)),
       failure = message =>
-        if message == overflow then ContextWindowExceededError(message) else RuntimeError("request", message)
+        if message.startsWith(head) then ContextWindowExceededError(message) else RuntimeError("request", message)
     )
-    // At 3 characters for each token, the 40,000 tokens leave a tail of 26,000 characters (HarnessLimits.tail).
+    // At the start value of 4 characters for each token, the 40,000 tokens leave a tail of 66,000 characters
+    // (HarnessLimits.tail).
     work(model, settings = limits.copy(contextTokens = 40_000), strategy = StrategyName.Window) { (_, handle) =>
       assertEquals(handle.send(message("m1")), Right(()))
       assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
@@ -1764,7 +1777,7 @@ class WorkLaws extends munit.FunSuite:
         assertEquals((model.calls.get, model.streams.get), (0, 1))
         val stored = FileEstimates.open(SessionFile.pathOf(root, id(1)), id(1)).fold(e => fail(e), identity)
         val ratio  =
-          try stored.get("fake-model").map(_.ratio)
+          try stored.get("fake-model").map(_.ratioChars)
           finally stored.close()
         assert(ratio.exists(r => math.abs(r - 4.0) < 0.05), s"the stored ratio after one turn: $ratio")
       }
@@ -1817,30 +1830,59 @@ class WorkLaws extends munit.FunSuite:
     )
   }
 
+  test("Work: the first turn counts 4 characters for each token in a new session, a reopen and after a model change") {
+    // The decision of 2026-12-10, "Start at 4, learn ratio" (CODE_HARNESS_CONTEXT.md, 8.1, rule 1). A model with no
+    // stored value starts at 4 characters for each token. The fake model gives no usage, so no turn stores a value,
+    // and the reopen has no stored value.
+    val model = RequestLm(_ => Right(policy("FAKE-DONE", None)))
+    // The window strategy takes the budget of the open turn and its tail (`Window.withTail`).
+    val start = limits.budget + limits.tail(None, 0, 4.0).chars
+    val other = ModelChoice("fake-other", Map.empty)
+    val place = Place()
+    try withRoot { root =>
+        val env                                              = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        val config                                           = WorkRuntime.config(place.root, "fake-model", limits, strategy = StrategyName.Window)
+        def turn(handle: SessionHandle, n: Int): Option[Int] =
+          assertEquals(handle.send(message(s"m$n", "a fake message")), Right(()))
+          assert(eventually(60)(outcomes(handle).size == n), entries(handle).toString)
+          handle.memoryUse.map(_.budget)
+        withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, limits))) { host =>
+          assertEquals(turn(opened(host, id(1), Some(config)), 1), Some(start), "the first turn of a new session")
+        }
+        withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, limits))) { host =>
+          val handle = opened(host, id(1), None)
+          assertEquals(turn(handle, 2), Some(start), "the first turn after a reopen with no stored value")
+          assert(handle.run(Command.ChangeModel(other)).isRight)
+          assertEquals(turn(handle, 3), Some(start), "the first turn after a model change")
+        }
+      }
+    finally place.close()
+  }
+
   test("Work: each model keeps its own estimate and window, and a reopen reads the stored values of each model") {
     // The review of 2026-12-09, findings 1 and 4. The estimate of the tokens and the window of an overflow error belong
     // to the model of the call, and the session file keeps them. So a ModelChanged gets the values of the new model,
-    // and a reopen gets the values of the activation before. The fake model counts 8 characters as one token, so each
-    // pinned value is TokenEstimate.Max. The first request with FAKE-OVERFLOW gets an overflow error with the counts
-    // of a window of 50,000 tokens.
+    // and a reopen gets the values of the activation before. The fake model counts one token for each character, so
+    // each pinned value is the lower bound TokenEstimate.Min, below the start value. The first request with
+    // FAKE-OVERFLOW gets an overflow error whose counts agree with the request, with a window of 2,000 tokens.
     val overflowed                                  = java.util.concurrent.atomic.AtomicBoolean(false)
     def reply(text: String): Either[String, String] =
       if text.contains("FAKE-OVERFLOW") && overflowed.compareAndSet(false, true) then
-        Left("This model's maximum context length is 50000 tokens. However, you requested 60000 tokens.")
+        Left(CountingLm.refusal(2_000L, text.length.toLong))
       else Right(policy("FAKE-DONE", None))
     def model(): RequestLm =
       RequestLm(
         reply,
-        usage = text => Some(dspy4s.core.contracts.LmUsage(promptTokens = text.length / 8L, completionTokens = 1)),
+        usage = text => Some(dspy4s.core.contracts.LmUsage(promptTokens = text.length.toLong, completionTokens = 1)),
         failure = message => ContextWindowExceededError(message)
       )
     val (first, again) = (model(), model())
     // The window strategy takes the budget of the open turn and its tail (`Window.withTail`).
     def budget(window: Option[Long], charsPerToken: Double): Int =
       limits.budget + limits.tail(window, 0, charsPerToken).chars
-    val start   = budget(None, HarnessLimits.CharsPerToken.toDouble)
-    val pinned  = budget(None, TokenEstimate.Max)
-    val learned = budget(Some(50_000L), TokenEstimate.Max)
+    val start   = budget(None, TokenEstimate.Start)
+    val pinned  = budget(None, TokenEstimate.Min)
+    val learned = budget(Some(2_000L), TokenEstimate.Min)
     assertEquals(Set(start, pinned, learned).size, 3, s"$start, $pinned and $learned")
     val other = ModelChoice("fake-other", Map.empty)
     val place = Place()
@@ -1855,13 +1897,15 @@ class WorkLaws extends munit.FunSuite:
         withHost(root, Models.withModel(first)(WorkRuntime.forWork(env, limits))) { host =>
           val handle = opened(host, id(1), Some(config))
           assertEquals(turn(handle, 1, "a fake message"), Some(start))
-          // The request of turn 2 has the pinned value and gets the error. The short turn 1 fits the tail of the window
-          // of the error too, so the request cannot get smaller: the step makes no call again (finding 5).
+          // The request of turn 2 has the pinned value and gets the error. The window of the error leaves no tail.
+          // But the short turn 1 is the turn before, and the window strategy shows it in each case. So the request
+          // cannot get smaller: the step makes no call again (finding 5).
           assertEquals(turn(handle, 2, "FAKE-OVERFLOW"), Some(pinned))
+          val refused = first.requests.asScala.toVector.lift(1).fold(fail("no request of turn 2"))(StreamLm.textOf)
           assertEquals(
             outcomes(handle).last,
             TurnOutcome.Failed(
-              "This model's maximum context length is 50000 tokens. However, you requested 60000 tokens. " +
+              s"${CountingLm.refusal(2_000L, refused.length.toLong)} " +
                 s"(The harness made no call again: ${HarnessEffects.NotSmaller}.)"
             )
           )
@@ -1946,9 +1990,9 @@ class WorkLaws extends munit.FunSuite:
     val room     = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
     val settings = limits.copy(
       summaryCalls = 0,
-      contextTokens = (limits.budget + room + HarnessLimits.FixedChars + 4_000) / HarnessLimits.CharsPerToken
+      contextTokens = (limits.budget + room + HarnessLimits.FixedChars + 4_000) / startRatio
     )
-    val tail = settings.tail(None, room)
+    val tail = settings.tail(None, room, TokenEstimate.Start)
     work(model, settings = settings, strategy = StrategyName.PrefixSummary) { (_, handle) =>
       (1 to 4).foreach { n =>
         assertEquals(handle.send(message(s"m$n", s"FAKE-LONG-$n " + "y" * 2_500)), Right(()))
@@ -1983,10 +2027,8 @@ class WorkLaws extends munit.FunSuite:
     val model =
       RequestLm(text => if isPrefix(text) then Left("FAKE-SUMMARY-FAILS") else Right(policy("FAKE-DONE", None)))
     val room     = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
-    val settings = limits.copy(contextTokens =
-      (limits.budget + room + HarnessLimits.FixedChars + 4_000) / HarnessLimits.CharsPerToken
-    )
-    val tail = settings.tail(None, room)
+    val settings = limits.copy(contextTokens = (limits.budget + room + HarnessLimits.FixedChars + 4_000) / startRatio)
+    val tail     = settings.tail(None, room, TokenEstimate.Start)
     // True when the model gets no new request for 500 ms.
     def quiet(): Boolean =
       val before = model.requests.size
@@ -2036,7 +2078,8 @@ class WorkLaws extends munit.FunSuite:
       assert(second.indexOf("FAKE-ONE") < second.lastIndexOf("a fake message"), second)
       assertEquals(summaryRequests(model), Vector.empty)
       // The budget of the session has the limit of the tail too.
-      val most = limits.budget + MemoryTree.room(limits.viewChars) + limits.tail(None).chars
+      val most = limits.budget + MemoryTree.room(limits.viewChars) +
+        limits.tail(None, charsPerToken = TokenEstimate.Start).chars
       assertEquals(handle.memoryUse.map(_.budget), Some(most))
     }
   }
@@ -2045,8 +2088,9 @@ class WorkLaws extends munit.FunSuite:
     // The tail has about 2,200 characters. A turn with a long output has about 1,350 characters, so one such turn
     // fits and two do not, and the first turn leaves the tail when the second one ends.
     val rest  = limits.budget + MemoryTree.room(limits.viewChars) + HarnessLimits.FixedChars
-    val small = limits.copy(contextTokens = (rest + 2_200) / HarnessLimits.CharsPerToken)
-    assert(small.tail(None).chars > 2_100 && small.tail(None).chars <= 2_200, small.tail(None).toString)
+    val small = limits.copy(contextTokens = (rest + 2_200) / startRatio)
+    val tail  = small.tail(None, charsPerToken = TokenEstimate.Start)
+    assert(tail.chars > 2_100 && tail.chars <= 2_200, tail.toString)
     // The end mark of an output is in two parts in the code, so only the output holds it.
     def printed(name: String): String = s"""println("FAKE-OUT-$name " + "y" * 1200 + " FAKE-END-" + "$name")"""
     val model                         = sessionModel(
@@ -2540,12 +2584,13 @@ class WorkLaws extends munit.FunSuite:
           assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
           // The window strategy has no field memory, so the most characters of its projection are the budget of the
           // open turn and the tail (`Window.withTail`).
-          val session = limits.copy(contextTokens = 32_000)
-          assertNotEquals(session.tail(None, 0), limits.tail(None, 0))
+          val session         = limits.copy(contextTokens = 32_000)
+          val (start, ofHost) = (session.tail(None, 0, TokenEstimate.Start), limits.tail(None, 0, TokenEstimate.Start))
+          assertNotEquals(start, ofHost)
           assertEquals(
             handle.memoryUse.map(_.budget),
-            Some(session.budget + session.tail(None, 0).chars),
-            s"the tail of the host has ${limits.tail(None, 0).chars} characters"
+            Some(session.budget + start.chars),
+            s"the tail of the host has ${ofHost.chars} characters"
           )
         }
       }

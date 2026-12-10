@@ -108,8 +108,7 @@ class DecideLaws extends ScalaCheckSuite:
     val overflowed = Entry.Overflowed(
       OverflowFacts(
         "fake-provider/fake-model",
-        Some(OverflowCounts(90_000L, 95_000L)),
-        OverflowLesson.ContextWindow(90_000L),
+        OverflowLesson.ContextWindow(OverflowCounts(90_000L, 95_000L), 90_000L),
         OverflowResult.CalledAgain,
         "FAKE-OVERFLOW: the request is too long"
       )

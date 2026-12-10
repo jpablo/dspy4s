@@ -46,8 +46,7 @@ class WindowLaws extends ScalaCheckSuite:
     // person and for the inspector, and the model does not see it.
     val facts = OverflowFacts(
       "fake-provider/fake-model",
-      Some(OverflowCounts(90_000L, 95_000L)),
-      OverflowLesson.ContextWindow(90_000L),
+      OverflowLesson.WindowAndRatio(OverflowCounts(90_000L, 95_000L), 380_000L, 90_000L, 4.0),
       OverflowResult.CalledAgain,
       "FAKE-OVERFLOW-TEXT"
     )

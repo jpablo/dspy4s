@@ -542,8 +542,8 @@ group = "journal"
 kind = "data"
 name = "OverflowLesson"
 ref = "8.1"
-uses = []
-text = "What the estimate of the tokens of a model learned from an overflow error: ContextWindow, the window that the tail uses now, or Part, the part of its tokens that the tail takes after an error with no counts. words gives the lesson in the words of the screen."
+uses = ["overflow-counts"]
+text = "What the estimate of the tokens of a model learned from an overflow error. WindowAndRatio (since 2026-12-10) has the counts of the error and the characters of the refused request. It also has the window that the tail uses now and the ratio of the request. ContextWindow has the counts and the window, for a request that the measure did not see. Part has the part of its tokens that the tail takes after an error with no counts. Each case has each fact that it always has. The method errorCounts gives the counts. The method words gives the lesson in the words of the screen, with the ratio in two decimals and Locale.ROOT."
 
 [[node]]
 id = "overflow-result"
@@ -561,7 +561,7 @@ kind = "data"
 name = "OverflowFacts"
 ref = "8.1"
 uses = ["overflow-counts", "overflow-lesson", "overflow-result"]
-text = "The facts of an overflow error of a policy call (the live check of 2026-12-09): the model, the counts of the error when it has them, what the estimate learned, what the step did, and the start of the text of the error, the only proof for an error with no counts. words gives the line of the client and of the story of the inspector."
+text = "The facts of an overflow error of a policy call (the live check of 2026-12-09): the model, what the estimate learned, what the step did, and the start of the text of the error, the only proof for an error with no counts. Since 2026-12-10 the counts of the error are a part of the lesson (counts), so an entry of d61faa07 does not decode. The method words gives the line of the client and of the story of the inspector."
 
 [[node]]
 id = "derivation-name"
@@ -2768,7 +2768,7 @@ ops = ["tail", "turnTextChars", "facts"]
 ref = "9"
 uses = ["backend", "host-list", "layout", "session-state", "memory-tree", "tail-limit"]
 proof_uses = ["window", "memory-tree"]
-text = "The limits of a call: the steps, the budget of a projection (40,000), apart from the view of the memory tree, which takes at most viewChars (100,000) on top of it since 2026-11-20, the time of a cell and of a command, the size of an observation, the cell limit, and since phase 5 the model calls of the tree (60, and 200 since 2026-12-07, a proposal), the depth limit of rlm (2, and 1 since 2026-12-08) and the width of a batch (4). Since 2026-11-16 also the guest API calls of a cell (10,000), since 2026-11-17 the limit of the turns with no person (8), and the facts of an activation (HostFacts) with the backend, the host list and the secrets of the layout, which the host records in each Activate. Since 2026-12-05 also contextTokens (100,000): the tokens of a request. tail gives the limit of the tail of the memory tree (7.3): contextTokens, or the window of the model less 16,384 tokens for a reply if that is less, at 3 characters for each token, less the budget, the room of the view and 54,000 characters for the fixed parts (FixedChars, 30,000 before the live check of 2026-12-09, which measured up to 51,742). That is 105,883 characters by default, and 0 for a window of 81,089 tokens or less. Since the review of 2026-12-09 (findings 2, 7 and 13), each other size is a function of budget and maxObservation, and the doc of the type gives the relations: the observation has half of the budget, a field of the history an eighth, the text of a turn for a leaf turnTextChars (the budget, and at least two whole outputs), and a piece of manual HarnessManual.pieceChars(maxObservation). The facts hold contextTokens, so an override of a session reaches its tail."
+text = "The limits of a call: the steps, the budget of a projection (40,000), apart from the view of the memory tree, which takes at most viewChars (100,000) on top of it since 2026-11-20, the time of a cell and of a command, the size of an observation, the cell limit, and since phase 5 the model calls of the tree (60, and 200 since 2026-12-07, a proposal), the depth limit of rlm (2, and 1 since 2026-12-08) and the width of a batch (4). Since 2026-11-16 also the guest API calls of a cell (10,000), since 2026-11-17 the limit of the turns with no person (8), and the facts of an activation (HostFacts) with the backend, the host list and the secrets of the layout, which the host records in each Activate. Since 2026-12-05 also contextTokens (100,000): the tokens of a request. tail gives the limit of the tail of the memory tree (7.3): contextTokens, or the window of the model less 16,384 tokens for a reply if that is less, at 3 characters for each token, less the budget, the room of the view and 54,000 characters for the fixed parts (FixedChars, 30,000 before the live check of 2026-12-09, which measured up to 51,742). That is 105,883 characters by default, and 0 for a window of 81,089 tokens or less. The default of charsPerToken is CharsPerToken (3), for a caller with no estimate. A program call or a child cannot call again after an overflow, so it cannot repair a value that is too high. A work session passes its estimate, which starts at TokenEstimate.Start (4) since 2026-12-10. Since the review of 2026-12-09 (findings 2, 7 and 13), each other size is a function of budget and maxObservation, and the doc of the type gives the relations: the observation has half of the budget, a field of the history an eighth, the text of a turn for a leaf turnTextChars (the budget, and at least two whole outputs), and a piece of manual HarnessManual.pieceChars(maxObservation). The facts hold contextTokens, so an override of a session reaches its tail."
 
 [[node]]
 id = "finish-input"
@@ -4621,7 +4621,7 @@ name = "FileEstimates"
 ops = ["get", "put", "close", "open"]
 ref = "7.3"
 uses = ["estimate-store", "token-estimate", "session-id"]
-text = "The table estimate of the session file, one row for each model of a session, with a connection of its own and a busy timeout, so a reopen starts from the ratio, the window and the part of the activation before (the review of 2026-12-09, findings 1 and 4). A new value of a model takes the place of the row before. A row has the version Version, 2 since the live check of 2026-12-09, when the ratio became the characters of each message of a request: a file of an older build has no table and the open makes it, and a row of another version, or with a value out of its bounds, gives no value, so the model starts at the start value. A failed read or write gives no value and ends no turn."
+text = "The table estimate of the session file, one row for each model of a session, with a connection of its own and a busy timeout, so a reopen starts from the ratio, the window and the part of the activation before (the review of 2026-12-09, findings 1 and 4). A new value of a model takes the place of the row before. A row has the version Version. It is 2 since the live check of 2026-12-09, when the ratio became the characters of each message of a request. It is 3 since 2026-12-10: the column kind tells if the ratio is the start value (start, with no number) or a measure (measure). A file of an older build has no table, and the open makes it. A table with no column kind is of version 2, and the open makes it again. A row of another version or out of its bounds gives no value. A row whose kind and ratio do not agree gives no value too. Then the model starts at the start value. A failed read or write gives no value and ends no turn."
 
 [[group]]
 id = "file-summaries"
@@ -4780,11 +4780,20 @@ id = "token-estimate"
 group = "token-estimate"
 kind = "data"
 name = "TokenEstimate"
-ops = ["charsPerToken", "tail", "observed", "pinned", "overflowed", "learn", "storedDiffers", "start", "stored"]
+ops = ["ratioChars", "charsPerToken", "tail", "observed", "pinned", "overflowed", "learn", "storedDiffers", "start", "stored"]
 ref = "7.3"
 spec = true
-uses = ["harness-limits", "tail-limit", "overflow", "request-size", "overflow-lesson"]
-text = "The estimate of the tokens of a request for one model, an immutable value. The ratio is 3 at the start, then the characters of the text of each message of the last policy request for each of its prompt tokens (RequestSize, the live check of 2026-12-09), from 1 to 4. A recorded call applies only at the end of a turn (pinned), so the tail stays the same during a turn, and pinned keeps the ratio when the new one differs by at most 10 percent (Tolerance). An overflow error of the provider teaches facts at once that a record and a pin never change (the review of 2026-12-09, finding 4): its counts give the window of the model, and the tail uses the smaller of the known window and this one; an error with no counts halves the part of the tokens that the tail takes, down to MinPart. learn gives the new value and what it learned (OverflowLesson) from the same values. charsPerToken is the ratio times the part, at least 1. Only start and stored make a value, and stored refuses a ratio, a window or a part out of its bounds."
+uses = ["harness-limits", "tail-limit", "overflow", "request-size", "overflow-lesson", "token-ratio"]
+text = "The estimate of the tokens of a request for one model, an immutable value. The ratio (TokenRatio) is the start value Start at the start (4, the decision of 2026-12-10). Then it is the characters of the text of each message of the last policy request for each prompt token (RequestSize, 2026-12-09). It stays from 1 to 4. A recorded call applies only at the end of a turn (pinned), so the tail stays the same during a turn. The first record always takes the place of the start value. Then pinned keeps a measured ratio when the new one differs by at most 10 percent (Tolerance). An overflow error of the provider teaches facts at once that a record and a pin never change (the review of 2026-12-09, finding 4): its counts give the window of the model, and the tail uses the smaller of the known window and this one; an error with no counts halves the part of the tokens that the tail takes, down to MinPart. Since 2026-12-10 an error with counts of a measured request also gives the ratio of that request. That ratio is a measure: it applies at once, and the record of an earlier call goes away. The method learn gives the new value and what it learned (OverflowLesson) from the same values. charsPerToken is the ratio times the part, at least 1. Only start and stored make a value, and stored refuses a ratio, a window or a part out of its bounds."
+
+[[node]]
+id = "token-ratio"
+group = "token-estimate"
+kind = "data"
+name = "TokenRatio"
+ref = "7.3"
+uses = []
+text = "The ratio of an estimate of the tokens (the decision of 2026-12-10). Start is the start value TokenEstimate.Start, which is not a measure. Measured is a number of characters for each token from a record or from an overflow error. The tolerance of pinned applies only between two measures, so the first record always takes the place of the start value. TokenEstimate.ratioChars gives the characters for each token."
 
 [[node]]
 id = "estimate-store"
@@ -4810,29 +4819,29 @@ text = "The estimates of the tokens of one session, one for each model, and thei
 
 [[node]]
 id = "request-size"
-group = "token-estimate"
+group = "overflow"
 kind = "data"
 name = "RequestSize"
 ref = "7.3"
-uses = []
-text = "The size of one policy request (the live check of 2026-12-09): the characters of the text of each message of the request, and the prompt tokens of the usage of the reply to it. of takes the two numbers from one model call, so a record of the estimate never mixes two requests."
+uses = ["overflow-counts"]
+text = "The size of one policy request (the live check of 2026-12-09): the characters of the text of each message of the request, and its prompt tokens. The method chars is the one count of these characters. The method of takes the two numbers from one model call and the usage of its reply. The method refused (2026-12-10) takes them from one refused request and the requested tokens of its overflow error. So a ratio never mixes two requests."
 
 [[node]]
 id = "request-measure"
 group = "token-estimate"
 kind = "data"
 name = "RequestMeasure"
-ops = ["last"]
+ops = ["last", "sent"]
 ref = "7.3"
 uses = ["request-size", "runtime-context"]
-text = "The measure of the model calls of one policy call: the stream sink of the call, around the sink of the drafts (PolicyStream), so it sees the request that the provider gets and a stream stays a stream. last gives the size of the request of the last reply with a usage."
+text = "The measure of the model calls of one policy call: the stream sink of the call, around the sink of the drafts (PolicyStream), so it sees the request that the provider gets and a stream stays a stream. last gives the size of the request of the last reply with a usage. sent gives the characters of the last request that went out, also a refused one (2026-12-10)."
 
 [[group]]
 id = "overflow"
 phase = "p8"
 module = "harness"
 file = "Overflow.scala"
-title = "The overflow error of a provider (CODE_HARNESS_CONTEXT.md, 8.1, rule 8)"
+title = "The overflow error of a provider, and the size of a request (CODE_HARNESS_CONTEXT.md, 8.1, rules 1 and 8)"
 
 [[node]]
 id = "overflow"
@@ -4842,8 +4851,17 @@ name = "Overflow"
 ops = ["of"]
 ref = "7.3"
 spec = true
-uses = ["dspy-error", "overflow-counts"]
-text = "The fact that a provider refused a request as too long for the context window of the model, with the counts of its text (OverflowCounts) and the window of these counts. of reads the typed error before it becomes a text (the review of 2026-12-09, finding 5): a ContextWindowExceededError, or an LmInvalidRequestError with the status 400 or 413 and an overflow word, in lower case with Locale.ROOT. A rate limit, a network error and the other errors are no overflow. The counts of OpenAI (the first two numbers before tokens) and of Gemini (the numbers in parentheses) give the window when the limit is below the tokens of the request."
+uses = ["dspy-error", "overflow-counts", "refused-request"]
+text = "The fact that a provider refused a request as too long for the context window of the model. It has what the error and the measure tell about the refused request (RefusedRequest). counts and window come from it. of reads the typed error before it becomes a text (the review of 2026-12-09, finding 5): a ContextWindowExceededError, or an LmInvalidRequestError with the status 400 or 413 and an overflow word, in lower case with Locale.ROOT. A rate limit, a network error and the other errors are no overflow. The counts of OpenAI (the first two numbers before tokens) and of Gemini (the numbers in parentheses) give the window when the limit is below the tokens of the request."
+
+[[node]]
+id = "refused-request"
+group = "overflow"
+kind = "data"
+name = "RefusedRequest"
+ref = "7.3"
+uses = ["overflow-counts", "request-size"]
+text = "What an overflow error and the measure of its policy call tell about the refused request (the decision of 2026-12-10). NoCounts is an error with no counts. Counted has the counts of a request that the measure did not see. Sized has the window of the error and the size of the request (RequestSize.refused). No path of the harness gives Counted now, because each model call of a policy call goes through the measure."
 
 [[group]]
 id = "token-estimate-laws"
@@ -4860,7 +4878,7 @@ kind = "law"
 name = "Estimate:"
 ref = "7.3"
 uses = ["token-estimate", "session-estimate", "estimate-store", "harness-limits", "overflow-lesson", "request-size"]
-text = "A recorded call applies only after pin, the record goes away, and each value stays from 1 to 4. An overflow applies at once, as the window of its counts, else as half of the part, and pin keeps it. After an overflow, the call again and the pin keep the tail in the window of the error, or smaller than the tail that overflowed with no counts (the review of 2026-12-09, finding 4). stored refuses a value out of its bounds. The value of a model does not apply to another model, a new owner with the same store starts from the stored ratio, window and part of each model, and pin and overflowed store a value only when it changes. The window of an overflow comes from Overflow. overflowed gives what the estimate learned: the window that the tail uses now, or the new part."
+text = "A work session starts a model with no stored value at 4 characters for each token (2026-12-10). A path with no estimate counts 3. The first record takes the place of the start value, also in the tolerance. A later record in the tolerance of a measure does not. A reopen of a stored start value lets the first record take its place. An overflow with counts and a measured request sets the window and the ratio at once, in their bounds. A pin does not undo it. With no measured request, the overflow sets only the window. A recorded call applies only after pin, the record goes away, and each value stays from 1 to 4. An overflow applies at once, as the window of its counts, else as half of the part, and pin keeps it. After an overflow, the call again and the pin keep the tail in the window of the error, or smaller than the tail that overflowed with no counts (the review of 2026-12-09, finding 4). stored refuses a value out of its bounds. The value of a model does not apply to another model, a new owner with the same store starts from the stored ratio, window and part of each model, and pin and overflowed store a value only when it changes. The window of an overflow comes from Overflow. overflowed gives what the estimate learned: the window that the tail uses now, or the new part."
 
 [[node]]
 id = "law-overflow"

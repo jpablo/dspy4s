@@ -107,8 +107,7 @@ class SecretLaws extends ScalaCheckSuite:
     val m     = Secrets.mark("FAKE_KEY")
     val facts = OverflowFacts(
       s"p/m-$v",
-      Some(OverflowCounts(1_000L, 2_000L)),
-      OverflowLesson.ContextWindow(1_000L),
+      OverflowLesson.WindowAndRatio(OverflowCounts(1_000L, 2_000L), 4_000L, 1_000L, 2.0),
       OverflowResult.NotSmaller,
       s"error $v"
     )

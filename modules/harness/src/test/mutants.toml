@@ -2253,15 +2253,15 @@ new = 'case List("/strategy", _)                                                
 name = "Mutant: a recorded call never applies to the estimate"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "val next = recorded.filter(value =>"
-new = "val next = recorded.filter(_ => false).filter(value =>"
+old = "copy(ratio = next, recorded = None)"
+new = "copy(ratio = Option(next).fold(ratio)(_ => ratio), recorded = None)"
 
 [[mutant]]
 name = "Mutant: (estimate) an overflow with counts learns no window"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "(copy(window = Some(smaller)), OverflowLesson.ContextWindow(smaller))"
-new = "(this, OverflowLesson.ContextWindow(smaller))"
+old = "(copy(window = Some(smaller(counts))), OverflowLesson.ContextWindow(counts, smaller(counts)))"
+new = "(this, OverflowLesson.ContextWindow(counts, smaller(counts)))"
 
 [[mutant]]
 name = "Mutant: (estimate) an overflow with no counts does not halve the part"
@@ -2276,8 +2276,8 @@ new = "(this, OverflowLesson.Part(half))"
 name = "Mutant: (overflow) a ContextWindowExceededError is not an overflow"
 [[mutant.edit]]
 file = "Overflow.scala"
-old = "case exceeded: ContextWindowExceededError => Some(Overflow(exceeded.message, counts(exceeded.message)))"
-new = "case exceeded: ContextWindowExceededError => Option.when(exceeded.message.isEmpty)(Overflow(\"\", None))"
+old = "case exceeded: ContextWindowExceededError => Some(overflow(exceeded.message))"
+new = "case exceeded: ContextWindowExceededError => Option.when(exceeded.message.isEmpty)(overflow(\"\"))"
 
 [[mutant]]
 name = "Mutant: (overflow) an invalid request is never an overflow"
@@ -2312,7 +2312,7 @@ name = "Mutant: (overflow) a rate limit with the words of an overflow is an over
 [[mutant.edit]]
 file = "Overflow.scala"
 old = "case _: LmRateLimitError => None"
-new = "case limited: LmRateLimitError => Option.when(isOverflowText(limited.message))(Overflow(limited.message, None))"
+new = "case limited: LmRateLimitError => Option.when(isOverflowText(limited.message))(overflow(limited.message))"
 
 [[mutant]]
 name = "Mutant: (overflow) the words match with the default locale"
@@ -2515,8 +2515,8 @@ new = "    depth          : Int                    = 2,"
 name = "Mutant: (estimate) pin applies each change of the value, also a small one"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "math.abs(value - ratio) > TokenEstimate.Tolerance * ratio"
-new = "math.abs(value - ratio) > 0.0 * ratio"
+old = "math.abs(value - now) > TokenEstimate.Tolerance * now"
+new = "math.abs(value - now) > 0.0 * now"
 
 # ── The estimate of a session: its facts, its owner and its scope (the review of 2026-12-09, findings 1 and 4) ──
 
@@ -2552,15 +2552,15 @@ new = "val smaller = (known.toVector ++ window.toVector).maxOption"
 name = "Mutant: (estimate) the tail ignores the part"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "def charsPerToken: Double = (ratio * part).max(TokenEstimate.Min)"
-new = "def charsPerToken: Double = ratio.max(TokenEstimate.Min)"
+old = "def charsPerToken: Double = (ratioChars * part).max(TokenEstimate.Min)"
+new = "def charsPerToken: Double = ratioChars.max(TokenEstimate.Min)"
 
 [[mutant]]
 name = "Mutant: (estimate) the value for each token has no lower bound"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "def charsPerToken: Double = (ratio * part).max(TokenEstimate.Min)"
-new = "def charsPerToken: Double = ratio * part"
+old = "def charsPerToken: Double = (ratioChars * part).max(TokenEstimate.Min)"
+new = "def charsPerToken: Double = ratioChars * part"
 
 [[mutant]]
 name = "Mutant: (estimate) the pin keeps the record"
@@ -2573,15 +2573,15 @@ new = "copy(ratio = next)"
 name = "Mutant: (estimate) a call with no prompt tokens gives a record"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "if size.chars > 0 && size.tokens > 0 then"
-new = "if size.chars > 0 && size.tokens >= 0 then"
+old = "Option.when(size.chars > 0 && size.tokens > 0)"
+new = "Option.when(size.chars > 0 && size.tokens >= 0)"
 
 [[mutant]]
 name = "Mutant: (estimate) stored takes a ratio out of its bounds"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "if !(ratio >= Min && ratio <= Max) then"
-new = "if false then"
+old = "case TokenRatio.Measured(value) => Option.unless(value >= Min && value <= Max)(value)"
+new = "case TokenRatio.Measured(value) => Option.when(value != value)(value)"
 
 [[mutant]]
 name = "Mutant: (estimate) stored takes a window of no tokens"
@@ -2629,8 +2629,8 @@ new = "    synchronized(values.headOption.fold(current(model))(_._2)).tail(limit
 name = "Mutant: (estimates) a new owner does not read the store"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "val first = store.get(model).getOrElse(TokenEstimate.start())"
-new = "val first = TokenEstimate.start()"
+old = "val first = store.get(model).getOrElse(TokenEstimate.start)"
+new = "val first = TokenEstimate.start"
 
 [[mutant]]
 name = "Mutant: (estimates) the owner stores nothing"
@@ -2996,9 +2996,9 @@ new = "if invocation.demos.nonEmpty && invocation.demos.isEmpty then Left(Config
 [[mutant]]
 name = "Mutant: (gap A) the ratio counts only the last message of a request"
 [[mutant.edit]]
-file = "TokenEstimate.scala"
-old = "RequestSize(request.messages.flatMap(_.text).map(_.length.toLong).sum, usage.promptTokens)"
-new = "RequestSize(request.messages.takeRight(1).flatMap(_.text).map(_.length.toLong).sum, usage.promptTokens)"
+file = "Overflow.scala"
+old = "def chars(request: LmRequest): Long = request.messages.flatMap(_.text).map(_.length.toLong).sum"
+new = "def chars(request: LmRequest): Long = request.messages.takeRight(1).flatMap(_.text).map(_.length.toLong).sum"
 
 [[mutant]]
 name = "Mutant: (gap A) the measure is inside the stream of the drafts"
@@ -3048,15 +3048,15 @@ new = "Option(learned): Unit"
 name = "Mutant: (gap B) the lesson gives the window of the counts, not the window of the estimate"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "(copy(window = Some(smaller)), OverflowLesson.ContextWindow(smaller))"
-new = "(copy(window = Some(smaller)), OverflowLesson.ContextWindow(counts.window))"
+old = "(copy(window = Some(smaller(counts))), OverflowLesson.ContextWindow(counts, smaller(counts)))"
+new = "(copy(window = Some(smaller(counts))), OverflowLesson.ContextWindow(counts, counts.window))"
 
 [[mutant]]
-name = "Mutant: (gap B) the facts of an overflow have no counts"
+name = "Mutant: (ratio) the overflow does not get the characters of the refused request"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "OverflowFacts(model.fullName, overflow.counts, learned, result, error)"
-new = "OverflowFacts(model.fullName, None, learned, result, error)"
+old = "Overflow.of(error, measure.sent)"
+new = "Overflow.of(error, None)"
 
 [[mutant]]
 name = "Mutant: (gap B) the error text of an overflow is not cut"
@@ -3085,3 +3085,89 @@ name = "Mutant: (gap B) the mask skips the model of an Overflowed"
 file = "Secrets.scala"
 old = "model = maskText(facts.model)"
 new = "model = facts.model"
+
+# ── The ratio of a refused request and the start value (the decision of 2026-12-10, "Start at 4, learn ratio") ──
+
+[[mutant]]
+name = "Mutant: (ratio) the measure keeps no characters of a request"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "chars.set(Some(RequestSize.chars(request)))"
+new = "chars.get(): Unit"
+
+[[mutant]]
+name = "Mutant: (ratio) the measure keeps the characters of the first request, not of the last"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "chars.set(Some(RequestSize.chars(request)))"
+new = "chars.compareAndSet(None, Some(RequestSize.chars(request))): Unit"
+
+[[mutant]]
+name = "Mutant: (ratio) an overflow with a size learns no ratio"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "copy(ratio = TokenRatio.Measured(learned), recorded = None, window = Some(smaller(counts)))"
+new = "copy(recorded = None, window = Some(smaller(counts)))"
+
+[[mutant]]
+name = "Mutant: (ratio) an overflow with a size keeps the record of an earlier call"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "copy(ratio = TokenRatio.Measured(learned), recorded = None, window = Some(smaller(counts)))"
+new = "copy(ratio = TokenRatio.Measured(learned), window = Some(smaller(counts)))"
+
+[[mutant]]
+name = "Mutant: (ratio) an overflow with a size learns no window"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "copy(ratio = TokenRatio.Measured(learned), recorded = None, window = Some(smaller(counts)))"
+new = "copy(ratio = TokenRatio.Measured(learned), recorded = None)"
+
+[[mutant]]
+name = "Mutant: (ratio) the lesson with a ratio gives the window of the counts, not the window of the estimate"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "OverflowLesson.WindowAndRatio(counts, size.chars, smaller(counts), learned)"
+new = "OverflowLesson.WindowAndRatio(counts, size.chars, counts.window, learned)"
+
+[[mutant]]
+name = "Mutant: (ratio) a recorded or refused ratio has no bounds"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "(bounded(size.chars.toDouble / size.tokens))"
+new = "(Option(bounded(0.0)).fold(0.0)(_ => size.chars.toDouble / size.tokens))"
+
+[[mutant]]
+name = "Mutant: (ratio) an overflow with counts and a size learns only the window"
+[[mutant.edit]]
+file = "Overflow.scala"
+old = "case (Some(c), Some(chars)) => RefusedRequest.Sized(c.window, RequestSize.refused(chars, c))"
+new = "case (Some(c), Some(chars)) => RefusedRequest.Counted(OverflowCounts(c.window, c.requested + chars * 0))"
+
+[[mutant]]
+name = "Mutant: (ratio) the refused size takes the window of the counts as its tokens"
+[[mutant.edit]]
+file = "Overflow.scala"
+old = "def refused(chars: Long, counts: OverflowCounts): RequestSize = RequestSize(chars, counts.requested)"
+new = "def refused(chars: Long, counts: OverflowCounts): RequestSize = RequestSize(chars, counts.window)"
+
+[[mutant]]
+name = "Mutant: (start) the tolerance applies to the start value, so a first record near it does not take its place"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "case TokenRatio.Start         => TokenRatio.Measured(value)"
+new = "case TokenRatio.Start         =>\n          if math.abs(value - TokenEstimate.Start) > TokenEstimate.Tolerance * TokenEstimate.Start then TokenRatio.Measured(value) else ratio"
+
+[[mutant]]
+name = "Mutant: (start) a work session starts at 3 characters for each token"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "val Start = 4.0"
+new = "val Start = 3.0"
+
+[[mutant]]
+name = "Mutant: (start) a caller with no estimate counts the start value of a work session"
+[[mutant.edit]]
+file = "HarnessConfig.scala"
+old = "charsPerToken: Double = HarnessLimits.CharsPerToken.toDouble"
+new = "charsPerToken: Double = TokenEstimate.Start"

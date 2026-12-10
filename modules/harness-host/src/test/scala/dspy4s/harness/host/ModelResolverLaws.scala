@@ -2,7 +2,7 @@ package dspy4s.harness.host
 
 import dspy4s.core.contracts.{ConfigurationError, DspyError, RuntimeContext}
 import dspy4s.core.runtime.RuntimeEnvironment
-import dspy4s.harness.{HarnessLimits, MemoryTree, Models, Place, Secrets}
+import dspy4s.harness.{HarnessLimits, MemoryTree, Models, Place, Secrets, TokenEstimate}
 import dspy4s.harness.Models.policy
 import dspy4s.harness.guest.StrategyName
 import dspy4s.harness.kernel.*
@@ -285,7 +285,7 @@ class ModelResolverLaws extends ScalaCheckSuite:
         withHost(store.folder, runtime) { host =>
           val handle = opened(host, id(1), Some(base))
           val room   = limits.budget + MemoryTree.room(limits.viewChars)
-          assertEquals(limits.tail(Some(32_768L)).chars, 0)
+          assertEquals(limits.tail(Some(32_768L), charsPerToken = TokenEstimate.Start).chars, 0)
           assertEquals(handle.send(message("m1")), Right(()))
           assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
           assertEquals(handle.memoryUse.map(_.budget), Some(room))
@@ -296,7 +296,7 @@ class ModelResolverLaws extends ScalaCheckSuite:
           // the model of `a` is at its upper bound after the first turn (CODE_HARNESS_CONTEXT.md, 8.1, rule 1). The
           // estimate of a model does not apply to another model, so the model of `b` starts at its start value (the
           // review of 2026-12-09).
-          val tail = limits.tail(None).chars
+          val tail = limits.tail(None, charsPerToken = TokenEstimate.Start).chars
           assertEquals(handle.memoryUse.map(_.budget), Some(room + tail))
         }
       finally place.close()

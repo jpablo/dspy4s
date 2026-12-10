@@ -114,9 +114,9 @@ final case class HarnessLimits(
   /** The limit of the tail for a model with a context window of `window` tokens, or with a window that is not known
     * (7.3, choice 22). A request has at most `contextTokens` tokens, and at most the window apart from the tokens of a
     * reply (`HarnessLimits.ReplyTokens`). The harness counts characters, so a token counts as `charsPerToken`
-    * characters: `HarnessLimits.CharsPerToken` by default, and the value of a `TokenEstimate` in a work session
-    * (CODE_HARNESS_CONTEXT.md, 8.1, rule 1). The tail takes the characters that stay after the open turn (`budget`),
-    * the room of the field memory of the strategy (`room`), and the fixed parts of a request
+    * characters: the value of a `TokenEstimate` in a work session (CODE_HARNESS_CONTEXT.md, 8.1, rule 1), and by
+    * default `HarnessLimits.CharsPerToken` for a caller with no estimate. The tail takes the characters that stay after
+    * the open turn (`budget`), the room of the field memory of the strategy (`room`), and the fixed parts of a request
     * (`HarnessLimits.FixedChars`). The room of the memory tree is the room of its view (`MemoryTree.room`), the room of
     * the prefix summary is the room of its summary (`PrefixSummary.room`), and the window strategy has no field memory.
     * With nothing left, the limit has no characters, and the strategy has no tail. A field of a message counts as in
@@ -172,8 +172,12 @@ final case class HarnessLimits(
 
 object HarnessLimits:
 
-  /** The characters that count as one token (7.3, choice 22). The recorded summary requests of 2026-12 had 3.1 to 3.8
-    * characters for each prompt token, so 3 keeps a request below its limit of tokens.
+  /** The characters that count as one token for a caller with no estimate (7.3, choice 22; the decision of 2026-12-10):
+    * the default of `tail`. Such a caller is a program call or a child (`OverflowRule.NoRetry`). It cannot call again
+    * after an overflow error, so it cannot repair a value that is too high. So it keeps the lower value 3. The recorded
+    * summary requests of 2026-12 had 3.1 to 3.8 characters for each prompt token, and other live requests 3.01. So 3
+    * keeps a request below its limit of tokens. A work session has an estimate, which starts at `TokenEstimate.Start`
+    * (4) and learns the ratio of the model.
     */
   val CharsPerToken = 3
 
