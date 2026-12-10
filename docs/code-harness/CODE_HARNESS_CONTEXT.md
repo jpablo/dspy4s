@@ -371,7 +371,8 @@ prefix summary makes no summary call before the trigger.
    open makes it again, so the model starts at the start value. A caller with no estimate keeps 3
    (`HarnessLimits.CharsPerToken`, the default of `HarnessLimits.tail`). A program call and a child are such callers
    (`OverflowRule.NoRetry`). They cannot call again after an overflow, so they cannot repair a value that is too
-   high.
+   high. One ratio for each model is wrong for a request that mixes kinds of text. Section 8.5 gives a design for a
+   count of each piece of a request.
 2. **The trigger and the target (questions 3 and 7).** A compaction starts when the count passes 85% of the budget. It ends
    when the count is at or below 50% of the budget (the choice of 2026-12-05). Between two compactions, the prompt
    changes only at its end, so the prompt cache holds. The standing instructions do not change between two
@@ -824,3 +825,140 @@ recommended option of each question. The parts of the build:
 - **The cell preview.** A cell output shows at most 16,000 characters (`HarnessLimits.maxObservation`).
 
 The live checks of these parts are open.
+
+### 8.5 The count of each piece (design of 2026-12-10)
+
+This section is a design. No code builds it yet. It answers a question of 2026-12-10: the harness estimates the
+tokens of a request from its characters, so why does it not count them?
+
+**The problem.** The tail of rule 1 must fit the window, so the harness needs the tokens of a request before it sends
+it. The provider gives the exact count only after the call, in its usage, or in an overflow error. Rule 1 converts
+characters to tokens with one ratio for each model.
+
+One ratio is correct for text of one kind, but the kinds differ much. On deepseek-flash, prose and Scala code gave
+3.7 to 4.1 characters for each token, digits 3.0, and random Yi syllables 0.34. Dense text has few characters for
+each token. A request that mixes dense text and prose gets a wrong count, and rule 8 must repair the overflow.
+
+**A count before the call.** Some providers count a request before the call:
+
+| Source | What it counts | For the providers of the harness |
+|---|---|---|
+| OpenAI `POST /v1/responses/input_tokens` | A request of the Responses API, with the tools and the instructions | Possible. The adapter uses Chat Completions, so the request needs a conversion. Each count is one more HTTP call. |
+| vLLM `/tokenize` with `messages` | The messages after the chat template | Possible for an endpoint that runs vLLM. |
+| Anthropic `count_tokens`, Gemini `countTokens` | A request of the provider | The harness has no such provider now. |
+| DeepSeek | Nothing: the API has no count endpoint. The docs give an offline tokenizer package, and they say that the usage is the final count. | Not possible. |
+| A local tokenizer | The text, with no chat template | Only when the tokenizer of the model is known. The harness does not know the tokenizers of gpt-6.1-terra or deepseek-flash. |
+
+So an exact count before each call is not possible for each provider. A count call also sends the whole request a
+second time, and a request can have 4 MB.
+
+**The other harnesses.** Section 3.3 gives their token counts. pi, deepseek-harness, opencode and Codex start from
+the provider count of the last call. They add the characters of the newer messages, divided by 4. atc divides by 4
+and scales the result with a factor from the provider count, as rule 1 does. No harness counts a request before each
+call. Their estimates can be rough, because they compact at 80 % to 90 % of the window. The tail of dspy4s fills the
+window up to `HarnessLimits.ReplyTokens`, so an error of the estimate has less room.
+
+**The measure of 2026-12-10.** A script read the policy requests of the live checks of 2026-12-08 to 2026-12-10: 131
+requests in 34 sessions, with their prompt tokens. It compared two estimates of each request:
+
+- The ratio: the characters of the request at the ratio of the request before it.
+- The pieces: a count for each field text of at least 200 characters that a request before it had. The other text
+  of the request counts at the ratio of the request before it.
+
+The count of a piece comes from the usage. The prompt tokens of a request minus the known counts of its pieces are
+its new tokens. The new pieces and the rest of the text share the new tokens by their characters.
+
+| Sessions | Ratio: mean and maximum error | Pieces: mean and maximum error |
+|---|---|---|
+| Prose and code (26 sessions, 105 requests) | 3.0 % and 6.6 % | 3.5 % and 6.9 % |
+| The probe: three turns, each with 30,000 Yi characters | 67.8 % and 445 % | 14.5 % and 81.5 % |
+| The Yi overflow run of rule 8 | 34.7 % and 90.1 % | 32.7 % and 90.1 % |
+| All | 9.3 % and 445 % | 5.8 % and 90.1 % |
+
+The result has three parts:
+
+- For prose and code, one ratio is sufficient. The pieces give no gain.
+- When a request holds dense text that an earlier request had, the pieces cut the mean error to about a fifth. The
+  tail is such text: each of its turns went out in an earlier request.
+- When dense text is new, both estimates are wrong. Only a count before the call or the repair of rule 8 helps.
+
+Also, the text of an old message stays the same from call to call. In a replay with the window strategy, only the
+newest step and the last user message changed. So a count stays true while its piece exists.
+
+**The design.** It has three layers. The ratio of rule 1 stays as the last layer.
+
+1. **A count for each piece (`PieceTokens`).** A piece is the text of one field of a policy request, with at least
+   200 characters. Examples are the system text, a field of a history record, and a field of the current request.
+   The output of a cell is such a field: first the `observation` of the current request, then a field of a history
+   record.
+
+   The key of a piece is the model and a hash of its text (`PieceKey`). After each policy call with a count, the new
+   tokens of the request go to its unknown pieces and to its rest, split by characters. The count is the usage of the
+   reply, or the requested tokens of an overflow error (rule 8). So each piece gets the ratio of its own text, not the
+   ratio of the session.
+2. **The tail in tokens.** `TurnSize` and `TailLimit` count tokens, not characters, and the fold of `Tail` stays the
+   same. The tokens of a turn are the known counts of its pieces, and its other text at the ratio of rule 1. The
+   limit of the tail is the window minus the reply and minus the count of the system text. It is also minus the room
+   of the memory field and the budget of the open turn, at the ratio of rule 1. So `HarnessLimits.FixedChars` applies
+   only before the first call of a model.
+3. **A count before the call, near the limit (optional).** A provider file can name a count endpoint (OpenAI or
+   vLLM). When the estimate of a request passes 85 % of the window, the step counts the request. When the count is
+   above the limit, the tail moves, and the step counts again, at most two times. Then the step sends the request.
+
+The repair of rule 8 stays. The counts of an overflow error also give the counts of the unknown pieces of the refused
+request. So the call again has exact counts for these pieces.
+
+**The owner and the store.** `SessionEstimate` owns the counts, with the ratio of each model. As the ratio does, a
+count applies at the pin at the end of a turn. So the tail stays the same during a turn (7.2, choice 2).
+
+The session file keeps the counts in a table `piece_tokens`, with a version. A file of an older build has no table.
+Then each piece is unknown, and the first call of each model gives the counts. A text under 200 characters is not a
+piece, so a session of 1,000 steps has a few thousand rows at most.
+
+**Invariants and assumptions.**
+
+- Assumption A1: the count of a request is the sum of the counts of its messages. The chat template puts special
+  tokens between two messages. Inside one message, the count of two fields can differ from the sum by a few
+  tokens at the frames. A live check verifies A1: when each piece of a request is known, the sum must be within 2 % of
+  the usage.
+- Assumption A2: a model counts the same text in the same way in each call. A new tokenizer comes with a new model
+  name, so the key changes.
+- Assumption A3: the text of a piece does not change between two calls. The replay with the window strategy shows it.
+  When a text changes, its key changes, and the piece is unknown. This costs accuracy, not correctness.
+- Invariant I1: a count belongs to one model. The key holds the model (`PieceKey`, a type).
+- Invariant I2: a count does not change after the harness writes it. The value has no operation that changes a count,
+  so the structure of the code enforces I2.
+- Invariant I3: after an update, the counts of the unknown pieces and of the rest add up to the new tokens of the
+  request. A property law checks I3.
+- Invariant I4: an update needs a count of the request. Only a usage or the counts of an overflow error make the input
+  of an update (`CountedRequest`, with a private constructor). A call that failed with no counts teaches nothing.
+- Invariant I5: the fallback is visible. Each policy call records the part of its tail that had known counts, and the
+  inspector shows it.
+- The effect of layer 3 has four outcomes: `Counted`, `NotSupported`, `Failed` and `TimedOut`. A count that fails or
+  times out does not stop the step. The step sends the request with the estimate, and it records the outcome. The
+  step owns the count call, and a timeout of 2 seconds limits it.
+- The cost rule: `PieceKey` is a type, because a count of one model must not apply to another model. A count is a
+  plain `Long`, because only `PieceTokens` makes one.
+
+**The cost and the gain.** The change costs one new pure value with its laws, a new unit for the tail and one table.
+Layer 3 costs a count call in two adapters and a field of the provider file. The gain is for sessions that mix kinds
+of text, for example data files, logs, encoded text, or text in other scripts. For a session of prose and code, the
+ratio gives the same result.
+
+**The order of work.**
+
+1. `PieceTokens` with its laws.
+2. The owner, the pin and the table.
+3. The tail in tokens.
+4. Three live cases: the replays of 8.3, a session whose tail holds dense old text, and the Yi overflow run of
+   rule 8. The second case must have no overflow.
+5. After a decision, layer 3.
+
+**Open choices.**
+
+- C1, the unit. The recommendation is the field text: the count of a cell output stays valid when the output moves
+  from the current request to the history. A whole message or a whole record loses the count, because the output
+  moves to another message.
+- C2, layer 3 now or later. The recommendation is later, after the live check of step 4 shows the error of new text.
+- C3, the lower bound of the ratio (`TokenEstimate.Min`, 1.0). With a count for each piece, the ratio applies only to
+  new text. The recommendation is to keep 1.0 until step 4 shows its effect.
