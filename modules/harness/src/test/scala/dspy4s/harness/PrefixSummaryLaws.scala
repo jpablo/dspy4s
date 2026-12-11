@@ -65,7 +65,7 @@ class PrefixSummaryLaws extends ScalaCheckSuite:
 
   private def historyOf(p: Projection): String = p.history.messages.flatMap(strings).mkString("\n")
 
-  private val limit = TailLimit(8_000, 5_000)
+  private val limit = TailLimit.ofChars(8_000, 5_000)
 
   /** The calls of an update that makes its own calls, with no limit of calls, and the failed calls `failures`. */
   private def own(failures: FailedCalls = FailedCalls()): SummaryCalls =
@@ -88,7 +88,7 @@ class PrefixSummaryLaws extends ScalaCheckSuite:
       done :+ (journal -> updated(s, journal, done.lastOption.fold(s.empty)(_._2)))
     }
 
-  private def first(journal: Vector[Logged]): Int = Tail.fold(Window.turnSizes(journal, limit.field), limit).first
+  private def first(journal: Vector[Logged]): Int = Tail.fold(Window.turnSizes(journal, limit), limit).first
 
   /** A store that counts its writes, a put or a link. With `links = false`, it keeps no link, as a store of a build
     * before the links.
@@ -310,8 +310,8 @@ class PrefixSummaryLaws extends ScalaCheckSuite:
       val states = run(s, 30)
       val kept   = states.zip(states.tail).count { case ((j1, d1), (j2, d2)) =>
         // The state of the tail holds the turns that left and the cut outputs (`Tail.fold`).
-        val same = Tail.fold(Window.turnSizes(j1, limit.field), limit) ==
-          Tail.fold(Window.turnSizes(j2, limit.field), limit)
+        val same = Tail.fold(Window.turnSizes(j1, limit), limit) ==
+          Tail.fold(Window.turnSizes(j2, limit), limit)
         if same then
           val (a, b) = (s.project(j1, d1, 40_000), s.project(j2, d2, 40_000))
           assertEquals(a.memory, b.memory)
@@ -366,8 +366,8 @@ class PrefixSummaryLaws extends ScalaCheckSuite:
 
   /** The limits `a` and `b` of `c` in characters. */
   private def limitsOf(c: Change): (TailLimit, TailLimit) =
-    val least = Window.turnSizes(journalOf(c, c.turns), limit.field).map(t => t.at(t.outputs)).sum
-    (TailLimit(least * c.a / 100, limit.field), TailLimit(least * c.b / 100, limit.field))
+    val least = Window.turnSizes(journalOf(c, c.turns), limit).map(t => t.at(t.outputs)).sum
+    (TailLimit.ofChars(least * c.a / 100, limit.field), TailLimit.ofChars(least * c.b / 100, limit.field))
 
   /** The turns and the short outputs of the history of `p`, as a short text for a failed assertion. */
   private def shape(p: Projection): String =
@@ -458,7 +458,7 @@ class PrefixSummaryLaws extends ScalaCheckSuite:
     val journal = session(30)
     val clean   = summarizer()
     val want    = Models.withModel(clean)(updated(strategy(), journal, strategy().empty))
-    val ended   = Window.turnSizes(journal, limit.field).size
+    val ended   = Window.turnSizes(journal, limit).size
     val bad     = Vector(ChainPlace.of(0, "") -> 0, ChainPlace.of(0, "") -> (ended + 1), ChainPlace.of(0, "FAKE") -> ended)
     for (place, move) <- bad do
       val store = SummaryStore.fresh()
@@ -475,7 +475,7 @@ class PrefixSummaryLaws extends ScalaCheckSuite:
     // The review of 2026-12-09, finding 3: the stored chain comes first. Here the store links the first place to the
     // move of all the turns that ended, which no move of the limit gives, and the store has no result for it.
     val journal = session(30)
-    val ended   = Window.turnSizes(journal, limit.field).size
+    val ended   = Window.turnSizes(journal, limit).size
     assert(first(journal) < ended, s"the start of the tail is ${first(journal)}")
     val store = SummaryStore.fresh()
     store.link(ChainPlace.of(0, ""), ended)
@@ -512,11 +512,11 @@ class PrefixSummaryLaws extends ScalaCheckSuite:
       val builder = Counted(store)
       assertEquals(updated(strategy(builder), journal, strategy().empty), made)
       assertEquals(lm.requests.size, 0)
-      val moves = Tail.starts(Window.turnSizes(journal, limit.field), limit).map(_.first).distinct.count(_ > 0)
+      val moves = Tail.starts(Window.turnSizes(journal, limit), limit).map(_.first).distinct.count(_ > 0)
       assertEquals(builder.writes.get, moves, "the links of the builder")
       assertEquals(
         store.moveAfter(ChainPlace.of(0, "")),
-        Some(Tail.starts(Window.turnSizes(journal, limit.field), limit)
+        Some(Tail.starts(Window.turnSizes(journal, limit), limit)
           .map(_.first).find(_ > 0).getOrElse(0))
       )
     }
@@ -536,7 +536,7 @@ class PrefixSummaryLaws extends ScalaCheckSuite:
     val failures = FailedCalls()
     val builder  = PrefixSummary.withLeaf(store, () => limit, own(failures))
     val journal  = session(30)
-    val moves    = Tail.starts(Window.turnSizes(journal, limit.field), limit).map(_.first).distinct.count(_ > 0)
+    val moves    = Tail.starts(Window.turnSizes(journal, limit), limit).map(_.first).distinct.count(_ > 0)
     assert(moves >= 2, s"the tail moved $moves times")
     Models.withModel(fails) {
       // Each build walks the whole chain of the same journal, as the builder does after each commit of one turn.
@@ -667,7 +667,7 @@ class PrefixSummaryLaws extends ScalaCheckSuite:
           Right(s"[[ ## summary ## ]]\n$reply\n\n[[ ## completed ## ]]")
       }
       // A tail of one character: each turn leaves the history when the next one ends, so each turn is one move.
-      val small   = TailLimit(1, limit.field)
+      val small   = TailLimit.ofChars(1, limit.field)
       val s       = PrefixSummary.withLeaf(SummaryStore.fresh(), () => small, own(), summaryChars = c.chars)
       val journal = session(c.turns)
       Models.withModel(lm) {

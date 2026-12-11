@@ -4,11 +4,12 @@ import dspy4s.core.contracts.{DspyError, DynamicValues, LmUsage, ParseError, Run
 import dspy4s.core.runtime.{UsageScope, UsageTracker}
 import dspy4s.core.prompt.Doc
 import dspy4s.harness.kernel.{
-  CellOutcome, Command, DerivationName, Entry, GoalCheck, Logged, ModelChoice, OverflowFacts, OverflowLesson,
-  OverflowResult, Position, PromptField, PromptPart, Running, Source, TurnKind
+  CellOutcome, Command, CountFacts, DerivationName, Entry, GoalCheck, Logged, ModelChoice, OverflowFacts,
+  OverflowLesson, OverflowResult, Position, PromptField, PromptPart, Running, Source, TurnKind
 }
 import dspy4s.harness.kernel.Moves.*
 import dspy4s.harness.repl.{CellRun, ScalaRepl, lostNames, topLevelNames}
+import dspy4s.lm.contracts.LmRequest
 import dspy4s.programs.strategies.Predict
 import dspy4s.signatures.Signature
 import zio.blocks.schema.DynamicValue
@@ -49,11 +50,13 @@ import zio.blocks.schema.json.Json
   *     has the options of the model of the session in the state of the journal, so a `ModelChanged` of this activation
   *     applies to the next call (CLI_SCREEN.md, 14.4). At the end of the call, `progress` gets the prompt and
   *     completion tokens of its last model call, when the reply had a usage. With `OverflowRule.Learn`, the estimate
-  *     records the size of the request of that call for the model of the call: the characters of the text of each
-  *     message of the request, and its prompt tokens (`RequestMeasure`, CODE_HARNESS_CONTEXT.md, 8.1, rule 1). The
-  *     effects do not pin the estimate: the owner of the activation pins it at the end of a turn. `onOverflow` gives
-  *     what the step does after an overflow error of the provider (rule 8, `afterOverflow`). With `OverflowRule.Learn`,
-  *     the step records each overflow, what the estimate learned and what the step did (`Entry.Overflowed`).
+  *     records the request of that call for the model of the call: the characters of the text of each message of the
+  *     request, its pieces, and its prompt tokens (`RequestMeasure`, `CountedRequest`, CODE_HARNESS_CONTEXT.md, 8.1,
+  *     rule 1, and 8.5). The step commits a `Counted` with these tokens and the estimate of the tail for the request.
+  *     The effects do not pin the estimate: the owner of the activation pins it at the end of a turn. `onOverflow`
+  *     gives what the step does after an overflow error of the provider (rule 8, `afterOverflow`). With
+  *     `OverflowRule.Learn`, the step records each overflow, what the estimate learned and what the step did
+  *     (`Entry.Overflowed`).
   *   - `runCell` starts the calls of the cell in `recorder`, takes the snapshot of the store, and runs the code in the
   *     current REPL. The writes of the store go into the result only when the cell completes. The output in the journal
   *     is `CellRun.text`, the text that the MCP server also shows (6): the hints of a compile error, and a note of a
@@ -278,6 +281,16 @@ final class HarnessEffects[T](
       journal.commit(policy.note(Entry.Overflowed(facts))): Unit
     )
 
+  /** Commits the record of the count of a policy call to `model` (`Entry.Counted`, CODE_HARNESS_CONTEXT.md, 8.5,
+    * invariant I5): the tokens of the request `request`, and the estimate `estimate` of the tail for it. A refused
+    * commit, for example after a stop, leaves no record, as with a read.
+    */
+  private def countedCall(model: ModelChoice, request: CountedRequest, estimate: RequestEstimate): Unit =
+    val facts = CountFacts(model.fullName, request.tokens, estimate.tokens, estimate.known)
+    journal.state.asPolicy.flatMap(t => Running.of(t)).foreach(policy =>
+      journal.commit(policy.note(Entry.Counted(facts))): Unit
+    )
+
   /** The call of `policy` with `input` and the options of `model`. A reply that did not parse is the result of its
     * step, so the call gives it in the place of an error, and a stop that cuts the call still gives the error of the
     * runner (9). The call decides from the typed error of the LM layer if it is an overflow (`Overflow.of`), before the
@@ -294,13 +307,15 @@ final class HarnessEffects[T](
     val number             = drafts.map(d => d -> d.begin())
     val streamed           = number.fold(policyContext)((d, n) => PolicyStream.around(policyContext, d, n))
     val (measure, context) = RequestMeasure.of(streamed)
-    val options            = HarnessEffects.optionsOf(model.options)
-    val tokens             = UsageTracker()
-    val call               = () =>
+    // The pieces of a request that went out: the texts of the fields of the input, and its system message (8.5).
+    def sentOf(request: LmRequest): SentRequest = SentRequest.of(model.fullName, Piece.texts(input), request)
+    val options                                 = HarnessEffects.optionsOf(model.options)
+    val tokens                                  = UsageTracker()
+    val call                                    = () =>
       UsageScope.track(tokens)(policy(input, options)(using context)) match
         case Left(error: ParseError) => Right(Left(HarnessEffects.unparsed(error, recorder.maskOutput)))
-        case Left(error)             =>
-          Overflow.of(error, measure.sent).map(overflow => Right(Left(overflow))).getOrElse(Left(error.message))
+        case Left(error)             => Overflow.of(error, measure.sent.map(sentOf)).map(overflow => Right(Left(overflow)))
+            .getOrElse(Left(error.message))
         case Right(step) => Right(Right(step))
     try
       spendOne().flatMap(_ => runner.run(call)).flatMap {
@@ -314,8 +329,11 @@ final class HarnessEffects[T](
       number.foreach((d, n) => d.end(n))
       HarnessEffects.lastUsage(tokens).foreach(u => progress.used(u.promptTokens, u.completionTokens))
       onOverflow match
-        case OverflowRule.Learn(estimate) => measure.last.foreach(size => estimate.observed(model.fullName, size))
-        case OverflowRule.NoRetry         => ()
+        case OverflowRule.Learn(estimate) => measure.counted.foreach { (request, usage) =>
+            val counted = CountedRequest.of(sentOf(request), usage)
+            countedCall(model, counted, estimate.observed(model.fullName, counted))
+          }
+        case OverflowRule.NoRetry => ()
 
   /** `view` with the calls that are left after the call of this step at the end of its status, for a step of the top
     * session (8.2, `CallsLeft`). `spendOne` spends that call, and then the budget keeps the calls of the next steps, so

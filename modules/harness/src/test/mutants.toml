@@ -725,8 +725,8 @@ new = "View.advance(d.view, start, limit, MemoryTree.viewEnd(journal, start.log,
 name = "Mutant: needed comes from the view of the last reply, not from the newest view"
 [[mutant.edit]]
 file = "MemoryTree.scala"
-old = "if full.chars > 0 then view else View.advance(view, shape, limit, start.log.size.toLong))"
-new = "if full.chars > 0 then view else View.advance(view, shape, limit, view.upTo))"
+old = "if full.tokens > 0 then view else View.advance(view, shape, limit, start.log.size.toLong))"
+new = "if full.tokens > 0 then view else View.advance(view, shape, limit, view.upTo))"
 
 [[mutant]]
 name = "Mutant: planned gives no line to a node above level 0"
@@ -1989,7 +1989,7 @@ new = "++ Option.when(start.isEmpty)(s\"The start of the reply: $start\")"
 name = "Mutant: (tail) the start of the tail stays only while the tail is at most the target"
 [[mutant.edit]]
 file = "Tail.scala"
-old = "if held(at.first, at.cut) <= limit.chars then at"
+old = "if held(at.first, at.cut) <= limit.tokens then at"
 new = "if held(at.first, at.cut) <= limit.target then at"
 
 [[mutant]]
@@ -2003,14 +2003,14 @@ new = "val first = (at.first to newest).find(held(_, eligible) <= limit.chars)"
 name = "Mutant: (tail) the newest turn leaves the tail when it is more than the target"
 [[mutant.edit]]
 file = "Tail.scala"
-old = ".getOrElse(if turns(newest).at(0) <= limit.chars then newest else newest + 1)"
+old = ".getOrElse(if turns(newest).at(0) <= limit.tokens then newest else newest + 1)"
 new = ".getOrElse(newest + 1)"
 
 [[mutant]]
 name = "Mutant: (tail) a turn of more than the limit stays in the tail"
 [[mutant.edit]]
 file = "Tail.scala"
-old = ".getOrElse(if turns(newest).at(0) <= limit.chars then newest else newest + 1)"
+old = ".getOrElse(if turns(newest).at(0) <= limit.tokens then newest else newest + 1)"
 new = ".getOrElse(newest)"
 
 [[mutant]]
@@ -2075,15 +2075,15 @@ new = "    if isChat(journal.take(0)) then Vector.empty\n    else\n      chatTur
 name = "Mutant: (tail) the size of a turn counts only its first message"
 [[mutant.edit]]
 file = "Window.scala"
-old = "TurnSize((0 to outputs).toVector.map(cut => fullTurn(turn, max, cut).map(Projection.text).sum))"
-new = "TurnSize((0 to outputs).toVector.map(cut => fullTurn(turn, max, cut).take(1).map(Projection.text).sum))"
+old = "math.ceil(fullTurn(turn, tail.field, cut).iterator.map(tail.measure.tokens).sum).toInt"
+new = "math.ceil(fullTurn(turn, tail.field, cut).take(1).iterator.map(tail.measure.tokens).sum).toInt"
 
 [[mutant]]
 name = "Mutant: (tail) the view covers each turn that ended, also with a tail"
 [[mutant.edit]]
 file = "MemoryTree.scala"
-old = "val sizes = if tail.chars > 0 then Window.turnSizes(journal, tail.field) else Vector.empty"
-new = "val sizes = if tail.chars < 0 then Window.turnSizes(journal, tail.field) else Vector.empty"
+old = "val sizes = if tail.tokens > 0 then Window.turnSizes(journal, tail) else Vector.empty"
+new = "val sizes = if tail.tokens < 0 then Window.turnSizes(journal, tail) else Vector.empty"
 
 [[mutant]]
 name = "Mutant: (tail) the view ends one turn too late"
@@ -2096,8 +2096,8 @@ new = ".drop(first).nextOption().getOrElse(0L)"
 name = "Mutant: (tail) an update builds the lines of the turns of the tail"
 [[mutant.edit]]
 file = "MemoryTree.scala"
-old = "View.needed(if full.chars > 0 then view else"
-new = "View.needed(if full.chars < 0 then view else"
+old = "View.needed(if full.tokens > 0 then view else"
+new = "View.needed(if full.tokens < 0 then view else"
 
 [[mutant]]
 name = "Mutant: (tail) project leaves out the turns of the tail"
@@ -2145,22 +2145,22 @@ new = "window.fold(contextTokens.toLong * 2)"
 name = "Mutant: (tail) the limit of the tail leaves out the room of the view"
 [[mutant.edit]]
 file = "HarnessConfig.scala"
-old = "val rest   = budget.toLong + room + HarnessLimits.FixedChars"
-new = "val rest   = budget.toLong + room.min(0) + HarnessLimits.FixedChars"
+old = "val chars = tokens * ratio - budget.toLong - room - fixedChars"
+new = "val chars = tokens * ratio - budget.toLong - room.min(0) - fixedChars"
 
 [[mutant]]
 name = "Mutant: (tail) a window with no room gives a tail with a limit below 0"
 [[mutant.edit]]
 file = "HarnessConfig.scala"
-old = "TailLimit(chars.max(0L).min(Int.MaxValue.toLong).toInt, Window.fieldChars(budget))"
-new = "TailLimit(chars.min(Int.MaxValue.toLong).toInt, Window.fieldChars(budget))"
+old = "TailLimit(left.max(0.0).min(Int.MaxValue.toDouble).toInt, Window.fieldChars(budget), measure)"
+new = "TailLimit(left.min(Int.MaxValue.toDouble).toInt, Window.fieldChars(budget), measure)"
 
 [[mutant]]
 name = "Mutant: (tail) the count of a turn cuts a field at a quarter of the budget"
 [[mutant.edit]]
 file = "HarnessConfig.scala"
-old = "TailLimit(chars.max(0L).min(Int.MaxValue.toLong).toInt, Window.fieldChars(budget))"
-new = "TailLimit(chars.max(0L).min(Int.MaxValue.toLong).toInt, Window.fieldChars(budget) * 2)"
+old = "TailLimit(left.max(0.0).min(Int.MaxValue.toDouble).toInt, Window.fieldChars(budget), measure)"
+new = "TailLimit(left.max(0.0).min(Int.MaxValue.toDouble).toInt, Window.fieldChars(budget) * 2, measure)"
 
 # ── The reserve and the batch checks of the budget (8.2, 2026-12-07) ──
 
@@ -2253,8 +2253,8 @@ new = 'case List("/strategy", _)                                                
 name = "Mutant: a recorded call never applies to the estimate"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "copy(ratio = next, recorded = None)"
-new = "copy(ratio = Option(next).fold(ratio)(_ => ratio), recorded = None)"
+old = "      ratio = next,\n"
+new = "      ratio = Option(next).fold(ratio)(_ => ratio),\n"
 
 [[mutant]]
 name = "Mutant: (estimate) an overflow with counts learns no window"
@@ -2566,8 +2566,8 @@ new = "def charsPerToken: Double = ratioChars * part"
 name = "Mutant: (estimate) the pin keeps the record"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "copy(ratio = next, recorded = None)"
-new = "copy(ratio = next)"
+old = "      recorded = None,\n      pieces = pieces.withNew(recordedPieces.counts),"
+new = "      pieces = pieces.withNew(recordedPieces.counts),"
 
 [[mutant]]
 name = "Mutant: (estimate) a call with no prompt tokens gives a record"
@@ -2622,8 +2622,8 @@ new = "window != other.window || part != other.part"
 name = "Mutant: (estimates) the tail of a model reads the value of another model"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "    of(model).tail(limits, known, room)"
-new = "    synchronized(values.headOption.fold(current(model))(_._2)).tail(limits, known, room)"
+old = "    of(model).tail(model, limits, known, room)"
+new = "    synchronized(values.headOption.fold(current(model))(_._2)).tail(model, limits, known, room)"
 
 [[mutant]]
 name = "Mutant: (estimates) a new owner does not read the store"
@@ -2636,14 +2636,14 @@ new = "val first = TokenEstimate.start"
 name = "Mutant: (estimates) the owner stores nothing"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "if newer.storedDiffers(current(model)) then store.put(model, newer)"
+old = "if newer.storedDiffers(before) then store.put(model, newer)"
 new = "if false then store.put(model, newer)"
 
 [[mutant]]
 name = "Mutant: (estimates) the owner stores each value, also with no change"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "if newer.storedDiffers(current(model)) then store.put(model, newer)"
+old = "if newer.storedDiffers(before) then store.put(model, newer)"
 new = "if true then store.put(model, newer)"
 
 [[mutant]]
@@ -2729,8 +2729,8 @@ new = "val last    = first"
 name = "Mutant: (chain) a later step of a turn projects with the limit of now"
 [[mutant.edit]]
 file = "PrefixSummary.scala"
-old = "val cut   = if d.limit.chars > 0 then Tail.fold(Window.turnSizes(journal, d.limit.field), d.limit).cut else 0"
-new = "val cut   = if tail().chars > 0 then Tail.fold(Window.turnSizes(journal, tail().field), tail()).cut else 0"
+old = "val cut   = if d.limit.tokens > 0 then Tail.fold(Window.turnSizes(journal, d.limit), d.limit).cut else 0"
+new = "val cut   = if tail().tokens > 0 then Tail.fold(Window.turnSizes(journal, tail()), tail()).cut else 0"
 
 [[mutant]]
 name = "Mutant: (chain) the state keeps no limit of its update"
@@ -2996,7 +2996,7 @@ new = "if invocation.demos.nonEmpty && invocation.demos.isEmpty then Left(Config
 [[mutant]]
 name = "Mutant: (gap A) the ratio counts only the last message of a request"
 [[mutant.edit]]
-file = "Overflow.scala"
+file = "PieceTokens.scala"
 old = "def chars(request: LmRequest): Long = request.messages.flatMap(_.text).map(_.length.toLong).sum"
 new = "def chars(request: LmRequest): Long = request.messages.takeRight(1).flatMap(_.text).map(_.length.toLong).sum"
 
@@ -3011,8 +3011,8 @@ new = "case Some(sink: StreamSink) => sink.wrap(Measured(model))"
 name = "Mutant: (gap A) the measure keeps the size of no request"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "size.set(Some(RequestSize.of(request, usage)))"
-new = "size.set(Some(RequestSize.of(request, usage)).filter(_.chars < 0))"
+old = "usage.set(Some(request -> used))"
+new = "usage.set(Some(request -> used).filter(_ => false))"
 
 # ── The record of an overflow of a policy call (the live check of 2026-12-09, gap B) ──
 
@@ -3055,7 +3055,7 @@ new = "(copy(window = Some(smaller(counts))), OverflowLesson.ContextWindow(count
 name = "Mutant: (ratio) the overflow does not get the characters of the refused request"
 [[mutant.edit]]
 file = "HarnessEffects.scala"
-old = "Overflow.of(error, measure.sent)"
+old = "Overflow.of(error, measure.sent.map(sentOf))"
 new = "Overflow.of(error, None)"
 
 [[mutant]]
@@ -3083,8 +3083,8 @@ new = "error = facts.error"
 name = "Mutant: (gap B) the mask skips the model of an Overflowed"
 [[mutant.edit]]
 file = "Secrets.scala"
-old = "model = maskText(facts.model)"
-new = "model = facts.model"
+old = "Entry.Overflowed(facts.copy(model = maskText(facts.model)"
+new = "Entry.Overflowed(facts.copy(model = facts.model"
 
 # ── The ratio of a refused request and the start value (the decision of 2026-12-10, "Start at 4, learn ratio") ──
 
@@ -3092,43 +3092,43 @@ new = "model = facts.model"
 name = "Mutant: (ratio) the measure keeps no characters of a request"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "chars.set(Some(RequestSize.chars(request)))"
-new = "chars.get(): Unit"
+old = "RequestMeasure.this.request.set(Some(request))"
+new = "RequestMeasure.this.request.get(): Unit"
 
 [[mutant]]
 name = "Mutant: (ratio) the measure keeps the characters of the first request, not of the last"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "chars.set(Some(RequestSize.chars(request)))"
-new = "chars.compareAndSet(None, Some(RequestSize.chars(request))): Unit"
+old = "RequestMeasure.this.request.set(Some(request))"
+new = "RequestMeasure.this.request.compareAndSet(None, Some(request)): Unit"
 
 [[mutant]]
 name = "Mutant: (ratio) an overflow with a size learns no ratio"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "copy(ratio = TokenRatio.Measured(learned), recorded = None, window = Some(smaller(counts)))"
-new = "copy(recorded = None, window = Some(smaller(counts)))"
+old = "counted.copy(ratio = TokenRatio.Measured(value), recorded = None, window = Some(smaller(counts)))"
+new = "counted.copy(recorded = None, window = Some(smaller(counts)))"
 
 [[mutant]]
 name = "Mutant: (ratio) an overflow with a size keeps the record of an earlier call"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "copy(ratio = TokenRatio.Measured(learned), recorded = None, window = Some(smaller(counts)))"
-new = "copy(ratio = TokenRatio.Measured(learned), window = Some(smaller(counts)))"
+old = "counted.copy(ratio = TokenRatio.Measured(value), recorded = None, window = Some(smaller(counts)))"
+new = "counted.copy(ratio = TokenRatio.Measured(value), window = Some(smaller(counts)))"
 
 [[mutant]]
 name = "Mutant: (ratio) an overflow with a size learns no window"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "copy(ratio = TokenRatio.Measured(learned), recorded = None, window = Some(smaller(counts)))"
-new = "copy(ratio = TokenRatio.Measured(learned), recorded = None)"
+old = "counted.copy(ratio = TokenRatio.Measured(value), recorded = None, window = Some(smaller(counts)))"
+new = "counted.copy(ratio = TokenRatio.Measured(value), recorded = None)"
 
 [[mutant]]
 name = "Mutant: (ratio) the lesson with a ratio gives the window of the counts, not the window of the estimate"
 [[mutant.edit]]
 file = "TokenEstimate.scala"
-old = "OverflowLesson.WindowAndRatio(counts, size.chars, smaller(counts), learned)"
-new = "OverflowLesson.WindowAndRatio(counts, size.chars, counts.window, learned)"
+old = "OverflowLesson.WindowAndRatio(counts, request.sent.chars, smaller(counts), value)"
+new = "OverflowLesson.WindowAndRatio(counts, request.sent.chars, counts.window, value)"
 
 [[mutant]]
 name = "Mutant: (ratio) a recorded or refused ratio has no bounds"
@@ -3141,15 +3141,15 @@ new = "(Option(bounded(0.0)).fold(0.0)(_ => size.chars.toDouble / size.tokens))"
 name = "Mutant: (ratio) an overflow with counts and a size learns only the window"
 [[mutant.edit]]
 file = "Overflow.scala"
-old = "case (Some(c), Some(chars)) => RefusedRequest.Sized(c.window, RequestSize.refused(chars, c))"
-new = "case (Some(c), Some(chars)) => RefusedRequest.Counted(OverflowCounts(c.window, c.requested + chars * 0))"
+old = "case (Some(c), Some(request)) => RefusedRequest.Sized(c.window, CountedRequest.refused(request, c))"
+new = "case (Some(c), Some(request)) => RefusedRequest.Counted(OverflowCounts(c.window, c.requested + request.chars * 0))"
 
 [[mutant]]
 name = "Mutant: (ratio) the refused size takes the window of the counts as its tokens"
 [[mutant.edit]]
-file = "Overflow.scala"
-old = "def refused(chars: Long, counts: OverflowCounts): RequestSize = RequestSize(chars, counts.requested)"
-new = "def refused(chars: Long, counts: OverflowCounts): RequestSize = RequestSize(chars, counts.window)"
+file = "PieceTokens.scala"
+old = "CountedRequest = CountedRequest(sent, counts.requested)"
+new = "CountedRequest = CountedRequest(sent, counts.window)"
 
 [[mutant]]
 name = "Mutant: (start) the tolerance applies to the start value, so a first record near it does not take its place"
@@ -3171,3 +3171,375 @@ name = "Mutant: (start) a caller with no estimate counts the start value of a wo
 file = "HarnessConfig.scala"
 old = "charsPerToken: Double = HarnessLimits.CharsPerToken.toDouble"
 new = "charsPerToken: Double = TokenEstimate.Start"
+
+# ── The counts of the pieces of a request (CODE_HARNESS_CONTEXT.md, 8.5) ──
+
+[[mutant]]
+name = "Mutant: (pieces) a key has no model, so a count of one model applies to another model (I1)"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "    PieceKey(model, text.length, digest)"
+new = "    PieceKey(model.take(0), text.length, digest)"
+
+[[mutant]]
+name = "Mutant: (pieces) stored gives a key of a short text (I4)"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "if chars < MinChars then Left("
+new = "if chars < 0 then Left("
+
+[[mutant]]
+name = "Mutant: (pieces) stored gives a key of any digest (I4)"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = '!digest.matches("[0-9a-f]{64}")'
+new = '!digest.matches("(?s).*")'
+
+[[mutant]]
+name = "Mutant: (pieces) stored gives a count below 1 (I4)"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "rows.find(_._2 < 1)"
+new = "rows.find(_._2 < -1)"
+
+[[mutant]]
+name = "Mutant: (pieces) a short text is a piece"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "texts.filter(_.length >= PieceKey.MinChars)"
+new = "texts.filter(_.length >= 0)"
+
+[[mutant]]
+name = "Mutant: (pieces) a text that comes two times gives its key once"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "texts.filter(_.length >= PieceKey.MinChars).map(PieceKey.of(model, _))"
+new = "texts.filter(_.length >= PieceKey.MinChars).distinct.map(PieceKey.of(model, _))"
+
+[[mutant]]
+name = "Mutant: (pieces) a request has no system piece"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "SentRequest(system ++ Piece.keys(model, texts), system.headOption, RequestSize.chars(request))"
+new = "SentRequest(system ++ Piece.keys(model, texts), system.headOption.filter(_ => false), RequestSize.chars(request))"
+
+[[mutant]]
+name = "Mutant: (pieces) the rest of a request can be below 0"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "(chars - pieces.map(_.chars.toLong).sum).max(0L)"
+new = "(chars - pieces.map(_.chars.toLong).sum)"
+
+[[mutant]]
+name = "Mutant: (pieces) withNew changes a count that a value has (I2)"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "PieceTokens(counts ++ added.filter((key, tokens) => tokens >= 1 && !counts.contains(key)))"
+new = "PieceTokens(counts ++ added.filter((_, tokens) => tokens >= 1))"
+
+[[mutant]]
+name = "Mutant: (pieces) withNew adds a count below 1"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "PieceTokens(counts ++ added.filter((key, tokens) => tokens >= 1 && !counts.contains(key)))"
+new = "PieceTokens(counts ++ added.filter((key, _) => !counts.contains(key)))"
+
+[[mutant]]
+name = "Mutant: (pieces) newerThan gives each count"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "counts.filterNot((key, _) => older.counts.contains(key))"
+new = "counts"
+
+[[mutant]]
+name = "Mutant: (pieces) a request teaches a count to its known pieces too"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "val (known, unknown) = pieces.partition(counts.contains)"
+new = "val (known, unknown) = (Vector.empty[PieceKey], pieces)"
+
+[[mutant]]
+name = "Mutant: (pieces) the new tokens keep the tokens of the known pieces (I3)"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "val left             = request.tokens - known.map(counts).sum"
+new = "val left             = request.tokens - known.take(0).map(counts).sum"
+
+[[mutant]]
+name = "Mutant: (pieces) the rest of a request takes no part of the new tokens (I3)"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "val newChars         = unknown.map(_.chars.toLong).sum + request.sent.rest"
+new = "val newChars         = unknown.map(_.chars.toLong).sum"
+
+[[mutant]]
+name = "Mutant: (pieces) a request whose known counts take each token still teaches counts"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "if unknown.isEmpty || left <= 0 || newChars <= 0 then Map.empty"
+new = "if unknown.isEmpty || newChars <= 0 then Map.empty"
+
+[[mutant]]
+name = "Mutant: (pieces) the ratio of the new text has no bound at Max"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "val bounded = newChars > RequestSize.MaxCharsPerToken * left"
+new = "val bounded = newChars < 0"
+
+[[mutant]]
+name = "Mutant: (pieces) a count above the bound at Max is the characters divided by 4 also with no bound"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "val bounded = newChars > RequestSize.MaxCharsPerToken * left"
+new = "val bounded = newChars >= 0"
+
+[[mutant]]
+name = "Mutant: (measure) a text with a count counts at the ratio"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "known(text).fold(text.length / charsPerToken)(_ * scale)"
+new = "known(text).fold(text.length / charsPerToken)(_ => text.length / charsPerToken)"
+
+[[mutant]]
+name = "Mutant: (measure) a count has no scale"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "known(text).fold(text.length / charsPerToken)(_ * scale)"
+new = "known(text).fold(text.length / charsPerToken)(_ * 1.0)"
+
+[[mutant]]
+name = "Mutant: (measure) a measure with no counts keeps its model"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = 'if pieces.size == 0 then TokenMeasure("", pieces, charsPerToken, 1.0)'
+new = 'if pieces.size < 0 then TokenMeasure("", pieces, charsPerToken, 1.0)'
+
+[[mutant]]
+name = "Mutant: (measure) the field texts of a message do not count the texts in a list"
+[[mutant.edit]]
+file = "Context.scala"
+old = "case sequence: DynamicValue.Sequence                  => sequence.elements.toVector.flatMap(texts)"
+new = "case _: DynamicValue.Sequence                         => Vector.empty"
+
+[[mutant]]
+name = "Mutant: (tail) the limit of the tail takes no count of the system message"
+[[mutant.edit]]
+file = "HarnessConfig.scala"
+old = "((HarnessLimits.FixedChars - count.chars).max(0), count.tokens * measure.scale)"
+new = "((HarnessLimits.FixedChars - count.chars * 0).max(0), count.tokens * measure.scale * 0)"
+
+[[mutant]]
+name = "Mutant: (tail) the count of the system message has no scale"
+[[mutant.edit]]
+file = "HarnessConfig.scala"
+old = "((HarnessLimits.FixedChars - count.chars).max(0), count.tokens * measure.scale)"
+new = "((HarnessLimits.FixedChars - count.chars).max(0), count.tokens * 1.0)"
+
+[[mutant]]
+name = "Mutant: (tail) a system message above the fixed parts leaves fixed characters below 0"
+[[mutant.edit]]
+file = "HarnessConfig.scala"
+old = "((HarnessLimits.FixedChars - count.chars).max(0), count.tokens * measure.scale)"
+new = "((HarnessLimits.FixedChars - count.chars), count.tokens * measure.scale)"
+
+[[mutant]]
+name = "Mutant: (tail) the turn sizes count the characters, not the tokens"
+[[mutant.edit]]
+file = "Window.scala"
+old = "fullTurn(turn, tail.field, cut).iterator.map(tail.measure.tokens).sum"
+new = "fullTurn(turn, tail.field, cut).iterator.map(m => Projection.text(m).toDouble).sum"
+
+[[mutant]]
+name = "Mutant: (estimate) a record teaches no counts"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "recordedPieces = recordedPieces.withNew(known.learned(request)),"
+new = "recordedPieces = recordedPieces.withNew(known.learned(request).take(0)),"
+
+[[mutant]]
+name = "Mutant: (estimate) a record learns from the counts of the last pin only"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "val known = pieces.withNew(recordedPieces.counts)\n    val next"
+new = "val known = pieces\n    val next"
+
+[[mutant]]
+name = "Mutant: (estimate) a record gives no system piece"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "recordedSystem = request.sent.system.orElse(recordedSystem)"
+new = "recordedSystem = recordedSystem"
+
+[[mutant]]
+name = "Mutant: (estimate) the counts apply at once, not at the pin"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "recordedPieces = recordedPieces.withNew(known.learned(request)),"
+new = "pieces = pieces.withNew(known.learned(request)), recordedPieces = recordedPieces.withNew(known.learned(request)),"
+
+[[mutant]]
+name = "Mutant: (estimate) the pin does not apply the recorded counts"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "pieces = pieces.withNew(recordedPieces.counts),"
+new = "pieces = pieces,"
+
+[[mutant]]
+name = "Mutant: (estimate) the pin does not apply the recorded system piece"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "system = recordedSystem.orElse(system),"
+new = "system = system,"
+
+[[mutant]]
+name = "Mutant: (estimate) an overflow with counts teaches no counts at once"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "pieces = known.withNew(known.learned(request)),"
+new = "pieces = known,"
+
+[[mutant]]
+name = "Mutant: (estimate) the estimate of a request counts each piece at the ratio"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "val known = sent.pieces.flatMap(pieces.get).map(_ * scale).sum"
+new = "val known = 0.0"
+
+[[mutant]]
+name = "Mutant: (estimate) the system count comes from no count"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "def systemCount: Option[SystemCount] = system.flatMap(key => pieces.get(key).map(SystemCount(key.chars, _)))"
+new = "def systemCount: Option[SystemCount] = None"
+
+[[mutant]]
+name = "Mutant: (estimate) the owner stores no counts"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "if added.nonEmpty then store.putPieces(model, added)"
+new = "if added.isEmpty then store.putPieces(model, added)"
+
+[[mutant]]
+name = "Mutant: (estimate) the owner stores each count at each pin"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "val added = newer.pieces.newerThan(before.pieces)"
+new = "val added = newer.pieces.newerThan(PieceTokens.empty)"
+
+[[mutant]]
+name = "Mutant: (estimate) an overflow does not apply the counts of the records before it"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "val known   = pieces.withNew(recordedPieces.counts)"
+new = "val known   = pieces"
+
+[[mutant]]
+name = "Mutant: (estimate) an overflow keeps the system piece of a record, so the pin puts it back"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "orElse(system),\n          recordedSystem = None"
+new = "orElse(system)"
+
+[[mutant]]
+name = "Mutant: (estimate) an overflow does not take the system piece of a record"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "request.sent.system.orElse(recordedSystem).orElse(system)"
+new = "request.sent.system.orElse(system)"
+
+[[mutant]]
+name = "Mutant: (estimate) the stored facts do not compare the system piece"
+[[mutant.edit]]
+file = "TokenEstimate.scala"
+old = "part != other.part || system != other.system"
+new = "part != other.part"
+
+[[mutant]]
+name = "Mutant: (effects) a policy call writes no Counted"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "journal.state.asPolicy.flatMap(t => Running.of(t)).foreach(policy =>\n      journal.commit(policy.note(Entry.Counted(facts))): Unit"
+new = "journal.state.asPolicy.flatMap(t => Running.of(t)).filter(_ => false).foreach(policy =>\n      journal.commit(policy.note(Entry.Counted(facts))): Unit"
+
+[[mutant]]
+name = "Mutant: (effects) the pieces of a request come from no input text"
+[[mutant.edit]]
+file = "HarnessEffects.scala"
+old = "SentRequest.of(model.fullName, Piece.texts(input), request)"
+new = "SentRequest.of(model.fullName, Vector.empty, request)"
+
+[[mutant]]
+name = "Mutant: (effects) the mask skips the model of a Counted"
+[[mutant.edit]]
+file = "Secrets.scala"
+old = "Entry.Counted(facts.copy(model = maskText(facts.model)))"
+new = "Entry.Counted(facts)"
+
+# ── The budget of the window strategy with the measure of the tail (CODE_HARNESS_CONTEXT.md, 8.5, D6) ──
+
+[[mutant]]
+name = "Mutant: (window) the projection takes no counts, so dense old turns take their characters"
+[[mutant.edit]]
+file = "Window.scala"
+old = "val measure = tail.measure"
+new = "val measure = TokenMeasure.PerChar"
+
+[[mutant]]
+name = "Mutant: (window) the status takes its characters"
+[[mutant.edit]]
+file = "Window.scala"
+old = "(budget - measure.budgetChars(status) - measure.budgetChars(observation)).max(0)"
+new = "(budget - status.length - measure.budgetChars(observation)).max(0)"
+
+[[mutant]]
+name = "Mutant: (window) the observation takes its characters"
+[[mutant.edit]]
+file = "Window.scala"
+old = "(budget - measure.budgetChars(status) - measure.budgetChars(observation)).max(0)"
+new = "(budget - measure.budgetChars(status) - observation.length).max(0)"
+
+[[mutant]]
+name = "Mutant: (window) the request takes its characters"
+[[mutant.edit]]
+file = "Window.scala"
+old = "room - measure.budgetChars(request), measure)"
+new = "room - request.length, measure)"
+
+[[mutant]]
+name = "Mutant: (window) the newest step and the steps that heard a message take their characters"
+[[mutant.edit]]
+file = "Window.scala"
+old = "(part.whole +: part.short.toVector).find(measure.messageChars(_) <= free) match"
+new = "(part.whole +: part.short.toVector).find(Projection.text(_) <= free) match"
+[[mutant.edit]]
+file = "Window.scala"
+old = "case Some(m) => (free - measure.messageChars(m), chosen :+ (part.order -> m))"
+new = "case Some(m) => (free - Projection.text(m), chosen :+ (part.order -> m))"
+
+[[mutant]]
+name = "Mutant: (window) the old turns and the other steps take their characters"
+[[mutant.edit]]
+file = "Window.scala"
+old = "newest(turns ++ older.filterNot(_.heard), left)(p => measure.messageChars(p.whole))"
+new = "newest(turns ++ older.filterNot(_.heard), left)(p => Projection.text(p.whole))"
+
+[[mutant]]
+name = "Mutant: (measure) a text with a count takes its tokens with no ratio"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "text.length.max(math.ceil(count * scale * charsPerToken).min(Int.MaxValue.toDouble).toInt)"
+new = "text.length.max(math.ceil(count * scale).min(Int.MaxValue.toDouble).toInt)"
+
+[[mutant]]
+name = "Mutant: (measure) a text with few tokens takes less than its characters"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "text.length.max(math.ceil(count * scale * charsPerToken).min(Int.MaxValue.toDouble).toInt)"
+new = "0.max(math.ceil(count * scale * charsPerToken).min(Int.MaxValue.toDouble).toInt)"
+
+[[mutant]]
+name = "Mutant: (measure) a message takes only its first text"
+[[mutant.edit]]
+file = "PieceTokens.scala"
+old = "Projection.texts(message).iterator.map(budgetChars(_).toLong).sum"
+new = "Projection.texts(message).iterator.take(1).map(budgetChars(_).toLong).sum"

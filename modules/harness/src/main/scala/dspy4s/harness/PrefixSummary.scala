@@ -185,7 +185,7 @@ final class PrefixSummary(
   def update(journal: Vector[Logged], d: PrefixState)(using RuntimeContext): Either[DspyError, PrefixState] =
     val log   = d.log ++ MemoryLog.messages(journal).drop(d.log.size)
     val limit = tail()
-    val sizes = Window.turnSizes(journal, limit.field)
+    val sizes = Window.turnSizes(journal, limit)
     val moves = Tail.starts(sizes, limit).map(_.first).distinct.filter(_ > 0)
     Right(walk(PrefixSummary.Walk(log, sizes.size, moves, limit), 0, "", Vector.empty))
 
@@ -291,7 +291,7 @@ final class PrefixSummary(
     */
   def project(journal: Vector[Logged], d: PrefixState, budget: Int): Projection =
     val open  = Window.openTurn(journal, budget)
-    val cut   = if d.limit.chars > 0 then Tail.fold(Window.turnSizes(journal, d.limit.field), d.limit).cut else 0
+    val cut   = if d.limit.tokens > 0 then Tail.fold(Window.turnSizes(journal, d.limit), d.limit).cut else 0
     val ended = Window.turnMessages(journal, d.covered, Window.fieldChars(budget), cut)
     open.copy(
       history = if ended.isEmpty then open.history else History(ended ++ open.history.messages),

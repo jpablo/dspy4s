@@ -13,7 +13,10 @@ import scala.annotation.tailrec
   * budget, oldest first. The last step is always in it, and a long observation, text or code is cut with no LM call
   * (cheap steps first), with a note of the rest. A child and a rollout use it.
   *
-  * A proposal for the review: the budget counts characters, not tokens, so the projection needs no tokenizer.
+  * The budget counts characters, so the projection needs no tokenizer. With the tail of a work session (`withTail`), a
+  * text of a chat with a count takes its tokens at the ratio of the measure of the tail (`TokenMeasure.budgetChars`,
+  * CODE_HARNESS_CONTEXT.md, 8.5, D6). So dense text takes the room of its tokens, and the budget holds at most the
+  * tokens that the limit of the tail keeps for it.
   *
   * The projection of a step:
   *   - the status of the state after the journal, with the times of the open turn (`TurnTimes`);
@@ -54,7 +57,9 @@ object Window extends ContextStrategy:
     * turns of a chat that ended come in full, with the cuts of the old outputs of step 2 (`Tail.fold`), as in the
     * memory tree and the prefix summary. The turns before the tail keep the short form of `chat`, while they fit the
     * budget. So the three strategies differ only in what takes the place of the turns that leave the tail. A limit of
-    * no characters gives the window with no tail. The tail takes its own room, on top of the budget.
+    * no characters gives the window with no tail. The tail takes its own room, on top of the budget. Each text of the
+    * projection takes its room in the budget with the measure of the limit (`TokenMeasure.budgetChars`, 8.5, D6), also
+    * with no tail.
     */
   def withTail(tail: () => TailLimit): ContextStrategy =
     new ContextStrategy:
@@ -213,6 +218,11 @@ object Window extends ContextStrategy:
     *     comes. So when the messages of the open turn alone do not fit, the newest messages stay.
     *   - In a live run of 2026-11-19, a turn ran 9 steps with large outputs. The question of the person was in the
     *     first step, and it went out of the history at step 8. The model then answered only 7 of its 10 questions.
+    *   - The status, the observation, the request and each message take their room in the budget with the measure of
+    *     `tail` (`TokenMeasure.budgetChars`): a text with a count takes the larger of its characters and its tokens at
+    *     the ratio, and each other text its characters. With no counts, each text takes its characters. In the live
+    *     check of 2026-12-10 (CODE_HARNESS_CONTEXT.md, 8.5, case 2), old turns of Yi text took 40,000 characters, but
+    *     about 107,000 tokens.
     */
   private def chat(
       journal: Vector[Logged],
@@ -224,7 +234,7 @@ object Window extends ContextStrategy:
     val (turns, open) = chatTurns(journal)
     // The turns from `start.first` on are the tail: they come in full, in their own room (the choice of 2026-12-08).
     val start =
-      if earlier && tail.chars > 0 then Tail.fold(turnSizes(journal, tail.field), tail) else TailStart(turns.size, 0)
+      if earlier && tail.tokens > 0 then Tail.fold(turnSizes(journal, tail), tail) else TailStart(turns.size, 0)
     val tailMessages = turnMessages(journal, start.first, fieldChars(budget), start.cut)
     val acted        = open.filter(_.acted)
     val current      = open.lastOption.filterNot(_.acted)
@@ -233,7 +243,9 @@ object Window extends ContextStrategy:
     val observation  = seen(acted.flatMap(_.cell).lastOption, notes ++ heardNow, budget / 2)
     val before       = None +: acted.map(_.cell)
     val max          = fieldChars(budget)
-    val room         = (budget - status.length - observation.length).max(0)
+    // A text with a count takes its tokens at the ratio (CODE_HARNESS_CONTEXT.md, 8.5, D6).
+    val measure = tail.measure
+    val room    = (budget - measure.budgetChars(status) - measure.budgetChars(observation)).max(0)
     // Allow a new user message as much room as the first observation had. Bound repeats like a history field.
     val requestLimit = if current.exists(_.messages.exists(_.from == Source.User)) then budget / 2 else max
     val request      = userRequest(open, requestLimit.min(room))
@@ -256,7 +268,7 @@ object Window extends ContextStrategy:
         }
       Part(turnParts.size + k, step.heard.nonEmpty, whole, short)
     }
-    val chosen  = fitted(turnParts, stepParts, room - request.length)
+    val chosen  = fitted(turnParts, stepParts, room - measure.budgetChars(request), measure)
     val history = chosen.filter(_._1 < turnParts.size).map(_._2) ++ tailMessages ++
       chosen.filter(_._1 >= turnParts.size).map(_._2)
     Projection(status, observation, History(history), userRequest = request)
@@ -301,17 +313,22 @@ object Window extends ContextStrategy:
   /** The messages of a chat history that fit `room`, oldest first. The newest step comes first. Then each other step
     * that heard a message comes, newest first, in the first of its two forms that fits. A step that fits in neither
     * form stays out, and an older step can come. Then the other steps and the earlier turns come whole, newest first,
-    * until one does not fit.
+    * until one does not fit. A message takes the characters of `measure.messageChars` in `room`.
     */
-  private def fitted(turns: Vector[Part], steps: Vector[Part], room: Int): Vector[(Int, DynamicValue.Record)] =
+  private def fitted(
+      turns  : Vector[Part],
+      steps  : Vector[Part],
+      room   : Int,
+      measure: TokenMeasure
+  ): Vector[(Int, DynamicValue.Record)] =
     val older        = steps.dropRight(1)
     val first        = steps.takeRight(1) ++ older.filter(_.heard).reverse
     val (left, kept) = first.foldLeft((room, Vector.empty[(Int, DynamicValue.Record)])) { case ((free, chosen), part) =>
-      (part.whole +: part.short.toVector).find(Projection.text(_) <= free) match
-        case Some(m) => (free - Projection.text(m), chosen :+ (part.order -> m))
+      (part.whole +: part.short.toVector).find(measure.messageChars(_) <= free) match
+        case Some(m) => (free - measure.messageChars(m), chosen :+ (part.order -> m))
         case None    => (free, chosen)
     }
-    val rest = newest(turns ++ older.filterNot(_.heard), left)(p => Projection.text(p.whole))
+    val rest = newest(turns ++ older.filterNot(_.heard), left)(p => measure.messageChars(p.whole))
     (kept ++ rest.map(p => p.order -> p.whole)).sortBy(_._1)
 
   /** The projection of the open turn of a chat in `budget`, with no earlier turn: the part of the memory tree (7.1).
@@ -386,16 +403,20 @@ object Window extends ContextStrategy:
     journal.reverseIterator.map(_.entry).collectFirst { case Entry.Activated(_, config) => config.kind }
       .contains(TurnKind.Chat)
 
-  /** The characters of the full messages of each turn of a chat that ended (`fullTurn`), oldest first, with each field
-    * cut to `max` characters. The tail of the memory tree counts them (`Tail.start`). The size of a turn never changes
-    * after its end. A program call has no such turn.
+  /** The tokens of the full messages of each turn of a chat that ended (`fullTurn`), oldest first, with each field cut
+    * to `tail.field` characters. The measure of `tail` counts the tokens of each message (`TokenMeasure`,
+    * CODE_HARNESS_CONTEXT.md, 8.5, layer 2), and the tail of the memory tree counts the turns (`Tail.start`). The text
+    * of a turn never changes after its end. Its size changes only when the measure changes: at the end of a turn, with
+    * new counts or a new ratio. A program call has no such turn.
     */
-  private[harness] def turnSizes(journal: Vector[Logged], max: Int): Vector[TurnSize] =
+  private[harness] def turnSizes(journal: Vector[Logged], tail: TailLimit): Vector[TurnSize] =
     if !isChat(journal) then Vector.empty
     else
       chatTurns(journal)._1.map { turn =>
         val outputs = cutsOf(turn.steps.filter(_.acted).map(_.cell)).size
-        TurnSize((0 to outputs).toVector.map(cut => fullTurn(turn, max, cut).map(Projection.text).sum))
+        TurnSize((0 to outputs).toVector.map { cut =>
+          math.ceil(fullTurn(turn, tail.field, cut).iterator.map(tail.measure.tokens).sum).toInt
+        })
       }
 
   /** The full messages of the turns of a chat that ended, from the turn `from`, oldest first (`fullTurn`). The memory

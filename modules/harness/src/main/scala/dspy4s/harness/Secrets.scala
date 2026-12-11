@@ -111,6 +111,8 @@ final class Secrets private (initial: Map[String, String]) derives CanEqual:
         // text can repeat a part of the request, so the mask reaches it.
         case Entry.Overflowed(facts) =>
           Entry.Overflowed(facts.copy(model = maskText(facts.model), error = maskText(facts.error)))
+        // A count holds the name of a model and numbers.
+        case Entry.Counted(facts) => Entry.Counted(facts.copy(model = maskText(facts.model)))
 
   /** A recorded field with its text masked (docs/code-harness/PROMPT_PARTS.md, 4.3). A mask can change the length of
     * the text, so the mask cuts the text at each start and each end of a part, masks each piece, and moves each start

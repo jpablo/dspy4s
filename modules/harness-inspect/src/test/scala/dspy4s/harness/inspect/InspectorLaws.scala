@@ -322,6 +322,28 @@ class InspectorLaws extends ScalaCheckSuite:
     assertEquals(Story.words(row), Some(("Overflow", s"${Html.minute(Start)} · $words")))
   }
 
+  test("Inspect: a Counted gives its words in its card, its summary and the story, as a part of a step") {
+    // CODE_HARNESS_CONTEXT.md, 8.5, invariant I5: the story shows the tokens of each policy request, the estimate of the
+    // tail for it, and the part of the estimate from the counts of its pieces.
+    val facts = CountFacts("deepseek/deepseek-chat", 41_234L, 40_100L, 35_000L)
+    val words = "The request to deepseek/deepseek-chat had 41,234 tokens, and the estimate was 40,100, with 35,000 " +
+      "from the counts of its pieces."
+    val logged = Logged(7L, Meta(Start, Source.Harness, Taint.Trusted, true), Entry.Counted(facts))
+    val card   = EntryViews.card(logged)
+    assert(card.startsWith(s"<p>${Html.escape(words)}</p>"), card)
+    assert(card.contains("<dt>from the counts</dt><dd>35,000</dd>"), card)
+    assertEquals(EntryViews.depth(logged.entry), 2)
+    assert(EntryViews.summary(logged.entry).startsWith(Html.escape(words.take(100))), EntryViews.summary(logged.entry))
+    val row = SessionFile.Row(7L, true, "", Right(logged))
+    assertEquals(Story.words(row), Some(("Tokens", s"${Html.minute(Start)} · $words")))
+    // The default locale does not change the numbers of the words: de-DE writes 41.234 for 41,234.
+    val before = java.util.Locale.getDefault
+    try
+      java.util.Locale.setDefault(java.util.Locale.GERMANY)
+      assertEquals(facts.words, words)
+    finally java.util.Locale.setDefault(before)
+  }
+
   test("Inspect: the card of an Overflowed with a ratio lesson gives the size of the refused request and the ratio") {
     // The decision of 2026-12-10 (CODE_HARNESS_CONTEXT.md, 8.1, rule 8): the measure of the call saw the refused
     // request, so the estimate learned its ratio, and the card shows the characters and the requested tokens.
@@ -1485,6 +1507,11 @@ object InspectorLaws:
         result <- Gen.oneOf(OverflowResult.values.toSeq)
         error  <- text
       yield Entry.Overflowed(OverflowFacts(m, learned, result, error)),
+      for
+        m      <- text
+        tokens <- Gen.choose(1L, 1_000_000L)
+        known  <- Gen.choose(0L, tokens)
+      yield Entry.Counted(CountFacts(m, tokens, tokens + known / 2, known)),
       text.map(t => Entry.Releasing(Vector(ReleaseItem.Keep(t, "fake")))),
       text.map(t => Entry.Released(ReleaseStep(ReleaseItem.Keep(t, "fake"), ReleaseResult.Failed(t)))),
       Gen.oneOf(

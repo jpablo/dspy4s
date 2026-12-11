@@ -23,8 +23,10 @@ private[kernel] def routed(s: SessionState, logged: Logged): Either[EntryRefused
     case (l: Life.Idle, Entry.TurnStarted)                                  => Some(At(c, l).startTurn)
     case (Life.InTurn(live, p: Phase.BeforeStep, st), Entry.StepStarted(_)) =>
       Running.of(turnState(c, live, p, st)).map(_.startStep)
-    case (Life.InTurn(live, p: Phase.InPolicy, st), e: (Entry.DerivedRead | Entry.PromptRecorded | Entry.Overflowed)) =>
-      Running.of(turnState(c, live, p, st)).map(_.note(e))
+    case (
+          Life.InTurn(live, p: Phase.InPolicy, st),
+          e: (Entry.DerivedRead | Entry.PromptRecorded | Entry.Overflowed | Entry.Counted)
+        ) => Running.of(turnState(c, live, p, st)).map(_.note(e))
     case (Life.InTurn(live, p: Phase.InPolicy, st), Entry.Acted(reasoning, text, code)) =>
       Running.of(turnState(c, live, p, st)).map(_.act(reasoning, text, code))
     case (Life.InTurn(live, p: Phase.InPolicy, st), Entry.Unparsed(error, start)) =>
@@ -110,7 +112,7 @@ private[kernel] def committable(entry: Entry): Boolean =
     case Entry.ScopeRecorded(_, _) | Entry.Releasing(_) | Entry.Released(_) | Entry.StepStarted(_) |
         Entry.Acted(_, _, _) | Entry.DerivedRead(_, _, _) | Entry.PromptRecorded(_) | Entry.EffectStarted(_, _, _) |
         Entry.EffectDone(_, _) | Entry.Observed(_, _, _) | Entry.TurnEnded(_) | Entry.ReasoningProved(_) |
-        Entry.Overflowed(_) => true
+        Entry.Overflowed(_) | Entry.Counted(_) => true
     // A reply that did not parse is the outcome of the call to the policy, as an `Acted` is (9).
     case Entry.Unparsed(_, _) => true
     case _                    => false

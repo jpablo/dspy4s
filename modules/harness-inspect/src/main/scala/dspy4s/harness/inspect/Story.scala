@@ -543,7 +543,8 @@ object Story:
             Entry.ScopeRecorded(_, _) | Entry.DerivedRead(_, _, _) | Entry.PromptRecorded(_) | Entry.Input(_, _, _, _) |
             Entry.TurnStarted |
             Entry.StepStarted(_) | Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | Entry.EffectDone(_, _) |
-            Entry.Observed(_, _, _) | Entry.TurnEnded(_) | Entry.Unparsed(_, _) | Entry.Overflowed(_)
+            Entry.Observed(_, _, _) | Entry.TurnEnded(_) | Entry.Unparsed(_, _) | Entry.Overflowed(_) |
+            Entry.Counted(_)
           ) => None
       case _ => words(row)
 
@@ -596,6 +597,7 @@ object Story:
           case Entry.ReasoningProved(proof)  => Some(("Native reasoning", s"$minute · ${proof.words}"))
           case Entry.Unparsed(error, _)      => Some(("Reply not parsed", s"$minute · ${first(error)}"))
           case Entry.Overflowed(o)           => Some(("Overflow", s"$minute · ${o.words}"))
+          case Entry.Counted(c)              => Some(("Tokens", s"$minute · ${c.words}"))
 
   /** The words of the outcome of a cell. */
   private def outcomeWords(outcome: CellOutcome): String =

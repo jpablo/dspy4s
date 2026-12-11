@@ -1,6 +1,6 @@
 package dspy4s.harness
 
-import dspy4s.core.contracts.{DspyError, RuntimeContext, StreamSinkRef}
+import dspy4s.core.contracts.{DspyError, LmUsage, RuntimeContext, StreamSinkRef}
 import dspy4s.harness.kernel.{OverflowCounts, OverflowLesson}
 import dspy4s.lm.contracts.{ForwardingLanguageModel, LanguageModel, LmMode, LmRequest, LmResponse, StreamSink}
 
@@ -33,16 +33,26 @@ import java.util.concurrent.atomic.AtomicReference
   *   - `observed` and `pinned` never change the window and the part. A record of a call before the overflow does not
   *     come back at the pin. So the record of the call that the effects make again after an overflow does not undo the
   *     overflow (the review of 2026-12-09, finding 4).
+  *   - The counts of the pieces (CODE_HARNESS_CONTEXT.md, 8.5, layer 1). Each record also teaches the counts of the
+  *     pieces of its request with no count (`PieceTokens.learned`), and it gives the system piece of its request. They
+  *     apply at the pin, as the ratio does, so the tail stays the same during a turn. An overflow error with counts
+  *     teaches the counts of the refused request at once, and the counts of the records before it apply at once too.
+  *     The tail counts each piece with a count as that count, and the other text at the ratio (`measure`). The limit of
+  *     the tail takes the count of the system piece (`systemCount`).
   *
   * The ratio stays from `Min` to `Max` characters for each token. The upper bound keeps the estimate at or below the
   * rule of 4 characters of 8.1. `part` stays from `MinPart` to 1. Only `start`, `stored` and the methods make a value,
   * so each value is in these bounds.
   */
 final case class TokenEstimate private (
-    ratio   : TokenRatio,
-    recorded: Option[Double],
-    window  : Option[Long],
-    part    : Double
+    ratio         : TokenRatio,
+    recorded      : Option[Double],
+    window        : Option[Long],
+    part          : Double,
+    pieces        : PieceTokens,
+    recordedPieces: PieceTokens,
+    system        : Option[PieceKey],
+    recordedSystem: Option[PieceKey]
 ) derives CanEqual:
 
   /** The characters for each token of the ratio, with no part: `Start` for the start value. */
@@ -54,20 +64,51 @@ final case class TokenEstimate private (
   /** The characters that count as one token in the limit of the tail now: the ratio times the part, at least `Min`. */
   def charsPerToken: Double = (ratioChars * part).max(TokenEstimate.Min)
 
-  /** The limit of the tail with `limits` for a model with the context window `known`, or with a window that is not
-    * known, and the room `room` of the field memory of the strategy (`HarnessLimits.tail`). The window is the smaller
-    * of `known` and the window of an overflow error.
+  /** The factor of a count of a piece in the tail: 1 for the whole part, and more after an overflow error with no
+    * counts, as the part makes each character count more.
     */
-  def tail(limits: HarnessLimits, known: Option[Long], room: Int): TailLimit =
+  def scale: Double = ratioChars / charsPerToken
+
+  /** The measure of the tail of the model `model` (CODE_HARNESS_CONTEXT.md, 8.5, layer 2): the counts of the pieces at
+    * the last pin, and the ratio and the part for the other text.
+    */
+  def measure(model: String): TokenMeasure = TokenMeasure.of(model, pieces, charsPerToken, scale)
+
+  /** The count of the system message of the last counted request at the last pin, or none (`SystemCount`). */
+  def systemCount: Option[SystemCount] = system.flatMap(key => pieces.get(key).map(SystemCount(key.chars, _)))
+
+  /** The limit of the tail of the model `model` with `limits` for a context window `known`, or with a window that is
+    * not known, and the room `room` of the field memory of the strategy (`HarnessLimits.tail`). The window is the
+    * smaller of `known` and the window of an overflow error.
+    */
+  def tail(model: String, limits: HarnessLimits, known: Option[Long], room: Int): TailLimit =
     val smaller = (known.toVector ++ window.toVector).minOption
-    limits.tail(smaller, room, charsPerToken)
+    limits.tail(smaller, room, measure(model), systemCount)
 
-  /** Records a call whose request had the size `size`. A count of 0 records nothing. */
-  def observed(size: RequestSize): TokenEstimate =
-    TokenEstimate.ratioOf(size).fold(this)(value => copy(recorded = Some(value)))
+  /** The estimate of the tokens of the request `sent` with the measure of the tail (CODE_HARNESS_CONTEXT.md, 8.5,
+    * invariant I5): each piece with a count at its count, and the other text at the ratio.
+    */
+  def estimateOf(sent: SentRequest): RequestEstimate =
+    val known = sent.pieces.flatMap(pieces.get).map(_ * scale).sum
+    val other = sent.pieces.filterNot(key => pieces.get(key).isDefined).map(_.chars.toLong).sum + sent.rest
+    RequestEstimate(math.ceil(known + other / charsPerToken).toLong, math.ceil(known).toLong)
 
-  /** The value at the end of a turn. The record goes away. A record always takes the place of the start value. A record
-    * takes the place of a measured ratio only when it differs from it by more than `Tolerance`.
+  /** Records the call of the counted request `request` (CODE_HARNESS_CONTEXT.md, 8.1, rule 1, and 8.5, layer 1): its
+    * size for the ratio, the counts that it teaches (`PieceTokens.learned`) and its system piece. They apply at
+    * `pinned`. A count of 0 records no ratio. The counts learn from each count that this value knows: from the last pin
+    * and from the records after it.
+    */
+  def observed(request: CountedRequest): TokenEstimate =
+    val known = pieces.withNew(recordedPieces.counts)
+    val next  = TokenEstimate.ratioOf(request.size).fold(this)(value => copy(recorded = Some(value)))
+    next.copy(
+      recordedPieces = recordedPieces.withNew(known.learned(request)),
+      recordedSystem = request.sent.system.orElse(recordedSystem)
+    )
+
+  /** The value at the end of a turn. The records go away. A record always takes the place of the start value. A record
+    * takes the place of a measured ratio only when it differs from it by more than `Tolerance`. The recorded counts and
+    * the recorded system piece apply.
     */
   def pinned: TokenEstimate =
     val next = recorded.fold(ratio) { value =>
@@ -76,7 +117,14 @@ final case class TokenEstimate private (
         case TokenRatio.Measured(now) =>
           if math.abs(value - now) > TokenEstimate.Tolerance * now then TokenRatio.Measured(value) else ratio
     }
-    copy(ratio = next, recorded = None)
+    copy(
+      ratio = next,
+      recorded = None,
+      pieces = pieces.withNew(recordedPieces.counts),
+      recordedPieces = PieceTokens.empty,
+      system = recordedSystem.orElse(system),
+      recordedSystem = None
+    )
 
   /** The value after the overflow error `overflow`, at once (`learn`). */
   def overflowed(overflow: Overflow): TokenEstimate = learn(overflow)._1
@@ -90,20 +138,27 @@ final case class TokenEstimate private (
     *     the turn must not put it back. A requested count can hold the tokens of the reply too ("N in the messages, M
     *     in the completion"). Then the ratio is too low, and the tail is smaller. The next record replaces it at the
     *     pin when it differs by more than `Tolerance`.
+    *   - When the measure saw the refused request, its pieces with no count get counts at once (8.5, layer 1), and its
+    *     system piece applies at once. The counts and the system piece of the records before it apply at once too, and
+    *     the records go away. So the call again has the counts of each piece of the turn, and a pin does not put an
+    *     older system piece back.
     *   - An error with no counts halves the part.
     */
   def learn(overflow: Overflow): (TokenEstimate, OverflowLesson) =
-    def smaller(counts: OverflowCounts): Long = window.fold(counts.window)(_.min(counts.window))
-
-    def windowOnly(counts: OverflowCounts): (TokenEstimate, OverflowLesson) =
-      (copy(window = Some(smaller(counts))), OverflowLesson.ContextWindow(counts, smaller(counts)))
     overflow.request match
-      case RefusedRequest.Sized(errorWindow, size) =>
-        val counts = OverflowCounts(errorWindow, size.tokens)
-        TokenEstimate.ratioOf(size).fold(windowOnly(counts)) { learned =>
+      case RefusedRequest.Sized(errorWindow, request) =>
+        val counts  = OverflowCounts(errorWindow, request.tokens)
+        val known   = pieces.withNew(recordedPieces.counts)
+        val counted = copy(
+          pieces = known.withNew(known.learned(request)),
+          recordedPieces = PieceTokens.empty,
+          system = request.sent.system.orElse(recordedSystem).orElse(system),
+          recordedSystem = None
+        )
+        TokenEstimate.ratioOf(request.size).fold(counted.windowOnly(counts)) { value =>
           (
-            copy(ratio = TokenRatio.Measured(learned), recorded = None, window = Some(smaller(counts))),
-            OverflowLesson.WindowAndRatio(counts, size.chars, smaller(counts), learned)
+            counted.copy(ratio = TokenRatio.Measured(value), recorded = None, window = Some(smaller(counts))),
+            OverflowLesson.WindowAndRatio(counts, request.sent.chars, smaller(counts), value)
           )
         }
       case RefusedRequest.Counted(counts) => windowOnly(counts)
@@ -111,9 +166,18 @@ final case class TokenEstimate private (
         val half = (part / 2).max(TokenEstimate.MinPart)
         (copy(part = half), OverflowLesson.Part(half))
 
-  /** True when this value has other stored facts than `other`: the ratio with its kind, the window or the part. */
+  /** The smaller of the window of this value and the window of `counts`. */
+  private def smaller(counts: OverflowCounts): Long = window.fold(counts.window)(_.min(counts.window))
+
+  /** The value and the lesson of an error with counts and no ratio: the smaller window. */
+  private def windowOnly(counts: OverflowCounts): (TokenEstimate, OverflowLesson) =
+    (copy(window = Some(smaller(counts))), OverflowLesson.ContextWindow(counts, smaller(counts)))
+
+  /** True when this value has other stored facts than `other` in the row of its model: the ratio with its kind, the
+    * window, the part or the system piece. The counts of the pieces have their own rows.
+    */
   def storedDiffers(other: TokenEstimate): Boolean =
-    ratio != other.ratio || window != other.window || part != other.part
+    ratio != other.ratio || window != other.window || part != other.part || system != other.system
 
 object TokenEstimate:
 
@@ -123,8 +187,8 @@ object TokenEstimate:
   /** The largest change of a measured ratio, as a part of it, that `pinned` does not apply. */
   val Tolerance = 0.1
 
-  /** The most characters that count as one token: the rule of 8.1. */
-  val Max = 4.0
+  /** The most characters that count as one token: the rule of 8.1 (`RequestSize.MaxCharsPerToken`). */
+  val Max: Double = RequestSize.MaxCharsPerToken
 
   /** The ratio at the start of a model with no stored value in a work session (the decision of 2026-12-10, "Start at 4,
     * learn ratio"). The live checks of 2026-12-09 gave 3.69 to 4.08 characters of all the messages of a policy request
@@ -141,22 +205,30 @@ object TokenEstimate:
     */
   val MinPart: Double = Min / Max
 
-  /** The value at the start of a model with no stored value: the start ratio (`TokenRatio.Start`), no record, no window
-    * and the whole part.
+  /** The value at the start of a model with no stored value: the start ratio (`TokenRatio.Start`), no record, no
+    * window, the whole part, and no counts of pieces.
     */
-  val start: TokenEstimate = TokenEstimate(TokenRatio.Start, None, None, 1.0)
+  val start: TokenEstimate =
+    TokenEstimate(TokenRatio.Start, None, None, 1.0, PieceTokens.empty, PieceTokens.empty, None, None)
 
-  /** The value of a stored ratio, window and part, or the reason that it is not a value: a measured ratio out of its
-    * bounds, a window of no tokens, or a part out of its bounds (the parse of a row of the session file).
+  /** The value of a stored ratio, window, part, system piece and counts of pieces, or the reason that it is not a
+    * value: a measured ratio out of its bounds, a window of no tokens, or a part out of its bounds (the parse of the
+    * rows of the session file).
     */
-  def stored(ratio: TokenRatio, window: Option[Long], part: Double): Either[String, TokenEstimate] =
+  def stored(
+      ratio : TokenRatio,
+      window: Option[Long],
+      part  : Double,
+      system: Option[PieceKey] = None,
+      pieces: PieceTokens      = PieceTokens.empty
+  ): Either[String, TokenEstimate] =
     val outOfBounds = ratio match
       case TokenRatio.Start           => None
       case TokenRatio.Measured(value) => Option.unless(value >= Min && value <= Max)(value)
     if outOfBounds.nonEmpty then Left(s"the ratio ${outOfBounds.getOrElse(0.0)} is not from $Min to $Max")
     else if window.exists(_ <= 0) then Left(s"the window ${window.getOrElse(0L)} has no tokens")
     else if !(part >= MinPart && part <= 1.0) then Left(s"the part $part is not from $MinPart to 1")
-    else Right(TokenEstimate(ratio, None, window, part))
+    else Right(TokenEstimate(ratio, None, window, part, pieces, PieceTokens.empty, system, None))
 
   /** The characters of `size` for each token, in the bounds, or none for a size with no characters or no tokens. */
   private def ratioOf(size: RequestSize): Option[Double] =
@@ -176,23 +248,32 @@ enum TokenRatio derives CanEqual:
   /** A measure: the characters of a request for each prompt token, from a record or from an overflow error. */
   case Measured(chars: Double)
 
-/** The stored estimates of a session, one for each model (CODE_HARNESS_CONTEXT.md, 8.1, rule 1). A work session keeps
-  * them in its session file (`FileEstimates`), so a reopen starts from the value of the activation before.
+/** The stored estimates of a session, one for each model (CODE_HARNESS_CONTEXT.md, 8.1, rule 1, and 8.5). A work
+  * session keeps them in its session file (`FileEstimates`), so a reopen starts from the value of the activation
+  * before, with the counts of its pieces.
   */
 trait EstimateStore:
 
-  /** The stored value of the model `model`, or none. */
+  /** The stored value of the model `model`, with its counts of pieces, or none. */
   def get(model: String): Option[TokenEstimate]
 
-  /** Stores `value` as the value of the model `model`, in the place of the value before. */
+  /** Stores `value` as the value of the model `model`, in the place of the value before. The counts of the pieces of
+    * `value` do not go in: `putPieces` stores them.
+    */
   def put(model: String, value: TokenEstimate): Unit
+
+  /** Stores the new counts `counts` of pieces of the model `model`. A count never changes (invariant I2), so a key that
+    * the store has keeps its count.
+    */
+  def putPieces(model: String, counts: Map[PieceKey, Long]): Unit
 
 object EstimateStore:
 
   /** A store that keeps nothing: each model starts at `TokenEstimate.start`, and no value stays after the owner. */
   val none: EstimateStore = new EstimateStore:
-    def get(model: String): Option[TokenEstimate]      = None
-    def put(model: String, value: TokenEstimate): Unit = ()
+    def get(model      : String): Option[TokenEstimate]             = None
+    def put(model      : String, value : TokenEstimate): Unit       = ()
+    def putPieces(model: String, counts: Map[PieceKey, Long]): Unit = ()
 
 /** The estimates of the tokens of the policy requests of one session, one for each model, and their only writer (the
   * review of 2026-12-09, findings 1 and 4). The scope of an estimate is the session, not the activation: `store` keeps
@@ -202,8 +283,9 @@ object EstimateStore:
   *
   * The effects record each call (`observed`) and each overflow error (`overflowed`) for the model of the call. A work
   * session pins at the commit that ends a turn (`pin`), before its builder wakes, so the builder and the next turn get
-  * the same tail. `pin` and `overflowed` store each value whose stored facts changed. The worker, the writer of the
-  * journal and the builder use one owner, so each method holds its lock.
+  * the same tail. `pin` and `overflowed` store each value whose stored facts changed, and each new count of a piece
+  * (CODE_HARNESS_CONTEXT.md, 8.5). The worker, the writer of the journal and the builder use one owner, so each method
+  * holds its lock.
   */
 final class SessionEstimate(store: EstimateStore):
   private var values = Map.empty[String, TokenEstimate]
@@ -213,11 +295,18 @@ final class SessionEstimate(store: EstimateStore):
 
   /** The limit of the tail for the model `model` (`TokenEstimate.tail`). */
   def tail(model: String, limits: HarnessLimits, known: Option[Long], room: Int): TailLimit =
-    of(model).tail(limits, known, room)
+    of(model).tail(model, limits, known, room)
 
-  /** Records a call of the model `model` (`TokenEstimate.observed`). It stores nothing: the record applies at `pin`. */
-  def observed(model: String, size: RequestSize): Unit =
-    synchronized { values = values.updated(model, current(model).observed(size)) }
+  /** Records the counted request `request` of the model `model` (`TokenEstimate.observed`), and gives the estimate of
+    * its tokens with the measure of the tail (`TokenEstimate.estimateOf`, invariant I5). It stores nothing: the record
+    * applies at `pin`.
+    */
+  def observed(model: String, request: CountedRequest): RequestEstimate =
+    synchronized {
+      val value = current(model)
+      values = values.updated(model, value.observed(request))
+      value.estimateOf(request.sent)
+    }
 
   /** Applies the overflow error `overflow` of the model `model` at once, stores the new value, and gives what it
     * learned (`TokenEstimate.learn`).
@@ -242,29 +331,43 @@ final class SessionEstimate(store: EstimateStore):
       }
     )
 
-  /** Puts `newer` in the place of the value of `model`, and stores it when its stored facts changed. */
+  /** Puts `newer` in the place of the value of `model`, stores it when its stored facts changed, and stores its new
+    * counts of pieces.
+    */
   private def change(model: String, newer: TokenEstimate): Unit =
-    if newer.storedDiffers(current(model)) then store.put(model, newer)
+    val before = current(model)
+    if newer.storedDiffers(before) then store.put(model, newer)
+    val added = newer.pieces.newerThan(before.pieces)
+    if added.nonEmpty then store.putPieces(model, added)
     values = values.updated(model, newer)
 
-/** The measure of the model calls of one policy call (CODE_HARNESS_CONTEXT.md, 8.1, rules 1 and 8). It is the stream
-  * sink of the call, and it wraps the model that the sink `inner` gives (`PolicyStream` of the drafts, or none). So a
-  * model call of the framework (`LanguageModel.callAndRecordUsage`) goes through the measure with the request that the
-  * provider gets. A stream of the drafts stays a stream. Each request gives its characters just before it goes out,
-  * also when the provider refuses it. `sent` gives the characters of the last one, which is the refused request of an
-  * overflow error (the decision of 2026-12-10). Each reply with a usage gives the size of its own request
-  * (`RequestSize.of`), and `last` gives the size of the last one: the call of the step, also after a second model call
-  * of one step. The runner of a work session can run the call on another thread, so the values are atomic.
+/** The estimate of the tokens of one policy request with the measure of the tail (CODE_HARNESS_CONTEXT.md, 8.5,
+  * invariant I5): `tokens` for the whole request, and `known` for its pieces with a count. The rest of `tokens` comes
+  * from the ratio of rule 1.
+  */
+final case class RequestEstimate(tokens: Long, known: Long) derives CanEqual
+
+/** The measure of the model calls of one policy call (CODE_HARNESS_CONTEXT.md, 8.1, rules 1 and 8, and 8.5). It is the
+  * stream sink of the call, and it wraps the model that the sink `inner` gives (`PolicyStream` of the drafts, or none).
+  * So a model call of the framework (`LanguageModel.callAndRecordUsage`) goes through the measure with the request that
+  * the provider gets. A stream of the drafts stays a stream. Each request goes in the measure just before it goes out,
+  * also when the provider refuses it. `sent` gives the last one, which is the refused request of an overflow error (the
+  * decision of 2026-12-10). Each reply with a usage goes in with its own request, and `counted` gives the last one: the
+  * call of the step, also after a second model call of one step. The runner of a work session can run the call on
+  * another thread, so the values are atomic.
   */
 private[harness] final class RequestMeasure(inner: Option[StreamSinkRef]) extends StreamSink:
-  private val size  = AtomicReference(Option.empty[RequestSize])
-  private val chars = AtomicReference(Option.empty[Long])
+  private val usage   = AtomicReference(Option.empty[(LmRequest, LmUsage)])
+  private val request = AtomicReference(Option.empty[LmRequest])
+
+  /** The request of the last reply with a usage, and that usage, or none. */
+  def counted: Option[(LmRequest, LmUsage)] = usage.get()
 
   /** The size of the request of the last reply with a usage, or none. */
-  def last: Option[RequestSize] = size.get()
+  def last: Option[RequestSize] = counted.map((sent, used) => RequestSize.of(sent, used))
 
-  /** The characters of the last request that went out, or none before the first one. */
-  def sent: Option[Long] = chars.get()
+  /** The last request that went out, or none before the first one. */
+  def sent: Option[LmRequest] = request.get()
 
   override def wrap(model: LanguageModel): LanguageModel =
     inner match
@@ -275,17 +378,17 @@ private[harness] final class RequestMeasure(inner: Option[StreamSinkRef]) extend
   def around(context: RuntimeContext): RuntimeContext =
     context.withServices(context.services.copy(streamSink = Some(this)))
 
-  /** `delegate`, with the characters of each request and the size of the request of each reply with a usage. The
-    * measure does not own the model, so `close` does nothing.
+  /** `delegate`, with each request and each reply with a usage in the measure. The measure does not own the model, so
+    * `close` does nothing.
     */
   private final class Measured(val delegate: LanguageModel) extends ForwardingLanguageModel:
     def id: String                                                                    = delegate.id
     def mode: LmMode                                                                  = delegate.mode
     override def close(): Unit                                                        = ()
     def call(request: LmRequest)(using RuntimeContext): Either[DspyError, LmResponse] =
-      chars.set(Some(RequestSize.chars(request)))
+      RequestMeasure.this.request.set(Some(request))
       val result = delegate.call(request)
-      result.foreach(_.usage.foreach(usage => size.set(Some(RequestSize.of(request, usage)))))
+      result.foreach(_.usage.foreach(used => usage.set(Some(request -> used))))
       result
 
 private[harness] object RequestMeasure:

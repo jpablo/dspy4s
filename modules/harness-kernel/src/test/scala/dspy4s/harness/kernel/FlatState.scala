@@ -152,9 +152,11 @@ def flatEvolve(s: FlatState, logged: Logged): FlatState =
     case _: Entry.DerivedRead | Entry.PromptRecorded(_) => base
     // An overflow of a policy call changes no part of the state (CODE_HARNESS_CONTEXT.md, 8.1, rule 8).
     case Entry.Overflowed(_) => base
-    case Entry.Releasing(_)  => base.copy(releasing = true)
-    case Entry.Released(_)   => base
-    case Entry.TurnEnded(_)  => base.copy(
+    // A count of a policy call changes no part of the state (CODE_HARNESS_CONTEXT.md, 8.5).
+    case Entry.Counted(_)   => base
+    case Entry.Releasing(_) => base.copy(releasing = true)
+    case Entry.Released(_)  => base
+    case Entry.TurnEnded(_) => base.copy(
         position = Position.NoTurn,
         stopping = false,
         grants = s.grants.filterNot(_.lifetime == GrantLifetime.Turn)

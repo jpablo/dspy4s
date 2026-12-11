@@ -112,25 +112,47 @@ final case class HarnessLimits(
 ) derives CanEqual:
 
   /** The limit of the tail for a model with a context window of `window` tokens, or with a window that is not known
-    * (7.3, choice 22). A request has at most `contextTokens` tokens, and at most the window apart from the tokens of a
-    * reply (`HarnessLimits.ReplyTokens`). The harness counts characters, so a token counts as `charsPerToken`
-    * characters: the value of a `TokenEstimate` in a work session (CODE_HARNESS_CONTEXT.md, 8.1, rule 1), and by
-    * default `HarnessLimits.CharsPerToken` for a caller with no estimate. The tail takes the characters that stay after
-    * the open turn (`budget`), the room of the field memory of the strategy (`room`), and the fixed parts of a request
-    * (`HarnessLimits.FixedChars`). The room of the memory tree is the room of its view (`MemoryTree.room`), the room of
-    * the prefix summary is the room of its summary (`PrefixSummary.room`), and the window strategy has no field memory.
-    * With nothing left, the limit has no characters, and the strategy has no tail. A field of a message counts as in
-    * the open turn (`Window.fieldChars`).
+    * (7.3, choice 22), with `charsPerToken` characters for each token and no counts of pieces (`TokenMeasure.ratio`).
+    * The default is `HarnessLimits.CharsPerToken`, for a caller with no estimate.
     */
   def tail(
       window       : Option[Long],
       room         : Int    = MemoryTree.room(viewChars),
       charsPerToken: Double = HarnessLimits.CharsPerToken.toDouble
-  ): TailLimit =
+  ): TailLimit = tail(window, room, TokenMeasure.ratio(charsPerToken), None)
+
+  /** The limit of the tail in tokens for a model with a context window of `window` tokens, or with a window that is not
+    * known (7.3, choice 22; CODE_HARNESS_CONTEXT.md, 8.5, layer 2). `measure` counts the tokens of a message of the
+    * tail.
+    *
+    *   - A request has at most `contextTokens` tokens, and at most the window apart from the tokens of a reply
+    *     (`HarnessLimits.ReplyTokens`).
+    *   - The tail takes the tokens that stay after the open turn (`budget`), the room of the field memory of the
+    *     strategy (`room`), and the fixed parts of a request (`HarnessLimits.FixedChars`). The budget and the room are
+    *     in characters, so they count at the ratio of the measure. The room of the memory tree is the room of its view
+    *     (`MemoryTree.room`), the room of the prefix summary is the room of its summary (`PrefixSummary.room`), and the
+    *     window strategy has no field memory.
+    *   - The window strategy puts each text of its budget in it with the same measure (`TokenMeasure.budgetChars`,
+    *     CODE_HARNESS_CONTEXT.md, 8.5, D6). So its texts with a count take at most the budget at the ratio. The open
+    *     turn of the memory tree and of the prefix summary counts characters.
+    *   - With the count of the system message of the last counted request (`system`), the fixed parts are that count,
+    *     and the characters of `FixedChars` that stay after the system message, at the ratio. These characters hold the
+    *     frames of the fields of the request. With no such count, the fixed parts are `FixedChars` at the ratio.
+    *
+    * With nothing left, the limit has no tokens, and the strategy has no tail. A field of a message counts as in the
+    * open turn (`Window.fieldChars`).
+    */
+  def tail(window: Option[Long], room: Int, measure: TokenMeasure, system: Option[SystemCount]): TailLimit =
     val tokens = window.fold(contextTokens.toLong)(w => contextTokens.toLong.min(w - HarnessLimits.ReplyTokens))
-    val rest   = budget.toLong + room + HarnessLimits.FixedChars
-    val chars  = (tokens * charsPerToken).toLong - rest
-    TailLimit(chars.max(0L).min(Int.MaxValue.toLong).toInt, Window.fieldChars(budget))
+    val ratio  = measure.charsPerToken
+    // The characters of the fixed parts at the ratio, and the tokens of the system message with a count. The division
+    // comes last, so a whole ratio gives the exact number of the characters that stay, divided by the ratio.
+    val (fixedChars, systemTokens) = system.fold((HarnessLimits.FixedChars, 0.0)) { count =>
+      ((HarnessLimits.FixedChars - count.chars).max(0), count.tokens * measure.scale)
+    }
+    val chars = tokens * ratio - budget.toLong - room - fixedChars
+    val left  = math.floor(chars / ratio - systemTokens)
+    TailLimit(left.max(0.0).min(Int.MaxValue.toDouble).toInt, Window.fieldChars(budget), measure)
 
   /** The most characters of the text of the work of a turn that a leaf reads: the transcript of the finisher (9) and
     * the text of the last turn of a goal check (8.5). It is `budget`, the size of the projection of a policy call, and
@@ -192,7 +214,8 @@ object HarnessLimits:
     * measured 28,270 to 35,253 characters with no files, and 44,758 to 51,742 with two long files (the most: the mode
     * with children). The live system message of that check had 33,164 characters. The value before, 30,000, came from
     * an API reference of about 9,000 characters, so the tail had too little room for these parts. A goal of the session
-    * adds its text, and the law has no goal.
+    * adds its text, and the law has no goal. After the first counted request of a model, the count of its system
+    * message takes the place of the characters of that message (`SystemCount`, CODE_HARNESS_CONTEXT.md, 8.5, D2).
     */
   val FixedChars = 54_000
 

@@ -116,9 +116,10 @@ class HarnessLaws extends FunSuite:
 
   /** A store with the value `value` for each model, which counts its writes and keeps none. */
   private final class OneValue(stored: Option[TokenEstimate]) extends EstimateStore:
-    val writes                                         = java.util.concurrent.atomic.AtomicInteger(0)
-    def get(model: String): Option[TokenEstimate]      = stored
-    def put(model: String, value: TokenEstimate): Unit = writes.incrementAndGet(): Unit
+    val writes                                                      = java.util.concurrent.atomic.AtomicInteger(0)
+    def get(model      : String): Option[TokenEstimate]             = stored
+    def put(model      : String, value : TokenEstimate): Unit       = writes.incrementAndGet(): Unit
+    def putPieces(model: String, counts: Map[PieceKey, Long]): Unit = ()
 
   /** `body` with new effects with `model` and `estimate`, on a chat session of the model `fake-model` with one turn
     * that ended for each text of `ended`, at the first step of a new turn. The strategy is `strategy` of the tail of
@@ -416,6 +417,37 @@ class HarnessLaws extends FunSuite:
         )
       }
     }
+  }
+
+  test(
+    "Harness: each policy call with a usage writes a Counted, and the counts of the first call make the next estimate"
+  ) {
+    // CODE_HARNESS_CONTEXT.md, 8.5, invariant I5. The fake model counts one prompt token for each 3 characters of the
+    // messages of its request. The first call has no counts, so its estimate is its characters at the start value 4:
+    // so the pieces are a part of the text of the request (D1). The pin applies the counts of its pieces, and the
+    // second call sends the same pieces again. So its estimate comes mostly from the counts, and it is near the count.
+    RuntimeEnvironment.resetForTests()
+    val model                                           = CountingLm(policy("FAKE-DONE", None), charsPerToken = 3L)
+    val estimate                                        = SessionEstimate(EstimateStore.none)
+    def counts(log: Vector[Logged]): Vector[CountFacts] = log.collect { case Logged(_, _, Entry.Counted(c)) => c }
+    val first                                           = withTail(model, estimate, shortTurns) { (result, _, log) =>
+      assert(result.isRight, result.toString)
+      counts(log)
+    }
+    val chars = model.sent.asScala.toVector
+    assertEquals(chars.size, 1)
+    assertEquals(first, Vector(CountFacts("fake-model", chars.head / 3, math.ceil(chars.head / 4.0).toLong, 0L)))
+    estimate.pin()
+    // D1: the pieces are the system message and the long texts of the fields of the input, such as the turns of 300
+    // characters of the history. So the counts are more than the count of the system message.
+    val learned = estimate.of("fake-model")
+    assert(learned.pieces.size > 1, s"${learned.pieces.size} pieces")
+    val second = withTail(model, estimate, shortTurns)((_, _, log) => counts(log))
+    assertEquals(second.size, 1)
+    val facts = second.head
+    assertEquals(facts.tokens, model.sent.asScala.toVector(1) / 3)
+    assert(facts.known > facts.estimate / 2, facts.toString)
+    assert(math.abs(facts.estimate - facts.tokens) <= facts.tokens / 100, facts.toString)
   }
 
   // The live check of 2026-12-09, gap B (CODE_HARNESS_CONTEXT.md, 8.1, rule 8). DeepSeek refused a policy request with

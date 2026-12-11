@@ -486,9 +486,11 @@ new = """  yield entries ++ (command match
 name = "Mutant: a DerivedRead is valid with no open policy call"
 [[mutant.edit]]
 file = "Evolve.scala"
-old = """    case (Life.InTurn(live, p: Phase.InPolicy, st), e: (Entry.DerivedRead | Entry.PromptRecorded | Entry.Overflowed)) =>
-      Running.of(turnState(c, live, p, st)).map(_.note(e))"""
-new = """    case (l: OpenLife, e: (Entry.DerivedRead | Entry.PromptRecorded | Entry.Overflowed)) =>
+old = """    case (
+          Life.InTurn(live, p: Phase.InPolicy, st),
+          e: (Entry.DerivedRead | Entry.PromptRecorded | Entry.Overflowed | Entry.Counted)
+        ) => Running.of(turnState(c, live, p, st)).map(_.note(e))"""
+new = """    case (l: OpenLife, e: (Entry.DerivedRead | Entry.PromptRecorded | Entry.Overflowed | Entry.Counted)) =>
       Some(Move.of(At(c, l), e, At(stepped(c), l)))"""
 
 [[mutant]]
@@ -504,8 +506,8 @@ new = "Move.of(r.turn, entry, At(stepped(r.turn.common), r.turn.life.copy(stoppi
 name = "Mutant: a PromptRecorded is not valid in a policy call"
 [[mutant.edit]]
 file = "Evolve.scala"
-old = "e: (Entry.DerivedRead | Entry.PromptRecorded | Entry.Overflowed)) =>"
-new = "e: (Entry.DerivedRead | Entry.Overflowed)) =>"
+old = "e: (Entry.DerivedRead | Entry.PromptRecorded | Entry.Overflowed | Entry.Counted)"
+new = "e: (Entry.DerivedRead | Entry.Overflowed | Entry.Counted)"
 
 [[mutant]]
 name = "Mutant: the texts of a recorded field keep a part that does not fit in the text"
@@ -624,13 +626,26 @@ new = "limits.contextTokens.fold(\"0 (no tail)\")"
 name = "Mutant: (overflow) an Overflowed is not valid in a policy call"
 [[mutant.edit]]
 file = "Evolve.scala"
-old = "e: (Entry.DerivedRead | Entry.PromptRecorded | Entry.Overflowed)) =>"
-new = "e: (Entry.DerivedRead | Entry.PromptRecorded)) =>"
+old = "e: (Entry.DerivedRead | Entry.PromptRecorded | Entry.Overflowed | Entry.Counted)"
+new = "e: (Entry.DerivedRead | Entry.PromptRecorded | Entry.Counted)"
 
 [[mutant]]
 name = "Mutant: (overflow) a commit cannot give an Overflowed"
 [[mutant.edit]]
 file = "Evolve.scala"
-old = """Entry.ReasoningProved(_) |
-        Entry.Overflowed(_) => true"""
-new = """Entry.ReasoningProved(_) => true"""
+old = "Entry.Overflowed(_) | Entry.Counted(_) => true"
+new = "Entry.Counted(_) => true"
+
+[[mutant]]
+name = "Mutant: (pieces) a Counted is not valid in a policy call"
+[[mutant.edit]]
+file = "Evolve.scala"
+old = "e: (Entry.DerivedRead | Entry.PromptRecorded | Entry.Overflowed | Entry.Counted)"
+new = "e: (Entry.DerivedRead | Entry.PromptRecorded | Entry.Overflowed)"
+
+[[mutant]]
+name = "Mutant: (pieces) a commit cannot give a Counted"
+[[mutant.edit]]
+file = "Evolve.scala"
+old = "Entry.Overflowed(_) | Entry.Counted(_) => true"
+new = "Entry.Overflowed(_) => true"

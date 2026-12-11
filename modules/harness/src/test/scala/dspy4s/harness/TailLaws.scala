@@ -77,7 +77,7 @@ class TailLaws extends ScalaCheckSuite:
   // ── The start of the tail (`Tail.start`) ──
 
   private val sizes: Gen[Vector[Int]] = Gen.listOf(Gen.choose(1, 400)).map(_.toVector)
-  private val limits: Gen[TailLimit]  = Gen.choose(0, 2_000).map(TailLimit(_, 100))
+  private val limits: Gen[TailLimit]  = Gen.choose(0, 2_000).map(TailLimit.ofChars(_, 100))
 
   /** The characters of the turns of the tail of `turns`. */
   private def tailChars(turns: Vector[Int], limit: TailLimit): Int = turns.drop(Tail.start(turns, limit)).sum
@@ -121,14 +121,14 @@ class TailLaws extends ScalaCheckSuite:
 
   test("Tail: a limit of no characters has no turn in the tail, and the target is half of the limit") {
     assertEquals(Tail.start(Vector(1, 2, 3), TailLimit.none), 3)
-    assertEquals(Tail.start(Vector.empty, TailLimit(100, 10)), 0)
-    assertEquals(TailLimit(101, 10).target, 50)
+    assertEquals(Tail.start(Vector.empty, TailLimit.ofChars(100, 10)), 0)
+    assertEquals(TailLimit.ofChars(101, 10).target, 50)
     // 40 + 40 fit 100. The third turn makes 120, so the oldest turns go out until at most 50 stay.
-    assertEquals(Tail.start(Vector(40, 40), TailLimit(100, 10)), 0)
-    assertEquals(Tail.start(Vector(40, 40, 40), TailLimit(100, 10)), 2)
+    assertEquals(Tail.start(Vector(40, 40), TailLimit.ofChars(100, 10)), 0)
+    assertEquals(Tail.start(Vector(40, 40, 40), TailLimit.ofChars(100, 10)), 2)
     // The start stays until the limit is full again.
-    assertEquals(Tail.start(Vector(40, 40, 40, 40), TailLimit(100, 10)), 2)
-    assertEquals(Tail.start(Vector(40, 40, 40, 40, 40), TailLimit(100, 10)), 4)
+    assertEquals(Tail.start(Vector(40, 40, 40, 40), TailLimit.ofChars(100, 10)), 2)
+    assertEquals(Tail.start(Vector(40, 40, 40, 40, 40), TailLimit.ofChars(100, 10)), 4)
   }
 
   // ── The full messages of a turn that ended (`Window.turnMessages`) ──
@@ -165,7 +165,7 @@ class TailLaws extends ScalaCheckSuite:
 
   test("Tail: the sizes of the turns are the characters of their full messages") {
     val journal = chat(5, n => output(n, 100 * n))
-    val turns   = Window.turnSizes(journal, 5_000)
+    val turns   = Window.turnSizes(journal, TailLimit.ofChars(0, 5_000))
     assertEquals(turns.size, 5)
     (0 to 5).foreach { from =>
       val whole = turns.drop(from).map(_.at(0)).sum
@@ -173,7 +173,7 @@ class TailLaws extends ScalaCheckSuite:
     }
     assert(turns.zip(turns.tail).forall((a, b) => a.at(0) < b.at(0)), turns.toString)
     // A field of a message has at most `max` characters and the note of the cut.
-    assert(Window.turnSizes(chat(1, output(_, 9_000)), 500).head.at(0) < 2_000)
+    assert(Window.turnSizes(chat(1, output(_, 9_000)), TailLimit.ofChars(0, 500)).head.at(0) < 2_000)
   }
 
   test("Tail: a turn that ended with no reply has a closing message with its report and its last output") {
@@ -218,7 +218,7 @@ class TailLaws extends ScalaCheckSuite:
       1000L,
       (Entry.Activated(SessionTree.versions, Support.config(TurnKind.Program)) +: turn(0, "out").drop(1))*
     )
-    assertEquals(Window.turnSizes(program, 5_000), Vector.empty)
+    assertEquals(Window.turnSizes(program, TailLimit.ofChars(0, 5_000)), Vector.empty)
     assertEquals(Window.turnMessages(program, 0, 5_000), Vector.empty)
   }
 
@@ -231,7 +231,7 @@ class TailLaws extends ScalaCheckSuite:
     val journal = withOpen(chat(1, _ => list), turn(1, "short"), 3)
     val lm      = summaries()
     Models.withModel(lm) {
-      val tree = treeWith(TailLimit(100_000, 5_000))
+      val tree = treeWith(TailLimit.ofChars(100_000, 5_000))
       val d    = updated(tree, journal, tree.empty)
       val p    = tree.project(journal, d, 40_000)
       assert(historyOf(p).contains(list), historyOf(p))
@@ -247,7 +247,7 @@ class TailLaws extends ScalaCheckSuite:
   test("Tail: while the start stays, a turn adds messages at the end of the history, and the memory stays the same") {
     // The policy prompt has the memory in its system message and then the history, so the provider keeps its cache.
     Models.withModel(summaries()) {
-      val limit = TailLimit(8_000, 5_000)
+      val limit = TailLimit.ofChars(8_000, 5_000)
       val tree  = treeWith(limit)
       val kept  = (1 to 40).count { n =>
         val base  = chat(n, output(_, 900))
@@ -258,8 +258,8 @@ class TailLaws extends ScalaCheckSuite:
         val next  = withOpen(ended, turn(n + 1, "short"), 3)
         val first = tree.project(next, updated(tree, next, state), 40_000)
         // The state of the tail holds its start and its cut outputs, so the history changes only when it changes.
-        val stays = Tail.fold(Window.turnSizes(base, limit.field), limit) ==
-          Tail.fold(Window.turnSizes(ended, limit.field), limit)
+        val stays = Tail.fold(Window.turnSizes(base, limit), limit) ==
+          Tail.fold(Window.turnSizes(ended, limit), limit)
         if stays then
           assertEquals(first.history.messages.take(last.history.messages.size), last.history.messages, s"turn $n")
           assert(first.history.messages.size > last.history.messages.size, s"turn $n")
@@ -272,13 +272,13 @@ class TailLaws extends ScalaCheckSuite:
 
   test("Tail: each turn that ended is in the memory or in the history, the oldest in the memory") {
     Models.withModel(summaries()) {
-      val limit = TailLimit(8_000, 5_000)
+      val limit = TailLimit.ofChars(8_000, 5_000)
       val tree  = treeWith(limit)
       (1 to 30).foldLeft(tree.empty) { (state, n) =>
         val journal = withOpen(chat(n, output(_, 900)), turn(n, "short"), 3)
         val d       = updated(tree, journal, state)
         val p       = tree.project(journal, d, 40_000)
-        val first   = Tail.fold(Window.turnSizes(journal, limit.field), limit).first
+        val first   = Tail.fold(Window.turnSizes(journal, limit), limit).first
         (0 until n).foreach { k =>
           val (inMemory, inHistory) = (p.memory.contains(s"message <$k>"), historyOf(p).contains(s"look <$k>"))
           assertEquals(inHistory, k >= first, s"turn $k of $n in the history")
@@ -295,7 +295,7 @@ class TailLaws extends ScalaCheckSuite:
   test("Tail: a turn of the tail gets no summary call, and a turn that leaves the tail gets its calls") {
     val lm = summaries()
     Models.withModel(lm) {
-      val limit = TailLimit(8_000, 5_000)
+      val limit = TailLimit.ofChars(8_000, 5_000)
       val tree  = treeWith(limit)
       (1 to 30).foldLeft(tree.empty) { (state, n) =>
         val journal = withOpen(chat(n, output(_, 900)), turn(n, "short"), 3)
@@ -303,7 +303,7 @@ class TailLaws extends ScalaCheckSuite:
         // Each turn has one message of more than 512 bytes: its cell.
         assertEquals(
           calls(lm, MemoryTree.compressInstructions),
-          Tail.fold(Window.turnSizes(journal, limit.field), limit).first,
+          Tail.fold(Window.turnSizes(journal, limit), limit).first,
           s"turn $n"
         )
         d
@@ -314,7 +314,7 @@ class TailLaws extends ScalaCheckSuite:
 
   test("Tail: two updates give the same memory and view as one update on the full journal") {
     Models.withModel(summaries()) {
-      val tree    = treeWith(TailLimit(4_000, 5_000), viewChars = 3_000)
+      val tree    = treeWith(TailLimit.ofChars(4_000, 5_000), viewChars = 3_000)
       val journal = withOpen(chat(9, output(_, 700)), turn(9, output(9, 700)), 5)
       val once    = updated(tree, journal, tree.empty)
       assert(once.view.parts.nonEmpty && once.view.upTo < MemoryLog.beforeOpenTurn(journal), once.view.toString)
@@ -327,7 +327,7 @@ class TailLaws extends ScalaCheckSuite:
 
   test("Tail: zoom reads a message of a turn of the tail, and each part of the view") {
     Models.withModel(summaries()) {
-      val tree    = treeWith(TailLimit(4_000, 5_000))
+      val tree    = treeWith(TailLimit.ofChars(4_000, 5_000))
       val journal = withOpen(chat(9, output(_, 700)), turn(9, "short"), 3)
       val d       = updated(tree, journal, tree.empty)
       assert(d.view.parts.nonEmpty, "the view of the law is empty")
@@ -341,12 +341,12 @@ class TailLaws extends ScalaCheckSuite:
 
   test("Tail: after the limit grows, the view stays, and the history starts at the turn after the view") {
     Models.withModel(summaries()) {
-      val limit = AtomicReference(TailLimit(4_000, 5_000))
+      val limit = AtomicReference(TailLimit.ofChars(4_000, 5_000))
       val tree  = MemoryTree.withLeaves(LineStore.inMemory(), tail = () => limit.get)
       val small = withOpen(chat(9, output(_, 700)), turn(9, "short"), 3)
       val d     = updated(tree, small, tree.empty)
       assert(d.view.upTo > 0, "the view of the law is empty")
-      limit.set(TailLimit(100_000, 5_000))
+      limit.set(TailLimit.ofChars(100_000, 5_000))
       val journal = withOpen(chat(10, output(_, 700)), turn(10, "short"), 3)
       val grown   = updated(tree, journal, d)
       assertEquals(grown.view, d.view)
@@ -358,11 +358,15 @@ class TailLaws extends ScalaCheckSuite:
 
   // ── The limit of the tail from the limits of the harness (`HarnessLimits.tail`) ──
 
-  test("Tail: the limits give the characters that stay after the open turn, the view and the fixed parts") {
+  test("Tail: the limits give the tokens that stay after the open turn, the view and the fixed parts") {
     val limits = HarnessLimits()
     assertEquals(limits.contextTokens, 100_000)
-    val rest = limits.budget + MemoryTree.room(limits.viewChars) + HarnessLimits.FixedChars
-    assertEquals(limits.tail(None), TailLimit(100_000 * HarnessLimits.CharsPerToken - rest, limits.budget / 8))
+    val ratio = HarnessLimits.CharsPerToken
+    val rest  = limits.budget + MemoryTree.room(limits.viewChars) + HarnessLimits.FixedChars
+    assertEquals(
+      limits.tail(None),
+      TailLimit((100_000 * ratio - rest) / ratio, limits.budget / 8, TokenMeasure.ratio(ratio.toDouble))
+    )
     assert(limits.tail(None).chars > 100_000, limits.tail(None).toString)
     // A window with room for the limit and a reply changes nothing.
     assertEquals(limits.tail(Some(1_000_000L)), limits.tail(None))
@@ -370,14 +374,14 @@ class TailLaws extends ScalaCheckSuite:
     // A smaller window gives its tokens, apart from the tokens of a reply.
     val window = 90_000L
     assertEquals(
-      limits.tail(Some(window)).chars,
-      (window - HarnessLimits.ReplyTokens).toInt * HarnessLimits.CharsPerToken - rest
+      limits.tail(Some(window)).tokens,
+      ((window - HarnessLimits.ReplyTokens).toInt * ratio - rest) / ratio
     )
     // A window with no room for a tail, and a limit of no tokens, give no tail.
-    assertEquals(limits.tail(Some(32_768L)).chars, 0)
-    assertEquals(limits.tail(Some(1L)).chars, 0)
-    assertEquals(limits.copy(contextTokens = 0).tail(None).chars, 0)
-    assertEquals(limits.copy(contextTokens = 0).tail(Some(1_000_000L)).chars, 0)
+    assertEquals(limits.tail(Some(32_768L)).tokens, 0)
+    assertEquals(limits.tail(Some(1L)).tokens, 0)
+    assertEquals(limits.copy(contextTokens = 0).tail(None).tokens, 0)
+    assertEquals(limits.copy(contextTokens = 0).tail(Some(1_000_000L)).tokens, 0)
   }
 
   // ── The cut of old outputs in the tail (CODE_HARNESS_CONTEXT.md, 8.4, step 2) ──
@@ -399,7 +403,7 @@ class TailLaws extends ScalaCheckSuite:
 
   property("Tail cut: the start and the cut outputs never go down, and the tail takes at most its limit") {
     forAll(turnSizes, Gen.choose(1, 200)) { (turns, chars) =>
-      val limit  = TailLimit(chars, 10)
+      val limit  = TailLimit.ofChars(chars, 10)
       val states = (0 to turns.size).map(k => Tail.fold(turns.take(k), limit))
       states.zip(states.tail).foreach { (a, b) =>
         assert(a.first <= b.first && a.cut <= b.cut, s"$a then $b")
@@ -410,7 +414,7 @@ class TailLaws extends ScalaCheckSuite:
 
   property("Tail cut: the outputs of the two newest turns of the tail keep their full text") {
     forAll(turnSizes, Gen.choose(1, 200)) { (turns, chars) =>
-      val state = Tail.fold(turns, TailLimit(chars, 10))
+      val state = Tail.fold(turns, TailLimit.ofChars(chars, 10))
       turns.indices.drop(state.first).drop((turns.size - 2 - state.first).max(0)).foreach { i =>
         assertEquals(TailStart.cutOf(turns, state.cut, i), 0, s"turn $i of $turns: $state")
       }
@@ -419,13 +423,13 @@ class TailLaws extends ScalaCheckSuite:
 
   property("Tail cut: with no output that can take the short form, the start is the start of step 1") {
     forAll(Gen.listOf(Gen.choose(0, 60)).map(_.toVector), Gen.choose(0, 200)) { (sizes, chars) =>
-      val limit = TailLimit(chars, 10)
+      val limit = TailLimit.ofChars(chars, 10)
       assertEquals(Tail.fold(sizes.map(TurnSize.whole), limit), TailStart(Tail.start(sizes, limit), 0))
     }
   }
 
   test("Tail cut: the old outputs take the short form before a turn leaves the tail") {
-    val limit = TailLimit(100, 10)
+    val limit = TailLimit.ofChars(100, 10)
     val turn  = sized(20, Vector(18))
     assertEquals(Tail.fold(Vector.fill(5)(turn), limit), TailStart(0, 0))
     // Six turns take 120 characters. The cut of the four oldest outputs brings the tail to 48, the target is 50.
@@ -441,12 +445,12 @@ class TailLaws extends ScalaCheckSuite:
     val lm   = summaries()
     Models.withModel(lm) {
       val field = 5_000
-      val long  = Window.turnSizes(chat(1, _ => list), field).head.at(0)
-      val small = Window.turnSizes(chat(2, n => if n == 0 then list else "short"), field)(1).at(0)
+      val long  = Window.turnSizes(chat(1, _ => list), TailLimit.ofChars(0, field)).head.at(0)
+      val small = Window.turnSizes(chat(2, n => if n == 0 then list else "short"), TailLimit.ofChars(0, field))(1).at(0)
       // The limit holds the long turn and three short turns, so the fifth short turn passes it.
-      val limit   = TailLimit(long + 3 * small + small / 2, field)
+      val limit   = TailLimit.ofChars(long + 3 * small + small / 2, field)
       val journal = withOpen(chat(5, n => if n == 0 then list else "short"), turn(5, "short"), 3)
-      val state   = Tail.fold(Window.turnSizes(journal, field), limit)
+      val state   = Tail.fold(Window.turnSizes(journal, TailLimit.ofChars(0, field)), limit)
       assertEquals(state, TailStart(0, 1))
       val tree = treeWith(limit)
       val d    = updated(tree, journal, tree.empty)
@@ -469,7 +473,7 @@ class TailLaws extends ScalaCheckSuite:
     // only as the message of the person and the reply, so turn 2 did not see the error.
     val error   = "Line 48: ')' expected, but 'def' found"
     val journal = withOpen(chat(1, _ => error), turn(1, "short"), 3)
-    val window  = Window.withTail(() => TailLimit(100_000, 5_000))
+    val window  = Window.withTail(() => TailLimit.ofChars(100_000, 5_000))
     val p       = window.project(journal, window.empty, 40_000)
     assert(historyOf(p).contains(error), historyOf(p))
     assert(historyOf(p).contains("look <0>"), historyOf(p))
@@ -482,11 +486,11 @@ class TailLaws extends ScalaCheckSuite:
 
   test("Window tail: the turns before the tail keep their short form, and the turns of the tail come in full") {
     val field = 5_000
-    val big   = Window.turnSizes(chat(1, n => output(n, 3_000)), field).head.at(0)
-    val limit = TailLimit(2 * big + big / 2, field)
+    val big   = Window.turnSizes(chat(1, n => output(n, 3_000)), TailLimit.ofChars(0, field)).head.at(0)
+    val limit = TailLimit.ofChars(2 * big + big / 2, field)
     // The open turn has one step that acted, so the history ends with its message.
     val journal = withOpen(chat(4, n => output(n, 3_000)), turn(4, "short"), 5)
-    val start   = Tail.fold(Window.turnSizes(journal, field), limit)
+    val start   = Tail.fold(Window.turnSizes(journal, TailLimit.ofChars(0, field)), limit)
     assert(start.first >= 1, start.toString)
     val window  = Window.withTail(() => limit)
     val history = historyOf(window.project(journal, window.empty, 40_000))
@@ -504,15 +508,65 @@ class TailLaws extends ScalaCheckSuite:
     assertEquals(Window.maxSize(40_000), 40_000)
   }
 
+  test("Window tail: a text with a count takes its tokens at the ratio, so dense old turns leave the window first") {
+    // The live check of 2026-12-10 (CODE_HARNESS_CONTEXT.md, 8.5, case 2): old turns of Yi text filled the window part
+    // by their characters, and a request had 138,620 tokens for a limit of 100,000.
+    val budget                                                = 40_000
+    def dense(n: Int, chars: Int, out: String): Vector[Entry] =
+      turn(n, out).updated(0, Entry.Input(request, s"message <$n> " + ("y" * chars), Map.empty, Source.User))
+    // The cell of the open turn writes a long key, so the status is a piece too.
+    val open = dense(8, 1_500, "z" * 1_000)
+      .updated(4, Entry.Observed("z" * 1_000, CellOutcome.Ok, Map(("key-" + "k" * 300) -> Json.String("1"))))
+    val journal                                    = withOpen(logOf((0 until 8).toVector.flatMap(dense(_, 3_000, "short"))), open, 5)
+    def project(measure: TokenMeasure): Projection =
+      val window = Window.withTail(() => TailLimit(0, Window.fieldChars(budget), measure))
+      window.project(journal, window.empty, budget)
+    def turnsIn(p: Projection): Vector[Int] = (0 until 8).toVector.filter(n => historyOf(p).contains(s"reply <$n>"))
+    // With no counts, each old turn takes its characters, and the 8 turns fit.
+    val plain = project(TokenMeasure.ratio(1.0))
+    assertEquals(turnsIn(plain), (0 until 8).toVector)
+    // The request after it has a count for each of its texts (`Piece.texts`): 4 tokens for each character.
+    val texts = Vector(plain.userRequest, plain.status, plain.observation) ++
+      plain.history.messages.flatMap(Projection.texts)
+    val counts                        = Piece.keys("fake-dense", texts).map(key => key -> 4L * key.chars).toMap
+    val measure                       = TokenMeasure.of("fake-dense", PieceTokens.empty.withNew(counts), 1.0, 1.0)
+    def tokens(p: Projection): Double =
+      Vector(p.userRequest, p.status, p.observation)
+        .map(text => measure.tokens(DynamicValue.Primitive(PrimitiveValue.String(text)))).sum +
+        p.history.messages.map(measure.tokens).sum
+    val counted = project(measure)
+    val kept    = turnsIn(counted)
+    // The newest turns stay, and the oldest go first.
+    assert(kept.nonEmpty && kept.size < 8, kept.toString)
+    assertEquals(kept, (8 - kept.size until 8).toVector)
+    // The fields take at most the budget at the ratio, and the short form of one more old turn would pass it.
+    assert(tokens(counted) <= budget, s"${tokens(counted)} tokens")
+    val older = plain.history.messages(kept.head - 1)
+    assert(tokens(counted) + measure.tokens(older) > budget, s"${tokens(counted)} and ${measure.tokens(older)} tokens")
+    // The open turn keeps its step, its request and its observation.
+    assert(historyOf(counted).contains("look <8>"), historyOf(counted))
+    assertEquals(counted.userRequest, plain.userRequest)
+    assertEquals(counted.observation, plain.observation)
+    // The status, the observation and the request each take their tokens: with a count of half of the budget, fewer
+    // old turns fit.
+    assert(plain.status.length >= PieceKey.MinChars, plain.status)
+    Vector(plain.status, plain.observation, plain.userRequest).foreach { text =>
+      val half  = Map(PieceKey.of("fake-dense", text) -> budget / 2L)
+      val fewer = turnsIn(project(TokenMeasure.of("fake-dense", PieceTokens.empty.withNew(half), 1.0, 1.0)))
+      assert(fewer.nonEmpty && fewer.size < 8, s"${fewer.size} turns for ${text.take(40)}")
+    }
+  }
+
   test("Tail room: each strategy keeps the room of its own memory field, and the tail gets the rest") {
     val limits = HarnessLimits()
-    val chars  = 100_000 * HarnessLimits.CharsPerToken - limits.budget - HarnessLimits.FixedChars
-    assertEquals(limits.tail(None, room = 0).chars, chars)
-    assertEquals(limits.tail(None).chars, chars - MemoryTree.room(limits.viewChars))
+    val ratio  = HarnessLimits.CharsPerToken
+    val chars  = 100_000 * ratio - limits.budget - HarnessLimits.FixedChars
+    assertEquals(limits.tail(None, room = 0).tokens, chars / ratio)
+    assertEquals(limits.tail(None).tokens, (chars - MemoryTree.room(limits.viewChars)) / ratio)
     // The prefix summary keeps the room of its summary and its notes, not the room of the view of the memory tree.
     val prefix = PrefixSummary.room(PrefixSummary.DefaultSummaryChars)
     assert(prefix < MemoryTree.room(limits.viewChars), prefix.toString)
-    assertEquals(limits.tail(None, room = prefix).chars, chars - prefix)
+    assertEquals(limits.tail(None, room = prefix).tokens, (chars - prefix) / ratio)
   }
 
   test("Harness: the texts of the fields memory and history are true for each context strategy") {

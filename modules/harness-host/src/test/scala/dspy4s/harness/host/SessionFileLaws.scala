@@ -1,9 +1,10 @@
 package dspy4s.harness.host
 
-import dspy4s.core.contracts.ContextWindowExceededError
+import dspy4s.core.contracts.{ContextWindowExceededError, LmUsage}
 import dspy4s.harness.{
-  ChainPlace, LineKey, MemoryLine, NodeId, Overflow, RequestSize, SessionEstimate, Summarized, Support, TokenEstimate,
-  TokenRatio
+  ChainPlace, CountedRequest, LineKey, MemoryLine, NodeId, Overflow, PieceKey, PieceTokens, SentRequest,
+  SessionEstimate,
+  Summarized, Support, SystemCount, TokenEstimate, TokenRatio
 }
 import dspy4s.harness.kernel.*
 import dspy4s.harness.host.HostSupport.*
@@ -207,7 +208,9 @@ class SessionFileLaws extends munit.FunSuite:
     }
   }
 
-  test("File: a row of the table estimate of version 1 gives no value, because its ratio counts a part of a request") {
+  test(
+    "File: a row of the table estimate of version 1, 2 or 3 gives no value, because its format means another thing"
+  ) {
     // The live check of 2026-12-09 (gap A). Version 1 stored the characters of the instructions and the input texts
     // for each prompt token, and not the characters of each message of the request. So a row of version 1 has another
     // meaning, and a reopen must not read it.
@@ -230,6 +233,19 @@ class SessionFileLaws extends munit.FunSuite:
       val again = FileEstimates.open(path, id(1)).fold(e => fail(e), identity)
       try assertEquals(again.get("fake-a"), None, "the value of a row of version 1")
       finally again.close()
+      // A row of version 2 does not tell the start value, and a row of version 3 has no system piece
+      // (`FileEstimates.Version`). So a reopen does not read them either.
+      Vector(2, 3).foreach { old =>
+        val connection = DriverManager.getConnection(s"jdbc:sqlite:$path")
+        try
+          val statement = connection.createStatement()
+          try statement.execute(s"update estimate set version = $old where model = 'fake-a'"): Unit
+          finally statement.close()
+        finally connection.close()
+        val reopened = FileEstimates.open(path, id(1)).fold(e => fail(e), identity)
+        try assertEquals(reopened.get("fake-a"), None, s"the value of a row of version $old")
+        finally reopened.close()
+      }
     }
   }
 
@@ -276,6 +292,114 @@ class SessionFileLaws extends munit.FunSuite:
     }
   }
 
+  test(
+    "File: a table estimate of version 3 has no column system_digest, so the open makes it again, and its rows give no value"
+  ) {
+    // CODE_HARNESS_CONTEXT.md, 8.5: a row of version 3 has no system piece, so a reopen does not read it.
+    withRoot { root =>
+      val path = SessionFile.pathOf(root, id(1))
+      val file = open(path)
+      try assertEquals(file.append(inputs(1), flush = true), Right(()))
+      finally file.close()
+      val connection = DriverManager.getConnection(s"jdbc:sqlite:$path")
+      try
+        val statement = connection.createStatement()
+        try
+          statement.execute(
+            "create table estimate (session text not null, model text not null, version integer not null, " +
+              "kind text not null, ratio real, window_tokens integer, part real not null, primary key (session, model))"
+          ): Unit
+          statement.execute(
+            s"insert into estimate values ('${id(1).value}', 'fake-a', 3, 'measure', 3.9, 65536, 1.0)"
+          ): Unit
+        finally statement.close()
+      finally connection.close()
+      val estimates = FileEstimates.open(path, id(1)).fold(e => fail(e), identity)
+      try
+        assertEquals(estimates.get("fake-a"), None, "the value of a row of version 3")
+        val measured = TokenEstimate.stored(TokenRatio.Measured(3.9), None, 1.0).fold(e => fail(e), identity)
+        estimates.put("fake-a", measured)
+        assertEquals(estimates.get("fake-a"), Some(measured))
+      finally estimates.close()
+    }
+  }
+
+  test("File: the table piece_tokens keeps the counts of each model, a reopen reads them, and a count never changes") {
+    // CODE_HARNESS_CONTEXT.md, 8.5, layer 1 and invariant I2: a reopen starts from the counts of the pieces and the
+    // system piece of the activation before.
+    withRoot { root =>
+      val path   = SessionFile.pathOf(root, id(1))
+      val file   = open(path)
+      val system = PieceKey.of("fake-a", "S" * 4_000)
+      val piece  = PieceKey.of("fake-a", "P" * 900)
+      val pieces = PieceTokens.stored(Vector(system -> 1_142L, piece -> 300L)).fold(e => fail(e), identity)
+      val value  = TokenEstimate.stored(TokenRatio.Measured(3.5), None, 1.0, Some(system), pieces)
+        .fold(e => fail(e), identity)
+      try
+        assertEquals(file.append(inputs(1), flush = true), Right(()))
+        val estimates = FileEstimates.open(path, id(1)).fold(e => fail(e), identity)
+        try
+          estimates.put("fake-a", value)
+          estimates.putPieces("fake-a", Map(system -> 1_142L, piece -> 300L))
+          estimates.putPieces("fake-b", Map(PieceKey.of("fake-b", "T" * 5_000) -> 1_000L))
+          // I2: a second count of a key keeps the first count.
+          estimates.putPieces("fake-a", Map(system -> 9_999L))
+        finally estimates.close()
+      finally file.close()
+      val again = FileEstimates.open(path, id(1)).fold(e => fail(e), identity)
+      try
+        assertEquals(again.get("fake-a"), Some(value))
+        assertEquals(again.get("fake-a").flatMap(_.systemCount), Some(SystemCount(4_000, 1_142L)))
+        // fake-b has counts and no row in the table estimate, so it has no value.
+        assertEquals(again.get("fake-b"), None)
+      finally again.close()
+      // Another session of the file has its own counts: none here.
+      val other = FileEstimates.open(path, id(2)).fold(e => fail(e), identity)
+      try
+        assertEquals(other.get("fake-a"), None)
+        val plain = TokenEstimate.stored(TokenRatio.Measured(3.5), None, 1.0).fold(e => fail(e), identity)
+        other.put("fake-a", plain)
+        assertEquals(other.get("fake-a"), Some(plain))
+      finally other.close()
+      // A row of another version, a row that is not a key and a count below 1 give no count. The other rows stay.
+      val session    = id(1).value
+      val version    = FileEstimates.Version
+      val connection = DriverManager.getConnection(s"jdbc:sqlite:$path")
+      try
+        val statement = connection.createStatement()
+        try
+          statement.execute(s"update piece_tokens set version = ${version + 1} where chars = 900"): Unit
+          statement.execute(
+            s"insert into piece_tokens values ('$session', 'fake-a', $version, 500, 'not-a-digest', 10)"
+          ): Unit
+          statement.execute(
+            s"insert into piece_tokens values ('$session', 'fake-a', $version, 600, '${"a" * 64}', 0)"
+          ): Unit
+        finally statement.close()
+      finally connection.close()
+      val changed = FileEstimates.open(path, id(1)).fold(e => fail(e), identity)
+      try
+        val read = changed.get("fake-a").getOrElse(fail("no value of fake-a"))
+        assertEquals((read.pieces.size, read.pieces.get(system), read.pieces.get(piece)), (1, Some(1_142L), None))
+      finally changed.close()
+      // A row whose system piece is not a key, or has only one of its two columns, gives no value.
+      Vector(
+        "update estimate set system_digest = 'not-a-digest' where model = 'fake-a'",
+        "update estimate set system_digest = null where model = 'fake-a'"
+      ).foreach { update =>
+        val broken = DriverManager.getConnection(s"jdbc:sqlite:$path")
+        try
+          val statement = broken.createStatement()
+          try statement.execute(update): Unit
+          finally statement.close()
+        finally broken.close()
+        val read = FileEstimates.open(path, id(1)).fold(e => fail(e), identity)
+        try assertEquals(read.get("fake-a"), None, update)
+        finally read.close()
+      }
+    }
+  }
+
   test("File: a reopen of a stored start value lets the first record of the next activation take its place") {
     // The decision of 2026-12-10. An overflow with counts and no measure, before the first record, stores the start
     // value next to a window. After a reopen, the first record takes the place of the start value, also in the
@@ -295,7 +419,10 @@ class SessionFileLaws extends munit.FunSuite:
           val estimate = SessionEstimate(again)
           assertEquals(estimate.of("fake-a").ratio, TokenRatio.Start)
           assertEquals(estimate.of("fake-a").window, Some(65_536L))
-          estimate.observed("fake-a", RequestSize(38_000, 10_000))
+          estimate.observed(
+            "fake-a",
+            CountedRequest.of(SentRequest(Vector.empty, None, 38_000L), LmUsage(promptTokens = 10_000L))
+          ): Unit
           estimate.pin()
           assertEquals(
             again.get("fake-a").map(v => (v.ratio, v.window)),

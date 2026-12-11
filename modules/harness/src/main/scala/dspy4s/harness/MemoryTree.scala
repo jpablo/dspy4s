@@ -194,9 +194,9 @@ object MemoryProgress:
   *     view only to the end of the turn before the tail (`MemoryTree.viewEnd`), and it builds only the nodes that this
   *     view needs. So a turn gets its summary calls when it leaves the tail, and not before. `project` puts the full
   *     messages of the turns after the view in the history, before the steps of the open turn (`Window.turnMessages`).
-  *     They take at most `tail().chars` characters, on top of the budget and the room of the view. The view never goes
-  *     back: after a larger limit, the tail starts at the end of the view. A limit of no characters gives no tail, and
-  *     then each rule above holds as it is.
+  *     They take at most `tail().tokens` tokens, on top of the budget and the room of the view. The view never goes
+  *     back: after a larger limit, the tail starts at the end of the view. A limit of no tokens gives no tail, and then
+  *     each rule above holds as it is.
   */
 final class MemoryTree(
     compress  : Predict[CompressInput, Summary],
@@ -244,7 +244,7 @@ final class MemoryTree(
     val view  = View.advance(d.view, shape, limit, MemoryTree.viewEnd(journal, start.log, full))
     // With a tail, a turn gets its lines when it leaves the tail (7.3, choice 22). With no tail, the update builds
     // the lines of the newest view of all the messages (7.2, choice 9).
-    val needed = View.needed(if full.chars > 0 then view else View.advance(view, shape, limit, start.log.size.toLong))
+    val needed = View.needed(if full.tokens > 0 then view else View.advance(view, shape, limit, start.log.size.toLong))
     // Each leaf call reads the markers of its reply with the rules of `PolicyAdapter.apart` (`MarkerAdapter`), and a
     // reply that the provider cut at its token limit is a failed call (`MarkerAdapter.whole`).
     val leaves = MarkerAdapter.leafContext(summon[RuntimeContext])
@@ -277,7 +277,7 @@ final class MemoryTree(
     else
       // The outputs that the tail cut when it passed its limit keep their short form (CODE_HARNESS_CONTEXT.md, 8.4).
       val limit = tail()
-      val cut   = if limit.chars > 0 then Tail.fold(Window.turnSizes(journal, limit.field), limit).cut else 0
+      val cut   = if limit.tokens > 0 then Tail.fold(Window.turnSizes(journal, limit), limit).cut else 0
       Window.turnMessages(journal, covered, Window.fieldChars(budget), cut)
 
   /** The budget of the open turn, the room of the view (7.2, choice 10), and the limit of the tail (7.3, choice 22). */
@@ -591,7 +591,7 @@ object MemoryTree:
     * `MemoryLog.beforeOpenTurn`: each message before the open turn.
     */
   private[harness] def viewEnd(journal: Vector[Logged], log: Vector[MemoryMessage], tail: TailLimit): Long =
-    val sizes = if tail.chars > 0 then Window.turnSizes(journal, tail.field) else Vector.empty
+    val sizes = if tail.tokens > 0 then Window.turnSizes(journal, tail) else Vector.empty
     if sizes.isEmpty then MemoryLog.beforeOpenTurn(journal)
     else
       val first = Tail.fold(sizes, tail).first

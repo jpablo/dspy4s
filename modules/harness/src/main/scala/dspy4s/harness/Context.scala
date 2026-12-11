@@ -73,12 +73,17 @@ final case class Projection(
 object Projection:
 
   /** The characters of the strings in a value of a history message. */
-  def text(value: DynamicValue): Int =
+  def text(value: DynamicValue): Int = texts(value).map(_.length).sum
+
+  /** The strings in a value of a history message, in their order: the texts of its fields. The counts of the pieces of
+    * a request (`Piece`) and the tail (`TokenMeasure`) read the same texts.
+    */
+  def texts(value: DynamicValue): Vector[String] =
     value match
-      case DynamicValue.Primitive(PrimitiveValue.String(s)) => s.length
-      case record: DynamicValue.Record                      => DynamicValues.recordEntries(record).map((_, v) => text(v)).sum
-      case sequence: DynamicValue.Sequence                  => sequence.elements.map(text).sum
-      case _                                                => 0
+      case DynamicValue.Primitive(PrimitiveValue.String(s)) => Vector(s)
+      case record: DynamicValue.Record                      => DynamicValues.recordEntries(record).flatMap((_, v) => texts(v))
+      case sequence: DynamicValue.Sequence                  => sequence.elements.toVector.flatMap(texts)
+      case _                                                => Vector.empty
 
 /** The data that a strategy derives from the journal (7). It never changes the journal. An update can call `Predict`
   * leaves, so it needs the runtime of dspy4s.

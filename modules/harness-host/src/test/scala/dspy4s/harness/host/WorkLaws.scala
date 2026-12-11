@@ -1427,8 +1427,7 @@ class WorkLaws extends munit.FunSuite:
           }
           // Four turns ended while the first summary call waited.
           assertEquals(texts(first).count(isPrefix), 1)
-          val moves =
-            Tail.starts(Window.turnSizes(handle.read(-1), tail.field), tail).map(_.first).distinct.count(_ > 0)
+          val moves = Tail.starts(Window.turnSizes(handle.read(-1), tail), tail).map(_.first).distinct.count(_ > 0)
           assert(moves >= 2, s"$moves moves")
           val waited = texts(first).filterNot(isPrefix).exists(_.contains("their summary is not ready"))
           assert(waited, texts(first).filterNot(isPrefix).mkString("\n---\n"))
@@ -1494,7 +1493,7 @@ class WorkLaws extends munit.FunSuite:
       assert(math.abs(value.charsPerToken - 3.5) < 0.01, s"the stored estimate: $value")
       settings.tail(None, room, value.charsPerToken)
     def moves(journal: Vector[Logged], tail: TailLimit): Vector[Int] =
-      Tail.starts(Window.turnSizes(journal, tail.field), tail).map(_.first).distinct.filter(_ > 0)
+      Tail.starts(Window.turnSizes(journal, tail), tail).map(_.first).distinct.filter(_ > 0)
     val place = Place()
     try withRoot { root =>
         val env           = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
@@ -1563,7 +1562,7 @@ class WorkLaws extends munit.FunSuite:
     val before                                                       = settings.tail(None, room, TokenEstimate.Start)
     val after                                                        = settings.tail(None, room, TokenEstimate.Min)
     def moves(journal: Vector[Logged], tail: TailLimit): Vector[Int] =
-      Tail.starts(Window.turnSizes(journal, tail.field), tail).map(_.first).distinct.filter(_ > 0)
+      Tail.starts(Window.turnSizes(journal, tail), tail).map(_.first).distinct.filter(_ > 0)
     work(model, settings = settings, strategy = StrategyName.PrefixSummary) { (_, handle) =>
       (1 to 6).foreach { n =>
         val switch = if n == 6 then "FAKE-SWITCH " else ""
@@ -1615,7 +1614,7 @@ class WorkLaws extends munit.FunSuite:
     val before                                                       = settings.tail(None, room, TokenEstimate.Start)
     val after                                                        = settings.tail(None, room, TokenEstimate.Min)
     def moves(journal: Vector[Logged], tail: TailLimit): Vector[Int] =
-      Tail.starts(Window.turnSizes(journal, tail.field), tail).map(_.first).distinct.filter(_ > 0)
+      Tail.starts(Window.turnSizes(journal, tail), tail).map(_.first).distinct.filter(_ > 0)
     val Waiting = """The messages 0\.(\d+) to 0\.(\d+) left, and their summary is not ready""".r
     work(model, settings = settings, strategy = StrategyName.PrefixSummary) { (_, handle) =>
       (1 to 7).foreach { n =>
@@ -1859,6 +1858,41 @@ class WorkLaws extends munit.FunSuite:
     finally place.close()
   }
 
+  test("Work: each policy call with a usage writes a Counted, and the session file keeps the counts of its pieces") {
+    // CODE_HARNESS_CONTEXT.md, 8.5, layer 1 and invariant I5. The fake model counts one prompt token for each 3
+    // characters of the text of its request. The first call has no counts. The pin at the end of turn 1 stores the
+    // counts of its pieces and its system piece, so the call of turn 2 gets most of its estimate from the counts. A
+    // reopen reads the counts from the session file.
+    val model = RequestLm(
+      _ => Right(policy("FAKE-DONE", None)),
+      usage = text => Some(dspy4s.core.contracts.LmUsage(promptTokens = text.length / 3L, completionTokens = 1))
+    )
+    val place = Place()
+    try withRoot { root =>
+        val env    = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        val config = WorkRuntime.config(place.root, "fake-model", limits, strategy = StrategyName.Window)
+        withHost(root, Models.withModel(model)(WorkRuntime.forWork(env, limits))) { host =>
+          val handle = opened(host, id(1), Some(config))
+          (1 to 2).foreach { n =>
+            assertEquals(handle.send(message(s"m$n", s"FAKE-LONG-$n " + "y" * 2_500)), Right(()))
+            assert(eventually(60)(outcomes(handle).size == n), entries(handle).toString)
+          }
+          val counts = entries(handle).collect { case Entry.Counted(c) => c }
+          assertEquals(counts.size, 2, entries(handle).toString)
+          assertEquals(counts.map(_.model).distinct, Vector("fake-model"))
+          assertEquals(counts.head.known, 0L)
+          assert(counts(1).known > counts(1).estimate / 2, counts.toString)
+          assert(math.abs(counts(1).estimate - counts(1).tokens) <= counts(1).tokens / 50, counts.toString)
+        }
+        val stored = FileEstimates.open(SessionFile.pathOf(root, id(1)), id(1)).fold(e => fail(e), identity)
+        val value  =
+          try stored.get("fake-model").getOrElse(fail("no stored estimate"))
+          finally stored.close()
+        assert(value.pieces.size >= 2 && value.systemCount.nonEmpty, value.toString)
+      }
+    finally place.close()
+  }
+
   test("Work: each model keeps its own estimate and window, and a reopen reads the stored values of each model") {
     // The review of 2026-12-09, findings 1 and 4. The estimate of the tokens and the window of an overflow error belong
     // to the model of the call, and the session file keeps them. So a ModelChanged gets the values of the new model,
@@ -1915,10 +1949,20 @@ class WorkLaws extends munit.FunSuite:
           assert(handle.run(Command.ChangeModel(other)).isRight)
           assertEquals(turn(handle, 4, "a fake message"), Some(start))
         }
+        // The pin of turn 4 stored the value of fake-other: the ratio Min, and the counts of the pieces of its request
+        // (CODE_HARNESS_CONTEXT.md, 8.5). The count of the system message also has its part of the tokens of the
+        // separators of the fake text, so the limit of the tail is a few tokens below the limit of the ratio alone.
+        val stored = FileEstimates.open(SessionFile.pathOf(root, id(1)), id(1)).fold(e => fail(e), identity)
+        val other4 =
+          try stored.get("fake-other").getOrElse(fail("no stored estimate of fake-other"))
+          finally stored.close()
+        assert(other4.systemCount.nonEmpty, s"the stored estimate of fake-other: $other4")
+        val counted = limits.budget + other4.tail("fake-other", limits, None, 0).chars
+        assert(counted <= pinned && pinned - counted <= 10, s"$counted and $pinned")
         withHost(root, Models.withModel(again)(WorkRuntime.forWork(env, limits))) { host =>
           val handle = opened(host, id(1), None)
           // The reopen has the model fake-other, with its value of turn 4, and not the window of fake-model.
-          assertEquals(turn(handle, 5, "a fake message"), Some(pinned))
+          assertEquals(turn(handle, 5, "a fake message"), Some(counted))
           // After a change back, fake-model has its stored value and the window of its error.
           assert(handle.run(Command.ChangeModel(config.model)).isRight)
           assertEquals(turn(handle, 6, "a fake message"), Some(learned))
@@ -1998,7 +2042,7 @@ class WorkLaws extends munit.FunSuite:
         assertEquals(handle.send(message(s"m$n", s"FAKE-LONG-$n " + "y" * 2_500)), Right(()))
         assert(eventually(60)(outcomes(handle).size == n), entries(handle).toString)
       }
-      val moves = Tail.starts(Window.turnSizes(handle.read(-1), tail.field), tail).map(_.first).distinct.filter(_ > 0)
+      val moves = Tail.starts(Window.turnSizes(handle.read(-1), tail), tail).map(_.first).distinct.filter(_ > 0)
       assert(moves.nonEmpty, "the tail did not move")
       // The first message of the log after the turns that left the tail.
       val end   = PrefixSummary.span(dspy4s.harness.MemoryLog.messages(handle.read(-1)), 0, moves.last)._2
@@ -2039,7 +2083,7 @@ class WorkLaws extends munit.FunSuite:
         assertEquals(handle.send(message(s"m$n", s"FAKE-LONG-$n " + "y" * 2_500)), Right(()))
         assert(eventually(60)(outcomes(handle).size == n), entries(handle).toString)
       }
-      val moves = Tail.starts(Window.turnSizes(handle.read(-1), tail.field), tail).map(_.first).distinct.filter(_ > 0)
+      val moves = Tail.starts(Window.turnSizes(handle.read(-1), tail), tail).map(_.first).distinct.filter(_ > 0)
       assert(moves.size >= 2 && moves.head <= 3, s"the tail moved at $moves")
       assert(eventually(30)(quiet()), "the builder did not stop its calls")
       val tries = texts(model).filter(isPrefix).groupMapReduce(identity)(_ => 1)(_ + _).values.toVector.sorted.reverse

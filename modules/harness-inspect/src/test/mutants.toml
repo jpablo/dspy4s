@@ -1933,9 +1933,9 @@ new = "Entry.DerivedRead(_, _, _) | Entry.PromptRecorded(_) | Entry.ReasoningPro
 name = "Mutant: (unparsed) an Unparsed is not a part of a step in the tree"
 [[mutant.edit]]
 file = "EntryViews.scala"
-old = "case Entry.Unparsed(_, _) | Entry.Overflowed(_) => 2"
+old = "case Entry.Unparsed(_, _) | Entry.Overflowed(_) | Entry.Counted(_) => 2"
 new = """case Entry.Unparsed(_, _) => 1
-      case Entry.Overflowed(_)  => 2"""
+      case Entry.Overflowed(_) | Entry.Counted(_) => 2"""
 
 [[mutant]]
 name = "Mutant: (unparsed) the card of an Unparsed has no start of the reply"
@@ -2036,8 +2036,8 @@ new = "Vector(\"ModelChanged\", \"GoalChanged\")"
 name = "Mutant: (overflow) an Overflowed is not a part of a step in the tree"
 [[mutant.edit]]
 file = "EntryViews.scala"
-old = "case Entry.Unparsed(_, _) | Entry.Overflowed(_) => 2"
-new = """case Entry.Unparsed(_, _) => 2
+old = "case Entry.Unparsed(_, _) | Entry.Overflowed(_) | Entry.Counted(_) => 2"
+new = """case Entry.Unparsed(_, _) | Entry.Counted(_) => 2
       case Entry.Overflowed(_)  => 1"""
 
 [[mutant]]
@@ -2083,3 +2083,27 @@ name = "Mutant: (ratio) the words of a ratio lesson take a locale with a decimal
 file = "../../../../../../../harness-kernel/src/main/scala/dspy4s/harness/kernel/Entry.scala"
 old = "\"%.2f\".formatLocal(Locale.ROOT, lesson.ratio)"
 new = "\"%.2f\".formatLocal(Locale.GERMANY, lesson.ratio)"
+
+# ── The record of the count of a policy call (CODE_HARNESS_CONTEXT.md, 8.5, invariant I5) ──
+
+[[mutant]]
+name = "Mutant: (pieces) a Counted is not a part of a step in the tree"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = "case Entry.Unparsed(_, _) | Entry.Overflowed(_) | Entry.Counted(_) => 2"
+new = """case Entry.Unparsed(_, _) | Entry.Overflowed(_) => 2
+      case Entry.Counted(_)  => 1"""
+
+[[mutant]]
+name = "Mutant: (pieces) the card of a Counted has no part from the counts"
+[[mutant.edit]]
+file = "EntryViews.scala"
+old = '"from the counts" -> grouped(c.known)'
+new = '"from the counts" -> grouped(c.estimate)'
+
+[[mutant]]
+name = "Mutant: (pieces) the story has no line for a Counted"
+[[mutant.edit]]
+file = "Story.scala"
+old = 'case Entry.Counted(c)              => Some(("Tokens", s"$minute · ${c.words}"))'
+new = 'case Entry.Counted(_)              => None'

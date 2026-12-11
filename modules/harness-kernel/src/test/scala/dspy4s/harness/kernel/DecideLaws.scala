@@ -126,6 +126,21 @@ class DecideLaws extends ScalaCheckSuite:
     }
   }
 
+  test("Decide table: a Counted is valid only during a policy call, and it changes no part of the state") {
+    // CODE_HARNESS_CONTEXT.md, 8.5, invariant I5: the effects record the tokens of the request of a policy call and the
+    // estimate of the tail for it, after the call and before the Acted of the step.
+    val counted  = Entry.Counted(CountFacts("fake-provider/fake-model", 12_000L, 11_500L, 9_000L))
+    val inPolicy = commit(inTurn, Vector(Entry.StepStarted(0)))
+    assertEquals(
+      checkedMove(inPolicy, counted).map(_.after),
+      Right(inPolicy.edit(nextSeq = inPolicy.nextSeq + 1)),
+      "a Counted after the StepStarted of a step"
+    )
+    Vector(inTurn, inCell, afterTurn, releasing).foreach { s =>
+      assertEquals(checkedMove(s, counted).left.map(_.entry), Left(counted))
+    }
+  }
+
   test(
     "Decide table: a ReasoningProved is valid at each place of an open session, and it changes no part of the state"
   ) {

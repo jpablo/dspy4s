@@ -324,6 +324,14 @@ enum Entry derives Schema, CanEqual:
     */
   case Overflowed(facts: OverflowFacts)
 
+  /** The count of the tokens of the policy call of a step, and the estimate of the tail for its request
+    * (CODE_HARNESS_CONTEXT.md, 8.5, invariant I5). The effects write it after a call whose reply has a usage, so each
+    * such call shows the part of the estimate that came from the counts of its pieces. It comes after `StepStarted` and
+    * before `Acted`, as a `DerivedRead`, and the fold ignores it. Only a work session writes it (`OverflowRule.Learn`).
+    * This case is the last one, so the earlier cases keep their places.
+    */
+  case Counted(facts: CountFacts)
+
 /** The facts of an overflow error of a policy call (CODE_HARNESS_CONTEXT.md, 8.1, rule 8): the model of the call
   * (`ModelChoice.fullName`), what the estimate of the tokens learned, what the step did, and the start of the text of
   * the error. The counts of the error are a part of the lesson (the decision of 2026-12-10). So an entry has counts
@@ -349,6 +357,20 @@ final case class OverflowFacts(
       s"$head: the request had ${grouped(c.requested)} tokens, and the window has ${grouped(c.window)}."
     }
     s"$refusal ${learned.words} ${result.words}"
+
+/** The count of the tokens of one policy request and its estimate (CODE_HARNESS_CONTEXT.md, 8.5, invariant I5): the
+  * model of the call (`ModelChoice.fullName`), the prompt tokens of the usage of the reply, the estimate of the measure
+  * of the tail for the request, and the part of the estimate that came from the counts of its pieces. The rest of the
+  * estimate came from the ratio of rule 1.
+  */
+final case class CountFacts(model: String, tokens: Long, estimate: Long, known: Long) derives Schema, CanEqual:
+
+  /** The line of the story of the inspector, for example `The request to m had 1,200 tokens, and the estimate was
+    * 1,180, with 900 from the counts of its pieces.`
+    */
+  def words: String =
+    s"The request to $model had ${grouped(tokens)} tokens, and the estimate was ${grouped(estimate)}, with " +
+      s"${grouped(known)} from the counts of its pieces."
 
 /** The counts in the text of an overflow error (CODE_HARNESS_CONTEXT.md, 8.1, rule 8): the context window of the model
   * and the tokens of the request that the provider refused, both in tokens.

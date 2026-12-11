@@ -1109,22 +1109,22 @@ new = "Option.when(rows.next()) {"
 name = "Mutant: (estimates) a row out of its bounds gives a value"
 [[mutant.edit]]
 file = "FileEstimates.scala"
-old = "FileEstimates.ratioOf(kind, ratio).flatMap(TokenEstimate.stored(_, known, part).toOption)"
-new = "FileEstimates.ratioOf(kind, ratio.map(_.min(TokenEstimate.Max))).flatMap(TokenEstimate.stored(_, known, part).toOption)"
+old = "parsed <- FileEstimates.ratioOf(kind, ratio)"
+new = "parsed <- FileEstimates.ratioOf(kind, ratio.map(_.min(TokenEstimate.Max)))"
 
 [[mutant]]
 name = "Mutant: (estimates) the row of another session gives a value"
 [[mutant.edit]]
 file = "FileEstimates.scala"
-old = "from estimate where session = ? and model = ?"
-new = "from estimate where (session = ? or 1 = 1) and model = ?"
+old = "\"where session = ? and model = ?\""
+new = "\"where (session = ? or 1 = 1) and model = ?\""
 
 [[mutant]]
 name = "Mutant: (estimates) the row of another model gives a value"
 [[mutant.edit]]
 file = "FileEstimates.scala"
-old = "from estimate where session = ? and model = ?"
-new = "from estimate where session = ? and (model = ? or 1 = 1)"
+old = "\"where session = ? and model = ?\""
+new = "\"where session = ? and (model = ? or 1 = 1)\""
 
 [[mutant]]
 name = "Mutant: (estimates) a stored window is lost"
@@ -1185,8 +1185,8 @@ new = "      val view  = withCalls(projected)\n      progress.projected(view.siz
 name = "Mutant: (overflow) a work session records no usage in its estimate"
 [[mutant.edit]]
 file = "../../../../../../../harness/src/main/scala/dspy4s/harness/HarnessEffects.scala"
-old = "measure.last.foreach(size => estimate.observed(model.fullName, size))"
-new = "measure.last.foreach(size => estimate.observed(model.fullName, size.copy(tokens = 0L)))"
+old = "val counted = CountedRequest.of(sentOf(request), usage)"
+new = "val counted = CountedRequest.of(sentOf(request), usage.copy(promptTokens = 0L))"
 
 # ── The table chain of the prefix summary (the review of 2026-12-09, finding 3) ──
 
@@ -1293,7 +1293,7 @@ new = "val of  = SearchOf.Own"
 name = "Mutant: (gap A) the table estimate keeps the version 1 of its rows"
 [[mutant.edit]]
 file = "FileEstimates.scala"
-old = "val Version = 3"
+old = "val Version = 4"
 new = "val Version = 1"
 
 [[mutant]]
@@ -1309,7 +1309,7 @@ new = "val FixedChars = 30_000"
 name = "Mutant: (start) the table estimate keeps the version 2 of its rows"
 [[mutant.edit]]
 file = "FileEstimates.scala"
-old = "val Version = 3"
+old = "val Version = 4"
 new = "val Version = 2"
 
 [[mutant]]
@@ -1337,5 +1337,84 @@ new = "      case (_, value)                  => Some(value.fold(TokenRatio.Star
 name = "Mutant: (start) the open keeps a table of version 2, with no column kind"
 [[mutant.edit]]
 file = "FileEstimates.scala"
-old = "if columns.nonEmpty && !columns.contains(\"kind\") then"
+old = "if columns.nonEmpty && !columns.contains(\"system_digest\") then"
 new = "if columns.nonEmpty && columns.isEmpty then"
+
+# ── The counts of the pieces in the session file (CODE_HARNESS_CONTEXT.md, 8.5) ──
+
+[[mutant]]
+name = "Mutant: (pieces) the table estimate keeps the version 3 of its rows"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "val Version = 4"
+new = "val Version = 3"
+
+[[mutant]]
+name = "Mutant: (pieces) the open keeps a table of version 3, with no column system_digest"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "if columns.nonEmpty && !columns.contains(\"system_digest\") then"
+new = "if columns.nonEmpty && !columns.contains(\"kind\") then"
+
+[[mutant]]
+name = "Mutant: (pieces) a stored value has no system piece"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "case Some(key) =>\n              insert.setInt(8, key.chars)\n              insert.setString(9, key.digest)"
+new = "case Some(_) =>\n              insert.setNull(8, Types.INTEGER)\n              insert.setNull(9, Types.VARCHAR)"
+
+[[mutant]]
+name = "Mutant: (pieces) a row with only one column of its system piece gives a value with no system piece"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "      case _                     => None"
+new = "      case _                     => Some(None)"
+
+[[mutant]]
+name = "Mutant: (pieces) a second count of a key takes the place of the first (I2)"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "insert or ignore into piece_tokens"
+new = "insert or replace into piece_tokens"
+
+[[mutant]]
+name = "Mutant: (pieces) the counts of another session are read"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "from piece_tokens where session = ? and model = ? and version = ?"
+new = "from piece_tokens where (session = ? or 1 = 1) and model = ? and version = ?"
+
+[[mutant]]
+name = "Mutant: (pieces) the counts of another model are read"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "from piece_tokens where session = ? and model = ? and version = ?"
+new = "from piece_tokens where session = ? and (model = ? or 1 = 1) and version = ?"
+
+[[mutant]]
+name = "Mutant: (pieces) the counts of another version are read"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "from piece_tokens where session = ? and model = ? and version = ?"
+new = "from piece_tokens where session = ? and model = ? and (version = ? or 1 = 1)"
+
+[[mutant]]
+name = "Mutant: (pieces) a row with a count below 1 loses each count of the model"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "PieceTokens.stored(rows.filter(_._2 >= 1)).getOrElse(PieceTokens.empty)"
+new = "PieceTokens.stored(rows).getOrElse(PieceTokens.empty)"
+
+[[mutant]]
+name = "Mutant: (pieces) a reopen reads no counts"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "        val pieces = piecesOf(model)"
+new = "        val pieces = PieceTokens.stored(Vector.empty).getOrElse(piecesOf(model))"
+
+[[mutant]]
+name = "Mutant: (pieces) putPieces writes nothing"
+[[mutant.edit]]
+file = "FileEstimates.scala"
+old = "          insert.executeBatch(): Unit"
+new = "          insert.clearBatch(): Unit"

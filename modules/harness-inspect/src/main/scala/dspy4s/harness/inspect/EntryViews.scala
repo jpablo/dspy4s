@@ -49,7 +49,7 @@ object EntryViews:
           Entry.GoalLoopStarted(_) | Entry.GoalChecked(_) | Entry.GoalLoopEnded(_) | Entry.ReasoningProved(_) => 1
       case Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | Entry.EffectDone(_, _) | Entry.Observed(_, _, _) |
           Entry.DerivedRead(_, _, _) | Entry.PromptRecorded(_) => 2
-      case Entry.Unparsed(_, _) | Entry.Overflowed(_) => 2
+      case Entry.Unparsed(_, _) | Entry.Overflowed(_) | Entry.Counted(_) => 2
 
   /** The card of an entry. The `match` covers each case of `Entry`, so a new case does not compile until it has a card.
     */
@@ -146,6 +146,15 @@ object EntryViews:
             "learned"         -> o.learned.words,
             "result"          -> o.result.words
           ) + s"""<p class="error">${escape(o.error)}</p>"""
+      // The record of the count of a policy call (CODE_HARNESS_CONTEXT.md, 8.5, invariant I5): the tokens of the request,
+      // the estimate of the tail for it, and the part of the estimate that came from the counts of its pieces.
+      case Entry.Counted(c) => paragraph(c.words) +
+          facts(
+            "model"           -> c.model,
+            "tokens"          -> grouped(c.tokens),
+            "estimate"        -> grouped(c.estimate),
+            "from the counts" -> grouped(c.known)
+          )
 
   /** The size of the refused request of an overflow, as the lesson `learned` has it. */
   private def refusedWords(learned: OverflowLesson): String =
@@ -276,6 +285,7 @@ object EntryViews:
       case Entry.ReasoningProved(proof) => text(proof.words)
       case Entry.Unparsed(error, _)     => text(s"$UnparsedWords · $error")
       case Entry.Overflowed(o)          => text(o.words)
+      case Entry.Counted(c)             => text(c.words)
 
   /** The words of a call on its line, before the text that the line cuts. */
   private def call(id: EffectId): String = escape(s"call ${id.cell}.${id.n} · ")

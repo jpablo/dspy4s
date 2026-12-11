@@ -371,8 +371,9 @@ prefix summary makes no summary call before the trigger.
    open makes it again, so the model starts at the start value. A caller with no estimate keeps 3
    (`HarnessLimits.CharsPerToken`, the default of `HarnessLimits.tail`). A program call and a child are such callers
    (`OverflowRule.NoRetry`). They cannot call again after an overflow, so they cannot repair a value that is too
-   high. One ratio for each model is wrong for a request that mixes kinds of text. Section 8.5 gives a design for a
-   count of each piece of a request.
+   high. One ratio for each model is wrong for a request that mixes kinds of text. Since 2026-12-10 the harness counts
+   each piece of a request from the usage, and the tail is in tokens (8.5). The ratio counts only the text with no
+   count.
 2. **The trigger and the target (questions 3 and 7).** A compaction starts when the count passes 85% of the budget. It ends
    when the count is at or below 50% of the budget (the choice of 2026-12-05). Between two compactions, the prompt
    changes only at its end, so the prompt cache holds. The standing instructions do not change between two
@@ -828,8 +829,9 @@ The live checks of these parts are open.
 
 ### 8.5 The count of each piece (design of 2026-12-10)
 
-This section is a design. No code builds it yet. It answers a question of 2026-12-10: the harness estimates the
-tokens of a request from its characters, so why does it not count them?
+This section is a design of 2026-12-10. Layers 1 and 2 are built, and layer 3 is not (see "As built" at the end). It
+answers a question of 2026-12-10: the harness estimates the tokens of a request from its characters, so why does it
+not count them?
 
 **The problem.** The tail of rule 1 must fit the window, so the harness needs the tokens of a request before it sends
 it. The provider gives the exact count only after the call, in its usage, or in an overflow error. Rule 1 converts
@@ -954,11 +956,115 @@ ratio gives the same result.
    rule 8. The second case must have no overflow.
 5. After a decision, layer 3.
 
-**Open choices.**
+**The choices.** The user took the three recommendations on 2026-12-10.
 
-- C1, the unit. The recommendation is the field text: the count of a cell output stays valid when the output moves
-  from the current request to the history. A whole message or a whole record loses the count, because the output
-  moves to another message.
-- C2, layer 3 now or later. The recommendation is later, after the live check of step 4 shows the error of new text.
-- C3, the lower bound of the ratio (`TokenEstimate.Min`, 1.0). With a count for each piece, the ratio applies only to
-  new text. The recommendation is to keep 1.0 until step 4 shows its effect.
+- C1, the unit: the field text. The count of a cell output stays valid when the output moves from the current
+  request to the history. A whole message or a whole record loses the count, because the output moves to another
+  message.
+- C2, layer 3 now or later: later, after the live check of step 4 shows the error of new text.
+- C3, the lower bound of the ratio (`TokenEstimate.Min`, 1.0): it stays. With a count for each piece, the ratio
+  applies only to new text.
+
+**As built (2026-12-10).** Layers 1 and 2 are in the code. The build made five decisions:
+
+- D1. The pieces come from the values, not from the text of the request. A piece is a field text of the input of the
+  policy with at least 200 characters, or the text of the system message. The field texts (`Piece.texts`) are the
+  memory, the request of the person, the status, the observation, and each text of each record of the history. So the
+  tail finds the same keys in the records of a turn, and no code copies the format of the adapter. The request holds
+  each field text with no change, so `SentRequest.rest` is at least 0.
+- D2. The fixed parts after the first counted call. The limit of the tail takes the count of the system piece of the
+  last counted request (`SystemCount`) in the place of its characters. The rest of `FixedChars` stays at the ratio,
+  for the frames of the fields and the short fields. Before the first counted call of a model, the fixed parts are
+  `FixedChars` at the ratio, as before.
+- D3. The ratio of the new text has a bound. When the new text has more than 4 characters for each new token
+  (`RequestSize.MaxCharsPerToken`), each new piece gets its characters divided by 4. So each count is at least 50
+  tokens. Below the bound, the new pieces get at most the new tokens (I3).
+- D4. The record of I5. After each policy call with a usage of a work session, the step commits `Entry.Counted`. It
+  holds the model and the prompt tokens of the request. It also holds the estimate of the tail for the request before
+  the record, and the part of that estimate from the counts. The inspector shows it in the tree and in the story
+  ("Tokens"), and the client does not.
+- D5. The scale. A count is in the tokens of the provider. After an overflow error with no counts, the part of rule 8
+  makes each character count more. The scale (`TokenEstimate.scale`, the ratio over `charsPerToken`) makes each count
+  count more by the same factor. With the whole part, the scale is 1.
+- D6. The budget of the window strategy in tokens (after case 2 of the live check). Each text of a chat takes its
+  room in the budget with the measure of the tail (`TokenMeasure.budgetChars`): the status, the observation, the
+  request and each message. A text with a count takes the larger of its characters and its count at the ratio. A
+  text with no count takes its characters, so a session with no counts keeps its projection. So the texts with a count
+  take at most the tokens that the limit of the tail keeps for the budget. The memory tree and the prefix summary
+  still count the characters of their open turn.
+
+The invariants and assumptions of D6:
+
+- Invariant I6: in the window strategy of a work session, the counted texts of the budget take at most
+  `budget / charsPerToken` tokens. One function gives the room of each field (`budgetChars`), so the structure of the
+  code enforces I6. A law of `TailLaws` checks it, and a property of `PieceTokensLaws` checks the function.
+- The status, the observation and the request are cut in characters, as before. When they alone pass the budget, the
+  history is empty, and the request can pass the budget.
+- Assumption A4: the count of a text is the same in each field of each message. C1 makes the same assumption.
+- New text counts at the ratio, at least 1.0 characters for each token (C3). I6 does not hold for new text.
+- The cost rule: the room stays a plain `Int` in characters of the budget, with no new type. Only `Window.chat` uses
+  it, and with no counts it is the number of characters.
+
+The counts apply at the pin, as the ratio does. An overflow error with counts of a measured request teaches the
+counts of the refused request at once, so the call again has them. The counts and the system piece of the earlier
+calls of the turn apply at once too, and their records go away. A review of the build found that gap, and a law in
+`PieceTokensLaws` shows the fix.
+
+The session file has version 4. The table `estimate` has the columns `system_chars` and `system_digest`. The table
+`piece_tokens` has one row for each key, and a second write of a key keeps the first row (I2).
+
+`RequestSize` moved to `PieceTokens.scala`. It holds the rule of 4
+characters (`MaxCharsPerToken`), so the estimate and the counts use one bound.
+
+The laws are in `PieceTokensLaws` (I1 to I4, with properties for I2 and I3) and in `TailLaws` (I6). The laws of the
+record are in `DecideLaws`, `HarnessLaws`, `WorkLaws` and the laws of the inspector. The laws of the table are in
+`SessionFileLaws`.
+
+**The live check (2026-12-10).**
+
+- Case 1 passes. The replays of 8.3 ran with gpt-6.1-terra and a window of 46,415 tokens. PrefixSummary and Window
+  both gave the right answer with one `search` and one `zoom`. The error of the estimate of each call was -4.6 % to
+  +6.8 % with PrefixSummary. With Window, it was -4.4 % to +0.2 %. The first call had no counts, and from the second
+  call the counts gave about 90 % of the estimate.
+- Case 2 failed first. Twelve turns each held 4,500 Yi characters, with deepseek-flash, the Window strategy and the
+  default limits (100,000 tokens). Of 30 requests, 19 had more than 100,000 prompt tokens, at most 138,620. The code
+  before 8.5 gave the same result: 9 of 16 requests, at most 130,531.
+- The cause was the window part of the strategy, not the tail. The tail held about 2 old turns, in tokens. The window
+  part held the 7 turns before them, in its budget of 40,000 characters. The limit counts that budget at the ratio,
+  and the ratio was at its floor of 1.0. But 40,000 Yi characters are about 107,000 tokens. So no limit of the tail
+  could keep such a request below 100,000 tokens. D6 is the fix.
+- With D6, case 2 passes in two runs, and both answered 12. With the first input, the model replied with no cell. The
+  most was 89,764 tokens, and from turn 6 each request had about 89,760. With an input that asks for a cell in each
+  turn, the most was 95,209 (31 requests).
+- But an error of a count gives this margin. The first request of a session had the system text (33,165 characters of
+  prose) and 4,500 new Yi characters. The new tokens went to these pieces by their characters, so the system piece
+  got 19,083 tokens. Its true count is about 8,000: the request had 22,011 tokens, and the Yi text alone is about
+  13,200. So the tail was about 11,000 tokens smaller than with a true count.
+- A third run took 10,500 tokens of this margin away with `--context-tokens 110500`. Then the tail is about the tail
+  of a true count at 100,000 tokens. The answer was 12 again, but 12 of 29 requests had more than 100,000 tokens, at
+  most 119,429.
+- 11 of these 12 requests are the second step of a turn. That step holds the new Yi text three times. It is in the
+  request of the person, in the message of the first step, and in the code of the cell. New text counts at the floor
+  ratio of 1.0 (C3), and Yi has 0.34 characters for each token. So the estimate of these steps was 26 % to 30 % low.
+- Case 3 passes. The Yi run of rule 8 used Window, a budget and a `maxObservation` of 2,000,000, and
+  `--context-tokens 10000000`. The provider refused one request of 1,203,545 tokens. The lesson was `WindowAndRatio`,
+  and the result was `CalledAgain`. The call again had an estimate of 607,371 for 606,325 tokens (+0.2 %). The
+  counts gave 605,481 of these tokens, so assumption A1 held for this request.
+
+**Open items.**
+
+- New dense text in the open turn counts at the floor ratio (C3), and it can pass the limit (case 2, third run). Three
+  changes can help. The completion tokens of a reply can give the count of its code and its text. A text that holds a
+  known piece, for example a quoted message of the person, can count that piece at its count. The new tokens of a
+  request can go to its new pieces by the kind of their text, not only by their characters.
+- The split by characters gave the system piece 19,083 tokens in place of about 8,000 (case 2). A count never changes
+  (I2), so the error stays for the whole session. It makes the tail smaller, which is safe, but it hides other errors.
+- The open turn of the memory tree and of the prefix summary counts characters (D6). Dense text of earlier steps of
+  the open turn takes its characters there.
+- The frames of the messages of the tail are not in the sizes of the turns. Each record of the history adds about
+  290 characters of frames and of the reminder of the output fields. The rest of `FixedChars` covers them for a short
+  tail. A long tail of short records can need a count of them.
+- The sizes of a turn change one time, after the next call: the pieces of its last step get counts only then. The
+  prefix summary follows the stored links first (finding 3 of the review of 2026-12-09). So a stored summary stays in
+  use.
+- `OverflowLesson` does not give the new counts of an overflow. The next `Counted` shows their effect.

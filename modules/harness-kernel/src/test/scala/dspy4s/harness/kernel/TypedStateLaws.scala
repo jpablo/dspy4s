@@ -139,7 +139,7 @@ class TypedStateLaws extends ScalaCheckSuite:
       case Entry.TurnStarted     => idle
       case Entry.StepStarted(_)  => inPhase(isBeforeStep, intent = true)
       case _: Entry.DerivedRead | Entry.PromptRecorded(_) | Entry.Acted(_, _, _) | Entry.Unparsed(_, _) |
-          Entry.Overflowed(_) => inPhase(isInPolicy, intent = true)
+          Entry.Overflowed(_) | Entry.Counted(_) => inPhase(isInPolicy, intent = true)
       case Entry.EffectStarted(_, _, _)                                                => inPhase(isInCell, intent = true)
       case Entry.EffectDone(_, _) | Entry.Observed(_, _, _)                            => inPhase(isInCell, intent = false)
       case Entry.StopRequested(_)                                                      => inPhase(_ => true, intent = true)
@@ -193,6 +193,7 @@ class TypedStateLaws extends ScalaCheckSuite:
           "probe"
         )
       ),
+      Entry.Counted(CountFacts("probe", 1000L, 900L, 600L)),
       Entry.Unparsed("probe", "probe")
     )
 
@@ -275,8 +276,8 @@ class TypedStateLaws extends ScalaCheckSuite:
       for s <- everyState(run) if s.stopping; probe <- probes(s) do
         probe match
           case Entry.StepStarted(_) | Entry.Acted(_, _, _) | Entry.EffectStarted(_, _, _) | _: Entry.DerivedRead |
-              Entry.PromptRecorded(_) | Entry.StopRequested(_) | Entry.Unparsed(_, _) | Entry.Overflowed(_) =>
-            assert(evolve(s, Logged(s.nextSeq, meta, probe)).isLeft, probe)
+              Entry.PromptRecorded(_) | Entry.StopRequested(_) | Entry.Unparsed(_, _) | Entry.Overflowed(_) |
+              Entry.Counted(_) => assert(evolve(s, Logged(s.nextSeq, meta, probe)).isLeft, probe)
           case _ => ()
     }
   }
