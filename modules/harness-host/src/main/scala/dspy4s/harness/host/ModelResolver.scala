@@ -102,9 +102,11 @@ final class ModelResolver(
   private def modelOf(pair: ModelPair, entry: ModelEntry, connection: ProviderConnection): LanguageModel =
     val client = OpenAiClient(connection.key.getOrElse(""), connection.url, transport(), headers = connection.headers)
     val model  = OpenAiLanguageModel(pair.model, client = client)
-    if entry.native then
-      model.copy(capabilities = Some(LmCapabilities.forBaseUrl(client.baseUrl).copy(reasoning = true)))
-    else model
+    // The entry wins over the capabilities of the address: `nativeReasoning: true` and `images` (choice 24).
+    val known  = LmCapabilities.forBaseUrl(client.baseUrl)
+    val stated =
+      known.copy(reasoning = known.reasoning || entry.native, imageInput = entry.images.getOrElse(known.imageInput))
+    if stated == known then model else model.copy(capabilities = Some(stated))
 
   /** The catalog and the models of the files of now. A change of the stamps reads the files again. */
   private def fresh(): Known =
@@ -155,6 +157,7 @@ final class SessionModel(choice: () => ModelChoice, resolver: ModelResolver, jou
   override def supportsFunctionCalling: Boolean    = current.exists(_.supportsFunctionCalling)
   override def supportsResponseSchema: Boolean     = current.exists(_.supportsResponseSchema)
   override def supportsReasoning: Boolean          = current.exists(_.supportsReasoning)
+  override def supportsImageInput: Boolean         = current.exists(_.supportsImageInput)
   override def supportsDecisionRequests: Boolean   = current.exists(_.supportsDecisionRequests)
   override def defaultOptions: DynamicValue.Record = current.fold(_ => DynamicValue.Record.empty, _.defaultOptions)
   override def cacheIdentity: DynamicValue.Record  = current.fold(_ => DynamicValue.Record.empty, _.cacheIdentity)

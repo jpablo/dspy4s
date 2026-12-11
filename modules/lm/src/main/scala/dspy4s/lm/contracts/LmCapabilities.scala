@@ -14,11 +14,15 @@ import scala.util.Try
   *   the model can follow a JSON response schema (the `response_format` of OpenAI)
   * @param reasoning
   *   the model takes the option `reasoning_effort` and gives reasoning output
+  * @param imageInput
+  *   the model takes an image part (`image_url`) in a message, and it answers from the image
+  *   ([[LanguageModel.supportsImageInput]], CODE_HARNESS_DESIGN.md 9, choice 24)
   */
 final case class LmCapabilities(
     functionCalling: Boolean = false,
     responseSchema : Boolean = false,
-    reasoning      : Boolean = false
+    reasoning      : Boolean = false,
+    imageInput     : Boolean = false
 ) derives CanEqual
 
 object LmCapabilities:
@@ -26,11 +30,13 @@ object LmCapabilities:
   /** No capability. */
   val none: LmCapabilities = LmCapabilities()
 
-  /** The capabilities of the OpenAI API: native tool calls and a JSON response schema. Reasoning output depends on the
-    * model, so it is not declared. Upstream reads it for each model from the data of LiteLLM, and the port has no such
-    * data. A user of a reasoning model declares it in the `capabilities` field of `OpenAiLanguageModel`.
+  /** The capabilities of the OpenAI API: native tool calls, a JSON response schema and image input. Reasoning output
+    * depends on the model, so it is not declared. Upstream reads it for each model from the data of LiteLLM, and the
+    * port has no such data. A user of a reasoning model declares it in the `capabilities` field of
+    * `OpenAiLanguageModel`. The current chat models of the OpenAI API take images. A model of that API with no image
+    * input refuses a request with an image, and the error reaches the caller.
     */
-  val openAi: LmCapabilities = LmCapabilities(functionCalling = true, responseSchema = true)
+  val openAi: LmCapabilities = LmCapabilities(functionCalling = true, responseSchema = true, imageInput = true)
 
   /** The capabilities that the port declares for an OpenAI-compatible server at `baseUrl` when the user declares none:
     * [[openAi]] when the host of the URL is `api.openai.com` (with no regard to case), else [[none]]. A URL that does

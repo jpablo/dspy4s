@@ -88,6 +88,7 @@ The fields of a model entry:
 | `enabled` | The flag of the model. | `false` |
 | `nativeReasoning` | `true`: the model reasons on its own, and gives its reasoning apart from its text. `false`: it does not. No field: the client does not know yet, and works as for `false`. See [Native reasoning](#native-reasoning). | no field |
 | `options` | The option bag of a new session with this model, for example `{"reasoning_effort": "low"}`. With native reasoning and no `reasoning_effort`, a new session gets `low`. | none |
+| `images` | `true`: the model takes images, so `llmQueryImages` sends them to it. `false`: the call fails before a request. No field: `true` for `api.openai.com`, and `false` for each other address. The client never writes this field. | no field |
 | `summaryOptions` | The option bag of each summary request of the memory. With native reasoning, the default is `{"reasoning_effort": "none"}`. `{}` sends no option. | none |
 | `window` | The context window in tokens, for the footer, `/status` and `/config`, and for the limit of the tail (see [The memory](memory.md#the-tail)). It wins over the window of the cache. | the window of the cache |
 

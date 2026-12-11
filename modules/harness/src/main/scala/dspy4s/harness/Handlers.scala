@@ -147,6 +147,18 @@ final class LocalFiles(root: Path, profile: Profile, names: Set[String]) extends
     try String(stream.readAllBytes(), UTF_8)
     finally stream.close()
 
+  /** The bytes of the file at `path`, with the rules of `read`. A file with more than `max` bytes is an error, also
+    * when it grows during the read (choice 24). This is no call of the guest API: the handler of `llmQueryImages` uses
+    * it.
+    */
+  def bytes(path: String, max: Int): Array[Byte] =
+    val stream = JFiles.newInputStream(readable(path), LinkOption.NOFOLLOW_LINKS)
+    val read   =
+      try stream.readNBytes(max + 1)
+      finally stream.close()
+    if read.length > max then throw IllegalArgumentException(s"$path has more than $max bytes")
+    read
+
   def fileSize(path: String): Long = FileParts.size(readable(path), path)
 
   def readLines(path: String, from: Long, count: Int): Vector[String] =
@@ -438,6 +450,12 @@ def recorded(
           recorder.call("llmQueryBatched", args("prompts" -> summon[Data[Vector[String]]].encode(prompts)))(
             inner.queryBatched(prompts)
           )
+        // The journal gets the paths and not the bytes of the images (choice 24).
+        override def queryImages(prompt: String, paths: Vector[String])(using files: Files): String =
+          recorder.call(
+            "llmQueryImages",
+            args("prompt" -> text(prompt), "paths" -> summon[Data[Vector[String]]].encode(paths))
+          )(inner.queryImages(prompt, paths)(using files))
     },
     children = bindings.children.map { inner =>
       new Children:

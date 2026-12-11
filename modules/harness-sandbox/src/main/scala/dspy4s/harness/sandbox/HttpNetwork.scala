@@ -75,10 +75,28 @@ final class HttpNetwork private (
         val next = Try(uri.resolve(location).toString).getOrElse(location)
         fetch(first, next, hops + 1)
       case None =>
-        val (text, more) = read(response.body(), charsetOf(response))
+        // A binary media type fails with no read of the body (choice 24). Another body fails when its first bytes
+        // have a NUL byte, so the bytes of an image never reach a cell as text.
+        val binary          = HttpNetwork.mediaType(response).filter(HttpNetwork.isBinaryType)
+        val (bytes, longer) =
+          if binary.nonEmpty then
+            response.body().close(); (Array.emptyByteArray, false)
+          else read(response.body())
+        val charset = charsetOf(response)
         if status < 200 || status > 299 then
-          throw IllegalStateException(s"httpGet: GET $url gave the status $status: ${text.take(300)}")
-        if more then s"$text\n[httpGet kept the first $maxChars characters of the body]" else text
+          val start =
+            if binary.nonEmpty || HttpNetwork.hasNul(bytes) then "" else s": ${String(bytes, charset).take(300)}"
+          throw IllegalStateException(s"httpGet: GET $url gave the status $status$start")
+        val size = HttpNetwork.sizeOf(response)
+        binary.foreach(kind =>
+          throw IllegalStateException(s"httpGet: GET $url gave the type $kind$size. ${HttpNetwork.TextOnly}")
+        )
+        if HttpNetwork.hasNul(bytes) then
+          throw IllegalStateException(s"httpGet: GET $url gave a body with binary bytes$size. ${HttpNetwork.TextOnly}")
+        val text = String(bytes, charset)
+        if longer || text.length > maxChars then
+          s"${text.take(maxChars)}\n[httpGet kept the first $maxChars characters of the body]"
+        else text
 
   /** `url` as a URI, when the network of the session allows it, and else an exception that names the cause. */
   private def checked(url: String): URI =
@@ -101,15 +119,13 @@ final class HttpNetwork private (
         u
       case _ => throw IllegalArgumentException(s"httpGet: $url is not an http or https URL with a host")
 
-  /** The text of at most `maxChars` characters of `body`, and true when the body has more. */
-  private def read(body: InputStream, charset: Charset): (String, Boolean) =
+  /** The first bytes of `body`, enough for `maxChars` characters, and true when the body has more bytes. */
+  private def read(body: InputStream): (Array[Byte], Boolean) =
     try
       // A character of UTF-8 has at most 4 bytes, so these bytes hold at least `maxChars` characters.
-      val limit = maxChars.toLong * 4
-      val bytes = body.readNBytes(math.min(limit, Int.MaxValue - 8).toInt)
-      val text  = String(bytes, charset)
-      val more  = text.length > maxChars || (bytes.length.toLong == limit && body.read() >= 0)
-      (text.take(maxChars), more)
+      val limit = math.min(maxChars.toLong * 4, Int.MaxValue - 8L).toInt
+      val bytes = body.readNBytes(limit)
+      (bytes, bytes.length == limit && body.read() >= 0)
     finally body.close()
 
   private def charsetOf(response: HttpResponse[?]): Charset =
@@ -131,6 +147,38 @@ object HttpNetwork:
 
   /** The `User-Agent` header: a plain name, with no data of the person. */
   val UserAgent: String = "dspy4s-harness"
+
+  /** The end of the error of a binary body (choice 24). */
+  val TextOnly: String =
+    "httpGet gives only text. To look at an image, save it to a file with a command and call llmQueryImages with its path."
+
+  /** The first bytes in which a NUL byte makes a body binary, as in the rule of git. */
+  val SniffBytes: Int = 8_000
+
+  /** The media types that are not text: their prefixes and their full names. A type that ends in `+xml` or `+json` is
+    * text, for example `image/svg+xml`.
+    */
+  val BinaryPrefixes: Vector[String] = Vector("image/", "audio/", "video/", "font/")
+  val BinaryTypes: Set[String]       =
+    Set("application/octet-stream", "application/pdf", "application/zip", "application/gzip")
+
+  /** True for a media type in lower case, with no parameters, that is not text. */
+  def isBinaryType(media: String): Boolean =
+    !media.endsWith("+xml") && !media.endsWith("+json") &&
+      (BinaryTypes.contains(media) || BinaryPrefixes.exists(media.startsWith))
+
+  /** True when the first `SniffBytes` bytes have a NUL byte. */
+  def hasNul(bytes: Array[Byte]): Boolean = bytes.iterator.take(SniffBytes).contains(0: Byte)
+
+  /** The media type of the `Content-Type` header in lower case, with no parameters, when the answer has one. */
+  private def mediaType(response: HttpResponse[?]): Option[String] =
+    val declared = response.headers().firstValue("content-type")
+    Option.when(declared.isPresent)(declared.get.split(';').head.trim.toLowerCase(Locale.ROOT)).filter(_.nonEmpty)
+
+  /** For example ` (1,944,206 bytes)`, from the `Content-Length` header, or an empty text with no such header. */
+  private def sizeOf(response: HttpResponse[?]): String =
+    val length = response.headers().firstValueAsLong("content-length")
+    if length.isPresent then String.format(Locale.ROOT, " (%,d bytes)", length.getAsLong) else ""
 
   /** The handler for the network `net`, or none for `Net.Closed`: a mode with no `Network^` gets no handler. */
   def of(

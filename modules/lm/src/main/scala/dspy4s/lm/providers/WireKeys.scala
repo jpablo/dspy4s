@@ -54,3 +54,9 @@ private[lm] object WireKeys:
 
   // The key of the texts in the body of an embeddings request.
   final val input = "input"
+
+  // An image part of the chat wire: `{"type": "image_url", "image_url": {"url": ..., "detail": ...}}`. The kind of a
+  // `ContentPart` with an image is `image_url` too.
+  final val imageUrl = "image_url"
+  final val url      = "url"
+  final val detail   = "detail"

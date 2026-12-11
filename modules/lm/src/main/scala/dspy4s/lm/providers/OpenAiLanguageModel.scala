@@ -57,6 +57,7 @@ final case class OpenAiLanguageModel(
   override def supportsFunctionCalling: Boolean = effectiveCapabilities.functionCalling
   override def supportsResponseSchema: Boolean  = effectiveCapabilities.responseSchema
   override def supportsReasoning: Boolean       = effectiveCapabilities.reasoning
+  override def supportsImageInput: Boolean      = effectiveCapabilities.imageInput
 
   /** Build the body, POST it to the endpoint of [[mode]], and read the JSON reply into an `LmResponse`. A failure of
     * the HTTP call or of the decode is a `Left[DspyError]` from the [[OpenAiClient]], never an exception.

@@ -2986,6 +2986,65 @@ stay, with these changes and notes:
 - The task of a child keeps the source `User` until phase 7. Phase 7 brings session ids, and with them a source for a
   parent cell and a link from the journal of a child to the journal of its parent.
 
+**Images for a query (choice 24, 2026-12-10).** In the live session 45a2683c, the model downloaded a JPEG with a
+command and could not look at it. A cell gives the model only text, and each request of the harness is text. The model
+also told the person to upload the image in the chat, and the terminal client cannot do that. The model of the
+session can read images, and `Message.parts` of the LM layer can hold them. The person chose a separate model call for
+images, and not images in the history of the session:
+
+- The guest API has `llmQueryImages(prompt: String, paths: Vector[String])(using Llm^, Files): String`. The model of
+  the session gets the prompt and the images in one request, and the answer is text. `Llm.queryImages` has a body that
+  throws, as `Shell.execOutput` has, so an `Llm` of a test or of a program needs no change.
+- A path has the rules of `read`, and it can also be an absolute path in the TMPDIR of the session, where a command
+  saves a download. A child has no shell, so its paths are only in the folder of the session. A call has at most 8
+  paths, and a file has at most 20 MB. The first bytes of a file give its kind: PNG, JPEG, GIF or WebP. Each other
+  file fails the call.
+- A PNG, JPEG or GIF with a side longer than 2,048 pixels goes as a smaller copy with a long side of 2,048 pixels. The
+  copy has fewer bytes and fewer tokens. A WebP file goes as it is, because the JDK cannot decode WebP.
+- The request has one user message: a text part with the prompt, and one `image_url` part for each image, with a
+  `data:` URI. It has the options of the model of the session, as `llmQuery` has, and no adapter. The text of the
+  first output is the answer, and an empty answer fails the call.
+- A model declares that it takes images: `LmCapabilities.imageInput` and `LanguageModel.supportsImageInput`. The
+  official OpenAI address declares it. The model entry of a provider file can say `"images": true` or `false`, and the
+  entry wins. The handler sends no image to a model that does not declare it, and the error names the field. A text
+  model behind another server can drop an image part with no error, and then it answers about an image that it never
+  saw.
+- The Chat wire sends an `image_url` part as `{"type": "image_url", "image_url": {"url": ...}}`, the form of the OpenAI
+  chat API. Before, it sent `{"type": "image_url", "text": ...}`, a form that the API refuses. The harness uses the
+  chat mode for each provider, so each image call needs this form.
+- `recorded` writes `llmQueryImages` with the prompt and the paths, and the answer. The journal holds no image bytes.
+  The exchange file holds each request in full, so it grows by the size of the images. The answer has no taint mark,
+  as the output of a command or of `read` has none (5.6). The guard gates the call as `llmQuery`, and the call is in
+  `readOnlyOps`, as `llmQuery` is.
+- The instructions of a work session tell the model that the person sends only text, and that `llmQueryImages` looks
+  at an image file.
+- `httpGet` gives only text. A body with the media type `image/*`, `audio/*`, `video/*`, `font/*`,
+  `application/octet-stream`, `application/pdf`, `application/zip` or `application/gzip` fails the call, and the call
+  reads none of it. A type that ends in `+xml` or `+json` is text, for example `image/svg+xml`. Another body fails when its first 8,000 bytes have a NUL byte, as in the rule of git. Before, the
+  bytes of an image went to the cell as up to 200,000 characters of wrong text.
+
+Invariants and assumptions:
+
+1. A call with images spends at most one call of the budget, and a call that the handler refuses spends none. The
+   handler checks the model and each file before `Budget.spendShared`. A law counts the calls that are left.
+2. The journal holds no image bytes. `recorded` gets only the prompt and the paths. A law reads the arguments of
+   `EffectStarted`.
+3. A path that `read` refuses is refused, and TMPDIR is the only other place. The handler reads through `LocalFiles`,
+   with one instance for TMPDIR. A law tries a secret name, a path outside the folder and a path in TMPDIR.
+4. No image goes to a model that does not declare image input. A law uses a model with no capability and counts its
+   requests.
+5. The Chat wire form of an image is the form of the OpenAI chat API, and the Responses form stays. Laws on both wires.
+6. `httpGet` never gives a binary body as text. Laws with a local server for a media type and for a NUL byte.
+7. Assumption: a long side of 2,048 pixels keeps the detail that the model uses. Text only, and the person can check
+   it live.
+8. Assumption: the first bytes give the kind of a file. A file whose first bytes lie fails at the provider, and its
+   error reaches the cell.
+
+The outcomes of the model call are an answer, an error of the provider, and an error with no answer, for example a
+timeout. Each error fails the cell with its text. The call runs on the thread of the cell through `HostThreads`, as
+`llmQuery` does, so it has no new owner. The paths stay plain `String` values at the guest API, as the path of `read`
+does. The handler parses each path into a checked file before the request.
+
 ## 10. The runtime
 
 ### 10.1 The layers
@@ -3801,6 +3860,8 @@ These choices are new in this document, and all of them are confirmed:
 | 20 | Confirmed on 2026-11-15. One builder for each session runs its derivations in the background, on a virtual thread. A turn never waits for it: the strategy reads the store one time, at the first step of the turn, with a stand-in for each line that is not built, and the turn records the build number that it read (`DerivedRead`). The policy call comes first. A leaf line of more than 512 bytes gets one `shorten` call, and the builder makes only the merges that a view needs (7.2). This choice replaces the rule "A turn must wait for the nodes that it needs" of [CODE_HARNESS.md](CODE_HARNESS.md), 6.5. Changed on 2026-11-20: the view has a limit of 100,000 characters in place of 24 parts, with its own room on top of the budget of 40,000, and this change comes before the builder, because the large-view test showed that the size of the view decides the answers (7.2, choice 10). | The large-view test of 7.2 |
 | 21 | Confirmed on 2026-12-01. A command can make and reach a UNIX socket only in the temporary folder of its session, on a backend that can limit a socket to a folder (Seatbelt). The temporary folder is under `/tmp`, with a real path of at most 40 characters, so a socket path in it fits the limit of macOS. The loopback address stays closed in each mode, so a forked test of sbt fails in a session. On Linux, a command can make no UNIX socket (5.4). | Session 824430d9 |
 | 22 | Confirmed on 2026-12-05. The memory tree has a tail: the newest turns that ended stay in the history as their full messages, at most `HarnessLimits.tail` characters. A request has at most `contextTokens` tokens (100,000). When the tail is full, the oldest turns leave it until it takes half of its limit, and only then they get their summary lines (7.3). | |
+| 23 | Confirmed on 2026-12-10. The Open mode is the mode with children, with `Network^` and the sandbox on. A command reaches the internet directly, and no port of this computer. `httpGet` has a handler, and its outcome has the mark `External` (5.4). | The person confirmed on 2026-12-10 that the loopback stays closed. |
+| 24 | Confirmed on 2026-12-10. A cell shows images to the model of the session with `llmQueryImages`, a separate model call with a text answer. The history of a session stays text. A model declares that it takes images, and `httpGet` refuses a binary body (9). | Images in the history of a session are a later choice. |
 
 Open questions:
 

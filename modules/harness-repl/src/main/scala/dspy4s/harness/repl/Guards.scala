@@ -91,8 +91,10 @@ private final class GatedNetwork(inner: Network, gate: CallGate) extends Network
   def get(url: String): String = gate("httpGet")(inner.get(url))
 
 private final class GatedLlm(inner: Llm, gate: CallGate) extends Llm:
-  def query(prompt        : String): String                 = gate("llmQuery")(inner.query(prompt))
-  def queryBatched(prompts: Vector[String]): Vector[String] = gate("llmQueryBatched")(inner.queryBatched(prompts))
+  def query(prompt        : String): String                                                   = gate("llmQuery")(inner.query(prompt))
+  def queryBatched(prompts: Vector[String]): Vector[String]                                   = gate("llmQueryBatched")(inner.queryBatched(prompts))
+  override def queryImages(prompt: String, paths: Vector[String])(using files: Files): String =
+    gate("llmQueryImages")(inner.queryImages(prompt, paths)(using files))
 
 private final class GatedStore(inner: Store, gate: CallGate) extends Store:
   def keys: Vector[String]                        = gate("keys")(inner.keys)

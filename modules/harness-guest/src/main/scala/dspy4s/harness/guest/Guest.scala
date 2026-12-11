@@ -51,6 +51,12 @@ import caps.assumeSafe
   def query(prompt: String): String
   def queryBatched(prompts: Vector[String]): Vector[String]
 
+  /** The answer of the model to `prompt` with the images at `paths` (choice 24). The handler reads the files, so the
+    * call takes `Files`. An `Llm` with no image call throws.
+    */
+  def queryImages(prompt: String, paths: Vector[String])(using Files): String =
+    throw UnsupportedOperationException("llmQueryImages: this host has no image call")
+
 /** The network. Only a mode with `Network^` gives it, and the proxy of the sandbox applies the host list. */
 @assumeSafe trait Network extends caps.ExclusiveCapability:
   /** The body of the answer to a GET request, as text. */
@@ -264,6 +270,16 @@ final case class NeedsApproval(op: String, argument: String)
     * uses one model call of the budget. When a query fails, the call fails, and the error gives its index.
     */
   def llmQueryBatched(prompts: Vector[String])(using l: Llm^): Vector[String]      = l.queryBatched(prompts)
+
+  /** The answer of the model of this session to `prompt`, with the images at `paths`. Use it to look at an image file,
+    * for example to read its text or to describe a chart: the answer is text, and you see only the answer. The model
+    * sees only the prompt and the images, so put each fact that it needs into the prompt. A path has the rules of
+    * `read`, or it is an absolute path in TMPDIR, where a command can save a download. A call takes at most 8 PNG,
+    * JPEG, GIF or WebP files of at most 20 MB each, and a side longer than 2048 pixels goes as a smaller copy. The call
+    * uses one model call of the budget. It fails when the model of this session takes no images.
+    */
+  def llmQueryImages(prompt: String, paths: Vector[String])(using l: Llm^, f: Files): String =
+    l.queryImages(prompt, paths)
 
   /** The keys of the store of this session, in order. */
   def keys()(using s: Store): Vector[String]                                       = s.keys

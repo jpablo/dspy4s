@@ -146,6 +146,8 @@ temporary file first, and then a move replaces the old file. So a reader never s
   - `summaryOptions`: the option bag of each summary of the memory (was `DSPY_SUMMARY_OPTIONS`). With native
     reasoning and no `summaryOptions`, a summary sends the effort `none`, as now.
   - `window`: the context window in tokens. It wins over the endpoint (was `DSPY_CONTEXT_WINDOW`).
+  - `images`: the model takes images, so `llmQueryImages` sends them (CODE_HARNESS_DESIGN.md 9, choice 24). No field
+    gives `true` for `api.openai.com` and `false` for each other address. The client never writes it.
 - The name of the provider is not a field. So a file name and a name in the file cannot differ.
 - A file that does not read, or that fails the checks of this section (`ModelCatalog.problems`), gives no provider.
   The catalog keeps it in `broken`, with the path of the file and its problem (2026-12-08). Each command and each

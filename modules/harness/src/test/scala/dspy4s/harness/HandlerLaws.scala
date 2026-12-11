@@ -95,6 +95,35 @@ class HandlerLaws extends FunSuite:
     assert(!readOnlyOps.contains("httpGet"), "a request leaves the session, so its intent reaches the disk first")
   }
 
+  test("Recorded: llmQueryImages commits its prompt and its paths, and no bytes of an image (choice 24)") {
+    val j        = journal()
+    val cell     = inCell(j)
+    val recorder = Recorder(j)
+    recorder.startCell(cell)
+    val seen  = AtomicReference(Vector.empty[String])
+    val bound = recorded(
+      Bindings(
+        turn = JournalTurn(j, () => 5L, HarnessManual.pieceChars(HarnessLimits().maxObservation)),
+        llm = Some(new Llm:
+          def query(prompt        : String): String                                                                 = "FAKE-ANSWER"
+          def queryBatched(prompts: Vector[String]): Vector[String]                                                 = prompts
+          override def queryImages(prompt: String, paths: Vector[String])(using dspy4s.harness.guest.Files): String =
+            seen.set(paths)
+            "FAKE-IMAGE-ANSWER")
+      ),
+      recorder
+    )
+    withPlace { place =>
+      given dspy4s.harness.guest.Files = files(place)
+      val llm                          = bound.llm.getOrElse(fail("no llm"))
+      assertEquals(llm.queryImages("FAKE-WHAT", Vector("a.png", "/tmp/b.gif")), "FAKE-IMAGE-ANSWER")
+    }
+    assertEquals(seen.get, Vector("a.png", "/tmp/b.gif"))
+    val started = j.log.map(_.entry).collect { case Entry.EffectStarted(_, op, args) => (op, args.print) }
+    assertEquals(started, Vector(("llmQueryImages", "{\"prompt\":\"FAKE-WHAT\",\"paths\":[\"a.png\",\"/tmp/b.gif\"]}")))
+    assert(readOnlyOps.contains("llmQueryImages"))
+  }
+
   test("Taint: taintOf marks the outcome of an external call that is open, or that starts in the same commit") {
     val j    = journal()
     val cell = inCell(j)

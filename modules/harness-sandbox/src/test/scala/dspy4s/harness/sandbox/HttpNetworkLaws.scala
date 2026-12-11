@@ -31,6 +31,13 @@ class HttpNetworkLaws extends FunSuite:
       if bytes.nonEmpty then exchange.getResponseBody.write(bytes)
       exchange.close()
 
+    private def send(exchange: HttpExchange, bytes: Array[Byte], contentType: Option[String]): Unit =
+      contentType.foreach(value => exchange.getResponseHeaders.add("Content-Type", value))
+      exchange.sendResponseHeaders(200, bytes.length.toLong)
+      try exchange.getResponseBody.write(bytes)
+      catch case _: java.io.IOException => () // The client can close the body before it reads it.
+      exchange.close()
+
     server.createContext(
       "/",
       exchange =>
@@ -45,6 +52,14 @@ class HttpNetworkLaws extends FunSuite:
             exchange.sendResponseHeaders(200, bytes.length.toLong)
             exchange.getResponseBody.write(bytes)
             exchange.close()
+          case "/jpeg" =>
+            // The first bytes of a JFIF file, with a NUL byte, and more bytes after them.
+            val head = Array(0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00).map(_.toByte)
+            send(exchange, head ++ Array.fill(3_000)(0x41.toByte), Some("image/jpeg"))
+          case "/pdf"                              => send(exchange, "%PDF-1.7 FAKE".getBytes(UTF_8), Some("Application/PDF; name=a.pdf"))
+          case "/nul"                              => send(exchange, "FAKE\u0000BINARY".getBytes(UTF_8), None)
+          case "/late"                             => send(exchange, ("x" * 8_000 + "\u0000").getBytes(UTF_8), Some("text/plain"))
+          case "/json"                             => send(exchange, """{"a": 1}""".getBytes(UTF_8), Some("application/json"))
           case "/big"                              => reply(exchange, 200, "x" * 5_000)
           case "/missing"                          => reply(exchange, 404, "FAKE-NOT-HERE")
           case "/redirect"                         => reply(exchange, 302, "", "Location" -> "/ok")
@@ -185,5 +200,28 @@ class HttpNetworkLaws extends FunSuite:
         assert(error.contains("is not an http or https URL with a host"), s"$url: $error")
       }
       assertEquals(server.total, 0)
+    }
+  }
+
+  // ── A binary body (CODE_HARNESS_DESIGN.md 9, choice 24) ──
+
+  test("HttpNetwork: a body with a binary media type fails, and the error gives the type and the size") {
+    withServer { server =>
+      val net   = handler(Net.Proxy(HostList(Set(s"localhost:${server.port}"))))
+      val image = refused(net.get(s"http://localhost:${server.port}/jpeg"))
+      assert(image.contains("image/jpeg") && image.contains("3,011 bytes"), image)
+      assert(image.contains("httpGet gives only text") && image.contains("llmQueryImages"), image)
+      val pdf = refused(net.get(s"http://localhost:${server.port}/pdf"))
+      assert(pdf.contains("application/pdf"), pdf)
+    }
+  }
+
+  test("HttpNetwork: a body with a NUL byte in its first 8,000 bytes fails, and a later NUL and JSON stay text") {
+    withServer { server =>
+      val net = handler(Net.Proxy(HostList(Set(s"localhost:${server.port}"))))
+      val nul = refused(net.get(s"http://localhost:${server.port}/nul"))
+      assert(nul.contains("binary bytes") && nul.contains("httpGet gives only text"), nul)
+      assertEquals(net.get(s"http://localhost:${server.port}/late"), "x" * 8_000 + "\u0000")
+      assertEquals(net.get(s"http://localhost:${server.port}/json"), """{"a": 1}""")
     }
   }

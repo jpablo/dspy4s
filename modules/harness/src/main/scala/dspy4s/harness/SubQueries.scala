@@ -1,7 +1,8 @@
 package dspy4s.harness
 
 import dspy4s.core.contracts.RuntimeContext
-import dspy4s.harness.guest.Llm
+import dspy4s.harness.guest.{Files, Llm}
+import dspy4s.lm.contracts.{ContentPart, LanguageModel, LmRequest, Message, MessageRole}
 import dspy4s.programs.strategies.Predict
 import zio.blocks.schema.{DynamicValue, Schema}
 
@@ -29,6 +30,11 @@ final case class SubAnswer(answer: String) derives Schema
   *   - `queryBatched` runs at most `width` queries at the same time on host threads, and keeps the order of the
   *     prompts. Each prompt spends one call of the budget. When one query fails, it throws, and the message has the
   *     index of that prompt. A cell cannot start a thread, but the host can (6).
+  *   - `queryImages` sends the prompt and the images of `images` to the model of the context in one request, with no
+  *     adapter, and the text of the first output is the answer (CODE_HARNESS_DESIGN.md 9, choice 24). It checks the
+  *     budget, the model and each file before it spends one shared call, so a refused call spends none. A model that
+  *     does not declare image input (`LanguageModel.supportsImageInput`) gets no request. With no `images`, the call
+  *     throws, because the session reads no files.
   *   - `queryBatched` with more prompts than the shared calls that are left (`Budget.left`) throws before its first
   *     call, so it spends no call. The message gives the number of calls that are left, so the next cell can send fewer
   *     prompts. Before this check, a batch made each call that the budget allowed, and then the cell failed with no
@@ -39,7 +45,8 @@ final class LeafLlm(
     budget : () => Budget,
     host   : HostThreads,
     width  : Int,
-    options: () => DynamicValue.Record
+    options: () => DynamicValue.Record,
+    images : Option[ImageFiles] = None
 ) extends Llm:
 
   def query(prompt: String): String =
@@ -49,6 +56,23 @@ final class LeafLlm(
       case Right(prediction) => prediction.output.answer
       case Left(error)       => throw IllegalStateException(s"llmQuery: the model call failed: ${error.message}")
 
+  override def queryImages(prompt: String, paths: Vector[String])(using Files): String =
+    val files = images.getOrElse(throw IllegalStateException("llmQueryImages: this session reads no files"))
+    budget().checkShared().left.foreach(error => throw IllegalStateException(s"llmQueryImages: $error"))
+    host.run {
+      val model = summon[RuntimeContext].lm match
+        case Some(lm: LanguageModel) => lm
+        case _                       => throw IllegalStateException("llmQueryImages: this session has no model")
+      if !model.supportsImageInput then throw IllegalStateException(LeafLlm.noImages(model.id))
+      val parts = files.load(paths).map(_.part)
+      budget().spendShared().left.foreach(error => throw IllegalStateException(s"llmQueryImages: $error"))
+      val message = Message(MessageRole.User, parts = ContentPart(kind = "text", payload = prompt) +: parts)
+      model.call(LmRequest(model = model.id, messages = Vector(message), options = options())) match
+        case Right(response) => response.outputs.headOption.map(_.text).filter(_.trim.nonEmpty)
+            .getOrElse(throw IllegalStateException("llmQueryImages: the model gave no text"))
+        case Left(error) => throw IllegalStateException(s"llmQueryImages: the model call failed: ${error.message}")
+    }
+
   def queryBatched(prompts: Vector[String]): Vector[String] =
     LeafLlm.fits("llmQueryBatched", prompts.size, "prompt", "prompts", budget())
     inBatch(prompts, width)(query) match
@@ -57,6 +81,11 @@ final class LeafLlm(
         throw IllegalStateException(s"llmQueryBatched: the prompt $i failed: ${plainMessage(failure)}")
 
 object LeafLlm:
+
+  /** The error of `llmQueryImages` for a model that does not declare image input (choice 24). */
+  private[harness] def noImages(model: String): String =
+    s"llmQueryImages: the model $model of this session takes no images, so no request went out. When the model takes " +
+      "images, the person can write \"images\": true in its entry of the provider file."
 
   /** Throws before a batch of `size` items when the shared calls of `budget` that are left are fewer than `size`
     * (`Budget.left`), with no spend. `op` names the call, and `item` and `items` name one item and more items, for

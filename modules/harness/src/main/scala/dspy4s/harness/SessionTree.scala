@@ -50,7 +50,8 @@ final case class TreeParts(
     runner   : PolicyRunner                                  = PolicyRunner.Direct,
     stops    : () => Boolean                                 = () => false,
     journals : ChildJournals                                 = ChildJournals.none,
-    contextOf: (SessionId, RuntimeContext) => RuntimeContext = (_, context) => context
+    contextOf: (SessionId, RuntimeContext) => RuntimeContext = (_, context) => context,
+    images   : Option[ImageFiles]                            = None
 )
 
 /** Where the journal of each child of a tree goes (CODE_HARNESS_DESIGN.md, 8.2). `open` runs at the start of the child
@@ -165,7 +166,7 @@ final class SessionTree(
       val store    = SnapshotStore()
       // A query has the options of the model of the session at the time of the query, as a call to the policy (9).
       val options  = () => HarnessEffects.optionsOf(journal.state.config.model.options)
-      val llm      = LeafLlm(subQuery, () => budget, parts.host, limits.batch, options)
+      val llm      = LeafLlm(subQuery, () => budget, parts.host, limits.batch, options, parts.images)
       val children = ChildTurns(childStart(depth + 1, id, journal), parts.host, limits.batch, () => budget)
       val zooms    = ZoomSource()
       val bindings = Bindings(

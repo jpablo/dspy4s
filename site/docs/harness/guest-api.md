@@ -34,9 +34,10 @@ a capability can only read. The type `T^` can also change something. For example
 | `jobOutput(job: JobId): String` | `Shell^` | Gives the output of the job until now. A very long output keeps only its last part. |
 | `waitJob(job: JobId, maxSeconds: Int): JobStatus` | `Shell^` | Waits until the job ends or `maxSeconds` pass. The status is `Running`, `Exited(code)`, `Stopped` or `Lost`. |
 | `stopJob(job: JobId): Unit` | `Shell^` | Stops the job. Its status is then `Stopped`. |
-| `httpGet(url: String): String` | `Network^` | Gives the body of the answer to a GET request. The host list of the session can refuse the host. |
+| `httpGet(url: String): String` | `Network^` | Gives the body of the answer to a GET request, as text. The host list of the session can refuse the host. A body that is not text, for example an image, gives an error. |
 | `llmQuery(prompt: String): String` | `Llm^` | Gives the answer of a model. The model sees only the prompt, so put each fact that it needs into the prompt. |
 | `llmQueryBatched(prompts: Vector[String]): Vector[String]` | `Llm^` | Gives the answers in the order of the prompts. The host runs some prompts at the same time. |
+| `llmQueryImages(prompt: String, paths: Vector[String]): String` | `Llm^`, `Files` | Gives the answer of the model of the session to the prompt with the images. A path has the rules of `read`, or it is an absolute path in TMPDIR. At most 8 PNG, JPEG, GIF or WebP files of at most 20 MB each. The model must take images (see [Providers](providers.md)). |
 | `keys(): Vector[String]` | `Store` | Gives the keys of the store of this session, in order. |
 | `load[A: Data](key: String): Option[A]` | `Store` | Gives the value of the key, or `None`. A value that does not fit the type `A` gives an error. |
 | `store[A: Data](key: String, value: A): Unit` | `Store^` | Keeps the value under the key. The store survives a restart. |

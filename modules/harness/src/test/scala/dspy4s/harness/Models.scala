@@ -57,9 +57,11 @@ final class RequestLm(
     pause  : String => Long            = _ => 0L,
     usage  : String => Option[LmUsage] = _ => None,
     finish : String => Option[String]  = _ => None,
-    failure: String => DspyError       = message => RuntimeError("request", message)
+    failure: String => DspyError       = message => RuntimeError("request", message),
+    images : Boolean                   = false
 ) extends LanguageModel:
   override val id: String                        = "request"
+  override def supportsImageInput: Boolean       = images
   override val mode: LmMode                      = LmMode.Chat
   val requests: ConcurrentLinkedQueue[LmRequest] = ConcurrentLinkedQueue()
   val most: AtomicInteger                        = AtomicInteger(0)

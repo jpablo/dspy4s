@@ -27,6 +27,13 @@ trait LanguageModel extends LanguageModelRef:
     */
   def supportsReasoning: Boolean = false
 
+  /** Whether this model takes an image part (`image_url`) in a message and answers from the image
+    * ([[LmCapabilities.imageInput]]). A caller sends no image to a model with `false`, because a text model behind some
+    * servers drops an image part with no error, and then it answers about an image that it never saw. Defaults to
+    * `false`; a wrapper forwards the value of its delegate.
+    */
+  def supportsImageInput: Boolean = false
+
   /** Experimental. Whether this model is a System One model: it answers decision requests ([[DecisionRequests]]) with
     * probabilities, and generates no text (upstream `supports_decision_requests`, for example TypeSafe Jev). `Predict`
     * then sends a decision request in place of a prompt. Defaults to `false`; a wrapper forwards the value of its

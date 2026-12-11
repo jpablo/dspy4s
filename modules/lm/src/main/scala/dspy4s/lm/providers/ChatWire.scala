@@ -52,8 +52,20 @@ private[lm] object ChatWire:
 
   /** The wire form of one content part: `{"type": <kind>, "text": <payload>}`, and `metadata` when the part has it. The
     * Responses wire sends a part that it does not change in this form too.
+    *
+    * An image part (the kind `image_url`) has the form of the OpenAI chat API: `{"type": "image_url", "image_url":
+    * {"url": <payload>}}`, with the `detail` of its metadata when it has one. The API refuses an image in the key
+    * `text`, and the harness sends images through this wire (CODE_HARNESS_DESIGN.md 9, choice 24). The Responses wire
+    * gives an image its own form before it reaches this function.
     */
   private[providers] def encodePart(part: ContentPart): DynamicValue.Record =
+    if part.kind == WireKeys.imageUrl then
+      val detail = part.metadata.get(WireKeys.detail).map(value => WireKeys.detail -> string(value))
+      val image  = recordFromEntries(Vector(WireKeys.url -> string(part.payload)) ++ detail)
+      recordFromEntries(Vector(WireKeys.`type` -> string(part.kind), WireKeys.imageUrl -> image))
+    else encodeOther(part)
+
+  private def encodeOther(part: ContentPart): DynamicValue.Record =
     val base     = Vector(WireKeys.`type` -> string(part.kind), WireKeys.text -> string(part.payload))
     val metadata = Option.when(part.metadata.nonEmpty)(
       WireKeys.metadata -> recordFromEntries(part.metadata.iterator.map((k, v) => k -> string(v)).toSeq)

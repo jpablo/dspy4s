@@ -532,7 +532,8 @@ val readOnlyOps: Set[String] = Set(
   "manual",
   "observe",
   "llmQuery",
-  "llmQueryBatched"
+  "llmQueryBatched",
+  "llmQueryImages"
 )
 
 /** True for an entry that reaches the disk before `commit` returns (4.1): an `Input`, because a sender has an answer,

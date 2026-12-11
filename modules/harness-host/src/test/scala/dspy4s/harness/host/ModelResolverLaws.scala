@@ -303,6 +303,29 @@ class ModelResolverLaws extends ScalaCheckSuite:
     }
   }
 
+  test("Resolver: the images field of an entry wins, and with no field the address gives the image input (choice 24)") {
+    def catalog(url: String, images: Option[Boolean]): ModelCatalog =
+      Catalog.copy(providers = Catalog.providers.updatedWith(A.provider)(_.map { file =>
+        file.copy(url = url, models = file.models.updatedWith(A.model)(_.map(_.copy(images = images))))
+      }))
+    val cases = Vector(
+      (s"http://${A.provider}.invalid/v1", None, false),
+      (s"http://${A.provider}.invalid/v1", Some(true), true),
+      (OpenAiUrl, None, true),
+      (OpenAiUrl, Some(false), false)
+    )
+    cases.foreach { (url, images, expected) =>
+      withStore(Recorded(), catalog = catalog(url, images)) { (_, resolver) =>
+        val lm = SessionModel(() => A.choice(Map.empty), resolver)
+        assertEquals(lm.supportsImageInput, expected, s"$url $images")
+      }
+    }
+    // A choice that does not resolve takes no images.
+    withStore(Recorded()) { (_, resolver) =>
+      assert(!SessionModel(() => ModelChoice("fake-missing-model", Map.empty), resolver).supportsImageInput)
+    }
+  }
+
 object ModelResolverLaws:
 
   val A: ModelPair = ModelPair("fake-a", "fake-model-1")

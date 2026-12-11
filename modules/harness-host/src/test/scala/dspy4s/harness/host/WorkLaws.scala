@@ -551,6 +551,55 @@ class WorkLaws extends munit.FunSuite:
     finally place.close()
   }
 
+  // ── Images for a query (CODE_HARNESS_DESIGN.md 9, choice 24) ──
+
+  test(
+    "Work: a cell asks the model about an image of the folder and one in TMPDIR, and the journal holds only the paths"
+  ) {
+    sandboxed()
+    val code = """val t = exec("cp chart.png \"$TMPDIR/t.png\" && printf %s \"$TMPDIR/t.png\"")
+        |println("got: " + llmQueryImages("FAKE-WHAT-IS-IN-THE-CHART", Vector("chart.png", t)))""".stripMargin
+    val next  = java.util.concurrent.atomic.AtomicInteger(0)
+    val steps = Vector(policy("look", Some(code)), "FAKE-IMAGE-ANSWER", policy("FAKE-DONE", None))
+    val model = RequestLm(
+      text =>
+        if isSummary(text) then Right(summaryReply(text))
+        else steps.lift(next.getAndIncrement()).toRight("the script has no more replies"),
+      images = true
+    )
+    val place = Place()
+    try withRoot { root =>
+        val picture = java.awt.image.BufferedImage(3, 2, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        assert(javax.imageio.ImageIO.write(picture, "png", place.root.resolve("chart.png").toFile))
+        val env     = WorkEnv(place.home, HostList.empty, Backends.detect(), Secrets.none, root)
+        val runtime = Models.withModel(model)(WorkRuntime.forWork(env, limits))
+        val base    = WorkRuntime.config(place.root, "fake-model", limits)
+        withHost(root, runtime) { host =>
+          val handle = opened(host, id(1), Some(base))
+          assertEquals(handle.send(message("m1")), Right(()))
+          assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+          assertEquals(outcomes(handle), Vector(TurnOutcome.Replied("FAKE-DONE")))
+          assert(outputs(handle).exists(_.contains("got: FAKE-IMAGE-ANSWER")), outputs(handle).toString)
+          val sent = model.requests.asScala.toVector.filter(_.messages.exists(_.parts.nonEmpty)) match
+            case Vector(one) => one
+            case other       => fail(s"${other.size} image requests")
+          val parts = sent.messages.flatMap(_.parts)
+          assertEquals(parts.map(_.kind), Vector("text", "image_url", "image_url"))
+          assertEquals(parts.head.payload, "FAKE-WHAT-IS-IN-THE-CHART")
+          assert(parts.tail.forall(_.payload.startsWith("data:image/png;base64,")), parts.toString.take(500))
+          val started = entries(handle).collect { case Entry.EffectStarted(_, "llmQueryImages", args) => args.print }
+          assertEquals(started.size, 1)
+          assert(started.head.contains("chart.png") && started.head.contains("t.png"), started.head)
+          assert(!started.head.contains("base64"), started.head)
+          // The model reads the call in the API reference, and the instructions say that the person sends only text.
+          val text = promptOf(model, 0)
+          assert(defines(text, "llmQueryImages"), text.take(3_000))
+          assert(text.contains("The person can send you only text."), text.take(3_000))
+        }
+      }
+    finally place.close()
+  }
+
   test(
     "Work: in the mode with children, a cell runs a read-only child with rlm; the child reads the scope, cannot write, and its journal goes to the children folder"
   ) {

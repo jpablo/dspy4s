@@ -20,6 +20,7 @@ trait ForwardingLanguageModel extends LanguageModel:
   override def supportsFunctionCalling: Boolean    = delegate.supportsFunctionCalling
   override def supportsResponseSchema: Boolean     = delegate.supportsResponseSchema
   override def supportsReasoning: Boolean          = delegate.supportsReasoning
+  override def supportsImageInput: Boolean         = delegate.supportsImageInput
   override def supportsDecisionRequests: Boolean   = delegate.supportsDecisionRequests
   override def defaultOptions: DynamicValue.Record = delegate.defaultOptions
   override def cacheIdentity: DynamicValue.Record  = delegate.cacheIdentity

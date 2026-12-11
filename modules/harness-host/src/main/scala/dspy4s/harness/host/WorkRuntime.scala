@@ -57,7 +57,8 @@ object WorkEnv:
       "check the receiving code or a test that exercises it. A mock can show what its caller sends. " +
       "The history can leave out parts of earlier turns. Before you answer about an earlier turn, find the exact " +
       "detail with search(words) and read it with zoom(\"0.i\"), and do not guess it. " +
-      "If a call needs an approval, end the turn and ask."
+      "If a call needs an approval, end the turn and ask. The person can send you only text. To look at an image, " +
+      "save it to a file and call llmQueryImages with a question."
 
   /** The name of the variable of the summary options: a JSON object, the option bag of the provider. */
   val SummaryOptions = "DSPY_SUMMARY_OPTIONS"
@@ -320,7 +321,9 @@ final class WorkRuntime(
               gated,
               () => journal.state.stopping,
               ChildFiles(env.journals, session),
-              (child, context) => WorkRuntime.childContext(context, session, child)
+              (child, context) => WorkRuntime.childContext(context, session, child),
+              // A child has no shell, so its images are only in the folder of the session (choice 24).
+              reader.map(files => ImageFiles(files, None))
             )
             SessionTree(
               WorkRuntime.childPolicy(policy),
@@ -350,8 +353,20 @@ final class WorkRuntime(
           // gets `Net.Closed` and so no handler.
           network = HttpNetwork.of(Profiles.network(config.mode, env.hosts)),
           // A query has the options of the model of the session now, as a call to the policy (CLI_SCREEN.md, 14.4).
+          // `llmQueryImages` reads the folder of the session and its TMPDIR, where a command saves a download (choice 24).
           llm = Option.when(config.mode.llm == Access.Full)(
-            LeafLlm(subQuery, () => turns.current, host, used.batch, () => HarnessEffects.optionsOf(chosen().options))
+            LeafLlm(
+              subQuery,
+              () => turns.current,
+              host,
+              used.batch,
+              () => HarnessEffects.optionsOf(chosen().options),
+              reader.map { files =>
+                val temp =
+                  ImageFiles.Temp(made.temp, Layout.real(made.temp), LocalFiles(made.temp, profile, made.secretNames))
+                ImageFiles(files, Some(temp))
+              }
+            )
           ),
           store = Option.when(config.mode.store != Access.None)(store),
           children = Option.when(config.mode.children == Access.Full)(

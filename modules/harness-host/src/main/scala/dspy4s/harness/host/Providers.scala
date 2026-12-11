@@ -14,13 +14,18 @@ import scala.util.Try
   * `nativeReasoning` tells whether the model reasons on its own (rules 11 to 13). `None` is no field in the file: the
   * value is not known yet. The codec leaves out only `None`, so a `false` that a person wrote stays in the file after a
   * write of the client. Each reader takes `None` as `false` (`native`).
+  *
+  * `images` tells whether the model takes images (`llmQueryImages`, CODE_HARNESS_DESIGN.md 9, choice 24). `None` takes
+  * the value of the address: `true` for the official OpenAI address, and `false` for each other address
+  * (`LmCapabilities.forBaseUrl`). The client never writes this field.
   */
 final case class ModelEntry(
     enabled        : Boolean                   = false,
     nativeReasoning: Option[Boolean]           = None,
     options        : Map[String, Json]         = Map.empty,
     summaryOptions : Option[Map[String, Json]] = None,
-    window         : Option[Long]              = None
+    window         : Option[Long]              = None,
+    images         : Option[Boolean]           = None
 ) derives Schema, CanEqual:
 
   /** True when the entry says that the model reasons on its own. A value that is not known is false (rule 11). */
