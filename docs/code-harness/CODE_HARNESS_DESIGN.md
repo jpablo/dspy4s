@@ -2107,14 +2107,16 @@ nearly full. This harness made a line of each message at once.
    | The characters of these tokens, at 4 characters for each token, the start of a work session | 400,000 |
    | Minus the open turn (`budget`) | 40,000 |
    | Minus the room of the field memory of the memory tree (`MemoryTree.room(viewChars)`) | 100,117 |
-   | Minus the fixed parts: the instructions, the task with its project files, the API reference | 54,000 |
-   | The limit of the tail | 205,883 |
+   | Minus the fixed parts: the instructions, the task with its project files, the API reference | 56,000 |
+   | The limit of the tail | 203,883 |
 
    The harness counts characters, as before. The recorded summary requests of 2026-12 had 3.1 to 3.8 characters for each
    prompt token, so 3 keeps a request below its limit of tokens. Since 2026-12-08 a work session uses the value of its
    last policy call in place of 3 (`TokenEstimate`, from 1 to 4). Since the live check of 2026-12-09, that value is the
    characters of the text of each message of the request for each prompt token (`RequestSize`). That check also measured
-   the fixed parts of a request: 28,270 to 51,742 characters, so `FixedChars` is 54,000 (it was 30,000). The value
+   the fixed parts of a request: 28,270 to 51,742 characters, so `FixedChars` became 54,000 (it was 30,000). With
+   `llmQueryImages` and `httpDownload` (choices 24 and 25), the most was 54,320 characters in the Open mode, so
+   `FixedChars` is 56,000 since 2026-12-10. The value
    applies at the end of a turn, before the builder wakes, and only when it changes by more than 10 % (2026-12-09).
    Since the review of 2026-12-09 the value belongs to the model and to the session (`SessionEstimate`): the table
    `estimate` of the session file keeps it (`FileEstimates`), so a reopen gets the tail of the activation before, and
@@ -3045,6 +3047,46 @@ timeout. Each error fails the cell with its text. The call runs on the thread of
 `llmQuery` does, so it has no new owner. The paths stay plain `String` values at the guest API, as the path of `read`
 does. The handler parses each path into a checked file before the request.
 
+**Downloads for a cell (choice 25, 2026-12-10).** After choice 24, a model got an image from the web only with a
+command. On Linux a command has no network, so a model there could not get an image at all. The person chose a call
+that saves a body to a file.
+
+- `httpDownload(url: String): String` (`Network^`) sends a GET request with the rules of `httpGet`: the network of the
+  session, the check of this computer, and at most 5 redirects. It saves the body to a new file in TMPDIR and gives
+  the path of the file. `llmQueryImages` and a command take this path.
+- The call takes each media type, and it does not decode the body.
+- The name of the file comes from the last part of the path of the URL of the call. The name keeps ASCII letters,
+  digits, `.`, `_` and `-`, and each other character becomes `_`. The dots at the start go, so a name is never `..`
+  or hidden. An empty name is `download`. A name with no dot gets an extension from the media type, for example
+  `.jpg` for `image/jpeg`. A long name keeps its extension and at most 64 characters. When a file has the name, the
+  call adds `-2`, `-3` and so on.
+- The call opens the file with `CREATE_NEW`. Thus it never writes through a link, or over a file that a command made.
+- A body of more than 50 MB fails the call. A `Content-Length` over the limit fails the call before a read. Else the
+  call stops at the limit. A status that is not 2xx fails the call with no file. Each failure deletes the file.
+- The activation removes TMPDIR at its end, so a file lives as long as the activation. After a restart, a path in the
+  journal names no file.
+- `recorded` writes `httpDownload` with the URL, and the path as the value. The outcome has the mark `External` (5.6),
+  because the file holds content from outside. The call is not in `readOnlyOps`, so its intent reaches the disk
+  before the request.
+- The error of `httpGet` for a binary body now tells the model to use `httpDownload`.
+
+Invariants and assumptions:
+
+1. The call writes only new files in TMPDIR. The handler joins the folder and a name of safe characters, and it opens
+   the file with `CREATE_NEW`. Laws use a URL with `..` and with encoded slashes, and a link that has the name.
+2. A failed call leaves no file. Laws use a status 404, and a body over the limit with and without `Content-Length`.
+3. The network rules are the rules of `httpGet`. One function gives the answer for both calls. A law uses a host
+   outside the list.
+4. A file holds the exact bytes of the body. A law compares the bytes.
+5. The journal holds the URL and the path, and not the body. A law reads `EffectStarted` and `EffectDone`.
+6. The network handler cannot exist with no folder for downloads. `HttpNetwork.of` takes the folder as a parameter
+   with no default.
+7. Assumption: 50 MB is enough for an image, a PDF or an archive of a task, and the disk has room for it. Text only.
+
+The outcomes of the call are a path, an error of the network, of the status or of the size, and an error of the disk.
+Each error fails the cell with its text and deletes the file. The activation owns TMPDIR and each file in it. The
+path is a plain `String` at the guest API, as the path of `read` is.
+
 ## 10. The runtime
 
 ### 10.1 The layers
@@ -3862,6 +3904,7 @@ These choices are new in this document, and all of them are confirmed:
 | 22 | Confirmed on 2026-12-05. The memory tree has a tail: the newest turns that ended stay in the history as their full messages, at most `HarnessLimits.tail` characters. A request has at most `contextTokens` tokens (100,000). When the tail is full, the oldest turns leave it until it takes half of its limit, and only then they get their summary lines (7.3). | |
 | 23 | Confirmed on 2026-12-10. The Open mode is the mode with children, with `Network^` and the sandbox on. A command reaches the internet directly, and no port of this computer. `httpGet` has a handler, and its outcome has the mark `External` (5.4). | The person confirmed on 2026-12-10 that the loopback stays closed. |
 | 24 | Confirmed on 2026-12-10. A cell shows images to the model of the session with `llmQueryImages`, a separate model call with a text answer. The history of a session stays text. A model declares that it takes images, and `httpGet` refuses a binary body (9). | Images in the history of a session are a later choice. |
+| 25 | Confirmed on 2026-12-10. `httpDownload` saves the body of a GET request to a new file in TMPDIR, with the network rules of `httpGet`, and gives its path. Thus a session with no network for commands can get an image (9). | A download into the folder of the session is a later choice. |
 
 Open questions:
 

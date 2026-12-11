@@ -35,6 +35,7 @@ a capability can only read. The type `T^` can also change something. For example
 | `waitJob(job: JobId, maxSeconds: Int): JobStatus` | `Shell^` | Waits until the job ends or `maxSeconds` pass. The status is `Running`, `Exited(code)`, `Stopped` or `Lost`. |
 | `stopJob(job: JobId): Unit` | `Shell^` | Stops the job. Its status is then `Stopped`. |
 | `httpGet(url: String): String` | `Network^` | Gives the body of the answer to a GET request, as text. The host list of the session can refuse the host. A body that is not text, for example an image, gives an error. |
+| `httpDownload(url: String): String` | `Network^` | Saves the body of the answer to a GET request to a new file in TMPDIR, and gives the path of the file. Each kind of body is allowed, up to 50 MB. The file stays until the session ends. |
 | `llmQuery(prompt: String): String` | `Llm^` | Gives the answer of a model. The model sees only the prompt, so put each fact that it needs into the prompt. |
 | `llmQueryBatched(prompts: Vector[String]): Vector[String]` | `Llm^` | Gives the answers in the order of the prompts. The host runs some prompts at the same time. |
 | `llmQueryImages(prompt: String, paths: Vector[String]): String` | `Llm^`, `Files` | Gives the answer of the model of the session to the prompt with the images. A path has the rules of `read`, or it is an absolute path in TMPDIR. At most 8 PNG, JPEG, GIF or WebP files of at most 20 MB each. The model must take images (see [Providers](providers.md)). |

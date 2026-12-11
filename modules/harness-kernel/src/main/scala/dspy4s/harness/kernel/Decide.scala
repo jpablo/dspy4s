@@ -250,8 +250,10 @@ def sourceOf(command: Command, sender: Source, entry: Entry): Source =
     case (Command.Begin(_, _, _, _, _), Entry.Activated(_, _)) => Source.Harness
     case _                                                     => sender
 
-/** The operations whose value comes from outside the session (5.6): a web page of `httpGet` (choice 23). */
-val externalOps: Set[String] = Set("httpGet")
+/** The operations whose value comes from outside the session (5.6): a web page of `httpGet` (choice 23), and the file
+  * of `httpDownload`, which holds a body from outside (choice 25).
+  */
+val externalOps: Set[String] = Set("httpGet", "httpDownload")
 
 /** The mark of `entry`, one of the entries `added` of one commit on the state `s` (5.6): `External` for the
   * `EffectDone` of a call of `externalOps`, and else `Trusted`. The call is open in `s`, or its `EffectStarted` is

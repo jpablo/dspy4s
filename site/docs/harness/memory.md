@@ -67,10 +67,10 @@ The tail has a limit in characters. The harness makes it from a limit in tokens:
 | The characters of these tokens, at 4 characters for each token | 400,000 |
 | Minus the open turn (`HarnessLimits.budget`) | 40,000 |
 | Minus the room of the field memory: the view of the memory tree (100,117), the summary of the prefix summary (14,091), or none for the window | 100,117 |
-| Minus the fixed parts: the instructions, the task and the API reference | 54,000 |
-| The limit of the tail of the memory tree | 205,883 |
+| Minus the fixed parts: the instructions, the task and the API reference | 56,000 |
+| The limit of the tail of the memory tree | 203,883 |
 
-The limit of the tail is 291,909 characters for the prefix summary, and 306,000 for the window. A new work session
+The limit of the tail is 289,909 characters for the prefix summary, and 304,000 for the window. A new work session
 counts 4 characters for each token at its first turn. After the first turn with a usage, it takes the characters for
 each prompt token of its last policy call, from 1 to 4. After that, it takes a new value only when the value differs
 by more than 10 %. The characters are the text of each message of the request, because the provider counts each

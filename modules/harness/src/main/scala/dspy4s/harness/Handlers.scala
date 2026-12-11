@@ -441,6 +441,9 @@ def recorded(
     network = bindings.network.map { inner =>
       new Network:
         def get(url: String): String = recorder.call("httpGet", args("url" -> text(url)))(inner.get(url))
+        // The journal gets the URL and the path of the file, and no bytes of the body (choice 25).
+        def download(url: String): String =
+          recorder.call("httpDownload", args("url" -> text(url)))(inner.download(url))
     },
     llm = bindings.llm.map { inner =>
       new Llm:

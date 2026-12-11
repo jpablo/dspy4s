@@ -216,8 +216,12 @@ object HarnessLimits:
     * an API reference of about 9,000 characters, so the tail had too little room for these parts. A goal of the session
     * adds its text, and the law has no goal. After the first counted request of a model, the count of its system
     * message takes the place of the characters of that message (`SystemCount`, CODE_HARNESS_CONTEXT.md, 8.5, D2).
+    *
+    * The calls `llmQueryImages` and `httpDownload` (choices 24 and 25) made the API reference longer. On 2026-12-10 the
+    * law measured 29,694 to 37,832 characters with no files, and 46,182 to 54,320 with two long files (the most: the
+    * Open mode). So the value went from 54,000 to 56,000.
     */
-  val FixedChars = 54_000
+  val FixedChars = 56_000
 
 /** The input of the finisher leaf (9): the task, and the steps of the call as text. */
 final case class FinishInput(task: String, transcript: String) derives Schema

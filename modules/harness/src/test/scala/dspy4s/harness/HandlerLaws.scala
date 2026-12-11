@@ -68,7 +68,8 @@ class HandlerLaws extends FunSuite:
       Bindings(
         turn = JournalTurn(j, () => 5L, HarnessManual.pieceChars(HarnessLimits().maxObservation)),
         network = Some(new dspy4s.harness.guest.Network:
-          def get(url: String): String = s"FAKE-PAGE of $url"),
+          def get(url     : String): String = s"FAKE-PAGE of $url"
+          def download(url: String): String = "/fake/tmp/a.png"),
         llm = Some(new Llm:
           def query(prompt        : String): String                 = "FAKE-ANSWER"
           def queryBatched(prompts: Vector[String]): Vector[String] = prompts)
@@ -78,6 +79,8 @@ class HandlerLaws extends FunSuite:
     val net = bound.network.getOrElse(fail("no network"))
     assertEquals(net.get("https://example.com/a"), "FAKE-PAGE of https://example.com/a")
     bound.llm.getOrElse(fail("no llm")).query("q"): Unit
+    // A download records its URL and the path of its file, and no bytes of the body (choice 25).
+    assertEquals(net.download("https://example.com/a.png"), "/fake/tmp/a.png")
     val logged = j.log.filter(l => l.entry.isInstanceOf[Entry.EffectStarted] || l.entry.isInstanceOf[Entry.EffectDone])
     val marks  = logged.map(l => (l.entry, l.meta.taint)).collect {
       case (Entry.EffectStarted(_, op, args), taint) => (s"start $op ${args.print}", taint)
@@ -89,10 +92,17 @@ class HandlerLaws extends FunSuite:
         ("start httpGet {\"url\":\"https://example.com/a\"}", Taint.Trusted),
         ("done 0", Taint.External),
         ("start llmQuery {\"prompt\":\"q\"}", Taint.Trusted),
-        ("done 1", Taint.Trusted)
+        ("done 1", Taint.Trusted),
+        ("start httpDownload {\"url\":\"https://example.com/a.png\"}", Taint.Trusted),
+        ("done 2", Taint.External)
       )
     )
+    val saved = j.log.collect { case Logged(_, _, Entry.EffectDone(EffectId(_, 2), EffectResult.Value(json, _))) =>
+      json
+    }
+    assertEquals(saved, Vector(Json.String("/fake/tmp/a.png")))
     assert(!readOnlyOps.contains("httpGet"), "a request leaves the session, so its intent reaches the disk first")
+    assert(!readOnlyOps.contains("httpDownload"), "a download leaves the session and writes a file")
   }
 
   test("Recorded: llmQueryImages commits its prompt and its paths, and no bytes of an image (choice 24)") {
@@ -134,7 +144,7 @@ class HandlerLaws extends FunSuite:
     // With no start in the commit and no open call, the outcome has no known op, so it gets no mark.
     assertEquals(taintOf(j.state, Vector(done), done), Taint.Trusted)
     assertEquals(taintOf(j.state, Vector.empty, Entry.EffectStarted(id, "httpGet", Json.Null)), Taint.Trusted)
-    assertEquals(externalOps, Set("httpGet"))
+    assertEquals(externalOps, Set("httpGet", "httpDownload"))
   }
 
   test("Recorded: the calls of a cell get the ids 0, 1 and 2") {

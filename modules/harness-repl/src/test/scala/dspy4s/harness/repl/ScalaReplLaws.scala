@@ -114,7 +114,8 @@ final class FakeShell extends Shell:
 
 /** The network of a test: each GET gives a fixed body. */
 final class FakeNetwork extends Network:
-  def get(url: String): String = s"the body of $url"
+  def get(url     : String): String = s"the body of $url"
+  def download(url: String): String = s"/fake/tmp/the file of $url"
 
 /** The LM of a test: the answer names the first line of the prompt. */
 final class FakeLlm extends Llm:

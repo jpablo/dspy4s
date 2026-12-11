@@ -132,6 +132,8 @@ private val apiNames = Set(
   "now",
   "println",
   "httpGet",
+  "httpDownload",
+  "llmQueryImages",
   "llmQuery",
   "llmQueryBatched",
   "rlm",

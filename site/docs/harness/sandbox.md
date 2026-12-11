@@ -158,11 +158,14 @@ The sandbox stays on in the Open mode, and only the network changes:
 - A cell can call `httpGet`. The call runs in the harness, outside the sandbox, so it applies the same rules itself.
   It refuses a name or an address of this computer before it sends a request, and it checks each redirect again. It
   follows at most 5 redirects, and keeps at most 200,000 characters of a body. A status that is not 2xx fails the call.
-- The journal marks the outcome of each `httpGet` call as external content (`taint: External`). The output of a
-  command has no mark, also when the command reads a web page.
+- A cell can call `httpDownload`, with the same rules. It saves a body of at most 50 MB to a new file in TMPDIR and
+  gives the path of the file, for example for `llmQueryImages`. It never writes over a file or through a link.
+- The journal marks the outcome of each `httpGet` and `httpDownload` call as external content (`taint: External`). The
+  output of a command has no mark, also when the command reads a web page.
 - The home folder stays read-only, so a tool cache in the home folder stays read-only too. A tool that downloads a new
   file to its cache needs a cache in TMPDIR, for example `COURSIER_CACHE=$TMPDIR/coursier`.
-- On Linux, bubblewrap gives a command no network, also in the Open mode. A cell can still call `httpGet`.
+- On Linux, bubblewrap gives a command no network, also in the Open mode. A cell can still call `httpGet` and
+  `httpDownload`, and a command can read a file that `httpDownload` saved.
 
 ## What the model reads about the limits
 

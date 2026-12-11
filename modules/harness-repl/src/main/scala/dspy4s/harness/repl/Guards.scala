@@ -88,7 +88,8 @@ private final class GatedShell(inner: Shell, gate: CallGate) extends Shell:
   def stopJob(job  : JobId): Unit                       = gate("stopJob")(inner.stopJob(job))
 
 private final class GatedNetwork(inner: Network, gate: CallGate) extends Network:
-  def get(url: String): String = gate("httpGet")(inner.get(url))
+  def get(url     : String): String = gate("httpGet")(inner.get(url))
+  def download(url: String): String = gate("httpDownload")(inner.download(url))
 
 private final class GatedLlm(inner: Llm, gate: CallGate) extends Llm:
   def query(prompt        : String): String                                                   = gate("llmQuery")(inner.query(prompt))

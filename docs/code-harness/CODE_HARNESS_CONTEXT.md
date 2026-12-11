@@ -358,7 +358,8 @@ prefix summary makes no summary call before the trigger.
    table has version 2 (`FileEstimates.Version`): a row of version 1 holds the old ratio, so a reopen does not read
    it. A law of the host measures the fixed parts of a policy request for each mode of the client, with no project
    files and with two long ones: 28,270 to 51,742 characters. The value before, 30,000, was too small, so
-   `FixedChars` is now 54,000. The law fails when a mode passes the constant.
+   `FixedChars` became 54,000. The law fails when a mode passes the constant. On 2026-12-10, `llmQueryImages` and
+   `httpDownload` made the Open mode pass it (54,320 characters), so `FixedChars` is 56,000.
    The decision of 2026-12-10 ("Start at 4, learn ratio") changed the start value. A model with no stored value
    starts at 4 characters for each token (`TokenEstimate.Start`). This applies to a new session, a reopen with no
    stored value, and a `ModelChanged` to a model with no value. The live requests of 2026-12-09 had 3.69 to 4.08
@@ -801,7 +802,8 @@ recommended option of each question. The parts of the build:
   the table `estimate` of the session file keeps it for a reopen, and the window or the part of an overflow error
   stays after the next record and pin. An overflow is a typed fact of the error (`Overflow`), and the call again goes
   out only with a smaller request (`Smaller`, `OverflowRule`). Since the live check of 2026-12-09 the ratio counts
-  each message of the request (`RequestSize`, version 2 of the table), `FixedChars` is 54,000, and the journal
+  each message of the request (`RequestSize`, version 2 of the table), `FixedChars` is 54,000 (56,000 since
+  2026-12-10), and the journal
   records each overflow of a work session (`Overflowed`).
 - **The setting of the tokens of a request.** The limit `contextTokens` is on the configuration pages, with the
   other limits (`RuntimeLimit.ContextTokens`). The flag `--context-tokens N` sets it for each session of a host. The

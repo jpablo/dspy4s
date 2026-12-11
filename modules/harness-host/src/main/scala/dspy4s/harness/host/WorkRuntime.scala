@@ -350,8 +350,9 @@ final class WorkRuntime(
           files = reader,
           shell = Option.when(config.mode.shell == Access.Full)(JobShell(commands, jobs, journal)),
           // `httpGet` applies the same network as a command (`Profiles.network`, choice 23). A mode with no `Network^`
-          // gets `Net.Closed` and so no handler.
-          network = HttpNetwork.of(Profiles.network(config.mode, env.hosts)),
+          // gets `Net.Closed` and so no handler. `httpDownload` saves its files in TMPDIR, which the activation owns
+          // and removes at its end (choice 25).
+          network = HttpNetwork.of(Profiles.network(config.mode, env.hosts), made.temp),
           // A query has the options of the model of the session now, as a call to the policy (CLI_SCREEN.md, 14.4).
           // `llmQueryImages` reads the folder of the session and its TMPDIR, where a command saves a download (choice 24).
           llm = Option.when(config.mode.llm == Access.Full)(

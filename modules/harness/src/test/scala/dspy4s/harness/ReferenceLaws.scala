@@ -42,6 +42,7 @@ class ReferenceLaws extends munit.FunSuite:
     "write"           -> """write("a.txt", "b")""",
     "edit"            -> """edit("a.txt", "a", "b")""",
     "httpGet"         -> """httpGet("http://fake.test")""",
+    "httpDownload"    -> """httpDownload("http://fake.test/a.png")""",
     "exec"            -> """exec("true")""",
     "execOutput"      -> "execOutput(1, 1, 20)",
     "spawn"           -> """spawn("true")""",
@@ -50,6 +51,7 @@ class ReferenceLaws extends munit.FunSuite:
     "stopJob"         -> "stopJob(JobId(0, 0))",
     "llmQuery"        -> """llmQuery("p")""",
     "llmQueryBatched" -> """llmQueryBatched(Vector("p"))""",
+    "llmQueryImages"  -> """llmQueryImages("p", Vector("a.png"))""",
     "keys"            -> "keys()",
     "load"            -> """load[Int]("k")""",
     "store"           -> """store("k", 1)""",
@@ -66,8 +68,14 @@ class ReferenceLaws extends munit.FunSuite:
   )
 
   /** A method of a capability with no function of `api` of the same name, and the function that calls it. */
-  private val methods =
-    Vector("list" -> "sessions", "get" -> "httpGet", "query" -> "llmQuery", "queryBatched" -> "llmQueryBatched")
+  private val methods = Vector(
+    "list"         -> "sessions",
+    "get"          -> "httpGet",
+    "download"     -> "httpDownload",
+    "query"        -> "llmQuery",
+    "queryBatched" -> "llmQueryBatched",
+    "queryImages"  -> "llmQueryImages"
+  )
 
   /** The functions that need no capability, so each reference names them. */
   private val always = Vector("println", "now", "input", "zoom")
@@ -188,7 +196,8 @@ object ReferenceLaws:
       def waitJob(job  : JobId, maxSeconds: Int): JobStatus                      = ???
       def stopJob(job  : JobId): Unit                                            = ???),
     network = Some(new Network:
-      def get(url: String): String = ???),
+      def get(url     : String): String = ???
+      def download(url: String): String = ???),
     llm = Some(new Llm:
       def query(prompt        : String): String                 = ???
       def queryBatched(prompts: Vector[String]): Vector[String] = ???),

@@ -62,6 +62,9 @@ import caps.assumeSafe
   /** The body of the answer to a GET request, as text. */
   def get(url: String): String
 
+  /** Saves the body of the answer to a GET request to a new file in TMPDIR, and gives the path of the file. */
+  def download(url: String): String
+
 /** The session state that survives a restart. The bare `Store` can only load, and `Store^` can also store. */
 @assumeSafe trait Store extends Cap:
   def keys: Vector[String]
@@ -228,6 +231,13 @@ final case class NeedsApproval(op: String, argument: String)
 
   /** The body of the answer to a GET request to `url`, as text. The host list of the session can refuse the host. */
   def httpGet(url: String)(using n: Network^): String                              = n.get(url)
+
+  /** Saves the body of the answer to a GET request to `url` to a new file in TMPDIR, and gives the path of the file.
+    * The call takes each kind of body, for example an image for `llmQueryImages` or a PDF for a command. The name of
+    * the file comes from the end of the URL. A body of more than 50 MB fails the call. The host list of the session
+    * can refuse the host. The file stays until the session ends.
+    */
+  def httpDownload(url: String)(using n: Network^): String                         = n.download(url)
 
   /** Runs `command` with `/bin/sh -c` in the folder of the session, waits for its end, and gives its standard output
     * and its standard error as one text. The command gets no standard input. A last line tells when the exit code is

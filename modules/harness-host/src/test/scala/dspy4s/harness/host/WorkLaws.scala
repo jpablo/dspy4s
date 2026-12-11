@@ -503,13 +503,14 @@ class WorkLaws extends munit.FunSuite:
   }
 
   test(
-    "Work: in the Open mode, a cell gets httpGet, httpGet refuses this computer, and its outcome has the external mark"
+    "Work: in the Open mode, a cell gets httpGet and httpDownload, both refuse this computer, and each outcome has the external mark"
   ) {
     val model = sessionModel(
       policy(
         "fetch",
         Some(
-          """try println(httpGet("http://127.0.0.1:1/")) catch case e: Exception => println("FAKE-ERROR " + e.getMessage)"""
+          """try println(httpGet("http://127.0.0.1:1/")) catch case e: Exception => println("FAKE-ERROR " + e.getMessage)
+            |try println(httpDownload("http://127.0.0.1:1/a.png")) catch case e: Exception => println("FAKE-ERROR " + e.getMessage)""".stripMargin
         )
       ),
       policy("FAKE-DONE", None)
@@ -530,21 +531,28 @@ class WorkLaws extends munit.FunSuite:
             ).exists(_.contains("FAKE-ERROR httpGet: the network of this session does not allow 127.0.0.1")),
             outputs(handle).toString
           )
+          assert(
+            outputs(handle).exists(_.contains("FAKE-ERROR httpDownload: the network of this session does not allow")),
+            outputs(handle).toString
+          )
           val text = promptOf(model, 0)
-          assert(defines(text, "httpGet"), text.take(3_000))
+          assert(defines(text, "httpGet") && defines(text, "httpDownload"), text.take(3_000))
           // A backend that gives no network, as bubblewrap, keeps the words of a closed network (choice 23).
           if Backends.detect().forall(_.givesNetwork) then
             assert(text.contains("A command reaches each host of the internet at each port"), text.take(6_000))
           else assert(text.contains("A command has no network."), text.take(6_000))
           val logged = handle.read(-1)
-          val call   = logged.collectFirst { case Logged(_, _, Entry.EffectStarted(effect, "httpGet", _)) => effect }
-            .getOrElse(fail(s"no httpGet call: ${entries(handle)}"))
-          val marks = logged.collect { case Logged(_, meta, Entry.EffectDone(`call`, _)) => meta.taint }
-          assertEquals(marks, Vector(Taint.External))
+          val calls  = logged.collect {
+            case Logged(_, _, Entry.EffectStarted(effect, op, _)) if op == "httpGet" || op == "httpDownload" => effect
+          }
+          assertEquals(calls.size, 2, entries(handle).toString)
+          val marks =
+            logged.collect { case Logged(_, meta, Entry.EffectDone(id, _)) if calls.contains(id) => meta.taint }
+          assertEquals(marks, Vector(Taint.External, Taint.External))
           assert(logged.forall {
-            case Logged(_, meta, Entry.EffectDone(other, _)) if other != call => meta.taint == Taint.Trusted
-            case Logged(_, meta, _: Entry.EffectStarted)                      => meta.taint == Taint.Trusted
-            case _                                                            => true
+            case Logged(_, meta, Entry.EffectDone(other, _)) if !calls.contains(other) => meta.taint == Taint.Trusted
+            case Logged(_, meta, _: Entry.EffectStarted)                               => meta.taint == Taint.Trusted
+            case _                                                                     => true
           })
         }
       }
@@ -2550,7 +2558,7 @@ class WorkLaws extends munit.FunSuite:
       // zoom(ref) reads the memory of the session with no capability (7.1). zoom(session, ref) needs Sessions.
       val missing =
         Vector("read", "write", "edit", "exec", "spawn", "llmQuery", "store", "zoom").filterNot(defines(text, _))
-      val refused = Vector("httpGet", "rlm", "rlmBatched", "tell", "start", "sessions", "observe")
+      val refused = Vector("httpGet", "httpDownload", "rlm", "rlmBatched", "tell", "start", "sessions", "observe")
         .filter(defines(text, _))
       assert(missing.isEmpty && refused.isEmpty, s"missing: $missing; refused: $refused")
       assert(!text.contains("def zoom(session"), "the prompt names zoom(session, ref)")
