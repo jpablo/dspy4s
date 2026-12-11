@@ -361,6 +361,33 @@ object Cli:
           _ => (text +: note.toVector).mkString(" ")
         )
 
+  /** Saves the model's default after the session accepts the effort. A repeat can save the default after a write
+    * failure, even when the session already uses the level.
+    */
+  private def reasoningTo(
+      handle: SessionHandle,
+      level : String,
+      facts : ModelChoice => ModelFacts,
+      models: Option[ModelDesk]
+  ): Option[String] =
+    val state   = handle.state
+    val model   = state.config.model
+    val applied = effortChoice(model, level, facts(model).choices).flatMap { choice =>
+      if choice == model && !state.closed then Right(())
+      else
+        handle.run(Command.ChangeModel(choice)).map(_ => ()).left.map(e =>
+          s"The session refused the command: ${e.words}"
+        )
+    }
+    applied match
+      case Left(error) => Some(error)
+      case Right(_)    => models match
+          case None       => noChange(Line.Effort(Some(level)), state)
+          case Some(desk) => Some(desk.saveDefaultEffort(model, level).fold(
+              error => s"Could not save the default reasoning effort. $error",
+              pair => s"The default reasoning effort for ${pair.fullName} is $level."
+            ))
+
   /** The console of the client: the line editor at a terminal, with its history at `<root>/history`. Plain streams in
     * the script mode, and for a pipe.
     */
@@ -489,7 +516,8 @@ object Cli:
     *     the client, and `/reasoning-display` sets the view of the reasoning of the next steps. They change nothing in
     *     the session. `/allow N` grants the call that the entry N asked for.
     *   - `/reasoning` prints `effortText`, and `/reasoning LEVEL` goes through `run` with the levels of `facts`, the
-    *     facts of the model. The footer and `/status` show the effort, and the context with the window of `facts`.
+    *     facts of the model. After the change, it saves the level as the model's default for new sessions. The footer
+    *     and `/status` show the effort, and the context with the window of `facts`.
     *   - After a turn that ends `Aborted`, the client prints `stopNotice`: each job of that turn that still runs, and
     *     how to stop it (10.3).
     *   - After a message whose sender is not the person, the client prints `heldText` when the message waits for the
@@ -619,6 +647,7 @@ object Cli:
         case Line.Help                => print(helpText)
         case Line.Inspect(on)         => print(inspector.setEnabled(current.id, on))
         case Line.Effort(None)        => print(effortText(current.state, factsNow().choices))
+        case Line.Effort(Some(level)) => reasoningTo(current, level, facts, models).foreach(print)
         case Line.Goal(GoalLine.Show) => print(loopText(current.state))
         case Line.Strategy(None)      => print(strategyText(current.state))
         // The model and the provider files (docs/code-harness/PROVIDERS.md, 6).
@@ -643,11 +672,11 @@ object Cli:
             case Left(error) => print(error)
             case Right(rows) => console.printRows(rows)
         case _ =>
-          // The person must see a refusal of `Close`, `Allow`, `StopJob`, `Effort`, `Goal` and `Strategy`, so these wait
+          // The person must see a refusal of `Close`, `Allow`, `StopJob`, `Goal` and `Strategy`, so these wait
           // for the commit.
           val waits = script ||
             (parsed match
-              case Line.Close(_, _) | Line.Allow(_, _) | Line.StopJob(_) | Line.Effort(_) | Line.Goal(_) |
+              case Line.Close(_, _) | Line.Allow(_, _) | Line.StopJob(_) | Line.Goal(_) |
                   Line.Strategy(_) => true
               case _ => false)
           // A command that would change nothing says so, and sends nothing (`noChange`).
@@ -922,9 +951,12 @@ private final class View(
         case Some(printRows) =>
           val (next, out) = Screen.after(now.screen.get, fresh, shown)
           now.screen.set(next)
-          val modelRows = changed.map(text => Vector(Row.of(s"  ${shown.glyphs.arrow} ${printable(text)}", Tone.Dim)))
+          val output = changed.fold(out)(text =>
+            out.dropRight(1) :+
+              Row.of(s"  ${shown.glyphs.arrow} ${printable(text)}", Tone.Dim)
+          )
           val inputRows = if typed.isEmpty then typed else Row.of("") +: typed
-          printRows(inputRows ++ modelRows.getOrElse(out))
+          printRows(inputRows ++ output)
         case None =>
           if typed.nonEmpty then print(typed.map(_.plain).mkString("\n"))
           changed.fold(entryText(fresh, shown.reasoning))(Some(_)).foreach(print)

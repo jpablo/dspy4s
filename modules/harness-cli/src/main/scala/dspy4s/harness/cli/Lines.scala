@@ -3,7 +3,7 @@ package dspy4s.harness.cli
 import dspy4s.harness.host.jobName
 import dspy4s.harness.guest.StrategyName
 import dspy4s.harness.kernel.{Command, EffectId, GrantLifetime, GuardRule, JobSelector, RequestId, SessionId}
-import dspy4s.harness.kernel.{Position, SessionOutcome, SessionState}
+import dspy4s.harness.kernel.{ModelChoice, Position, SessionOutcome, SessionState}
 
 /** A line that the person types (CODE_HARNESS_DESIGN.md, 10.3 and 5.5). */
 enum Line derives CanEqual:
@@ -46,7 +46,7 @@ enum Line derives CanEqual:
 
   /** `/reasoning` and `/reasoning LEVEL`: the reasoning effort of the model of the session (CLI_SCREEN.md, 14.4). With
     * no level, the client shows the effort and the levels of the model. With a level, it sends `ChangeModel`, and the
-    * next step uses the level. Until 2026-12-02 this was `/effort`, and that name now gives a hint.
+    * next step uses the level. The terminal also saves the level for new sessions with that model.
     */
   case Effort(level: Option[String])
 
@@ -330,7 +330,7 @@ val commandHelp: Vector[(String, String)] = Vector(
   "/status"                                  -> "show the folder, the turn, the pending calls, the grants and the jobs",
   "/config"                                  -> "show the settings: the model, the mode, the guard, the limits and the sandbox",
   "/reasoning-display [off|line|short|full]" -> "show or set how much of the reasoning of a step the client shows",
-  "/reasoning [LEVEL]"                       -> "show the reasoning effort and its levels, or set the reasoning effort of the next steps",
+  "/reasoning [LEVEL]"                       -> "show the reasoning effort and its levels, or set and save the model's effort",
   "/show ID"                                 -> "show the cell ID or the call ID of the session in full, for example 12 or 12.0",
   "/model [NAME]"                            -> "show the model of the session and the enabled models, or change the model of the next steps",
   "/strategy [NAME]"                         ->
@@ -437,14 +437,9 @@ def commandsFor(
         Right(Vector(Command.StopJobs(JobSelector.One(job), s"the person stopped the job ${jobName(job)}")))
       else Left(s"The session has no job ${jobName(job)}. /jobs lists the jobs.")
     case Line.Close(outcome, reason) => Right(Vector(Command.Close(outcome, reason)))
-    case Line.Effort(Some(level))    =>
-      if choices.contains(level) then Right(Vector(Command.ChangeModel(Effort.set(current.config.model, level))))
-      else
-        // A view of /reasoning-display, typed after /reasoning, as the old /reasoning took it (2026-12-02).
-        val display = ReasoningView.values.find(_.toString.equalsIgnoreCase(level)).fold("")(view =>
-          s" To change how much of the reasoning the client shows, type /reasoning-display ${view.toString.toLowerCase}."
-        )
-        Left(s"The model has no reasoning effort $level. Its levels are ${listWords(choices)}.$display")
+    case Line.Effort(Some(level))    => effortChoice(current.config.model, level, choices).map(choice =>
+        Vector(Command.ChangeModel(choice))
+      )
     case Line.Goal(GoalLine.On(limit))  => Right(Vector(Command.StartLoop(limit)))
     case Line.Goal(GoalLine.Off)        => Right(Vector(Command.StopLoop))
     case Line.Goal(GoalLine.Change(go)) => Right(Vector(Command.ChangeGoal(go)))
@@ -459,6 +454,16 @@ def commandsFor(
         Line.Goal(GoalLine.Show) | Line.Strategy(None) => Right(Vector.empty)
     // The client runs these lines with the provider files (`ModelDesk`), so they give no command here.
     case Line.Model(_) | Line.Models(_) | Line.Providers(_) => Right(Vector.empty)
+
+/** The model with the requested effort, when the model supports that level. */
+private[cli] def effortChoice(model: ModelChoice, level: String, choices: Vector[String]): Either[String, ModelChoice] =
+  if choices.contains(level) then Right(Effort.set(model, level))
+  else
+    // A view of /reasoning-display, typed after /reasoning, as the old /reasoning took it (2026-12-02).
+    val display = ReasoningView.values.find(_.toString.equalsIgnoreCase(level)).fold("")(view =>
+      s" To change how much of the reasoning the client shows, type /reasoning-display ${view.toString.toLowerCase}."
+    )
+    Left(s"The model has no reasoning effort $level. Its levels are ${listWords(choices)}.$display")
 
 /** The text of `/reasoning` with no level: the effort of the model of `current`, and the levels `choices` of the model
   * (CLI_SCREEN.md, 14.4).

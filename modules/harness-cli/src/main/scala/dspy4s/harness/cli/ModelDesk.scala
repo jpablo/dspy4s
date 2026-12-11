@@ -85,6 +85,17 @@ final class ModelDesk(
   /** The catalog of the files now. */
   def catalog: ModelCatalog = resolver.catalog
 
+  /** Saves the effort of new sessions with this model, using the latest provider file under the settings lock. */
+  def saveDefaultEffort(model: ModelChoice, level: String): Either[String, ModelPair] =
+    catalog.pairOf(model).flatMap { pair =>
+      store.updateProvider(pair.provider) { current =>
+        current.resolve(pair).map { (file, entry) =>
+          val updated = entry.copy(options = entry.options.updated(Effort.Key, Json.String(level)))
+          file.copy(models = file.models.updated(pair.model, updated))
+        }
+      }.map(_ => pair)
+    }
+
   // The footer reads the facts at each frame, so they come from a catalog of at most `FactsMillis` before.
   private val recent = AtomicReference((Long.MinValue, ModelCatalog()))
 

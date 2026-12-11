@@ -533,6 +533,54 @@ class CliLaws extends munit.FunSuite:
     finally Support.remove(home)
   }
 
+  test("CLI start: /reasoning saves the default for new sessions with the same model") {
+    val home = Files.createTempDirectory("dspy4s-cli-home-")
+    try
+      val root  = home.resolve("host")
+      val pair  = ModelPair("test", "model")
+      val entry = ModelEntry(
+        enabled = true,
+        nativeReasoning = Some(true),
+        options = Map("temperature" -> Json.Number(BigDecimal("0.2"))),
+        summaryOptions = Some(Map(Effort.Key -> Json.String("none")))
+      )
+      val provider = ProviderFile("http://127.0.0.1:9/v1", models = Map(pair.model -> entry))
+      val listed   = ListedModels(0L, Vector(ListedModel(pair.model, levels = Vector("low", "high"))))
+      val store    = ProviderStore.of(home)
+      val catalog  =
+        ModelCatalog(Map(pair.provider -> provider), Map(pair.provider -> listed), ModelSettings(Some(pair)))
+      assertEquals(store.save(ModelCatalog(), catalog), Right(()))
+
+      def run(input: String, args: String*): String =
+        val cli = cliProcess(home, (Vector("--root", root.toString, "--script", home.toString) ++ args)*)
+        try
+          cli.getOutputStream.write(input.getBytes(UTF_8))
+          cli.getOutputStream.close()
+          assert(cli.waitFor(30, TimeUnit.SECONDS), "the client did not end")
+          val output = String(cli.getInputStream.readAllBytes(), UTF_8)
+          assertEquals(cli.exitValue(), 0, output)
+          output
+        finally if cli.isAlive then cli.destroyForcibly(): Unit
+
+      val changed = run("/reasoning high\n/reasoning\n/quit\n")
+      val session =
+        """The session ([\w-]+) is open""".r.findFirstMatchIn(changed).map(_.group(1)).getOrElse(fail(changed))
+      val saved   = "The default reasoning effort for test/model is high."
+      val updated = entry.copy(options = entry.options.updated(Effort.Key, Json.String("high")))
+      assert(changed.contains("The reasoning effort is high.") && changed.contains(saved), changed)
+      assertEquals(store.read()._1.entry(pair), Some(updated))
+
+      // A session can already have the requested effort when the provider file has a different default.
+      assertEquals(store.updateProvider(pair.provider)(_ => Right(provider)), Right(()))
+      val reopened = run("/reasoning\n/reasoning high\n/quit\n", "--session", session)
+      assert(reopened.contains("The reasoning effort is high.") && reopened.contains(saved), reopened)
+      assertEquals(store.read()._1.entry(pair), Some(updated))
+
+      val fresh = run("/reasoning\n/quit\n")
+      assert(fresh.contains("The reasoning effort is high."), fresh)
+    finally Support.remove(home)
+  }
+
   /** The CLI in a child JVM with the class path of the tests, the home folder `home`, and no variable of the CLI from
     * the process, so the variables file of the person and their shell do not apply.
     */

@@ -75,6 +75,20 @@ class ScreenLaws extends munit.FunSuite:
     )
   }
 
+  test("Screen: the first model text after a user message has a blank row in the live block and in the history") {
+    val input = at(0, 900, Entry.Input(RequestId("r1"), "Why do the tests fail?", Map.empty, Source.User), Source.User)
+    val log   = input +: turn
+    val quiet = look.copy(reasoning = ReasoningView.Off)
+    val live  = Screen.live(screenOf(log.take(3)), state, 1_200, quiet, None, Some(drafted))
+    assertEquals(
+      (live.rows.map(_.plain).take(2), printed(log.take(7), quiet)),
+      (
+        Vector("", "  I'll read the file."),
+        Vector("", "  I'll run the tests of the cart first.", "  ▸ Ran 1 command · exit 1 · 4.4 s  #3")
+      )
+    )
+  }
+
   test("Screen: the reply prints in full after a blank row, and the end of the turn prints one line") {
     assertEquals(
       printed(turn).drop(3),
@@ -328,6 +342,7 @@ class ScreenLaws extends munit.FunSuite:
     assertEquals(
       printed(log),
       Vector(
+        "",
         "  ↳ The next step reads your message.",
         "● The job 3.0 ended with the exit code 0.",
         "  ■ The job 3.0 stops: the person.",

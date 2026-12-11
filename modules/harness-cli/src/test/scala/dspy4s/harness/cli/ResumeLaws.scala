@@ -72,9 +72,10 @@ class ResumeLaws extends munit.FunSuite:
     val text = console.printed.asScala.mkString("\n")
     assert(inOrder(text), text)
     val lines = text.linesIterator.toVector
-    Vector("FAKE-ASK-1", "FAKE-ASK-2").foreach { ask =>
+    Vector(1, 2).foreach { n =>
+      val ask = s"FAKE-ASK-$n"
       assertEquals(count(text, ask), 1, text)
-      assert(lines.sliding(2).contains(Vector("", s"› $ask")), text)
+      assert(lines.sliding(4).contains(Vector("", s"› $ask", "", s"● FAKE-REPLY-$n")), text)
     }
   }
 

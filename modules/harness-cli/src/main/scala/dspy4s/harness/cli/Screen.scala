@@ -123,13 +123,14 @@ final case class TurnView(startMillis: Long, steps: Vector[StepView], stopping: 
 /** What the live block shows: its rows, whether a turn is open, and the title of the window. */
 final case class Live(rows: Vector[Row], busy: Boolean, title: String) derives CanEqual
 
-/** The model of the screen of a session (CLI_SCREEN.md): the turn that runs, and each cell of the session for `/show`.
+/** The model of the screen of a session (CLI_SCREEN.md): the turn that runs, each cell for `/show`, and whether the
+  * next output needs a blank row after the user's message.
   */
-final case class Screen(turn: Option[TurnView], cells: Map[Long, CellView]) derives CanEqual
+final case class Screen(turn: Option[TurnView], cells: Map[Long, CellView], inputGapPending: Boolean) derives CanEqual
 
 object Screen:
 
-  val empty: Screen = Screen(None, Map.empty)
+  val empty: Screen = Screen(None, Map.empty, inputGapPending = false)
 
   /** The most lines of the code of an open cell in the compact live block. */
   private val CodeLines = 8
@@ -165,6 +166,14 @@ object Screen:
 
   /** The screen after `logged`, and the rows that go into the history. */
   def after(screen: Screen, logged: Logged, look: Look): (Screen, Vector[Row]) =
+    val (next, rows) = advance(screen, logged, look)
+    if next.inputGapPending && rows.nonEmpty then (next.copy(inputGapPending = false), withInputGap(rows))
+    else (next, rows)
+
+  private def withInputGap(rows: Vector[Row]): Vector[Row] =
+    if rows.headOption.exists(row => !row.plain.isBlank) then Row.of("") +: rows else rows
+
+  private def advance(screen: Screen, logged: Logged, look: Look): (Screen, Vector[Row]) =
     val g  = look.glyphs
     val at = logged.meta.atMillis
     logged.entry match
@@ -198,7 +207,7 @@ object Screen:
         (flushed.copy(turn = None), rows ++ endRows(flushed.turn, outcome, at, look))
       case Entry.Input(_, _, _, Source.User) =>
         val notice = Row.of(s"  ${g.arrow} The next step reads your message.", Tone.Dim)
-        (screen, if screen.turn.isDefined then Vector(notice) else Vector.empty)
+        (screen.copy(inputGapPending = true), if screen.turn.isDefined then Vector(notice) else Vector.empty)
       case Entry.Input(_, text, _, sender) =>
         // A message of the harness, as at the end of a job, speaks for itself. Another sender shows its name.
         val from = if sender == Source.Harness then "" else s"[${sourceWords(sender)}] "
@@ -267,8 +276,9 @@ object Screen:
         val body  = step.toVector.flatMap { s =>
           if s.acted then liveStep(s, frame, look) else draft.toVector.flatMap(draftRows(_, look))
         }
+        val rows = body :+ statusRow(turn, step, state, nowMillis, frame, activity, g)
         Live(
-          body :+ statusRow(turn, step, state, nowMillis, frame, activity, g),
+          if screen.inputGapPending then withInputGap(rows) else rows,
           busy = true,
           s"${g.reply} dspy4s ${g.dot} $name"
         )

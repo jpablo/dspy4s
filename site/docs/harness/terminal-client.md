@@ -146,7 +146,8 @@ tells you, and `/reasoning` takes the common levels.
 The levels that `/reasoning` takes are `none` and the levels of the endpoint. When the endpoint gives no levels, they are
 `none`, `low`, `medium` and `high`. The level `none` asks the model for no reasoning. A new session gets the options of the model
 entry, for example `{"reasoning_effort": "low"}`. With no effort in the options and with `nativeReasoning`, it gets
-`low`. Else the session sends no effort.
+`low`. Else the session sends no effort. When you type `/reasoning LEVEL`, the client applies the level to the
+current session and saves it as the default for new sessions with that model.
 
 ```text
 › /reasoning
@@ -156,7 +157,7 @@ The model has no reasoning effort turbo. Its levels are none, low and high.
 › /reasoning full
 The model has no reasoning effort full. Its levels are none, low and high. To change how much of the reasoning the client shows, type /reasoning-display full.
 › /reasoning low
-The reasoning effort is already low.
+The default reasoning effort for example/my-model is low.
 ```
 
 Until 2026-12-02, `/reasoning` was `/effort`, and `/reasoning-display` was `/reasoning`, so the two names did not say
@@ -182,7 +183,7 @@ gets the same text.
 | `/status` | show the id of the session, the folder, the turn, the pending calls, the grants and the jobs | It also shows the reasoning effort, the context, and the turns in a row with no message of yours. |
 | `/config` | show the settings: the model, the mode, the guard, the limits and the sandbox | [The settings](#the-settings) tells more. |
 | `/reasoning-display [off|line|short|full]` | show or set how much of the reasoning of a step the client shows | It changes only the screen. The history keeps the rows that it printed. |
-| `/reasoning [LEVEL]` | show the reasoning effort and its levels, or set the reasoning effort of the next steps | The level must be one of the levels of the model. |
+| `/reasoning [LEVEL]` | show the reasoning effort and its levels, or set the effort for this session and save the model's default | The level must be one of the levels of the model. |
 | `/model [NAME]` | show the model of the session and the enabled models, or change the model of the next steps | In the line editor, `/model` shows a picker. [Providers and models](providers.md#model) tells more. |
 | `/strategy [NAME]` | show the context strategy of the session and the strategies, or change the strategy of the next steps | The names are `Window`, `PrefixSummary` and `MemoryTree`, in any case. A reopen keeps the change. [Memory](memory.md) tells more. |
 | `/models [--all]` | list the enabled models of each provider, or each known model with its state | `/models enable`, `disable`, `add`, `refresh` and `default` change the files. [Providers and models](providers.md#models) tells more. |
@@ -223,7 +224,7 @@ gets the same text.
 ## The commands that the model runs
 
 The model can run some commands of the client itself, with the call `command(line)` in a cell. It gets the text that
-the client shows to you for the same line.
+the client shows to you for the same line. A cell that runs `/reasoning LEVEL` changes the effort for its session.
 
 | Commands | What happens |
 |---|---|
