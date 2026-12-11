@@ -148,9 +148,17 @@ object Layout:
   * only the same host. An IPv6 address with a port is in brackets, as in a URL, and an IPv6 address with no brackets
   * has no port. A pattern that the list cannot read allows nothing.
   *
+  * The pattern `*` is not for the proxy (choice 23). A list with `*` gives a mode with `Network^` the direct network
+  * (`Net.Internet`), so such a list never goes to the proxy. The proxy runs outside the sandbox, so `allows` gives
+  * false for `*`, as for each pattern that it cannot read: a list with `*` that reached the proxy would let nothing
+  * through.
+  *
   * A proposal for the review: the design names the host list of the `guarded` handler and gives no type.
   */
 final case class HostList(patterns: Set[String]) derives CanEqual:
+
+  /** True when the list has the pattern `*`, so a mode with `Network^` gets the direct network (`Net.Internet`). */
+  def givesInternet: Boolean = patterns.contains(HostList.InternetPattern)
 
   /** True when the list allows `host` at the port 80 or 443. */
   def allows(host: String): Boolean = allows(host, 80) || allows(host, 443)
@@ -158,7 +166,8 @@ final case class HostList(patterns: Set[String]) derives CanEqual:
   /** True when the list allows `host` at `port`. */
   def allows(host: String, port: Int): Boolean =
     val name = HostList.normal(host)
-    name.nonEmpty && patterns.exists { pattern =>
+    // The pattern `*` is not for the proxy (choice 23), so it allows no host here, also not a host named `*`.
+    name.nonEmpty && patterns.filterNot(_ == HostList.InternetPattern).exists { pattern =>
       val (patternName, ports) = HostList.split(pattern)
       val p                    = HostList.normal(patternName)
       val nameMatches          = if p.startsWith("*.") then name.endsWith(p.drop(1)) && name.length > p.length - 1 else name == p
@@ -167,6 +176,12 @@ final case class HostList(patterns: Set[String]) derives CanEqual:
 
 object HostList:
   val empty: HostList = HostList(Set.empty)
+
+  /** The pattern of the direct network (choice 23). */
+  val InternetPattern: String = "*"
+
+  /** The list of the Open mode: each host apart from this computer, at each port, with no proxy (choice 23). */
+  val internet: HostList = HostList(Set(InternetPattern))
 
   private def normal(host: String): String = host.toLowerCase(Locale.ROOT).stripSuffix(".")
 
@@ -194,13 +209,45 @@ enum Net derives CanEqual:
   /** Only the proxy of the session, which lets a request through when its host and port are on the list. */
   case Proxy(hosts: HostList)
 
+  /** Each host at each port, with no proxy, apart from this computer (the Open mode, choice 23). The loopback address
+    * stays closed, so a command cannot reach the inspector or another service of the person.
+    */
+  case Internet
+
   /** True when the network lets the child reach `host` at the port 80 or 443. */
   def allows(host: String): Boolean = allows(host, 80) || allows(host, 443)
 
+  /** True when the network lets the child reach `host` at `port`. For `Internet`, a name or an address of this computer
+    * is closed (`Net.isThisComputer`). The sandbox also closes a name that resolves to this computer, and the address
+    * of this computer on the local network, which this function cannot see.
+    */
   def allows(host: String, port: Int): Boolean =
     this match
       case Closed         => false
       case Proxy(allowed) => allowed.allows(host, port)
+      case Internet       => host.nonEmpty && !Net.isThisComputer(host) && port > 0 && port < 65536
+
+object Net:
+
+  /** True when `host` names this computer with no lookup: `localhost` or a name under `.localhost`, a loopback address,
+    * or the wildcard address (`0.0.0.0` or `::`). An IPv4 address has four decimal parts here. An IPv6 address can be
+    * in brackets, as in a URL. The JDK reads a text with a colon as an IPv6 address and does no DNS for it, so this
+    * function reads no network. Another form, such as `127.1`, counts as a name: the sandbox closes it at the
+    * connection.
+    */
+  def isThisComputer(host: String): Boolean =
+    val name = host.toLowerCase(Locale.ROOT).stripSuffix(".").stripPrefix("[").stripSuffix("]")
+    val ipv4 = """(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})""".r
+    name match
+      case "localhost"                      => true
+      case _ if name.endsWith(".localhost") => true
+      case ipv4(a, b, c, d)                 =>
+        val parts = Vector(a, b, c, d).map(_.toInt)
+        parts.forall(_ <= 255) && (parts.head == 127 || parts.forall(_ == 0))
+      // The JDK reads a text that starts with a hex digit or a colon, and has a colon, as an IPv6 literal, with no DNS.
+      case _ if name.contains(':') && name.matches("[0-9a-f:][0-9a-f:.]*") =>
+        Try(java.net.InetAddress.getByName(name)).toOption.exists(a => a.isLoopbackAddress || a.isAnyLocalAddress)
+      case _ => false
 
 /** A path of the scope that stays read-only in each mode (5.4, choice 19). A control path is a path that a program
   * outside the sandbox runs as code, or reads as settings that start a program, with no step of the person first. On a
@@ -294,7 +341,8 @@ object Profiles:
     * backend that closes a name in each folder, the profile also closes the secret names of `layout` (`hiddenNames`),
     * so `canRead` and `canWrite` give what that backend does. With `socketsInTemp`, for a backend that limits a UNIX
     * socket to a folder, a child can make and reach a UNIX socket in the temporary folder of `layout` (`sockets`), and
-    * in no other place. The control paths (`controls`) do not depend on the mode.
+    * in no other place. The control paths (`controls`) do not depend on the mode. The network of a child is
+    * `network(mode, hosts)`.
     */
   def forMode(
       mode         : Mode,
@@ -310,11 +358,20 @@ object Profiles:
       writable = if run then Vector(scope, layout.temp) else Vector.empty,
       controls = controls(scope, layout, closesNames),
       hidden = layout.secrets :+ layout.journals,
-      net = if run && mode.network == Access.Full then Net.Proxy(hosts) else Net.Closed,
+      net = if run then network(mode, hosts) else Net.Closed,
       sockets = if run && socketsInTemp then Vector(layout.temp) else Vector.empty,
       reads = mode.files != Access.None,
       hiddenNames = if closesNames then layout.secretNames else Set.empty
     )
+
+  /** The network of a session with the mode `mode` and the host list `hosts` of its host (5.4, choice 23): none with no
+    * `Network^`, the direct network for a list with `*` (`HostList.givesInternet`), and else the proxy of the list. The
+    * commands of a shell and the handler of `httpGet` both read it, so the two apply the same rule.
+    */
+  def network(mode: Mode, hosts: HostList): Net =
+    if mode.network != Access.Full then Net.Closed
+    else if hosts.givesInternet then Net.Internet
+    else Net.Proxy(hosts)
 
   /** The files of the tools that a program of the person runs or reads as settings with no step of the person (5.4): VS
     * Code (a setting that names a program, a task that runs when the folder opens), IntelliJ (a startup task, the
@@ -412,8 +469,9 @@ object Profiles:
     *     activation. One walk of a scope with 61,000 folders took 5 s on macOS (2026-11-15), so a walk before each
     *     command costs too much.
     *
-    * With `socketsInTemp`, a command can make and reach a UNIX socket in the temporary folder (`forMode`). The default
-    * is false, so a call that does not give the flag allows less.
+    * With `socketsInTemp`, a command can make and reach a UNIX socket in the temporary folder (`forMode`). With no
+    * `givesNetwork` (`Backend.givesNetwork`), the backend keeps the network closed, so the profile has `Net.Closed`,
+    * and its words say so (choice 23). Each default is false, so a call that does not give a flag allows less.
     */
   def forShell(
       mode         : Mode,
@@ -421,9 +479,11 @@ object Profiles:
       layout       : Layout,
       hosts        : HostList,
       closesNames  : Boolean,
-      socketsInTemp: Boolean = false
+      socketsInTemp: Boolean = false,
+      givesNetwork : Boolean = false
   ): Profile =
-    val profile = forMode(mode, scope, layout, hosts, closesNames, socketsInTemp)
+    val made    = forMode(mode, scope, layout, hosts, closesNames, socketsInTemp)
+    val profile = if givesNetwork then made else made.copy(net = Net.Closed)
     if closesNames then profile
     else profile.hide(secretFiles(profile, layout.secretNames)).copy(foundNames = layout.secretNames)
 
@@ -474,6 +534,10 @@ object Profiles:
         case Net.Proxy(hosts) if hosts.patterns.isEmpty => "A command reaches no host."
         case Net.Proxy(hosts)                           =>
           s"A command reaches only these hosts: ${hosts.patterns.toVector.sorted.mkString(", ")}."
+        case Net.Internet =>
+          "A command reaches each host of the internet at each port, with no proxy. It reaches no port of this " +
+            "computer: 127.0.0.1, localhost and the address of this computer on the local network stay closed, so a " +
+            "test run that forks a JVM and connects to it over TCP fails."
       (Vector(s"A command and the calls write and edit can change files only under ${list(places, "and")}.") ++
         home ++
         controls ++

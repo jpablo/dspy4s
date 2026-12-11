@@ -9,18 +9,22 @@ import zio.blocks.schema.Schema
 import scala.concurrent.duration.*
 
 /** Modes available for a work session opened by the CLI. The read-only mode also removes shell access. The mode with
-  * children adds `rlm` and `rlmBatched` to the work mode, with read-only children (`WorkRuntime.childCeiling`).
+  * children adds `rlm` and `rlmBatched` to the work mode, with read-only children (`WorkRuntime.childCeiling`). The
+  * Open mode adds the network to the mode with children (`WorkRuntime.openMode`, CODE_HARNESS_DESIGN.md 5.4, choice
+  * 23).
   */
 enum WorkMode(val key: String, val label: String) derives Schema, CanEqual:
   case Work     extends WorkMode("work", "Work mode")
   case ReadOnly extends WorkMode("read-only", "Read-only files")
   case Children extends WorkMode("children", "Work mode with read-only children (rlm)")
+  case Open     extends WorkMode("open", "Open mode: work mode with the internet and rlm")
 
   def capabilities: Mode =
     this match
       case Work     => WorkRuntime.workMode
       case ReadOnly => WorkRuntime.workMode.meet(Mode.readOnly)
       case Children => WorkRuntime.childrenMode
+      case Open     => WorkRuntime.openMode
 
 /** Preferences for a CLI launch. For the optional wall and unattended limits, zero removes the limit. The default
   * context strategy of a work session is the prefix summary (CODE_HARNESS_CONTEXT.md, 8.2, the choice of 2026-12-08).

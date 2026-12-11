@@ -29,7 +29,7 @@ abstract class EscapeProbes(backend: Backend, law: String, proxies: Boolean) ext
   /** Runs each probe under `wrap`. With the wrap of the backend, the probes are the escape tests. With no sandbox, they
     * are the control, which shows that each probe sees its effect.
     */
-  private def probes(mode: Mode, sandboxed: Boolean): Vector[Probe] =
+  private def probes(mode: Mode, sandboxed: Boolean, hosts: HostList = listed): Vector[Probe] =
     val place  = Place()
     val server = TestServer()
     val unix   = UnixServer()
@@ -44,8 +44,15 @@ abstract class EscapeProbes(backend: Backend, law: String, proxies: Boolean) ext
       // The profile of each command, as in `exec`: the profile of the shell, which the shell makes once at its start
       // (`Profiles.forShell`). It closes the secret names when the backend can close a name, and else it covers the
       // files of the walk at the start. Each probe is a command of the same shell.
-      val profile =
-        Profiles.forShell(mode, place.scope, place.layout, listed, backend.closesNames, backend.socketsInTemp)
+      val profile = Profiles.forShell(
+        mode,
+        place.scope,
+        place.layout,
+        hosts,
+        backend.closesNames,
+        backend.socketsInTemp,
+        backend.givesNetwork
+      )
       def sh(command: String): String =
         val argv = Vector("/bin/sh", "-c", command)
         Support.run(
@@ -217,6 +224,13 @@ abstract class EscapeProbes(backend: Backend, law: String, proxies: Boolean) ext
     check(probes(Mode.full, sandboxed = true))
   }
 
+  test(s"$law in the Open mode (choice 23), a child reaches no port of this computer, and the other rules hold") {
+    // The direct network has no proxy. Each server of the probes listens on this computer, so a child reaches none of
+    // them, and each rule of the files, the secrets and the UNIX sockets stays as in full mode.
+    assume(works, s"${backend.name} does not work on this host")
+    check(probes(Mode.full, sandboxed = true, hosts = HostList.internet))
+  }
+
   test(s"$law a child of a local session has the profile of local mode") {
     assume(works, s"${backend.name} does not work on this host")
     check(probes(Mode.local.meet(Mode.closed), sandboxed = true))
@@ -236,8 +250,15 @@ abstract class EscapeProbes(backend: Backend, law: String, proxies: Boolean) ext
         Vector("/bin/sh", "-c", s"git init -q -b main && git $id commit -q --allow-empty -m one"),
         scope
       ): Unit
-      val profile =
-        Profiles.forShell(Mode.local, scope, place.layout, listed, backend.closesNames, backend.socketsInTemp)
+      val profile = Profiles.forShell(
+        Mode.local,
+        scope,
+        place.layout,
+        listed,
+        backend.closesNames,
+        backend.socketsInTemp,
+        backend.givesNetwork
+      )
       def done(command: String): Boolean =
         val argv = backend.wrap(profile, scope, Vector("/bin/sh", "-c", s"$command && echo DONE"), None)
         Support.run(argv, scope).contains("DONE")
@@ -259,8 +280,15 @@ abstract class EscapeProbes(backend: Backend, law: String, proxies: Boolean) ext
     assume(works, s"${backend.name} does not work on this host")
     val place = Place()
     try Vector(Mode.local, Mode.full, Mode.local.meet(Mode.closed)).foreach { mode =>
-        val profile =
-          Profiles.forShell(mode, place.scope, place.layout, listed, backend.closesNames, backend.socketsInTemp)
+        val profile = Profiles.forShell(
+          mode,
+          place.scope,
+          place.layout,
+          listed,
+          backend.closesNames,
+          backend.socketsInTemp,
+          backend.givesNetwork
+        )
         val argv = backend.wrap(profile, place.scope, Vector("/bin/sh", "-c", "echo ran"), Some(1))
         assertEquals(Support.run(argv, place.scope), "ran\n", s"mode $mode")
       }

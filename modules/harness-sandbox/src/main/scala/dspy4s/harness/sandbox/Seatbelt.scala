@@ -22,6 +22,9 @@ object Seatbelt extends Backend:
     */
   override def socketsInTemp: Boolean = true
 
+  /** Seatbelt gives the network of a profile: the port of the proxy, or the direct network (`Net.Internet`). */
+  override def givesNetwork: Boolean = true
+
   def works(): Boolean = Host.os.contains("mac") && Host.isExecutable(program) && Host.probe(this)
 
   def wrap(profile: Profile, cwd: Path, argv: Vector[String], proxyPort: Option[Int]): Vector[String] =
@@ -35,6 +38,12 @@ object Seatbelt extends Backend:
     * to one. A probe on macOS (2026-12-01) showed that a socket of the host and a TCP bind stay closed. A bind makes a
     * file, so the denials of the files also stop a bind in a control path or a hidden path. A connection reads and
     * writes no file, so a hidden path or a secret name in a root of the sockets gets its own denial of a connection.
+    *
+    * `Net.Internet` (choice 23) gets three rules: a connection to each host and port, the UNIX socket of mDNSResponder
+    * for DNS, and then a denial of `localhost`. A probe on macOS (2026-12-10) showed that this denial also covers the
+    * address of this computer on the local network, so a server that listens on `0.0.0.0` stays closed. The probe also
+    * showed that curl, git over HTTPS and the HTTP client of the JDK work with these rules, and that the lookup of
+    * `com.apple.dnssd.service` does not give DNS.
     */
   def policy(profile: Profile, proxyPort: Option[Int]): String =
     if !profile.canRun then "(version 1)\n(deny default)\n"
@@ -43,6 +52,11 @@ object Seatbelt extends Backend:
         case Net.Closed   => Vector.empty
         case Net.Proxy(_) =>
           proxyPort.toVector.map(port => s"""(allow network-outbound (remote ip "localhost:$port"))""")
+        case Net.Internet => Vector(
+            """(allow network-outbound (remote ip "*:*"))""",
+            s"""(allow network-outbound (remote unix-socket (path-literal "$DnsSocket")))""",
+            """(deny network-outbound (remote ip "localhost:*"))"""
+          )
       val sockets = profile.sockets.flatMap { root =>
         Vector(
           s"(allow network-bind network-inbound (local unix-socket ${subpath(root)}))",
@@ -66,6 +80,9 @@ object Seatbelt extends Backend:
         profile.hiddenNames.toVector.sorted.map(name => s"(deny file-read* file-write* ${nameRule(name)})") ++
         closedSockets ++
         network).mkString("", "\n", "\n")
+
+  /** The UNIX socket of mDNSResponder, which answers the DNS lookups of a program on macOS. */
+  val DnsSocket: String = "/private/var/run/mDNSResponder"
 
   /** The start of each profile: what common programs need. `sh`, `git`, `python3` and `java` run with these rules. */
   private val base = Vector(

@@ -488,6 +488,69 @@ class WorkLaws extends munit.FunSuite:
     )
   }
 
+  // ── The Open mode (CODE_HARNESS_DESIGN.md 5.4, choice 23) ──
+
+  test("Work: openMode is childrenMode with Network^, and a child of the Open mode gets no network") {
+    assertEquals(WorkMode.Open.capabilities, WorkRuntime.childrenMode.copy(network = Access.Full))
+    assertEquals(modeName(WorkMode.Open.capabilities), "open mode")
+    assertEquals(
+      WorkRuntime.openMode.meet(WorkRuntime.childCeiling),
+      WorkRuntime.childrenMode.meet(WorkRuntime.childCeiling)
+    )
+    assertEquals(WorkMode.values.map(_.key).toVector, Vector("work", "read-only", "children", "open"))
+    // Only the Open mode reads the host list of the CLI: each other mode has no Network^.
+    WorkMode.values.filterNot(_ == WorkMode.Open).foreach(m => assertEquals(m.capabilities.network, Access.None))
+  }
+
+  test(
+    "Work: in the Open mode, a cell gets httpGet, httpGet refuses this computer, and its outcome has the external mark"
+  ) {
+    val model = sessionModel(
+      policy(
+        "fetch",
+        Some(
+          """try println(httpGet("http://127.0.0.1:1/")) catch case e: Exception => println("FAKE-ERROR " + e.getMessage)"""
+        )
+      ),
+      policy("FAKE-DONE", None)
+    )
+    val place = Place()
+    try withRoot { root =>
+        val env     = WorkEnv(place.home, HostList.internet, Backends.detect(), Secrets.none, root)
+        val runtime = Models.withModel(model)(WorkRuntime.forWork(env, limits))
+        val base    = WorkRuntime.config(place.root, "fake-model", limits, preset = WorkMode.Open)
+        withHost(root, runtime) { host =>
+          val handle = opened(host, id(1), Some(base))
+          assertEquals(handle.send(message("m1")), Right(()))
+          assert(eventually(60)(outcomes(handle).size == 1), entries(handle).toString)
+          assertEquals(outcomes(handle), Vector(TurnOutcome.Replied("FAKE-DONE")))
+          assert(
+            outputs(
+              handle
+            ).exists(_.contains("FAKE-ERROR httpGet: the network of this session does not allow 127.0.0.1")),
+            outputs(handle).toString
+          )
+          val text = promptOf(model, 0)
+          assert(defines(text, "httpGet"), text.take(3_000))
+          // A backend that gives no network, as bubblewrap, keeps the words of a closed network (choice 23).
+          if Backends.detect().forall(_.givesNetwork) then
+            assert(text.contains("A command reaches each host of the internet at each port"), text.take(6_000))
+          else assert(text.contains("A command has no network."), text.take(6_000))
+          val logged = handle.read(-1)
+          val call   = logged.collectFirst { case Logged(_, _, Entry.EffectStarted(effect, "httpGet", _)) => effect }
+            .getOrElse(fail(s"no httpGet call: ${entries(handle)}"))
+          val marks = logged.collect { case Logged(_, meta, Entry.EffectDone(`call`, _)) => meta.taint }
+          assertEquals(marks, Vector(Taint.External))
+          assert(logged.forall {
+            case Logged(_, meta, Entry.EffectDone(other, _)) if other != call => meta.taint == Taint.Trusted
+            case Logged(_, meta, _: Entry.EffectStarted)                      => meta.taint == Taint.Trusted
+            case _                                                            => true
+          })
+        }
+      }
+    finally place.close()
+  }
+
   test(
     "Work: in the mode with children, a cell runs a read-only child with rlm; the child reads the scope, cannot write, and its journal goes to the children folder"
   ) {

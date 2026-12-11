@@ -87,7 +87,9 @@ Some git commands still fail:
   --8<-- "modules/harness-repl/src/test/resources/doc-cells/sandbox.scala:repo-in-temp"
   ```
 
-- `git fetch`, `git pull` and `git push` with a remote on the network fail, because a command has no network.
+- `git fetch`, `git pull` and `git push` with a remote on the network fail, because a command has no network. In the
+  Open mode on macOS, a git command reaches a remote over HTTPS, for example `git ls-remote`. `git push` asks for an
+  approval ([Approvals](#approvals)), and a push over SSH fails, because `~/.ssh` is a secret path.
 - git reads `~/.gitconfig`, but a command cannot change it. Set `user.name` and `user.email` there before the session.
 - A commit fails when your git settings turn on `commit.gpgsign`, because `~/.gnupg` is a secret path.
 - When the folder of the session is a subfolder of a repository, `.git` is outside the folder, and each git command
@@ -138,6 +140,29 @@ A command has no network in the work mode. A cell has no `Network^` either, so t
 A program of the library can give a mode with `Network^` and a host list (`HostList`). On macOS, a command in such a
 mode reaches only a proxy on `127.0.0.1`. The proxy answers 403 for a host that is not on the list. On Linux, a
 command has no network in each mode.
+
+### The Open mode
+
+The Open mode is the work mode with children, and with `Network^`. Use it for work that needs the internet, for
+example to read the documentation of a library. To turn it on, open the settings of the inspector at `/config`. Set
+`Work mode` to `Open mode: work mode with the internet and rlm`, and save. The next start
+of the client gives this mode to each new session. A session that exists keeps its mode.
+
+The sandbox stays on in the Open mode, and only the network changes:
+
+- On macOS, a command reaches each host of the internet at each port, with no proxy. It resolves names through the
+  DNS service of macOS. `curl`, `git` over HTTPS and the HTTP client of the JDK work.
+- A command reaches no port of this computer: `127.0.0.1`, `localhost` and the address of this computer on the local
+  network stay closed. This keeps the inspector and other local services of the person closed. A test run that forks
+  a JVM and connects to it over TCP fails, as in the work mode.
+- A cell can call `httpGet`. The call runs in the harness, outside the sandbox, so it applies the same rules itself.
+  It refuses a name or an address of this computer before it sends a request, and it checks each redirect again. It
+  follows at most 5 redirects, and keeps at most 200,000 characters of a body. A status that is not 2xx fails the call.
+- The journal marks the outcome of each `httpGet` call as external content (`taint: External`). The output of a
+  command has no mark, also when the command reads a web page.
+- The home folder stays read-only, so a tool cache in the home folder stays read-only too. A tool that downloads a new
+  file to its cache needs a cache in TMPDIR, for example `COURSIER_CACHE=$TMPDIR/coursier`.
+- On Linux, bubblewrap gives a command no network, also in the Open mode. A cell can still call `httpGet`.
 
 ## What the model reads about the limits
 

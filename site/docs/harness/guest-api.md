@@ -183,21 +183,22 @@ A mode gives each capability one of three levels: `None`, `Read` or `Full`. `Ful
 type, but only for `Files`, `Store` and `Sessions`. For `Shell`, `Network`, `Llm` and `Children`, `Read` gives
 nothing.
 
-| Capability | Work session | Work session with children | Child of a work session | Controller | `Mode.full` | `Mode.readOnly` |
-|---|---|---|---|---|---|---|
-| `Files` | `Full` | `Full` | `Read` | `Read` | `Full` | `Read` |
-| `Shell` | `Full` | `Full` | `None` | `None` | `Full` | `None` |
-| `Network` | `None` | `None` | `None` | `None` | `Full` | `None` |
-| `Llm` | `Full` | `Full` | `Full` | `Full` | `Full` | `Full` |
-| `Store` | `Full` | `Full` | `Full` | `Full` | `Full` | `Full` |
-| `Sessions` | `None` | `None` | `None` | `Full` | `Full` | `Read` |
-| `Children` | `None` | `Full` | `None` | `None` | `Full` | `None` |
+| Capability | Work session | Work session with children | Open mode | Child of a work session | Controller | `Mode.full` | `Mode.readOnly` |
+|---|---|---|---|---|---|---|---|
+| `Files` | `Full` | `Full` | `Full` | `Read` | `Read` | `Full` | `Read` |
+| `Shell` | `Full` | `Full` | `Full` | `None` | `None` | `Full` | `None` |
+| `Network` | `None` | `None` | `Full` | `None` | `None` | `Full` | `None` |
+| `Llm` | `Full` | `Full` | `Full` | `Full` | `Full` | `Full` | `Full` |
+| `Store` | `Full` | `Full` | `Full` | `Full` | `Full` | `Full` | `Full` |
+| `Sessions` | `None` | `None` | `None` | `None` | `Full` | `Full` | `Read` |
+| `Children` | `None` | `Full` | `Full` | `None` | `None` | `Full` | `None` |
 
-The terminal client starts its sessions with the modes of the first four columns. A child at the depth limit has no
-`Children`, and the default limit is 1, so the column of a child shows `None`. Thus no session of the terminal client
-can call `httpGet`, and only a work session in the mode with children can call `rlm` or `rlmBatched` (see
-[Children](#children)). In a work session, `httpGet`
-gives this error:
+The terminal client starts its sessions with the modes of the first five columns. A child at the depth limit has no
+`Children`, and the default limit is 1, so the column of a child shows `None`. Thus only a session in the Open mode
+can call `httpGet`. Only a session in the mode with children or in the Open mode can call `rlm` or `rlmBatched` (see
+[Children](#children)). A child of a session in the Open mode has no network. In the Open mode, `httpGet` refuses each
+name and address of this computer, for example `localhost`. It refuses before it sends a request
+([The Open mode](sandbox.md#the-open-mode)). In a work session, `httpGet` gives this error:
 
 ```text
 No given instance of type dspy4s.harness.guest.Network^ was found for parameter n of method httpGet in object api

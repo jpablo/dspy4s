@@ -697,6 +697,7 @@ the REPL uses it for the preamble. `SessionConfig` (8.1) holds two modes, so the
 | Local | `files: Files^`, `shell: Shell^`, `llm: Llm^`, `peers: Sessions^`, `children: Children^`, `state: Store^` |
 | Read-only | `files: Files`, `llm: Llm^`, `peers: Sessions`, `state: Store^` |
 | Controller | `files: Files`, `llm: Llm^`, `peers: Sessions^`, `children: Children^`, `state: Store^` |
+| Open, a work session (5.4, choice 23) | `files: Files^`, `shell: Shell^`, `net: Network^`, `llm: Llm^`, `children: Children^`, `state: Store^` |
 | A child, a rollout | The givens of its base mode, with the bare `peers: Sessions` and with `children: Children^` |
 
 Each mode has `Store^`, because the store changes only the state of the session. A change of mode needs a new REPL,
@@ -721,6 +722,7 @@ The value behind each given is a handler. Handler transformers form a monoid und
 | `Files.local(root)`, `Files.overlay(base)`, `Files.memory(snapshot)` | Real files, copy on write for one rollout, or files in memory for tests |
 | `Shell.sandboxed(root, profile)`, `Shell.denied` | Commands in an OS sandbox, or no commands. If no sandbox works, `exec` fails. |
 | `Store.snapshot(state)` | A snapshot for one cell and a write buffer. `CellResult.writes` holds the buffer. |
+| `HttpNetwork(net)` | `httpGet` from the harness process, with the network of the session (5.4, choice 23) |
 | `recorded(h)` | Commits `EffectStarted` before each call and `EffectDone` after it |
 | `replayed(journal)` | Answers each call from a journal |
 | `guarded(h, guard)` | Calls `guardCheck` before each call (5.5). A deny rule wins. |
@@ -743,7 +745,7 @@ wrote. So each command runs in an OS sandbox, with a profile from the capabiliti
 |---|---|
 | No `Shell` | No child process |
 | `Shell^` and `Files^` | Writes only under the scope and a private temporary directory, apart from the control paths. No network. |
-| `Shell^`, `Files^` and `Network^` | The same, plus the network through a proxy that applies the host list |
+| `Shell^`, `Files^` and `Network^` | The same, plus the network through a proxy that applies the host list. With the pattern `*`, each host apart from this computer, with no proxy (choice 23). |
 | Each mode | Secrets and classified paths are not readable. Other paths outside the scope are read-only. The control paths in the scope are read-only. |
 
 Law: `profile` is monotone in the mode, and the authority of a child process is at most the authority of the
@@ -889,12 +891,15 @@ tells where a child can make and reach a UNIX socket.
   command cannot reach it either, and on Linux a command cannot reach such a file that was there at the start of the
   activation (the walk of Linux, below). A proposal: the design names only `~/.ssh`, `~/.aws` and `.env`.
 - The host list is a set of patterns: `name`, `name:port` or `name:*`. A name `*.d` matches each subdomain of `d`. A
-  pattern with no port allows only the ports 80 and 443. A proposal: the design gives the host list no type.
+  pattern with no port allows only the ports 80 and 443. A proposal: the design gives the host list no type. The
+  pattern `*` is not for the proxy: it gives the direct network of the Open mode (choice 23, below).
 - Seatbelt denies by default, as in Codex. A child can start programs, read files, and look only at the processes of
   its own sandbox. It cannot reach launchd and the other services of the system, so it cannot start a process outside
   the sandbox. `sh`, `git`, `python3` and `java` run with these rules.
 - bubblewrap keeps the network closed in each mode, also with `Network^`, because the proxy needs a bridge into the
-  network namespace, as in Codex. Less network is less authority, so the law holds.
+  network namespace, as in Codex. Less network is less authority, so the law holds. Since choice 23,
+  `Backend.givesNetwork` is false for bubblewrap. So the profile of a Linux shell has `Net.Closed`, and the words of
+  the task say that a command has no network. Before, the words named the hosts of the list.
 - A read-only mount does not stop a connection to a UNIX socket of the host, and a network namespace covers only the
   abstract sockets. Through the D-Bus bus of the user, a command can start a process outside the sandbox, and
   docker.sock gives root. So bubblewrap loads a seccomp filter: `socket` for `AF_UNIX` gets `EPERM`, and so do
@@ -999,6 +1004,50 @@ A rule for the loopback address would let a command reach each TCP service of th
 port 7411, which serves the journals of each session, and the proxy of another session. A check through
 `SandboxedShell` and `Layout.forSession` (2026-12-01) ran sbt in a session with the two options: sbt compiled a small
 project and ran a test with no fork, and a forked test failed as above.
+
+**The Open mode (choice 23, 2026-12-10).** The person wants to use the harness for real work. Real work needs a
+session that changes files and reaches the internet. Before this choice, no mode of a work session had `Network^`. The
+CLI gave the proxy an empty host list, so the proxy refused each host. The work runtime had no handler for `httpGet`,
+and `recorded` refused a handler of the network. The person chose a mode with the sandbox on, and not a mode with no
+sandbox.
+
+- `WorkMode.Open` (the key `open`) gives `WorkRuntime.openMode`: the mode of `WorkMode.Children`, with `Network^`.
+  The children keep the ceiling of 8.2, so a child has no network.
+- The host list of the CLI is `HostList.internet`, the pattern `*`. A list with `*` gives a mode with `Network^` the
+  direct network (`Net.Internet`): a command reaches each host at each port, with no proxy. A mode with no `Network^`
+  gets no network, so the list changes nothing for the other modes. The proxy runs outside the sandbox, so
+  `HostList.allows` gives false for `*`, and a list with `*` never goes to the proxy.
+- The loopback address stays closed, also in the Open mode, by the choice of 2026-12-01. Seatbelt allows
+  `network-outbound` to `remote ip "*:*"`, and then it denies `remote ip "localhost:*"`. A probe on macOS
+  (2026-12-10) showed that this denial also covers each address of this computer, for example its address on the
+  local network. So a server of the person that listens on `0.0.0.0` stays closed too.
+- The person confirmed this choice on 2026-12-10. The cost: an sbt test that forks a JVM fails, and so do Gradle and
+  a test that connects to its own local server. The risk of an open loopback was larger. On that day this computer
+  had 63 local TCP listeners, for example the inspector (7411), Chrome (9222, the usual port of remote debugging)
+  and IntelliJ (64342, the usual port of its MCP server, which runs terminal commands). An approval for each command
+  was the other choice, and it stays open for later. Its limit: an approval of `sbt test` also approves the code of
+  the build, and the model can change that code. For sbt, `sbt 'set Test / fork := false' test` runs the tests in one
+  JVM, with no TCP connection.
+- A direct connection needs DNS. Seatbelt allows `network-outbound` to the UNIX socket
+  `/private/var/run/mDNSResponder`. The probe showed that the lookup of `com.apple.dnssd.service` does not give DNS.
+  With these rules, curl, git over HTTPS and the HTTP client of the JDK reach a host by its name.
+- A program does not need the proxy variables, so a JVM reaches the network with no options. A tool still cannot
+  write its cache in the home folder (choice 21), because the build of the person runs the jars of that cache. So a
+  new download of a tool needs a cache in TMPDIR, for example `COURSIER_CACHE=$TMPDIR/coursier`. That cache is gone
+  at the end of the session. A shared cache folder for the sessions comes later.
+- `httpGet` runs in the harness process, outside the sandbox, so its handler (`HttpNetwork`) applies the network of
+  the session itself. For a list, it allows only the hosts of the list. For `Net.Internet`, it resolves the name, and
+  it refuses an address of this computer. Such an address is a loopback address, the wildcard address, or an address
+  of an interface of this computer. It checks each redirect in the same way, and it follows at most 5 of them. It reads at most 200,000
+  characters of a body, and a last line tells about a cut. A status that is not 2xx fails the call.
+- A gap stays: the HTTP client of the JDK resolves the name again before it connects. The JDK keeps a resolved name
+  for 30 seconds, so the two lookups give the same addresses in practice. The inspector also refuses a request whose
+  `Host` header names another host.
+- `recorded` writes `httpGet` as each other call: `EffectStarted` with the URL, and `EffectDone` with the body. The
+  `EffectDone` of `httpGet` has `Taint.External` (5.6). The kernel function `taintOf` gives the mark, and each writer
+  of a journal uses it.
+- In a mode with `Network^`, `exec` and `spawn` of `git push` ask the person (5.5). A push over SSH still fails,
+  because `~/.ssh` is a secret path.
 
 ### 5.5 Approvals: a cell never waits for a person
 
@@ -1137,7 +1186,8 @@ wait in the handler can come later with no kernel change, because `Granted` can 
   value that a command cuts across two lines or encodes.
 
 - `Meta.taint` marks each entry from external content. The model does not see this mark. The reviewer and the graph
-  read it.
+  read it. Since choice 23, the `EffectDone` of `httpGet` has the mark (`taintOf`). The output of a command has no
+  mark, also when the command reads a web page.
 
 **`Classified` comes later.** atc and tacit have a type `Classified[A]`: code can send its value to an allowed place,
 but it cannot print or read the value. The first version has no such type, because no call gives a classified value. A
@@ -3146,7 +3196,8 @@ These choices were made with the user on 2026-11-10:
   with phase 9, and the network of a work session comes with a recorded handler of `Network^`. So the CLI has no
   flag for the mode, and a work session has no `rlm`. `rlm` stays in program calls, with the link of
   `Source.Parent`. Changed on 2026-12-07: the opt-in mode `WorkMode.Children` gives a work session `rlm` with
-  read-only children (8.2, the children of a work session).
+  read-only children (8.2, the children of a work session). Changed on 2026-12-10: the opt-in mode `WorkMode.Open`
+  also gives `Network^` and a recorded handler of `httpGet` (5.4, choice 23).
 - An `exec` runs under the same wrapper as a job (`ProcessWrapper`), so a crash of the host stops it on each system.
   The time limit of an `exec` is a loop in the JVM, so after a crash nothing else stops it.
 - Each chat turn gets a new budget of `HarnessLimits.modelCalls` model calls. `HarnessEffects` and `LeafLlm` take a

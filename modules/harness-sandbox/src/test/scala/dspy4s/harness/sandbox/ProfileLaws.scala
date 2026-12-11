@@ -611,6 +611,82 @@ class ProfileLaws extends ScalaCheckSuite:
     }
   }
 
+  // ── The Open mode (5.4, choice 23) ──
+
+  property(
+    "Open mode: a mode with Network^ gets the direct network with the list *, and a mode with no Network^ none"
+  ) {
+    forAll(modes) { mode =>
+      val net = Profiles.network(mode, HostList.internet)
+      if mode.network == Access.Full then assertEquals(net, Net.Internet) else assertEquals(net, Net.Closed)
+      assertEquals(Profiles.network(mode, hosts), if mode.network == Access.Full then Net.Proxy(hosts) else Net.Closed)
+      val p = Profiles.forMode(mode, scope, layout, HostList.internet)
+      assertEquals(p.net, if p.canRun then net else Net.Closed)
+    }
+  }
+
+  test("Open mode: the pattern * lets no host through the proxy, also with other patterns in the list") {
+    val withOthers = HostList(Set("*", "example.com"))
+    assert(HostList.internet.givesInternet && withOthers.givesInternet && !hosts.givesInternet)
+    Vector("example.com", "a.example.org", "localhost", "127.0.0.1", "*").foreach { host =>
+      assert(!HostList.internet.allows(host) && !HostList.internet.allows(host, 22), host)
+    }
+    // The other patterns of the list still work for the proxy, but a mode with Network^ gets the direct network.
+    assert(withOthers.allows("example.com"))
+    assertEquals(Profiles.network(Mode.full, withOthers), Net.Internet)
+  }
+
+  test("Open mode: the direct network allows each host and port apart from the names and addresses of this computer") {
+    val closed = Vector(
+      "localhost",
+      "LOCALHOST",
+      "localhost.",
+      "app.localhost",
+      "127.0.0.1",
+      "127.9.8.7",
+      "0.0.0.0",
+      "::1",
+      "[::1]",
+      "::",
+      "0:0:0:0:0:0:0:1",
+      "::ffff:127.0.0.1"
+    )
+    val open = Vector("example.com", "10.0.0.1", "192.168.1.20", "8.8.8.8", "2001:db8::1", "[2001:db8::1]", "::2")
+    closed.foreach(host => assert(!Net.Internet.allows(host, 443) && Net.isThisComputer(host), host))
+    open.foreach(host => assert(Net.Internet.allows(host, 443) && Net.Internet.allows(host, 22), host))
+    assert(!Net.Internet.allows("", 443) && !Net.Internet.allows("example.com", 0))
+    // A text that is not an address literal counts as a name, with no DNS: the sandbox closes it at the connection.
+    Vector("127.1", "localhost.example.com", "zz::1", "999.1.1.1").foreach(host =>
+      assert(!Net.isThisComputer(host), host)
+    )
+  }
+
+  property(
+    "Open mode: the direct network allows at least what the proxy of any list allows, apart from this computer"
+  ) {
+    forAll(patterns, hostNames) { (list, host) =>
+      if Net.Proxy(HostList(list)).allows(host) && !Net.isThisComputer(host) then
+        assert(Net.Internet.allows(host), host)
+    }
+  }
+
+  test("Open mode: a shell of a backend that gives no network has no network, also in the Open mode") {
+    Vector(HostList.internet, hosts).foreach { list =>
+      val closed = Profiles.forShell(Mode.full, scope, layout, list, closesNames = true, givesNetwork = false)
+      val open   = Profiles.forShell(Mode.full, scope, layout, list, closesNames = true, givesNetwork = true)
+      assertEquals(closed.net, Net.Closed)
+      assertEquals(open.net, Profiles.network(Mode.full, list))
+      assert(Profiles.words(closed, scope, layout).contains("A command has no network."))
+    }
+  }
+
+  test("Open mode: the words tell that a command reaches the internet, and that this computer stays closed") {
+    val words = Profiles.words(Profiles.forMode(Mode.full, scope, layout, HostList.internet, true), scope, layout)
+    assert(words.contains("each host of the internet at each port, with no proxy"), words)
+    assert(Vector("127.0.0.1", "localhost", "local network").forall(words.contains), words)
+    assert(!words.contains("no network") && !words.contains("only these hosts"), words)
+  }
+
   // ── The secret names (5.4) ──
 
   test("Secret names: a profile of a backend that closes names closes each path with a part that is a secret name") {

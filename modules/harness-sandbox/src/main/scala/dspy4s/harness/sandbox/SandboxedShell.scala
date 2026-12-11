@@ -54,7 +54,15 @@ final class SandboxedShell(
     * takes the profile of the mode, with no walk.
     */
   val profile: Profile = backend.fold(Profiles.forMode(config.mode, root, layout, hosts))(sandbox =>
-    Profiles.forShell(config.mode, root, layout, hosts, sandbox.closesNames, sandbox.socketsInTemp)
+    Profiles.forShell(
+      config.mode,
+      root,
+      layout,
+      hosts,
+      sandbox.closesNames,
+      sandbox.socketsInTemp,
+      sandbox.givesNetwork
+    )
   )
 
   private var proxy: Option[HostProxy] = None
@@ -83,9 +91,10 @@ final class SandboxedShell(
         if JFiles.exists(root) then s"The path $root of the session is not a folder"
         else s"The folder $root of the session does not exist"
       throw SandboxError(s"$fault, so the command did not run.")
+    // The direct network needs no proxy, so a command of the Open mode gets no proxy variables (choice 23).
     val port = profile.net match
-      case Net.Proxy(_) => Some(proxyPort())
-      case Net.Closed   => None
+      case Net.Proxy(_)              => Some(proxyPort())
+      case Net.Closed | Net.Internet => None
     val sandboxed = sandbox.wrap(profile, root, Vector("/bin/sh", "-c", command), port)
     val wrapped   = ProcessWrapper.command(ProcessWrapper.quoted(sandboxed), (SandboxedShell.GraceMillis / 1000).toInt)
     val builder   = ProcessBuilder(wrapped*).directory(root.toFile).redirectErrorStream(true)

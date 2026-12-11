@@ -210,7 +210,7 @@ private def folds(
 ): Either[Rejection, SessionState] =
   entries.foldLeft[Either[Rejection, SessionState]](Right(s)) { (folded, entry) =>
     folded.flatMap { now =>
-      val meta = Meta(0L, sourceOf(command, sender, entry), Taint.Trusted, required = true)
+      val meta = Meta(0L, sourceOf(command, sender, entry), taintOf(s, entries, entry), required = true)
       evolve(now, Logged(now.nextSeq, meta, entry)).left.map(_ => Rejection.OutOfOrder(entry))
     }
   }
@@ -249,3 +249,18 @@ def sourceOf(command: Command, sender: Source, entry: Entry): Source =
     case (_, Entry.Input(_, _, _, from))                       => from
     case (Command.Begin(_, _, _, _, _), Entry.Activated(_, _)) => Source.Harness
     case _                                                     => sender
+
+/** The operations whose value comes from outside the session (5.6): a web page of `httpGet` (choice 23). */
+val externalOps: Set[String] = Set("httpGet")
+
+/** The mark of `entry`, one of the entries `added` of one commit on the state `s` (5.6): `External` for the
+  * `EffectDone` of a call of `externalOps`, and else `Trusted`. The call is open in `s`, or its `EffectStarted` is
+  * earlier in `added`. Each writer of a journal uses this function, so the same entry gets the same mark.
+  */
+def taintOf(s: SessionState, added: Vector[Entry], entry: Entry): Taint =
+  entry match
+    case Entry.EffectDone(id, _) =>
+      val op = added.collectFirst { case Entry.EffectStarted(`id`, started, _) => started }
+        .orElse(s.open.get(id).map(_.op))
+      if op.exists(externalOps) then Taint.External else Taint.Trusted
+    case _ => Taint.Trusted

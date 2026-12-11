@@ -97,8 +97,10 @@ object Manual:
     "is a command that continues after its cell. The store keeps values that survive a restart of the host, and " +
     "the values of the REPL do not survive it. The root, ~/.dspy4s/harness by default, holds the journals " +
     "(sessions/<id>.db) and the HTTP exchanges with the model (sessions/<id>.http.jsonl).\n" +
-    "The limits. A command of a work session has no network, also not on 127.0.0.1, so a test run that forks a " +
-    "JVM, as sbt does, fails in a session. A command writes only in the folder of the session and in TMPDIR. On " +
+    "The limits. A command of a work session has no network, apart from the open mode, which reaches the internet. " +
+    "No command reaches 127.0.0.1, so a test run that forks a JVM, as sbt does, fails in a session. The rules of " +
+    "the shell in the task give the network of this session. A command writes only in the folder of the session " +
+    "and in TMPDIR. On " +
     "Linux, a command can make no UNIX socket. The part \"index/Not built yet\" lists the parts of the design that " +
     "the code does not have yet.\n" +
     "The setup. The client reads the model, the endpoint and the key when it starts, from ~/.dspy4s/harness/.env " +

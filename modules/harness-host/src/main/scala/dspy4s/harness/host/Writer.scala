@@ -2,8 +2,8 @@ package dspy4s.harness.host
 
 import dspy4s.harness.{Journal, Secrets}
 import dspy4s.harness.host.Interrupts.{uninterruptibly, uninterruptiblyWithin}
-import dspy4s.harness.kernel.{Command, Logged, Meta, Position, Rejection, SessionState, Source, Taint, TurnOutcome}
-import dspy4s.harness.kernel.{decide, evolve, needsFlush, sourceOf}
+import dspy4s.harness.kernel.{Command, Logged, Meta, Position, Rejection, SessionState, Source, TurnOutcome}
+import dspy4s.harness.kernel.{decide, evolve, needsFlush, sourceOf, taintOf}
 import dspy4s.harness.kernel.Moves.closeTurn
 
 import java.time.Duration
@@ -162,7 +162,7 @@ final class Writer(
         if added.isEmpty then Right(current)
         else
           val rows = added.zipWithIndex.map { (entry, i) =>
-            val meta = Meta(clock(), sourceOf(command, sender, entry), Taint.Trusted, required = true)
+            val meta = Meta(clock(), sourceOf(command, sender, entry), taintOf(current, added, entry), required = true)
             Logged(next + i, meta, secrets.mask(entry))
           }
           // The fold of the masked rows comes before the write, so a row that does not fold is never on disk.

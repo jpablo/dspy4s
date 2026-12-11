@@ -154,3 +154,86 @@ class SeatbeltLaws extends EscapeProbes(Seatbelt, "Seatbelt:", proxies = true):
     val policy  = Seatbelt.policy(profile, None)
     assert(policy.contains("""(subpath "/w/a\"b\\c\nd\re")"""), policy)
   }
+
+  // ── The Open mode (5.4, choice 23) ──
+
+  test("Seatbelt: the policy of the Open mode allows each host and DNS, and denies this computer after the allows") {
+    assert(Seatbelt.givesNetwork)
+    val layout  = Layout(Path.of("/w/tmp"), Path.of("/w/journals"), Vector.empty, Layout.secretNames)
+    val open    = Profiles.forMode(Mode.full, Path.of("/w/scope"), layout, HostList.internet, true, true)
+    val policy  = Seatbelt.policy(open, Some(1234))
+    val all     = """(allow network-outbound (remote ip "*:*"))"""
+    val dns     = """(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))"""
+    val closing = """(deny network-outbound (remote ip "localhost:*"))"""
+    Vector(all, dns, closing).foreach(rule => assert(policy.contains(rule), s"$rule\n$policy"))
+    assert(policy.indexOf(closing) > policy.indexOf(all), policy)
+    assert(policy.indexOf(closing) > policy.indexOf("(allow file-write*"), policy)
+    // The direct network has no proxy, so the port of a proxy gets no rule.
+    assert(!policy.contains("localhost:1234"), policy)
+    // A list with no * keeps the proxy, and no mode with no Network^ gets the rules of the direct network.
+    val listed = Seatbelt.policy(open.copy(net = Net.Proxy(HostList(Set("example.com")))), Some(1234))
+    assert(listed.contains("""(remote ip "localhost:1234")""") && !listed.contains("*:*"), listed)
+    val local = Seatbelt.policy(Profiles.forMode(Mode.local, Path.of("/w/scope"), layout, HostList.internet), None)
+    assert(!local.contains("*:*") && !local.contains("mDNSResponder"), local)
+  }
+
+  /** The output of `command` under the profile of the Open mode, in a new place, or with no sandbox. */
+  private def inOpenMode(command: String, sandboxed: Boolean = true): String =
+    val place = Place()
+    try
+      val profile = Profiles.forShell(
+        Mode.full,
+        place.scope,
+        place.layout,
+        HostList.internet,
+        Seatbelt.closesNames,
+        Seatbelt.socketsInTemp,
+        Seatbelt.givesNetwork
+      )
+      val argv = Vector("/bin/sh", "-c", command)
+      Support.run(if sandboxed then Seatbelt.wrap(profile, place.scope, argv, None) else argv, place.scope)
+    finally place.close()
+
+  test("Seatbelt: in the Open mode, a command reaches no port of this computer, also at its address on the network") {
+    // A probe on macOS (2026-12-10): the denial of `localhost` also covers each address of an interface of this
+    // computer, so a server of the person that listens on 0.0.0.0 stays closed. With no sandbox, the same command
+    // reaches the server, so the probe sees its effect.
+    assume(Seatbelt.works(), "Seatbelt does not work on this host")
+    val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(0), 0)
+    server.createContext(
+      "/",
+      exchange =>
+        val body = "FAKE-OPEN-SERVER".getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        exchange.sendResponseHeaders(200, body.length.toLong)
+        exchange.getResponseBody.write(body)
+        exchange.close()
+    )
+    server.start()
+    try
+      val port      = server.getAddress.getPort
+      val addresses =
+        scala.jdk.CollectionConverters.EnumerationHasAsScala(java.net.NetworkInterface.getNetworkInterfaces)
+          .asScala.toVector.filter(_.isUp).flatMap(i =>
+            scala.jdk.CollectionConverters.EnumerationHasAsScala(i.getInetAddresses).asScala.toVector
+          ).collect { case a: java.net.Inet4Address if !a.isLoopbackAddress => a.getHostAddress }
+      def curl(host: String): String = s"curl -s -m 5 --noproxy '*' http://$host:$port/ 2>&1"
+      // An address that the host itself cannot reach, for example on a down VPN, gives no control, so it is skipped.
+      val targets = (Vector("127.0.0.1", "localhost") ++ addresses)
+        .filter(host => inOpenMode(curl(host), sandboxed = false).contains("FAKE-OPEN-SERVER"))
+      assert(targets.contains("127.0.0.1"), s"no control: $targets")
+      targets.foreach { host =>
+        val output = inOpenMode(curl(host))
+        assert(!output.contains("FAKE-OPEN-SERVER"), s"$host: $output")
+      }
+    finally server.stop(0)
+  }
+
+  test("Seatbelt: in the Open mode, a command resolves a name and reaches a host of the internet") {
+    // It needs the internet, so it skips when the same command fails with no sandbox.
+    assume(Seatbelt.works(), "Seatbelt does not work on this host")
+    val curl    = "curl -sS -m 15 -o /dev/null -w 'STATUS %{http_code}' https://example.com/ 2>&1"
+    val control = inOpenMode(curl, sandboxed = false)
+    assume(control.matches("STATUS [1-5][0-9][0-9]"), s"no internet on this host: $control")
+    val output = inOpenMode(curl)
+    assert(output.matches("STATUS [1-5][0-9][0-9]"), output)
+  }

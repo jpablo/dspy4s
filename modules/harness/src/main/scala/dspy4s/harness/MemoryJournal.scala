@@ -1,6 +1,6 @@
 package dspy4s.harness
 
-import dspy4s.harness.kernel.{Command, Logged, Meta, Rejection, SessionState, Source, Taint, decide, evolve, sourceOf}
+import dspy4s.harness.kernel.{Command, Logged, Meta, Rejection, SessionState, Source, decide, evolve, sourceOf, taintOf}
 
 /** A journal in memory (CODE_HARNESS_DESIGN.md, 9): `Harness.forward` needs no writer and no thread other than the cell
   * thread. It is the writer of 5.6 for one call: each entry gets the next `seq`, the time of `clock`, its source from
@@ -29,7 +29,7 @@ final class MemoryJournal(clock: () => Long, secrets: Secrets, committed: Vector
     synchronized {
       decide(command, current, sender).flatMap { added =>
         val rows = added.zipWithIndex.map { (entry, i) =>
-          val meta = Meta(clock(), sourceOf(command, sender, entry), Taint.Trusted, required = true)
+          val meta = Meta(clock(), sourceOf(command, sender, entry), taintOf(current, added, entry), required = true)
           Logged(current.nextSeq + i, meta, secrets.mask(entry))
         }
         rows

@@ -23,8 +23,9 @@ session still opens, but each `exec` of a cell fails with this error:
 No OS sandbox works on this host, so exec did not run the command. macOS needs /usr/bin/sandbox-exec, and Linux needs bwrap.
 ```
 
-!!! note "No network for the commands"
-    A session of the terminal client has no network capability. Under bubblewrap, a command never has a network.
+!!! note "The network"
+    A session of the terminal client has no network capability, apart from a session in the Open mode
+    ([The Open mode](sandbox.md#the-open-mode)). Under bubblewrap, a command never has a network.
 
 ## The launcher
 

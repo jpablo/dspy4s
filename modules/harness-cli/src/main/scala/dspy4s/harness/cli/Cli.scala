@@ -192,7 +192,8 @@ object Cli:
         val forCells = AtomicReference[ClientCommands](ClientCommands.none)
         val work     = WorkEnv(
           home,
-          HostList.empty,
+          // Only a mode with `Network^`, the Open mode, reads the list: it gets the direct network (choice 23).
+          HostList.internet,
           Backends.detect(),
           secrets,
           cli.root,

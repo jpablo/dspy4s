@@ -58,6 +58,56 @@ class HandlerLaws extends FunSuite:
       case other => fail(s"the last entry is $other")
   }
 
+  test("Recorded: httpGet commits its URL and its body, and only its outcome has the mark of external content") {
+    // Choice 23 (5.4, 5.6): a web page comes from outside the session, so the reviewer and the inspector see the mark.
+    val j        = journal()
+    val cell     = inCell(j)
+    val recorder = Recorder(j)
+    recorder.startCell(cell)
+    val bound = recorded(
+      Bindings(
+        turn = JournalTurn(j, () => 5L, HarnessManual.pieceChars(HarnessLimits().maxObservation)),
+        network = Some(new dspy4s.harness.guest.Network:
+          def get(url: String): String = s"FAKE-PAGE of $url"),
+        llm = Some(new Llm:
+          def query(prompt        : String): String                 = "FAKE-ANSWER"
+          def queryBatched(prompts: Vector[String]): Vector[String] = prompts)
+      ),
+      recorder
+    )
+    val net = bound.network.getOrElse(fail("no network"))
+    assertEquals(net.get("https://example.com/a"), "FAKE-PAGE of https://example.com/a")
+    bound.llm.getOrElse(fail("no llm")).query("q"): Unit
+    val logged = j.log.filter(l => l.entry.isInstanceOf[Entry.EffectStarted] || l.entry.isInstanceOf[Entry.EffectDone])
+    val marks  = logged.map(l => (l.entry, l.meta.taint)).collect {
+      case (Entry.EffectStarted(_, op, args), taint) => (s"start $op ${args.print}", taint)
+      case (Entry.EffectDone(id, _), taint)          => (s"done ${id.n}", taint)
+    }
+    assertEquals(
+      marks,
+      Vector(
+        ("start httpGet {\"url\":\"https://example.com/a\"}", Taint.Trusted),
+        ("done 0", Taint.External),
+        ("start llmQuery {\"prompt\":\"q\"}", Taint.Trusted),
+        ("done 1", Taint.Trusted)
+      )
+    )
+    assert(!readOnlyOps.contains("httpGet"), "a request leaves the session, so its intent reaches the disk first")
+  }
+
+  test("Taint: taintOf marks the outcome of an external call that is open, or that starts in the same commit") {
+    val j    = journal()
+    val cell = inCell(j)
+    val id   = EffectId(cell, 0)
+    val done = Entry.EffectDone(id, EffectResult.Value(Json.String("page"), "page"))
+    assertEquals(taintOf(j.state, Vector(Entry.EffectStarted(id, "httpGet", Json.Null), done), done), Taint.External)
+    assertEquals(taintOf(j.state, Vector(Entry.EffectStarted(id, "exec", Json.Null), done), done), Taint.Trusted)
+    // With no start in the commit and no open call, the outcome has no known op, so it gets no mark.
+    assertEquals(taintOf(j.state, Vector(done), done), Taint.Trusted)
+    assertEquals(taintOf(j.state, Vector.empty, Entry.EffectStarted(id, "httpGet", Json.Null)), Taint.Trusted)
+    assertEquals(externalOps, Set("httpGet"))
+  }
+
   test("Recorded: the calls of a cell get the ids 0, 1 and 2") {
     val j        = journal()
     val cell     = inCell(j)

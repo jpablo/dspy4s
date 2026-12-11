@@ -8,7 +8,7 @@ import dspy4s.harness.kernel.{
 import dspy4s.harness.kernel.{GoalLoop, TurnLimit, grouped, limitLines, modeWords, sandboxLines}
 import dspy4s.harness.kernel.{unattendedLimit, unattendedUsed, waitsForPerson}
 import dspy4s.harness.inspect.Inspector
-import dspy4s.harness.sandbox.SandboxedShell
+import dspy4s.harness.sandbox.{HostList, SandboxedShell}
 
 import java.nio.file.Path
 
@@ -229,7 +229,13 @@ def configText(id: SessionId, current: SessionState, client: ClientFacts, facts:
     config.host.fold(lines(Vector("turns with no person" -> config.unattendedLimit.words)) :+ noFacts)(host =>
       lines(limitLines(host.limits))
     )
-  val network = "network" -> (if config.mode.network == Access.Full then "on, for the hosts of the list" else "off")
+  // The pattern `*` of the host list is the direct network of the Open mode (CODE_HARNESS_DESIGN.md 5.4, choice 23).
+  val internet = config.host.exists(_.sandbox.hosts.contains(HostList.InternetPattern))
+  val network  = "network" -> (
+    if config.mode.network != Access.Full then "off"
+    else if internet then "on, each host apart from this computer"
+    else "on, for the hosts of the list"
+  )
   val sandbox = config.host.fold(lines(Vector(network)))(host =>
     lines(network +: sandboxLines(host.sandbox, home))
   )

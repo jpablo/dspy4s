@@ -33,6 +33,12 @@ trait Backend:
     */
   def socketsInTemp: Boolean = false
 
+  /** True when the backend can give a command the network of its profile: the proxy of the host list, or the direct
+    * network of the Open mode (`Net.Internet`, choice 23). bubblewrap always makes a new network namespace, so a
+    * command there has no network, and the default is false.
+    */
+  def givesNetwork: Boolean = false
+
 /** The helpers that the backends share. */
 private[sandbox] object Host:
 

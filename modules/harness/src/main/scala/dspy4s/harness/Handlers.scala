@@ -1,6 +1,6 @@
 package dspy4s.harness
 
-import dspy4s.harness.guest.{Children, Data, Delivery, Files, Hit, JobId, JobStatus, Llm, Scope, SessionCard}
+import dspy4s.harness.guest.{Children, Data, Delivery, Files, Hit, JobId, JobStatus, Llm, Network, Scope, SessionCard}
 import dspy4s.harness.guest.{SessionRef, Sessions, Shell, StrategyName, Store, Turn}
 import dspy4s.harness.kernel.{EffectId, EffectResult, Entry, Logged, Owner, Running}
 import dspy4s.harness.kernel.Moves.*
@@ -318,7 +318,8 @@ object JournalTurn:
   * The handlers of the task mode have a record: files, shell, store, the turn, and since phase 5 the LM (`llmQuery`,
   * `llmQueryBatched`) and the children (`rlm`, `rlmBatched`). The value of each call goes into the journal through its
   * `Data`. A child has its own journal, so the journal of the parent has one effect for each `rlm`. Since phase 9 the
-  * calls of `Sessions` have a record too (`recordedSessions`). A binding of the network is an error until its phase.
+  * calls of `Sessions` have a record too (`recordedSessions`). Since choice 23 (5.4), `httpGet` has a record too: the
+  * URL in the arguments and the body as the value. The writer marks its `EffectDone` with `Taint.External` (`taintOf`).
   *
   * `check` gives the error of a change line of `command` that the client would refuse (`ClientCommands.check` of
   * harness-host), or `Right(())`. Such a line fails before the record, so the guard does not ask the person for it. The
@@ -330,10 +331,6 @@ def recorded(
     root    : Option[Path]                   = None,
     check   : String => Either[String, Unit] = _ => Right(())
 ): Bindings =
-  if bindings.network.isDefined then
-    throw IllegalArgumentException(
-      "recorded has a record only for files, shell, store, llm, children, sessions and turn"
-    )
   val base                               = root.map(Layout.real)
   def path(text : String): String        = base.fold(text)(_.resolve(text).normalize.toString)
   def args(pairs: (String, Json)*): Json = Json.Object(Chunk.from(pairs))
@@ -428,6 +425,10 @@ def recorded(
             "store",
             args("key" -> text(key), "value" -> summon[Data[A]].encode(value))
           )(inner.store(key, value))
+    },
+    network = bindings.network.map { inner =>
+      new Network:
+        def get(url: String): String = recorder.call("httpGet", args("url" -> text(url)))(inner.get(url))
     },
     llm = bindings.llm.map { inner =>
       new Llm:

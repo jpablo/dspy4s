@@ -6,7 +6,7 @@ import dspy4s.harness.*
 import dspy4s.harness.guest.{Access, Data, Mode, Scope, StrategyName, preamble}
 import dspy4s.harness.kernel.*
 import dspy4s.harness.repl.{Bindings, ScalaRepl}
-import dspy4s.harness.sandbox.{Backend, HostList, Layout, Profile, Profiles, SandboxedShell}
+import dspy4s.harness.sandbox.{Backend, HostList, HttpNetwork, Layout, Profile, Profiles, SandboxedShell}
 import dspy4s.programs.strategies.Predict
 import dspy4s.signatures.Signature
 import zio.blocks.chunk.Chunk
@@ -346,6 +346,9 @@ final class WorkRuntime(
           ),
           files = reader,
           shell = Option.when(config.mode.shell == Access.Full)(JobShell(commands, jobs, journal)),
+          // `httpGet` applies the same network as a command (`Profiles.network`, choice 23). A mode with no `Network^`
+          // gets `Net.Closed` and so no handler.
+          network = HttpNetwork.of(Profiles.network(config.mode, env.hosts)),
           // A query has the options of the model of the session now, as a call to the policy (CLI_SCREEN.md, 14.4).
           llm = Option.when(config.mode.llm == Access.Full)(
             LeafLlm(subQuery, () => turns.current, host, used.batch, () => HarnessEffects.optionsOf(chosen().options))
@@ -591,8 +594,7 @@ private final class MemoryMeter extends MemoryProgress:
 object WorkRuntime:
 
   /** The mode of a work session of phase 7: each capability of local mode, apart from `Sessions^` (phase 9) and
-    * `Children^`. Local mode has no network, and the network of a work session comes with a recorded handler of
-    * `Network^`.
+    * `Children^`. Local mode has no network. The Open mode (`openMode`) gives the network.
     */
   val workMode: Mode = Mode.local.copy(sessions = Access.None, children = Access.None)
 
@@ -600,6 +602,12 @@ object WorkRuntime:
     * `Children^`, so a cell can call `rlm` and `rlmBatched`.
     */
   val childrenMode: Mode = workMode.copy(children = Access.Full)
+
+  /** The Open mode (`WorkMode.Open`, CODE_HARNESS_DESIGN.md 5.4, choice 23): `childrenMode` with `Network^`. A command
+    * then gets the network of the host list of the host (`Profiles.network`), and a cell gets `httpGet`
+    * (`HttpNetwork`). The children keep `childCeiling`, so a child has no network.
+    */
+  val openMode: Mode = childrenMode.copy(network = Access.Full)
 
   /** The most that a child of a work session gets (8.1, step 3 of the RLM plan): the bare `Files`, `Llm^`, `Store^` and
     * `Children^`, with no shell, no network and no sessions. The mode of a child is the mode of its session `meet` this
@@ -958,6 +966,7 @@ object WorkRuntime:
 def modeName(mode: Mode): String =
   if mode == WorkRuntime.workMode then "work mode"
   else if mode == WorkRuntime.childrenMode then "work mode with children"
+  else if mode == WorkRuntime.openMode then "open mode"
   else if mode == WorkMode.ReadOnly.capabilities then "read-only files mode"
   else if mode == Mode.full then "full mode"
   else if mode == Mode.local then "local mode"
