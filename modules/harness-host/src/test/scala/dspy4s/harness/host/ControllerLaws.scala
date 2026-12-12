@@ -73,15 +73,14 @@ class ControllerLaws extends munit.FunSuite:
   // person refused the call.
   test("Controller: its prompt tells that the person approves a call with /allow, and that a message refuses it") {
     val prompt = s"${Controller.instructions}\n${Controller.task(home)}"
-    // In a live run of 2026-11-16, the model told the person to type "/allow 1 turn" for the call 71: it does not
-    // know the number of a call, so the task tells it to use the instruction that the terminal shows.
-    assert(
-      prompt.contains(
-        "When a call needs an approval, end the turn and tell the person to use the /allow command shown in the terminal."
-      ),
-      prompt
-    )
-    assert(prompt.contains("A message of the person instead of /allow refuses the call."), prompt)
+    // In a live run of 2026-11-16, the model told the person to type "/allow 1 turn" for call 71.
+    // The prompt tells it where to get the correct command for the pending call.
+    Vector(
+      "When a call needs an approval, end the turn.",
+      "If the status lists its approval command, quote that exact command in your reply.",
+      "Otherwise, tell the person to use the /allow command shown in the terminal.",
+      "A message from the person instead of /allow refuses the call."
+    ).foreach(text => assert(prompt.contains(text), prompt))
   }
 
   test("Controller: the guard asks for a start in a folder of the person, and allows a start in a new folder") {
