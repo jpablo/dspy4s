@@ -3,9 +3,12 @@ package dspy4s.harness
 import dspy4s.core.contracts.{DspyError, DynamicValues, History, Reflects, RuntimeContext}
 import dspy4s.core.prompt.Code
 import dspy4s.harness.guest.StrategyName
-import dspy4s.harness.kernel.{Entry, Logged, Source, TurnKind, TurnOutcome, foldedPrefix}
+import dspy4s.harness.kernel.{
+  ArgMatch, Entry, GuardRule, Logged, SessionState, Source, TurnKind, TurnOutcome, foldedPrefix
+}
 import dspy4s.signatures.Shape
 import zio.blocks.schema.{DynamicValue, Schema}
+import zio.blocks.schema.json.Json
 
 import scala.annotation.tailrec
 
@@ -81,9 +84,28 @@ object Window extends ContextStrategy:
       tail   : TailLimit = TailLimit.none
   ): Projection =
     val now    = foldedPrefix(journal)
-    val status = Status.of(now, journal).render
+    val status = Status.of(now, journal).render + hostApprovals(now, fieldChars(budget))
     if now.config.kind == TurnKind.Chat then chat(journal, status, budget, earlier, tail)
     else program(journal, status, budget)
+
+  /** The commands that the person can use to approve host calls. The current state gives the latest number for each
+    * call. Keep each approval command whole, even when the budget leaves room for only the most recent one.
+    */
+  private def hostApprovals(state: SessionState, room: Int): String =
+    val pending = state.pendingNumbers.iterator.collect {
+      case (rule, number) if rule.op == GuardRule.HostExecOp =>
+        val command = rule.args match
+          case ArgMatch.Exact(Json.Object(fields)) =>
+            fields.iterator.collectFirst { case ("command", text: Json.String) => text.print }
+          case _ => None
+        val description = command.fold("")(text => s" for ${ends(text, 160, _ => "…")}")
+        number -> s"\n- `/allow $number once`$description"
+    }.toVector.sortBy(_._1).map(_._2)
+    val heading = "\nThese host commands wait for approval."
+    pending.lastOption.fold("") { last =>
+      val visible = newest(pending, (room - heading.length).max(last.length))(_.length)
+      heading + visible.mkString
+    }
 
   /** The projection of a program call: the steps of its one turn. The task of the policy holds the input. */
   private def program(journal: Vector[Logged], status: String, budget: Int): Projection =

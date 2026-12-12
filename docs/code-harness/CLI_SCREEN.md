@@ -191,6 +191,10 @@ A call that needs an approval ends the turn. The history then shows the card, in
 The command in the card keeps the quotes and the escapes of PR #10, because there the person decides. The footer shows
 `1 call waits` until the person answers.
 
+Use `/allow` if a host command is the only pending call. If several calls wait and one is a host command, `/allow`
+opens a picker in the interactive terminal. Use Up and Down to select a call. Press Enter to approve it once, or
+Esc to cancel. To approve a host command by number, use the exact command in its card, such as `/allow 23 once`.
+
 ### 6.2 Jobs
 
 - The start of a job is part of the summary of its cell: `started job 12.0`.

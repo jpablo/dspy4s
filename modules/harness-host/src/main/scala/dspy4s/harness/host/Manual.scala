@@ -43,8 +43,8 @@ object Manual:
     "  --all          with --list, list each session of the root by folder; with --resume, start with each folder\n" +
     "  --inspect      serve the inspector of the journals and the exchange files of the root on 127.0.0.1\n" +
     "  --no-inspect   turn off automatic inspector startup for this root. /inspect on turns it on again\n" +
-    "  --host-exec    let the selected work session request host commands for this launch. Approve each\n" +
-    "                 command with /allow N once\n" +
+    "  --host-exec    let the selected work session request host commands for this launch. Use /allow for\n" +
+    "                 one pending call or /allow N once to approve by number\n" +
     s"  --port N       the port of the inspector of --inspect and of /inspect, by default $InspectorPort; 0 takes a\n" +
     "                 free port. When /inspect finds the port taken, it takes a free port\n" +
     "  --model NAME   the model of a new session for this run: a full name PROVIDER/MODEL or the id of an\n" +
@@ -106,7 +106,7 @@ object Manual:
     "and in TMPDIR. On " +
     "Linux, a command can make no UNIX socket. The part \"index/Not built yet\" lists the parts of the design that " +
     "the code does not have yet. With --host-exec, hostExec can ask the person to run a command outside the sandbox " +
-    "under their account. The person uses /allow N once for each host command.\n" +
+    "under their account. Each host command needs a one-time approval.\n" +
     "The setup. The client reads the model, the endpoint and the key when it starts, from ~/.dspy4s/harness/.env " +
     "and from its environment: OPENAI_BASE_URL, OPENAI_API_KEY, DSPY_MODEL and some DSPY_ options. To use another " +
     "model, the person changes the file and starts the client again (the part \"first-run/The model variables\")."
@@ -129,8 +129,10 @@ object Manual:
       "the person which command to type. The client shows one session: the controller or a work session. The " +
       "commands:\n" +
       "/stop stops the turn. /stopall stops the turn and each job of the turn.\n" +
-      "/allow [N] [once|turn|session] allows each call that waits for an approval, or only the call N of /status. " +
-      "The last word sets how long the approval stays. The default is once.\n" +
+      "/allow [N] [once|turn|session] approves call N from /status. The default lifetime is once. When only " +
+      "ordinary calls wait, /allow approves each call. If a host command is the only pending call, /allow approves " +
+      "it once. If several calls wait and include a host command, /allow opens a picker in the interactive terminal. " +
+      "The person can also approve one call by number. Each host approval permits one run.\n" +
       "/jobs lists the jobs of the session. /stopjob ID stops the job ID of /jobs.\n" +
       "/status shows the id of the session, the folder, the turn, the calls that wait for an approval, the approvals " +
       "and the jobs.\n" +

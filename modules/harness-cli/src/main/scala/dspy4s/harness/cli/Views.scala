@@ -126,10 +126,11 @@ def statusText(
   }
   val stop    = Option.when(current.stopping)("A stop is open.")
   val pending = Option.when(calls.nonEmpty) {
-    val how =
-      if calls.exists(_._2.op == GuardRule.HostExecOp) then
-        " Use /allow N once for each host command. Without a number, /allow approves the other calls."
-      else " /allow N allows the call N, /allow allows each call, and a message refuses them:"
+    val how = calls match
+      case Vector((seq, rule)) if rule.op == GuardRule.HostExecOp => s" Use /allow or /allow $seq once."
+      case _ if calls.exists(_._2.op == GuardRule.HostExecOp)     =>
+        " Use /allow to choose one in the terminal. Use /allow with its number to approve it directly."
+      case _ => " /allow N allows the call N, /allow allows each call, and a message refuses them:"
     (s"Pending calls.$how" +:
       calls.map((seq, rule) => s"  $seq. ${callText(rule)}")).mkString("\n")
   }

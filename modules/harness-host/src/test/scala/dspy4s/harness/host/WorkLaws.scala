@@ -96,9 +96,7 @@ class WorkLaws extends munit.FunSuite:
   // The task of a work session has the text only when a rule of its guard can ask. The default guard of a work session
   // asks for no call, and the text costs tokens at each turn.
   test("Work: a task says that the person types /allow when the guard of the session can ask, as the controller says") {
-    val rule =
-      "When a call needs an approval, end the turn and tell the person to use the /allow command shown in the terminal. " +
-        "A message of the person instead of /allow refuses the call."
+    val rule                     = Controller.approvalRule
     def count(task: String): Int = task.split(java.util.regex.Pattern.quote(rule), -1).length - 1
 
     val scope = Path.of("/tmp/fake-scope")
@@ -837,9 +835,11 @@ class WorkLaws extends munit.FunSuite:
   // ── Approvals (5.5) ──
 
   test("Work: host execution is limited to the selected session and uses one exact approval per run") {
-    val original = """println(hostExec("printf x >> ../outside/host-exec.txt"))"""
-    val changed  = """println(hostExec("printf y >> ../outside/host-exec.txt"))"""
-    val model    = sessionModel(
+    val originalCommand = "printf x >> ../outside/host-exec.txt"
+    val changedCommand  = "printf y >> ../outside/host-exec.txt"
+    val original        = s"""println(hostExec("$originalCommand"))"""
+    val changed         = s"""println(hostExec("$changedCommand"))"""
+    val model           = sessionModel(
       policy("try without opt-in", Some(original)),
       policy("unavailable", None),
       policy("ask", Some(original)),
@@ -872,6 +872,13 @@ class WorkLaws extends munit.FunSuite:
           val (rule, number) = selected.state.pendingNumbers.headOption.getOrElse(fail("no pending host command"))
           assertEquals(rule.op, GuardRule.HostExecOp)
           assert(rule.args.toString.contains(place.root.toString))
+          val firstStatus = fieldOf(model, 3, "status")
+          assert(
+            firstStatus.linesIterator.exists(line =>
+              line.contains(s"/allow $number once") && line.contains(originalCommand)
+            ),
+            firstStatus
+          )
           assertEquals(
             selected.run(Command.Grant(RequestId("session-grant"), rule, GrantLifetime.Session)),
             Left(HostError.Rejected(Rejection.HostApproval))
@@ -883,6 +890,26 @@ class WorkLaws extends munit.FunSuite:
           assertEquals(Files.readString(marker), "x")
           assert(selected.state.grants.isEmpty)
           assert(selected.state.pending.contains(rule))
+          val approvedStatus = fieldOf(model, 4, "status")
+          assert(!approvedStatus.contains(s"/allow $number once"), approvedStatus)
+          val pending      = selected.state.pendingNumbers
+          val nextStatus   = fieldOf(model, 7, "status")
+          val repeatNumber = pending(rule)
+          val otherNumber  = pending.collectFirst { case (other, n) if other != rule => n }
+            .getOrElse(fail("no pending request for the different command"))
+          assert(
+            nextStatus.linesIterator.exists(line =>
+              line.contains(s"/allow $repeatNumber once") && line.contains(originalCommand)
+            ),
+            nextStatus
+          )
+          assert(
+            nextStatus.linesIterator.exists(line =>
+              line.contains(s"/allow $otherNumber once") && line.contains(changedCommand)
+            ),
+            nextStatus
+          )
+          assert(!nextStatus.contains(s"/allow $number once"), nextStatus)
           assertEquals(
             selected.run(Command.GrantHost(RequestId("stale"), number)),
             Left(HostError.Rejected(Rejection.HostApproval))

@@ -18,8 +18,9 @@ enum Line derives CanEqual:
   case StopAll
 
   /** `/allow [N] [once|turn|session]`: the answer to the pending calls (5.5). With `call`, only the call whose number
-    * is `call`: the `seq` of the entry that asked for it, which the prompt and `/status` show. With no number, each
-    * pending call except host commands. A host command needs its number and the lifetime `once`, which is the default.
+    * is `call`: the `seq` of the entry that asked for it, which the prompt and `/status` show. With no number, a sole
+    * pending host command can be approved once. If several calls wait and include a host command, choose one.
+    * Otherwise, with no number, approve each pending call.
     */
   case Allow(lifetime: GrantLifetime, call: Option[Long])
 
@@ -322,9 +323,10 @@ private def jobOf(word: String): Option[EffectId] =
   * this list parses.
   */
 val commandHelp: Vector[(String, String)] = Vector(
-  "/stop"                                    -> "stop the turn (Ctrl-C on an empty line does the same during a turn)",
-  "/stopall"                                 -> "stop the turn and each job of the turn",
-  "/allow [N] [once|turn|session]"           -> "allow each pending call, or only the call N of the prompt and of /status",
+  "/stop"                          -> "stop the turn (Ctrl-C on an empty line does the same during a turn)",
+  "/stopall"                       -> "stop the turn and each job of the turn",
+  "/allow [N] [once|turn|session]" ->
+    "allow the call N or each ordinary pending call. For host commands, approve one at a time with /allow or its number",
   "/jobs"                                    -> "list the jobs of the session",
   "/stopjob ID"                              -> "stop the job ID of /jobs, for example 12.0",
   "/status"                                  -> "show the folder, the turn, the pending calls, the grants and the jobs",
@@ -380,14 +382,22 @@ val helpText: String =
 /** The jobs of `state` in the order of their start, for `/jobs` (10.3). */
 def jobOrder(state: SessionState): Vector[EffectId] = state.jobs.keys.toVector.sortBy(job => (job.cell, job.n))
 
+/** True when an unnumbered approval needs a choice because one of several pending calls is a host command. */
+private[cli] def needsApprovalChoice(current: SessionState): Boolean =
+  current.pendingNumbers.size > 1 && current.pending.exists(_.op == GuardRule.HostExecOp)
+
+private def allowHost(request: RequestId, number: Long, lifetime: GrantLifetime): Either[String, Vector[Command]] =
+  if lifetime == GrantLifetime.Once then Right(Vector(Command.GrantHost(request, number)))
+  else Left(s"Use /allow $number once to approve this host command.")
+
 /** The commands of a line (10.3, 5.5), with `request` as the request id of a message or a grant. `asked` gives the rule
   * of the entry with a `seq` that asked for an approval, if the journal has such an entry.
   *
   *   - `Message` gives one `Send`, and an empty or blank message gives no command.
   *   - `Stop` gives `Abort`, and `StopAll` gives `Abort` and then `StopJobs(OfLastTurn)`.
-  *   - `Allow` with no number gives one `Grant` for each pending call of `current`, with the rule of the call and the
-  *     lifetime of the line. With no pending call, it gives an error. The request id of the grant of the call k is
-  *     `request` and k.
+  *   - `Allow` with no number gives one `GrantHost` if a host command is the only pending call. If more calls wait with
+  *     it, the terminal can pick one. With only ordinary calls, the line gives one `Grant` for each call with the
+  *     lifetime of the line. The request id of the grant of the call k is `request` and k.
   *   - `Allow` with the number N gives one `Grant` for the rule that the entry N asked for, only while that rule is
   *     pending. For a host command it gives `GrantHost` for the current request number. A number is the `seq` of an
   *     entry, so it does not change when other calls change.
@@ -421,22 +431,21 @@ def commandsFor(
         Command.Abort("the person stopped the turn and its jobs"),
         Command.StopJobs(JobSelector.OfLastTurn, "the person stopped the turn and its jobs")
       ))
-    case Line.Allow(lifetime, None) =>
-      val pending = current.pending.filterNot(_.op == GuardRule.HostExecOp)
-      if current.pending.isEmpty then Left("No call waits for an approval.")
-      else if pending.isEmpty then Left("Use /allow N once to approve a host command. /status lists the call numbers.")
-      else
-        Right(pending.toVector.sortBy(_.toString).zipWithIndex.map { (rule, k) =>
-          Command.Grant(RequestId(s"${request.value}-$k"), rule, lifetime)
-        })
+    case Line.Allow(lifetime, None) => current.pendingNumbers.toVector match
+        case Vector()                                                  => Left("No call waits for an approval.")
+        case Vector((rule, number)) if rule.op == GuardRule.HostExecOp => allowHost(request, number, lifetime)
+        case _ if needsApprovalChoice(current)                         =>
+          Left("Several calls wait for approval. Use /allow with a call number from /status.")
+        case pending => Right(pending.map(_._1).sortBy(_.toString).zipWithIndex.map { (rule, k) =>
+            Command.Grant(RequestId(s"${request.value}-$k"), rule, lifetime)
+          })
     case Line.Allow(lifetime, Some(call)) =>
       val calls = "/status lists the pending calls."
       asked(call) match
         case Some(rule) if rule.op == GuardRule.HostExecOp =>
           if !current.pendingNumbers.get(rule).contains(call) then
             Left(s"The host command $call does not wait any more. $calls")
-          else if lifetime != GrantLifetime.Once then Left(s"Use /allow $call once to approve this host command.")
-          else Right(Vector(Command.GrantHost(request, call)))
+          else allowHost(request, call, lifetime)
         case Some(rule) if current.pending.contains(rule) => Right(Vector(Command.Grant(request, rule, lifetime)))
         case Some(_)                                      => Left(s"The call $call does not wait any more. $calls")
         case None                                         => Left(s"No call has the number $call. $calls")

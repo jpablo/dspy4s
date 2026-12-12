@@ -57,11 +57,13 @@ object Controller:
     * policy, so they go in the task. In the live session of 2026-11-15, the controller told the person to approve a
     * call in a "host UI", and the question of the person refused the call.
     *
-    * The terminal shows the call number and its allowed approval lifetimes. The model does not know that number.
+    * The terminal shows the call number and its allowed approval lifetimes. The status gives the exact approval command
+    * for a pending host call.
     */
   val approvalRule: String =
-    "When a call needs an approval, end the turn and tell the person to use the /allow command shown in the terminal. " +
-      "A message of the person instead of /allow refuses the call."
+    "When a call needs an approval, end the turn. If the status lists its approval command, quote that exact command " +
+      "in your reply. Otherwise, tell the person to use the /allow command shown in the terminal. " +
+      "A message from the person instead of /allow refuses the call."
 
   /** The configuration of the controller of the person with the home `home` (8.1, 8.7): a chat turn with `limits.steps`
     * steps, the owner `User`, `mode`, `ceiling`, the memory tree, the scope `Home`, the guard `guard`, the preamble of

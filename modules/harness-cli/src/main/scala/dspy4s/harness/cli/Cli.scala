@@ -23,8 +23,8 @@ import dspy4s.harness.host.{
   WorkEnv,
   WorkRuntime
 }
-import dspy4s.harness.kernel.{Command, EffectResult, Entry, GuardRule, Logged, ModelChoice, Position, ReleaseItem}
-import dspy4s.harness.kernel.{RequestId, SessionId, SessionOutcome, Source, TurnOutcome}
+import dspy4s.harness.kernel.{Command, EffectResult, Entry, GrantLifetime, GuardRule, Logged, ModelChoice, Position}
+import dspy4s.harness.kernel.{ReleaseItem, RequestId, SessionId, SessionOutcome, SessionState, Source, TurnOutcome}
 import dspy4s.harness.sandbox.{Backends, HostList}
 import dspy4s.lm.contracts.{LanguageModel, LmMode, LmRequest, LmResponse}
 import zio.blocks.schema.DynamicValue
@@ -253,7 +253,7 @@ object Cli:
                     s"The session ${visible(handle.id.value)} is open. Type a message, or /help for the commands."
                   )
                   if handle.state.config.hostExec then
-                    console.print("Host execution is on for this session. Use /allow N once to approve a host command.")
+                    console.print("Host execution is on for this session. Use /allow to approve a single host command.")
                   // `--model` with a session that opens again: the same change as `/model NAME`.
                   if cli.session.nonEmpty || cli.controller then
                     cli.model.foreach(name =>
@@ -627,8 +627,22 @@ object Cli:
       }
     // One line of the person, or the `Stop` of a Ctrl-C, for the session that the client shows. `Quit` ends the loop.
     def act(parsed: Line): Unit =
-      val current                = view.handle
-      def factsNow(): ModelFacts = facts(current.state.config.model)
+      val current                                      = view.handle
+      def factsNow(): ModelFacts                       = facts(current.state.config.model)
+      def runLine(line: Line, now: SessionState): Unit =
+        // Wait for the commit of these commands so the person sees any refusal.
+        val waits = script ||
+          (line match
+            case Line.Close(_, _) | Line.Allow(_, _) | Line.StopJob(_) | Line.Goal(_) | Line.Strategy(_) => true
+            case _                                                                                       => false)
+        noChange(line, now) match
+          case Some(text) => print(text)
+          case None       => commandsFor(line, now, RequestId(UUID.randomUUID().toString), asked, factsNow().choices) match
+              case Left(error)     => print(error)
+              case Right(commands) => commands.foreach { command =>
+                  val result = if waits then current.run(command).map(_ => ()) else current.send(command)
+                  result.left.foreach(error => print(s"The session refused the command: ${error.words}"))
+                }
       parsed match
         case Line.Quit          => done.countDown()
         case Line.Wait(seconds) => done.await(seconds.toLong, TimeUnit.SECONDS): Unit
@@ -671,24 +685,22 @@ object Cli:
         case Line.Show(id) => Screen.show(Screen.of(current.read(-1)), id, lookNow()) match
             case Left(error) => print(error)
             case Right(rows) => console.printRows(rows)
-        case _ =>
-          // The person must see a refusal of `Close`, `Allow`, `StopJob`, `Goal` and `Strategy`, so these wait
-          // for the commit.
-          val waits = script ||
-            (parsed match
-              case Line.Close(_, _) | Line.Allow(_, _) | Line.StopJob(_) | Line.Goal(_) |
-                  Line.Strategy(_) => true
-              case _ => false)
-          // A command that would change nothing says so, and sends nothing (`noChange`).
-          noChange(parsed, current.state) match
-            case Some(text) => print(text)
-            case None       =>
-              commandsFor(parsed, current.state, RequestId(UUID.randomUUID().toString), asked, factsNow().choices) match
-                case Left(error)     => print(error)
-                case Right(commands) => commands.foreach { command =>
-                    val result = if waits then current.run(command).map(_ => ()) else current.send(command)
-                    result.left.foreach(error => print(s"The session refused the command: ${error.words}"))
-                  }
+        case Line.Allow(GrantLifetime.Once, None) if !script =>
+          val now = current.state
+          if needsApprovalChoice(now) then
+            val calls = now.pendingNumbers.iterator.map((rule, number) => number -> rule).toVector.sortBy(_._1)
+            // The picker fits each row to the terminal. Keep the full command and directory in the transcript.
+            print(calls.map((number, rule) => s"$number. ${callText(rule)}").mkString("\n"))
+            console.onTerminal((terminal, color) => ApprovalPicker.run(terminal, color, calls)) match
+              case Some(Some((number, rule))) =>
+                val latest = current.state
+                if latest.pendingNumbers.get(rule).contains(number) then
+                  runLine(Line.Allow(GrantLifetime.Once, Some(number)), latest)
+                else print(s"The call $number does not wait any more. /status lists the pending calls.")
+              case Some(None) => ()
+              case None       => runLine(parsed, now)
+          else runLine(parsed, now)
+        case _ => runLine(parsed, current.state)
     def line(text: String): Unit =
       if script then idle()
       act(parseLine(text))

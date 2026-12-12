@@ -60,7 +60,7 @@ class CliLaws extends munit.FunSuite:
       assert(CliArgs.parse(Vector("--host-exec", flag), home, cwd).isLeft)
   }
 
-  test("CLI: a host command needs a numbered, single-use approval and shows its command and directory") {
+  test("CLI: /allow approves a sole pending host command once and requires a choice when other calls wait") {
     val host = GuardRule(
       GuardRule.HostExecOp,
       ArgMatch.Exact(Json.Object(Chunk(
@@ -68,21 +68,17 @@ class CliLaws extends munit.FunSuite:
         "directory" -> Json.String("/fake/work")
       )))
     )
-    val live  = LiveParts.empty.copy(pending = Map(pushRule -> 8L, host -> 7L))
+    val live  = LiveParts.empty.copy(pending = Map(host -> 7L))
     val state = At(pending.common.copy(lastTurn = 5L, nextSeq = 9L), Life.Idle(live))
     val asked = (number: Long) => Option.when(number == 6 || number == 7)(host)
-    assertEquals(
-      commandsFor(parseLine("/allow 7"), state, request, asked),
-      Right(Vector(Command.GrantHost(request, 7L)))
-    )
-    assert(commandsFor(parseLine("/allow 7 session"), state, request, asked).isLeft)
-    assert(commandsFor(parseLine("/allow 7 turn"), state, request, asked).isLeft)
+    for line <- Vector("/allow", "/allow once", "/allow 7") do
+      assertEquals(commandsFor(parseLine(line), state, request, asked), Right(Vector(Command.GrantHost(request, 7L))))
+    for line <- Vector("/allow session", "/allow turn", "/allow 7 session", "/allow 7 turn") do
+      assert(commandsFor(parseLine(line), state, request, asked).isLeft, line)
     assert(commandsFor(parseLine("/allow 6"), state, request, asked).isLeft)
     assert(commandsFor(parseLine("/allow 7"), state.edit(pending = Set(pushRule)), request, asked).isLeft)
-    assertEquals(
-      commandsFor(parseLine("/allow"), state, request, asked),
-      Right(Vector(Command.Grant(RequestId(s"${request.value}-0"), pushRule, GrantLifetime.Once)))
-    )
+    val mixed = At(state.common, Life.Idle(live.copy(pending = live.pending.updated(pushRule, 8L))))
+    assert(commandsFor(parseLine("/allow"), mixed, request, asked).left.exists(_.contains("/status")))
     assertEquals(callText(host), "Run \"ps -ax\" in \"/fake/work\" outside the sandbox")
   }
 

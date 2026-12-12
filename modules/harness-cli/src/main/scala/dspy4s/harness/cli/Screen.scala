@@ -439,7 +439,7 @@ object Screen:
   private def askedRows(seq: Long, rule: GuardRule, g: Glyphs): Vector[Row] =
     val allow     = s"/allow $seq once"
     val lifetimes =
-      if rule.op == GuardRule.HostExecOp then allow
+      if rule.op == GuardRule.HostExecOp then s"$allow ${g.dot} /allow if only one call waits"
       else s"$allow ${g.dot} /allow $seq turn ${g.dot} /allow $seq session"
     Vector(
       Row.of(s"  ${g.warn} The call $seq needs your approval", Tone.Warn),

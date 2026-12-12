@@ -437,6 +437,32 @@ class ViewLaws extends munit.FunSuite:
     assert(two.printed.asScala.exists(_.contains("/quit")), two.printed.toString)
   }
 
+  test("CLI: /allow with several host commands waits for a pick and approves only the selected command") {
+    val first    = exact(GuardRule.HostExecOp, "printf first")
+    val second   = exact(GuardRule.HostExecOp, "printf second")
+    val log      = Support.logOf(1000L, Entry.TurnStarted, asked(1L, first), asked(2L, second))
+    val state    = SessionState.initial.edit(closed = false)
+    val live     = LiveParts.empty.copy(pending = Map(second -> 2L, first -> 1L))
+    def handle() = LogHandle(log, At(state.common, Life.Idle(live)), Map.empty, endAfter = false)
+
+    val picked = handle()
+    assert(Cli.loop(picked, PickingConsole("\u001b[B\u001b[B\r", Vector("/allow")), script = false))
+    picked.ran.asScala.toVector match
+      case Vector(Command.GrantHost(_, 2L)) => ()
+      case other                            => fail(s"ran: $other")
+
+    for keys <- Vector("\r", "\u001b[B\u001b") do
+      val canceled = handle()
+      assert(Cli.loop(canceled, PickingConsole(keys, Vector("/allow")), script = false))
+      assert(canceled.ran.isEmpty)
+
+    val script = handle()
+    val plain  = FakeConsole(Typed.Text("/allow"))
+    assert(Cli.loop(script, plain, script = true))
+    assert(script.ran.isEmpty)
+    assert(plain.printed.asScala.exists(_.contains("Use /allow with a call number")))
+  }
+
   test("CLI: the loop gives the console its Ctrl-C action, so a Ctrl-C outside a read also sends Abort") {
     val inTurn  = LogHandle(Vector.empty, jobs.edit(position = Position.InPolicy(0)), Map.empty, endAfter = false)
     val console = FakeConsole(Typed.Text("/jobs"))

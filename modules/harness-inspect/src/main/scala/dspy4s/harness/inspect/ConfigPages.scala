@@ -440,7 +440,8 @@ private[inspect] final class ConfigPages(root: Path, home: Path):
     )
     val hostExecution =
       s"""<p class="facts">To enable it for one launch, open a work session with ${code("--host-exec")}. """ +
-        s"""Approve each host command in the terminal with ${code("/allow N once")}.</p>"""
+        s"""Use ${code("/allow")} for a single pending call or to pick one in the terminal. """ +
+        s"""To approve a host command by number, use ${code("/allow N once")}.</p>"""
     val limits = RuntimeLimit.values.toVector.map { limit =>
       number(
         limit.key,

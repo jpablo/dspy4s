@@ -181,7 +181,8 @@ private def rawText(logged: Logged, reasoning: ReasoningView): Option[String] =
       Some((s"> ${outcome.words}" +: shown).mkString("\n"))
     case Entry.EffectDone(_, EffectResult.NeedsApproval(rule)) =>
       val how =
-        if rule.op == GuardRule.HostExecOp then s"Use /allow ${logged.seq} once to approve this host command."
+        if rule.op == GuardRule.HostExecOp then
+          s"Use /allow ${logged.seq} once to approve this host command. Use /allow if only one call waits."
         else s"/allow ${logged.seq} allows it, with once, turn or session after the number."
       Some(s"A call waits for your approval: ${callText(rule)}. $how A message refuses the call.")
     case Entry.Unparsed(error, start) =>

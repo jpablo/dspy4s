@@ -250,8 +250,8 @@ final case class NeedsApproval(op: String, argument: String)
     */
   def exec(command: String)(using s: Shell^, f: Files^): String                    = s.exec(command)
 
-  /** Runs a command outside the sandbox. End the turn when it asks for approval and tell the person to use
-    * `/allow N once` with the call number shown in the terminal. Repeat the same command after approval.
+  /** Runs a command outside the sandbox. When it asks for approval, end the turn and quote the exact approval
+    * command from the status. Repeat the same host command after approval.
     */
   def hostExec(command: String)(using s: HostShell^): String = s.exec(command)
 
