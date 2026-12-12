@@ -185,6 +185,10 @@ A mode gives each capability one of three levels: `None`, `Read` or `Full`. `Ful
 type, but only for `Files`, `Store` and `Sessions`. For `Shell`, `Network`, `Llm` and `Children`, `Read` gives
 nothing.
 
+The `HostShell` capability comes from an explicit `--host-exec` launch for the selected session. It gives
+`hostExec(command)`, which runs a host command after a single-use approval from the person.
+See [Host execution](sandbox.md#host-execution).
+
 | Capability | Work session | Work session with children | Open mode | Child of a work session | Controller | `Mode.full` | `Mode.readOnly` |
 |---|---|---|---|---|---|---|---|
 | `Files` | `Full` | `Full` | `Full` | `Read` | `Read` | `Full` | `Read` |

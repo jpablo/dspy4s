@@ -39,13 +39,16 @@ class ApiReferenceLaws extends munit.FunSuite:
       up(mode.store).map(a => mode.copy(store = a))
     ).flatten
 
-  test("ApiReference: the reference of the full mode is the whole source text of the guest API") {
+  test("ApiReference: full mode with host execution includes the whole source text of the guest API") {
     val whole = ApiReference.files.map { name =>
       val stream = getClass.getResourceAsStream(s"/dspy4s/harness/guest/$name.txt")
       try String(stream.readAllBytes(), UTF_8).linesIterator.mkString("\n")
       finally stream.close()
     }
-    assertEquals(ApiReference(Mode.full), whole.mkString("\n\n"))
+    val reference = ApiReference.parts(Mode.full, hostExec = true)
+      .map(file => ApiReference.lines(file.items).mkString("\n")).mkString("\n\n")
+    assertEquals(reference, whole.mkString("\n\n"))
+    assert(!ApiReference(Mode.full).contains("HostShell"))
   }
 
   test("ApiReference: each call of the object api has a doc comment in the reference of the full mode") {

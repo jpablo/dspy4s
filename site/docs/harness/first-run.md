@@ -121,7 +121,7 @@ client masks each key and each value of a header in the journal, in the exchange
 ```text
 dspy4s-harness [--root DIR] [--session ID | --controller | --resume [--all]] [--script] [--model NAME]
                [--strategy NAME] [--no-memory-calls] [--cell-wall-minutes N] [--unattended-turns N]
-               [--context-tokens N] [--no-inspect] [--port N] [FOLDER]
+               [--context-tokens N] [--no-inspect] [--port N] [--host-exec] [FOLDER]
 dspy4s-harness [--root DIR] --list [--all] [FOLDER]
 dspy4s-harness [--root DIR] --inspect [--port N]
 ```
@@ -133,6 +133,7 @@ dspy4s-harness [--root DIR] --inspect [--port N]
 | `--session ID` | Opens the session `ID` again, with its own configuration and folder. The start of the id is enough when only one session has it. | a new session |
 | `--controller` | Opens the controller of the root, which starts and follows the work sessions. | off |
 | `--resume` | Shows a list of the sessions of the folder, and opens the session that you pick. Type to search, and Ctrl+A shows each folder. | off |
+| `--host-exec` | Lets the selected work session request commands outside the sandbox for this launch. Approve each command with `/allow N once`. See [Host execution](sandbox.md#host-execution). | off |
 | `--list` | Prints the sessions of the folder that have a message, the newest first, and ends. | off |
 | `--all` | With `--list`, prints each session of the root, in a group for each folder. With `--resume`, the list starts with each folder. | off |
 | `--inspect` | Serves the inspector of the root on `127.0.0.1` until Ctrl-C. | off |

@@ -437,11 +437,14 @@ object Screen:
     }
 
   private def askedRows(seq: Long, rule: GuardRule, g: Glyphs): Vector[Row] =
+    val allow = s"/allow $seq once"
+    val lifetimes = if rule.op == GuardRule.HostExecOp then allow
+    else s"$allow ${g.dot} /allow $seq turn ${g.dot} /allow $seq session"
     Vector(
       Row.of(s"  ${g.warn} The call $seq needs your approval", Tone.Warn),
       Row.of(s"    ${printable(callText(rule))}"),
       Row.of(
-        s"    /allow $seq once ${g.dot} /allow $seq turn ${g.dot} /allow $seq session ${g.dot} a message refuses the call",
+        s"    $lifetimes ${g.dot} a message refuses the call",
         Tone.Dim
       )
     )

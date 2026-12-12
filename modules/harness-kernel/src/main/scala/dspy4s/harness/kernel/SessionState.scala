@@ -79,28 +79,33 @@ final case class SessionData(
   * grant, no pending call and no goal loop.
   *
   * @param pending
-  *   the pending calls, which wait for a person (5.5)
+  *   the pending calls and the journal number of the latest request for each call (5.5)
   */
-final case class LiveParts(grants: Set[ActiveGrant], pending: Set[GuardRule], loop: Option[GoalLoop]) derives CanEqual:
+final case class LiveParts(grants: Set[ActiveGrant], pending: Map[GuardRule, Long], loop: Option[GoalLoop])
+    derives CanEqual:
 
-  /** A restart removes the `Session` grants and the goal loop (5.5, 8.5). */
-  def restarted: LiveParts = copy(grants = grants.filterNot(_.lifetime == GrantLifetime.Session), loop = None)
+  /** A restart removes the `Session` grants, host approvals and requests, and the goal loop (5.5, 8.5). */
+  def restarted: LiveParts = copy(
+    grants = grants.filterNot(g => g.lifetime == GrantLifetime.Session || g.rule.op == GuardRule.HostExecOp),
+    pending = pending.filterNot((rule, _) => rule.op == GuardRule.HostExecOp),
+    loop = None
+  )
 
   /** The parts after the outcome `result` of the call `call`. `guarded` reads the grants after the commit of
     * `EffectStarted`, so a `Once` grant stays until the outcome, and the check of a pending call reads the grants
     * before that grant goes. A `start` with a value gave the turns of its `loop` from the pool of the loop (8.5).
     */
-  def afterEffect(call: OpenCall, result: EffectResult): LiveParts =
+  def afterEffect(call: OpenCall, result: EffectResult, seq: Long): LiveParts =
     val newPending = result match
-      case EffectResult.NeedsApproval(rule) if !grants.exists(_.rule.covers(rule)) => pending + rule
-      case _                                                                       => pending
+      case EffectResult.NeedsApproval(rule) if !grants.exists(_.rule.covers(rule)) => pending.updated(rule, seq)
+      case _                                                                      => pending
     val newLoop = result match
       case EffectResult.Value(_, _) if call.op == startOp => loop.map(l => l.copy(gave = l.gave + loopOf(call.args)))
       case _                                              => loop
     LiveParts(grants.filterNot(usedUp(call)), newPending, newLoop)
 
 object LiveParts:
-  val empty: LiveParts = LiveParts(Set.empty, Set.empty, None)
+  val empty: LiveParts = LiveParts(Set.empty, Map.empty, None)
 
 /** The phase of an open turn (SESSION_STATE.md, 4.1). Only a cell has open calls and a count of calls.
   *
@@ -163,7 +168,8 @@ final case class At[+L <: Life](common: SessionData, life: L) derives CanEqual:
   def afterLoop: Boolean             = common.afterLoop
   def closed: Boolean                = life == Life.Closed
   def grants: Set[ActiveGrant]       = life.liveParts.fold(Set.empty)(_.grants)
-  def pending: Set[GuardRule]        = life.liveParts.fold(Set.empty)(_.pending)
+  def pending: Set[GuardRule]        = pendingNumbers.keySet
+  def pendingNumbers: Map[GuardRule, Long] = life.liveParts.fold(Map.empty)(_.pending)
   def loop: Option[GoalLoop]         = life.liveParts.flatMap(_.loop)
 
   def releasing: Boolean =

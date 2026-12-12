@@ -108,12 +108,22 @@ private def proposed(command: Command, s: SessionState, sender: Source): Either[
     case Command.Grant(request, _, _) if s.requests(request) => Right(Vector.empty)
     case Command.Grant(_, _, _) if s.closed                  => Left(Rejection.SessionClosed)
     case Command.Grant(_, _, _) if s.releasing               => Left(Rejection.Releasing)
+    case Command.Grant(_, rule, _) if rule.op == GuardRule.HostExecOp => Left(Rejection.HostApproval)
     case Command.Grant(request, rule, lifetime)              =>
       // A grant is an act of the person, so it frees a message that waits for the person (8.7, 8.5). A grant that
       // answers a pending call also gives the message that tells the model about it.
       val granted = Entry.Granted(request, rule, lifetime)
       if !s.pending.exists(rule.covers) then Right(Vector(granted))
-      else Right(Vector(granted, Entry.Input(request, approvedText(rule), Map.empty, Source.Harness)))
+      else Right(Vector(granted, approvalInput(request, rule)))
+    case Command.GrantHost(request, _) if s.requests(request) => Right(Vector.empty)
+    case Command.GrantHost(_, _) if s.closed                  => Left(Rejection.SessionClosed)
+    case Command.GrantHost(_, _) if s.releasing               => Left(Rejection.Releasing)
+    case Command.GrantHost(_, _) if sender != Source.User || !s.config.hostExec => Left(Rejection.HostApproval)
+    case Command.GrantHost(request, number) =>
+      s.pendingNumbers.collectFirst {
+        case (rule, `number`) if rule.op == GuardRule.HostExecOp =>
+          Vector(Entry.Granted(request, rule, GrantLifetime.Once), approvalInput(request, rule))
+      }.toRight(Rejection.HostApproval)
     case Command.Close(outcome, reason) =>
       if s.closed then Right(Vector.empty)
       else if s.position != Position.NoTurn then Left(Rejection.TurnOpen)
@@ -220,6 +230,9 @@ private def folds(
   */
 private def after(s: SessionState, entries: Vector[Entry]): SessionState =
   entries.foldLeft(s)((now, entry) => evolve(now, Logged(now.nextSeq, harnessMeta, entry)).getOrElse(now))
+
+private def approvalInput(request: RequestId, rule: GuardRule): Entry.Input =
+  Entry.Input(request, approvedText(rule), Map.empty, Source.Harness)
 
 /** The text of the `Input` after a grant that answers a pending call (5.5). The harness writes it, so a client cannot
   * put words in it.

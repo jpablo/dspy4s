@@ -126,7 +126,11 @@ def statusText(
   }
   val stop    = Option.when(current.stopping)("A stop is open.")
   val pending = Option.when(calls.nonEmpty) {
-    ("Pending calls. /allow N allows the call N, /allow allows each call, and a message refuses them:" +:
+    val how =
+      if calls.exists(_._2.op == GuardRule.HostExecOp) then
+        " Use /allow N once for each host command. Without a number, /allow approves the other calls."
+      else " /allow N allows the call N, /allow allows each call, and a message refuses them:"
+    (s"Pending calls.$how" +:
       calls.map((seq, rule) => s"  $seq. ${callText(rule)}")).mkString("\n")
   }
   val grants = Option.when(current.grants.nonEmpty)(("Active grants:" +: grantLines(current)).mkString("\n"))
@@ -217,10 +221,12 @@ def configText(id: SessionId, current: SessionState, client: ClientFacts, facts:
   )
   val mode = lines(
     Vector("this session" -> modeWords(config.mode)) ++
-      Option.when(config.ceiling != config.mode)("the most for a session that it starts" -> modeWords(config.ceiling))
+      Option.when(config.ceiling != config.mode)("the most for a session that it starts" -> modeWords(config.ceiling)) ++
+      Option.when(config.hostExec)("host execution" -> "on, with one approval per command")
   )
   val guard =
-    if config.guard.rules.isEmpty then Vector("  rules: none, so each call runs")
+    if config.guard.rules.isEmpty && config.hostExec then Vector("  rules: each host command needs an approval")
+    else if config.guard.rules.isEmpty then Vector("  rules: none, so each call runs")
     else config.guard.rules.map(rule => s"  ${rule.verdict}: ${callText(rule.rule)}")
   val grants = if current.grants.isEmpty then Vector("  none") else grantLines(current)
   // The facts give the limit of the turns with no person. With no facts, the limit is the limit of an older host.

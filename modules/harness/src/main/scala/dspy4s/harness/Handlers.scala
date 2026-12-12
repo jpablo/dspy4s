@@ -1,8 +1,8 @@
 package dspy4s.harness
 
 import dspy4s.harness.guest.{Children, Data, Delivery, Files, Hit, JobId, JobStatus, Llm, Network, Scope, SessionCard}
-import dspy4s.harness.guest.{SessionRef, Sessions, Shell, StrategyName, Store, Turn}
-import dspy4s.harness.kernel.{EffectId, EffectResult, Entry, Logged, Owner, Running}
+import dspy4s.harness.guest.{HostShell, SessionRef, Sessions, Shell, StrategyName, Store, Turn}
+import dspy4s.harness.kernel.{EffectId, EffectResult, Entry, GuardRule, Logged, Owner, Running}
 import dspy4s.harness.kernel.Moves.*
 import dspy4s.harness.repl.Bindings
 import dspy4s.harness.sandbox.{FileParts, Layout, Profile}
@@ -11,6 +11,8 @@ import zio.blocks.schema.json.Json
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files as JFiles, LinkOption, Path, StandardOpenOption}
+import java.security.MessageDigest
+import java.util.HexFormat
 import scala.collection.mutable
 
 /** The gate of the guest API calls of a cell: `recorded(h)` of CODE_HARNESS_DESIGN.md, 5.3. It commits `EffectStarted`
@@ -63,6 +65,9 @@ final class Recorder(journal: Journal, ended: () => Boolean = () => false, mask:
     * the lock. The lock order is the recorder, then the journal. The journal never calls the recorder.
     */
   def call[A](op: String, args: Json)(run: => A)(using data: Data[A]): A =
+    val host = op == GuardRule.HostExecOp
+    val hidden = "A host command must be visible in full for approval."
+    if host && !args.equals(mask(args)) then throw IllegalArgumentException(hidden)
     val (id, intent) = synchronized {
       if closed then
         throw IllegalStateException(s"$op: the session refused the call, because the harness closed the calls")
@@ -82,9 +87,12 @@ final class Recorder(journal: Journal, ended: () => Boolean = () => false, mask:
         ),
       identity
     )
+    if host && !after.open.get(id).exists(call => args.equals(call.args)) then
+      done(id, EffectResult.Error(hidden))
+      throw IllegalArgumentException(hidden)
     // `guarded` reads the state after the intent, so a `Once` grant stays until the outcome of its call (5.5). It
-    // compares the arguments with the mask, because the journal holds the pending rule and the grant with the mask.
-    guarded(after, op, mask(args)).left.foreach { stop =>
+    // compares masked arguments for ordinary calls. A host approval must match the original command in full.
+    guarded(after, op, if host then args else mask(args)).left.foreach { stop =>
       done(id, stop.result)
       throw stop.error
     }
@@ -475,7 +483,18 @@ def recorded(
             inner.rlmBatched[A](tasks)
           )
     },
-    sessions = bindings.sessions.map(recordedSessions(_, recorder))
+    sessions = bindings.sessions.map(recordedSessions(_, recorder)),
+    hostShell = bindings.hostShell.map { inner =>
+      val directory = base.getOrElse(throw IllegalArgumentException("Host execution needs a working directory.")).toString
+      new HostShell:
+        def exec(command: String): String = synchronized {
+          val fields = Vector("command" -> text(command), "directory" -> text(directory))
+          // Bind the grant to the original arguments even if the journal learns a new secret before it records them.
+          val digest = MessageDigest.getInstance("SHA-256").digest(args(fields*).print.getBytes(UTF_8))
+          val invocation = args((fields :+ ("digest" -> text(HexFormat.of().formatHex(digest))))*)
+          recorder.call(GuardRule.HostExecOp, invocation)(inner.exec(command))
+        }
+    }
   )
 
 /** `recorded(h)` of 5.3 for the handler of `Sessions` (8.7): the operations `sessions`, `tell`, `start`, `observe`,

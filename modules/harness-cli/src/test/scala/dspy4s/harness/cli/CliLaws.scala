@@ -51,6 +51,38 @@ class CliLaws extends munit.FunSuite:
     )
   }
 
+  test("CLI: --host-exec applies to one work session and is not passed to another client") {
+    for extra <- Vector(Vector.empty, Vector("--session", "fake-id"), Vector("--resume")) do
+      val args = CliArgs.parse(Vector("--host-exec") ++ extra, home, cwd).fold(fail(_), identity)
+      assert(args.hostExec)
+      assert(!args.again(home).contains("--host-exec"))
+    for flag <- Vector("--controller", "--list", "--inspect") do
+      assert(CliArgs.parse(Vector("--host-exec", flag), home, cwd).isLeft)
+  }
+
+  test("CLI: a host command needs a numbered, single-use approval and shows its command and directory") {
+    val host = GuardRule(GuardRule.HostExecOp, ArgMatch.Exact(Json.Object(Chunk(
+      "command" -> Json.String("ps -ax"),
+      "directory" -> Json.String("/fake/work")
+    ))))
+    val live = LiveParts.empty.copy(pending = Map(pushRule -> 8L, host -> 7L))
+    val state = At(pending.common.copy(lastTurn = 5L, nextSeq = 9L), Life.Idle(live))
+    val asked = (number: Long) => Option.when(number == 6 || number == 7)(host)
+    assertEquals(
+      commandsFor(parseLine("/allow 7"), state, request, asked),
+      Right(Vector(Command.GrantHost(request, 7L)))
+    )
+    assert(commandsFor(parseLine("/allow 7 session"), state, request, asked).isLeft)
+    assert(commandsFor(parseLine("/allow 7 turn"), state, request, asked).isLeft)
+    assert(commandsFor(parseLine("/allow 6"), state, request, asked).isLeft)
+    assert(commandsFor(parseLine("/allow 7"), state.edit(pending = Set(pushRule)), request, asked).isLeft)
+    assertEquals(
+      commandsFor(parseLine("/allow"), state, request, asked),
+      Right(Vector(Command.Grant(RequestId(s"${request.value}-0"), pushRule, GrantLifetime.Once)))
+    )
+    assertEquals(callText(host), "Run \"ps -ax\" in \"/fake/work\" outside the sandbox")
+  }
+
   test("CLI: --port gives the port of /inspect in a session too, and --port with --list is an error") {
     assertEquals(CliArgs.parse(Vector("--port", "7412"), home, cwd).map(_.port), Right(7412))
     assertEquals(CliArgs.parse(Vector("--controller", "--port", "0"), home, cwd).map(_.port), Right(0))

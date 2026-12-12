@@ -22,7 +22,7 @@ object ApiText:
     "// The reference shows only the calls that the mode of this session gives."
 
   /** The API reference for a cell of `mode`: the header, and the kept files of the source of the guest API. */
-  def of(mode: Mode): ApiText = ApiText(Header, ApiReference.parts(mode))
+  def of(mode: Mode, hostExec: Boolean = false): ApiText = ApiText(Header, ApiReference.parts(mode, hostExec))
 
   /** The text and the outline of a reference: the header, then each file with its label, with a blank line between two
     * parts. The text of the files is `ApiReference(mode)`.

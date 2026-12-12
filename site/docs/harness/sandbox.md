@@ -1,6 +1,6 @@
 # The sandbox and approvals
 
-Each command of a cell (`exec` or `spawn`) runs in an OS sandbox. On macOS the sandbox is Seatbelt
+Commands from `exec` and `spawn` run in an OS sandbox. On macOS the sandbox is Seatbelt
 (`/usr/bin/sandbox-exec`). On Linux it is bubblewrap (`bwrap`) with a seccomp filter. The file calls `read`,
 `fileSize`, `readLines`, `grep`, `write` and `edit` start no process, but they use the same rules.
 
@@ -167,6 +167,25 @@ The sandbox stays on in the Open mode, and only the network changes:
 - On Linux, bubblewrap gives a command no network, also in the Open mode. A cell can still call `httpGet` and
   `httpDownload`, and a command can read a file that `httpDownload` saved.
 
+### Host execution
+
+Pass `--host-exec` when you start or reopen a work session.
+
+```sh
+dspy4s-harness --host-exec /path/to/project
+dspy4s-harness --session ID --host-exec
+```
+
+The flag lets the selected session request commands with `hostExec`. Other sessions and child cells have their own
+permissions. Pass the flag again when you reopen the session. Ordinary `exec` and `spawn` calls use the sandbox.
+
+The terminal shows the full command and its working directory. Type `/allow N once` with the call number shown.
+If the model asks again, `/status` shows the current call number.
+`/allow N` also gives a single-use approval. The model then repeats the approved command. Each run, including a repeat
+of the same command, needs a new approval. A host command runs in the workspace with your OS account permissions.
+It can reach other processes, local services, and files that your account can access. The journal records the request,
+approval, and result.
+
 ## What the model reads about the limits
 
 The task of each turn starts with the folder and the id of the session, and the rules of its shell. The rules come from the profile
@@ -229,8 +248,9 @@ the cell and a card with the number of the call:
 ```
 
 The number is the `seq` of the journal entry. `/status` also lists the pending calls with their numbers. To answer,
-type `/allow [N] [once|turn|session]`. With no number, `/allow` allows each pending call. With no lifetime, the grant
-is `once`. A grant covers only the same operation with the same arguments.
+type `/allow [N] [once|turn|session]`. With no number, `/allow` allows each pending call except host commands.
+With no lifetime, the grant is `once`. A host command needs its own number and a single-use approval.
+A grant covers only the same operation with the same arguments.
 
 | Lifetime | The grant ends |
 |---|---|

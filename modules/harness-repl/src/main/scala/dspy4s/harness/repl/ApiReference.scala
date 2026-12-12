@@ -64,8 +64,10 @@ object ApiReference:
     )
 
   /** The kept files of the reference of `mode`, in the order of `files`. */
-  def parts(mode: Mode): Vector[File] =
-    files.zip(sources).collect { case (name, source) if givesFile(name, mode) => File(name, items(source, mode)) }
+  def parts(mode: Mode, hostExec: Boolean = false): Vector[File] =
+    files.zip(sources).collect {
+      case (name, source) if givesFile(name, mode) => File(name, items(source, mode, hostExec))
+    }
 
   /** The lines of the kept items `items`: each blank line, and the comments, the code, the body and the end of each
     * definition.
@@ -86,7 +88,8 @@ object ApiReference:
   def keep(source: String, mode: Mode): String = lines(items(source, mode)).mkString("\n")
 
   /** The kept items of the source text `source` for a cell of `mode`. */
-  def items(source: String, mode: Mode): Vector[Item] = body(source.linesIterator.toVector, None, mode)
+  def items(source: String, mode: Mode, hostExec: Boolean = false): Vector[Item] =
+    body(source.linesIterator.toVector, None, (capability, full) => capability.givenIn(mode, full, hostExec))
 
   /** The source text of each file, or a comment for a file that is not in this build. */
   private lazy val sources: Vector[String] = files.map { name =>
@@ -105,12 +108,16 @@ object ApiReference:
   /** The kept items of the body `lines` for a cell of `mode`. `owner` is the capability of the trait of the body. A
     * blank line stays between two definitions that stay, when the text had one between them.
     */
-  private def body(lines: Vector[String], owner: Option[Capability], mode: Mode): Vector[Item] =
+  private def body(
+      lines    : Vector[String],
+      owner    : Option[Capability],
+      available: (Capability, Boolean) => Boolean
+  ): Vector[Item] =
     val all     = pieces(lines)
     val leading = all.headOption.exists { case Piece.Gap => true; case _ => false }
     // A gap of the text is `Blank` here, and the fold below keeps it only between two kept definitions.
     val kept = all.flatMap {
-      case Piece.Definition(comments, code) => definition(comments, code, owner, mode)
+      case Piece.Definition(comments, code) => definition(comments, code, owner, available)
       case Piece.Gap                        => Some(Item.Blank)
     }
     kept.foldLeft((Vector.empty[Item], false)) {
@@ -127,16 +134,16 @@ object ApiReference:
       comments: Vector[String],
       code    : Vector[String],
       owner   : Option[Capability],
-      mode    : Mode
+      available: (Capability, Boolean) => Boolean
   ): Option[Item.Definition] =
     code.headOption.fold(Option(new Item.Definition(None, comments, code, Vector.empty, Vector.empty))) { head =>
       val capability = traitName(head).flatMap(Capability.named)
       val needs      = capability.map(_ -> false).toVector ++ defNeeds(code, owner)
-      Option.when(needs.forall((c, full) => c.givenIn(mode, full))) {
+      Option.when(needs.forall((c, full) => available(c, full))) {
         if !head.trim.endsWith(":") then new Item.Definition(nameOf(head), comments, code, Vector.empty, Vector.empty)
         else
           val (inner, after) = code.tail.span(line => line.trim.isEmpty || indentOf(line) > indentOf(head))
-          new Item.Definition(nameOf(head), comments, Vector(head), body(inner, capability, mode), after)
+          new Item.Definition(nameOf(head), comments, Vector(head), body(inner, capability, available), after)
       }
     }
 

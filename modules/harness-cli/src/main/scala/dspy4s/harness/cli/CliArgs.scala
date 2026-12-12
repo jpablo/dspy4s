@@ -61,6 +61,8 @@ import scala.annotation.tailrec
   *   `--strategy NAME`: the context strategy of a new session for one run (CODE_HARNESS_CONTEXT.md, 8.1, rule 9), in
   *   place of the strategy of the settings. The parse takes the name in any case (`strategyNamed`). With `--session`,
   *   `--resume` or `--controller`, the client sends `/strategy NAME` to the session after the open.
+  * @param hostExec
+  *   `--host-exec`: let the work session that this launch opens ask the person to approve host commands.
   */
 final case class CliArgs(
     scope          : Path,
@@ -79,7 +81,8 @@ final case class CliArgs(
     model          : Option[String]       = None,
     noInspect      : Boolean              = false,
     strategy       : Option[StrategyName] = None,
-    contextTokens  : Option[Int]          = None
+    contextTokens  : Option[Int]          = None,
+    hostExec       : Boolean              = false
 ) derives CanEqual:
 
   /** The limits of the sessions of the host: the default limits, with no summary call of the memory tree (7.1) when
@@ -147,6 +150,8 @@ object CliArgs:
     def walk(rest: List[String], got: CliArgs, folder: Option[Path], port: Boolean = false): Either[String, CliArgs] =
       rest match
         case Nil if got.controller && got.session.nonEmpty                                           => Left(s"Give --session or --controller, not both.\n$usage")
+        case Nil if got.hostExec && (got.controller || got.list || got.inspect)                        =>
+          Left(s"Give --host-exec with a work session.\n$usage")
         case Nil if port && got.list                                                                 => Left(s"Give --port with --inspect or a session, not with --list.\n$usage")
         case Nil if got.all && !got.list && !got.resume                                              => Left(s"Give --all with --list or --resume.\n$usage")
         case Nil if got.resume && (got.session.nonEmpty || got.controller || got.list || got.script) =>
@@ -164,6 +169,7 @@ object CliArgs:
         case Nil                                                                      => Right(folder.fold(got)(f => got.copy(scope = f)))
         case "--inspect" :: more                                                      => walk(more, got.copy(inspect = true), folder, port)
         case "--no-inspect" :: more                                                   => walk(more, got.copy(noInspect = true), folder, port)
+        case "--host-exec" :: more                                                    => walk(more, got.copy(hostExec = true), folder, port)
         case "--port" :: n :: more if n.toIntOption.exists(p => p >= 0 && p <= 65535) =>
           walk(more, got.copy(port = n.toInt), folder, port = true)
         case "--root" :: dir :: more if !dir.startsWith("--")                       => walk(more, got.copy(root = at(dir)), folder, port)

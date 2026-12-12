@@ -23,12 +23,14 @@ final case class Capability(
     level    : Mode => Access,
     givenName: String,
     field    : String,
-    handler  : Bindings => Option[?]
+    handler  : Bindings => Option[?],
+    hostOnly : Boolean = false
 ):
 
   /** True when `mode` gives this capability: `C^` for `full`, and else the bare `C` or `C^`. */
-  def givenIn(mode: Mode, full: Boolean): Boolean =
-    level(mode) match
+  def givenIn(mode: Mode, full: Boolean, hostExec: Boolean = false): Boolean =
+    val access = if hostOnly then (if hostExec then Access.Full else Access.None) else level(mode)
+    access match
       case Access.Full => true
       case Access.Read => reads && !full
       case Access.None => false
@@ -39,6 +41,7 @@ object Capability:
   val all: Vector[Capability] = Vector(
     Capability("Files", reads = true, _.files, "files", "files", _.files),
     Capability("Shell", reads = false, _.shell, "shell", "shell", _.shell),
+    Capability("HostShell", reads = false, _ => Access.None, "hostShell", "hostShell", _.hostShell, hostOnly = true),
     Capability("Network", reads = false, _.network, "net", "network", _.network),
     Capability("Llm", reads = false, _.llm, "llm", "llm", _.llm),
     Capability("Store", reads = true, _.store, "state", "store", _.store),

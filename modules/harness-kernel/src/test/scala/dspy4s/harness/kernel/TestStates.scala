@@ -92,7 +92,8 @@ object TestStates:
         loopEnd,
         afterLoop
       )
-      val live                           = LiveParts(grants, pending, loop)
+      val pendingByRule = pending.iterator.map(rule => rule -> s.pendingNumbers.getOrElse(rule, -1L)).toMap
+      val live                           = LiveParts(grants, pendingByRule, loop)
       def invalid(why : String): Nothing = Assertions.fail(s"no journal makes this state: $why")
       def noCalls(life: Life): Life      = if open.nonEmpty then invalid("open calls outside a cell") else life
       val noTurn                         = position == Position.NoTurn && !stopping

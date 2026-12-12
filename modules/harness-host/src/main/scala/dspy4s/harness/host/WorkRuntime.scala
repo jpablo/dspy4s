@@ -3,7 +3,7 @@ package dspy4s.harness.host
 import dspy4s.core.contracts.{DynamicValues, RuntimeContext}
 import dspy4s.core.runtime.RuntimeEnvironment
 import dspy4s.harness.*
-import dspy4s.harness.guest.{Access, Data, Mode, Scope, StrategyName, preamble}
+import dspy4s.harness.guest.{Access, Data, HostShell, Mode, Scope, StrategyName, preamble}
 import dspy4s.harness.kernel.*
 import dspy4s.harness.repl.{Bindings, ScalaRepl}
 import dspy4s.harness.sandbox.{Backend, HostList, HttpNetwork, Layout, Profile, Profiles, SandboxedShell}
@@ -39,7 +39,8 @@ final case class WorkEnv(
     models                : Option[ModelResolver] = None,
     workInstructions      : String                = WorkEnv.WorkInstructions,
     controllerInstructions: String                = Controller.instructions,
-    allowExchangeLog      : Boolean               = true
+    allowExchangeLog      : Boolean               = true,
+    hostExecSession       : Option[SessionId]     = None
 )
 
 object WorkEnv:
@@ -178,7 +179,9 @@ final class WorkRuntime(
         used.viewChars,
         selected.instructions.orElse(policyOfSession.signature.instructions),
         env.allowExchangeLog && selected.exchangeLog.getOrElse(env.exchanges),
-        saved.revision
+        saved.revision,
+        hostExec = env.hostExecSession.contains(session) && adjusted.owner == Owner.User &&
+          adjusted.kind == TurnKind.Chat && session != Controller.id
       )
       adjusted.copy(host =
         Some(used.facts(env.backend, env.hosts, env.home, config.env).copy(settings = Some(settings)))
@@ -383,6 +386,10 @@ final class WorkRuntime(
               (goal, scope, strategy) =>
                 WorkRuntime.ownedConfig(goal, scope, strategy, session, config, limits)
             )
+          ),
+          hostShell = Option.when(config.hostExec && env.hostExecSession.contains(session))(
+            new HostShell:
+              def exec(command: String): String = commands.execOnHost(command)
           )
         )
         // The client checks a change line before the record, so the guard does not ask the person for a line that
@@ -400,7 +407,10 @@ final class WorkRuntime(
             stops = () => journal.state.stopping
           )
         // The task changes with the debt of 8.6, so each call to the policy reads the debt from the journal so far.
-        val words = WorkRuntime.shellWords(profile, scope, made)
+        val words = WorkRuntime.shellWords(profile, scope, made) + Option.when(handlers.hostShell.nonEmpty)(
+          " These sandbox rules apply to exec and spawn. Use hostExec when a command needs access to the host. " +
+            "It can run outside the sandbox after the person approves the exact command once."
+        ).getOrElse("")
         val owner = config.owner match
           case Owner.Session(o) => Some(Controller.messageSource(o))
           case _                => None
@@ -415,7 +425,7 @@ final class WorkRuntime(
               owes = owner.exists(source => dspy4s.harness.kernel.owes(source, log)),
               looping = journal.state.loop.isDefined
             ),
-          ApiText.of(config.mode),
+          ApiText.of(config.mode, handlers.hostShell.nonEmpty),
           sessionPolicy,
           strategies,
           journal,
@@ -768,7 +778,7 @@ object WorkRuntime:
       WorkTask.Chat(
         scope.toString,
         session.value,
-        asks = config.guard.rules.exists(_.verdict == Verdict.Ask),
+        asks = config.hostExec || config.guard.rules.exists(_.verdict == Verdict.Ask),
         shell,
         project,
         config.goal.map(WorkTask.Goal(_, rule)),

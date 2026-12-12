@@ -96,7 +96,7 @@ class WorkLaws extends munit.FunSuite:
   // The task of a work session has the text only when a rule of its guard can ask. The default guard of a work session
   // asks for no call, and the text costs tokens at each turn.
   test("Work: a task says that the person types /allow when the guard of the session can ask, as the controller says") {
-    val rule = "When a call needs an approval, end the turn and tell the person to type /allow, with no number. " +
+    val rule = "When a call needs an approval, end the turn and tell the person to use the /allow command shown in the terminal. " +
       "A message of the person instead of /allow refuses the call."
     def count(task: String): Int = task.split(java.util.regex.Pattern.quote(rule), -1).length - 1
 
@@ -834,6 +834,73 @@ class WorkLaws extends munit.FunSuite:
   }
 
   // ── Approvals (5.5) ──
+
+  test("Work: host execution is limited to the selected session and uses one exact approval per run") {
+    val original = """println(hostExec("printf x >> ../outside/host-exec.txt"))"""
+    val changed = """println(hostExec("printf y >> ../outside/host-exec.txt"))"""
+    val model = sessionModel(
+      policy("try without opt-in", Some(original)),
+      policy("unavailable", None),
+      policy("ask", Some(original)),
+      policy("waiting", None),
+      policy("try a different command", Some(changed)),
+      policy("run the approved command", Some(original)),
+      policy("try the same command again", Some(original)),
+      policy("waiting again", None)
+    )
+    val place = Place()
+    try withRoot { root =>
+        val marker = place.outside.resolve("host-exec.txt")
+        val env = WorkEnv(place.home, HostList.empty, None, Secrets.none, root, hostExecSession = Some(id(1)))
+        val base = WorkRuntime.config(place.root, "fake-model", limits, strategy = StrategyName.Window)
+          .copy(guard = Guard.allowAll)
+        val runtime = Models.withModel(model)(WorkRuntime.forWork(env, limits))
+        withHost(root, runtime) { host =>
+          val other = opened(host, id(2), Some(base))
+          assertEquals(other.send(message("other")), Right(()))
+          assert(eventually(60)(outcomes(other).size == 1), entries(other).toString)
+          assert(outputs(other).exists(_.contains("HostShell")), outputs(other).toString)
+          assert(other.state.pending.isEmpty)
+          assert(!model.requests.peek().messages.flatMap(_.text).mkString.contains("def hostExec"))
+
+          val selected = opened(host, id(1), Some(base))
+          assert(selected.state.config.hostExec)
+          assertEquals(selected.send(message("selected")), Right(()))
+          assert(eventually(60)(outcomes(selected).size == 1), entries(selected).toString)
+          assert(!Files.exists(marker))
+          val (rule, number) = selected.state.pendingNumbers.headOption.getOrElse(fail("no pending host command"))
+          assertEquals(rule.op, GuardRule.HostExecOp)
+          assert(rule.args.toString.contains(place.root.toString))
+          assertEquals(
+            selected.run(Command.Grant(RequestId("session-grant"), rule, GrantLifetime.Session)),
+            Left(HostError.Rejected(Rejection.HostApproval))
+          )
+          val once = Command.GrantHost(RequestId("once"), number)
+          assertEquals(host.runAs(selected.id, once, Source.Harness), Left(HostError.Rejected(Rejection.HostApproval)))
+          assert(selected.run(once).isRight)
+          assert(eventually(60)(outcomes(selected).size == 2), entries(selected).toString)
+          assertEquals(Files.readString(marker), "x")
+          assert(selected.state.grants.isEmpty)
+          assert(selected.state.pending.contains(rule))
+          assertEquals(
+            selected.run(Command.GrantHost(RequestId("stale"), number)),
+            Left(HostError.Rejected(Rejection.HostApproval))
+          )
+          assertEquals(entries(selected).count {
+            case Entry.EffectDone(_, EffectResult.NeedsApproval(r)) => r.op == GuardRule.HostExecOp
+            case _                                                  => false
+          }, 3)
+          assert(model.requests.asScala.exists(_.messages.flatMap(_.text).mkString.contains("def hostExec")))
+        }
+        val disabled = Models.withModel(model)(WorkRuntime.forWork(env.copy(hostExecSession = None), limits))
+        withHost(root, disabled) { host =>
+          val resumed = opened(host, id(1), None)
+          assert(!resumed.state.config.hostExec)
+          assert(resumed.state.pending.isEmpty)
+        }
+      }
+    finally place.close()
+  }
 
   test("Work: an Ask call with no grant does not run, and pending holds its rule; after a Grant the new turn runs it") {
     val model = sessionModel(

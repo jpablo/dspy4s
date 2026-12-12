@@ -46,6 +46,10 @@ import caps.assumeSafe
   def waitJob(job: JobId, maxSeconds: Int): JobStatus
   def stopJob(job: JobId): Unit
 
+/** Runs approved commands in the workspace with the OS permissions of the user. */
+@assumeSafe trait HostShell extends caps.ExclusiveCapability:
+  def exec(command: String): String
+
 /** An LM call from a cell. A batch is one call, and the host runs its prompts at the same time. */
 @assumeSafe trait Llm extends caps.ExclusiveCapability:
   def query(prompt: String): String
@@ -245,6 +249,11 @@ final case class NeedsApproval(op: String, argument: String)
     * long command.
     */
   def exec(command: String)(using s: Shell^, f: Files^): String                    = s.exec(command)
+
+  /** Runs a command outside the sandbox. End the turn when it asks for approval and tell the person to use
+    * `/allow N once` with the call number shown in the terminal. Repeat the same command after approval.
+    */
+  def hostExec(command: String)(using s: HostShell^): String = s.exec(command)
 
   /** At most `count` lines of saved `exec` output from line `from`. The cut notice gives the cell number.
     * Line numbers start at 1. If the cell saved more than one command result, `command` selects one in call order,

@@ -29,7 +29,8 @@ object Manual:
   val usage
       : String = "Usage: dspy4s-harness [--root DIR] [--session ID | --controller | --resume [--all]] [--script]\n" +
     "                      [--model NAME] [--strategy NAME] [--no-memory-calls] [--cell-wall-minutes N]\n" +
-    "                      [--unattended-turns N] [--context-tokens N] [--no-inspect] [--port N] [FOLDER]\n" +
+    "                      [--unattended-turns N] [--context-tokens N] [--no-inspect] [--port N]\n" +
+    "                      [--host-exec] [FOLDER]\n" +
     "       dspy4s-harness [--root DIR] --list [--all] [FOLDER]\n" +
     "       dspy4s-harness [--root DIR] --inspect [--port N]\n" +
     "  --root DIR     the root of the host, by default ~/.dspy4s/harness\n" +
@@ -42,6 +43,8 @@ object Manual:
     "  --all          with --list, list each session of the root by folder; with --resume, start with each folder\n" +
     "  --inspect      serve the inspector of the journals and the exchange files of the root on 127.0.0.1\n" +
     "  --no-inspect   turn off automatic inspector startup for this root. /inspect on turns it on again\n" +
+    "  --host-exec    let the selected work session request host commands for this launch. Approve each\n" +
+    "                 command with /allow N once\n" +
     s"  --port N       the port of the inspector of --inspect and of /inspect, by default $InspectorPort; 0 takes a\n" +
     "                 free port. When /inspect finds the port taken, it takes a free port\n" +
     "  --model NAME   the model of a new session for this run: a full name PROVIDER/MODEL or the id of an\n" +
@@ -86,7 +89,7 @@ object Manual:
     "against a typed API. One cell can do the work of many tool calls, and its values stay in the REPL, outside " +
     "the context of the model. Three levels limit what a session can do: the mode of the session decides which " +
     "calls compile (capture checking and safe mode), a guard can make a call wait for the approval of the person, " +
-    "and an OS sandbox limits each command. A session is a journal: each message, step, cell and call is an entry " +
+    "and an OS sandbox limits ordinary shell commands. A session is a journal: each message, step, cell and call is an entry " +
     "in a SQLite file, so a session stays after the client ends, and the inspector shows all of it. The model sees " +
     "a view of the journal (the last steps, or a memory tree of summaries), and zoom(ref) gets a detail back. All " +
     "work is a session: the controller starts work sessions and gets their reports. Each call to the model is a " +
@@ -97,12 +100,13 @@ object Manual:
     "is a command that continues after its cell. The store keeps values that survive a restart of the host, and " +
     "the values of the REPL do not survive it. The root, ~/.dspy4s/harness by default, holds the journals " +
     "(sessions/<id>.db) and the HTTP exchanges with the model (sessions/<id>.http.jsonl).\n" +
-    "The limits. A command of a work session has no network, apart from the open mode, which reaches the internet. " +
-    "No command reaches 127.0.0.1, so a test run that forks a JVM, as sbt does, fails in a session. The rules of " +
+    "The limits. A sandboxed command of a work session has no network, apart from the open mode, which reaches the internet. " +
+    "The sandbox closes 127.0.0.1, so a test run that forks a JVM, as sbt does, fails there. The rules of " +
     "the shell in the task give the network of this session. A command writes only in the folder of the session " +
     "and in TMPDIR. On " +
     "Linux, a command can make no UNIX socket. The part \"index/Not built yet\" lists the parts of the design that " +
-    "the code does not have yet.\n" +
+    "the code does not have yet. With --host-exec, hostExec can ask the person to run a command outside the sandbox " +
+    "under their account. The person uses /allow N once for each host command.\n" +
     "The setup. The client reads the model, the endpoint and the key when it starts, from ~/.dspy4s/harness/.env " +
     "and from its environment: OPENAI_BASE_URL, OPENAI_API_KEY, DSPY_MODEL and some DSPY_ options. To use another " +
     "model, the person changes the file and starts the client again (the part \"first-run/The model variables\")."

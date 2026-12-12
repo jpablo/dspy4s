@@ -19,7 +19,7 @@ enum Line derives CanEqual:
 
   /** `/allow [N] [once|turn|session]`: the answer to the pending calls (5.5). With `call`, only the call whose number
     * is `call`: the `seq` of the entry that asked for it, which the prompt and `/status` show. With no number, each
-    * pending call. With no lifetime, `once`, the default lifetime.
+    * pending call except host commands. A host command needs its number and the lifetime `once`, which is the default.
     */
   case Allow(lifetime: GrantLifetime, call: Option[Long])
 
@@ -389,7 +389,8 @@ def jobOrder(state: SessionState): Vector[EffectId] = state.jobs.keys.toVector.s
   *     lifetime of the line. With no pending call, it gives an error. The request id of the grant of the call k is
   *     `request` and k.
   *   - `Allow` with the number N gives one `Grant` for the rule that the entry N asked for, only while that rule is
-  *     pending. A number is the `seq` of an entry, so it does not change when other calls change.
+  *     pending. For a host command it gives `GrantHost` for the current request number. A number is the `seq` of an
+  *     entry, so it does not change when other calls change.
   *   - `StopJob` gives `StopJobs(One(job))` for a job of `current`, or an error.
   *   - `Close` gives `Close` with its outcome and its reason. A client with a desk runs the release instead (8.7).
   *   - `Effort` with a level of `choices`, the levels of the model, gives `ChangeModel` with the model of `current` and
@@ -421,14 +422,21 @@ def commandsFor(
         Command.StopJobs(JobSelector.OfLastTurn, "the person stopped the turn and its jobs")
       ))
     case Line.Allow(lifetime, None) =>
+      val pending = current.pending.filterNot(_.op == GuardRule.HostExecOp)
       if current.pending.isEmpty then Left("No call waits for an approval.")
+      else if pending.isEmpty then Left("Use /allow N once to approve a host command. /status lists the call numbers.")
       else
-        Right(current.pending.toVector.sortBy(_.toString).zipWithIndex.map { (rule, k) =>
+        Right(pending.toVector.sortBy(_.toString).zipWithIndex.map { (rule, k) =>
           Command.Grant(RequestId(s"${request.value}-$k"), rule, lifetime)
         })
     case Line.Allow(lifetime, Some(call)) =>
       val calls = "/status lists the pending calls."
       asked(call) match
+        case Some(rule) if rule.op == GuardRule.HostExecOp =>
+          if !current.pendingNumbers.get(rule).contains(call) then
+            Left(s"The host command $call does not wait any more. $calls")
+          else if lifetime != GrantLifetime.Once then Left(s"Use /allow $call once to approve this host command.")
+          else Right(Vector(Command.GrantHost(request, call)))
         case Some(rule) if current.pending.contains(rule) => Right(Vector(Command.Grant(request, rule, lifetime)))
         case Some(_)                                      => Left(s"The call $call does not wait any more. $calls")
         case None                                         => Left(s"No call has the number $call. $calls")

@@ -190,6 +190,10 @@ object Cli:
         // The commands of the client that a cell runs with `command(line)` (`ModelCommands`). The loop gives the link
         // of `/inspect`, so the client sets them when its loop starts.
         val forCells = AtomicReference[ClientCommands](ClientCommands.none)
+        // The opt-in is tied to the selected id, even if the client later opens more work sessions.
+        lazy val workId = cli.session match
+          case None         => Right(SessionId(UUID.randomUUID().toString))
+          case Some(wanted) => LocalHost.journals(cli.root).left.map(_.words).flatMap(resolveSession(_, wanted))
         val work     = WorkEnv(
           home,
           // Only a mode with `Network^`, the Open mode, reads the list: it gets the direct network (choice 23).
@@ -209,7 +213,8 @@ object Cli:
           models = Some(resolver),
           workInstructions = defaults.workPrompt,
           controllerInstructions = defaults.controllerPrompt,
-          allowExchangeLog = ExchangeFile.enabled(env)
+          allowExchangeLog = ExchangeFile.enabled(env),
+          hostExecSession = if cli.hostExec then workId.toOption else None
         )
         LocalHost.startWith(cli.root, peers => WorkRuntime.forHost(work, limits)(peers), secrets) match
           case Left(error) =>
@@ -222,29 +227,21 @@ object Cli:
               val opened     =
                 if cli.controller then desk.controller.left.map(e => s"The controller did not open: ${e.words}")
                 else
-                  val target = cli.session match
-                    case None => Right((
-                        SessionId(UUID.randomUUID().toString),
-                        Some(WorkRuntime.config(
-                          cli.scope,
-                          start.model,
-                          limits,
-                          start.options,
-                          defaults.mode,
-                          defaults.workAccess,
-                          newStrategy(cli, defaults)
-                        ).copy(model = start))
-                      ))
-                    // The journal files, not the catalog, give the sessions, so a session with no row still opens. A
-                    // session whose owner is a session opens only with its owner (`openRefusal`).
-                    case Some(wanted) =>
-                      LocalHost.journals(cli.root).left.map(_.words).flatMap(resolveSession(_, wanted)).flatMap {
-                        id =>
-                          openRefusal(host.list.find(_.session == id)).toLeft((id, None))
-                      }
+                  val config = Option.when(cli.session.isEmpty)(WorkRuntime.config(
+                    cli.scope,
+                    start.model,
+                    limits,
+                    start.options,
+                    defaults.mode,
+                    defaults.workAccess,
+                    newStrategy(cli, defaults)
+                  ).copy(model = start))
+                  // The journal files give the selected id, so a session with no catalog row still opens.
+                  // A session whose owner is a session opens only with its owner (`openRefusal`).
                   for
-                    (id, config) <- target
-                    handle       <- host.open(id, config).left.map(e => s"The session ${id.value} did not open: ${e.words}")
+                    id     <- workId
+                    _      <- openRefusal(host.list.find(_.session == id)).toLeft(())
+                    handle <- host.open(id, config).left.map(e => s"The session ${id.value} did not open: ${e.words}")
                   yield handle
               opened match
                 case Left(error) =>
@@ -255,6 +252,8 @@ object Cli:
                   console.print(
                     s"The session ${visible(handle.id.value)} is open. Type a message, or /help for the commands."
                   )
+                  if handle.state.config.hostExec then
+                    console.print("Host execution is on for this session. Use /allow N once to approve a host command.")
                   // `--model` with a session that opens again: the same change as `/model NAME`.
                   if cli.session.nonEmpty || cli.controller then
                     cli.model.foreach(name =>

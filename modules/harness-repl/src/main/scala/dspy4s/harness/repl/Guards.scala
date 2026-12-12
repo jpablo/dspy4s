@@ -1,6 +1,7 @@
 package dspy4s.harness.repl
 
 import dspy4s.harness.guest.*
+import dspy4s.harness.kernel.GuardRule
 import zio.blocks.schema.json.Json
 
 import java.lang.management.{ManagementFactory, MemoryType}
@@ -54,7 +55,11 @@ private def gated(b: Bindings, gate: CallGate): Bindings =
     llm = b.llm.map(GatedLlm(_, gate)),
     store = b.store.map(GatedStore(_, gate)),
     sessions = b.sessions.map(GatedSessions(_, gate)),
-    children = b.children.map(GatedChildren(_, gate))
+    children = b.children.map(GatedChildren(_, gate)),
+    hostShell = b.hostShell.map { inner =>
+      new HostShell:
+        def exec(command: String): String = gate(GuardRule.HostExecOp)(inner.exec(command))
+    }
   )
 
 private final class GatedTurn(inner: Turn, gate: CallGate) extends Turn:

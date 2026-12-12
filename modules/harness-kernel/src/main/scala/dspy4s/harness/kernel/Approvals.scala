@@ -15,13 +15,21 @@ enum GuardResult derives CanEqual:
   * grants at that place. A grant changes only `Ask`, and a session with no person never gets `NeedsPerson`.
   */
 def guardCheck(s: SessionState, op: String, args: Json): GuardResult =
-  val granted = s.grants.exists(_.rule.matches(op, args))
-  s.config.guard.verdict(op, args) match
-    case Verdict.Allow                           => GuardResult.Run
-    case Verdict.Deny                            => GuardResult.Refused("a rule denies this call")
-    case Verdict.Ask if granted                  => GuardResult.Run
-    case Verdict.Ask if s.config.owner.hasPerson => GuardResult.NeedsPerson(GuardRule(op, ArgMatch.Exact(args)))
-    case Verdict.Ask                             => GuardResult.Refused("no person can answer in this session")
+  val host = op == GuardRule.HostExecOp
+  if host && !s.config.hostExec then GuardResult.Refused("host execution is disabled for this session")
+  else
+    val exact = GuardRule(op, ArgMatch.Exact(args))
+    val granted = s.grants.exists { grant =>
+      if host then grant.lifetime == GrantLifetime.Once && grant.rule == exact
+      else grant.rule.matches(op, args)
+    }
+    val verdict = s.config.guard.verdict(op, args).join(if host then Verdict.Ask else Verdict.Allow)
+    verdict match
+      case Verdict.Allow                           => GuardResult.Run
+      case Verdict.Deny                            => GuardResult.Refused("a rule denies this call")
+      case Verdict.Ask if granted                  => GuardResult.Run
+      case Verdict.Ask if s.config.owner.hasPerson => GuardResult.NeedsPerson(exact)
+      case Verdict.Ask                             => GuardResult.Refused("no person can answer in this session")
 
 /** True when the goal check can run (8.5): a loop is on, and the session has a goal, no open turn, no release, no
   * pending call, and no turn that can start. A message that waits can start a turn only when the limit of the

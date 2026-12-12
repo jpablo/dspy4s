@@ -62,7 +62,7 @@ object Moves:
       Move.of(
         s,
         Entry.TurnStarted,
-        turnState(common, live.copy(pending = Set.empty, loop = loop), Phase.BeforeStep(0), false)
+        turnState(common, live.copy(pending = Map.empty, loop = loop), Phase.BeforeStep(0), false)
       )
 
     /** None with no loop. */
@@ -151,7 +151,7 @@ object Moves:
     def endCall(id: EffectId, result: EffectResult): Option[Move[Life.InTurn[Phase.InCell]]] =
       val cell = t.life.phase
       cell.open.get(id).map { call =>
-        val live  = t.life.live.afterEffect(call, result)
+        val live  = t.life.live.afterEffect(call, result, t.nextSeq)
         val phase = cell.copy(open = cell.open - id)
         Move.of(t, Entry.EffectDone(id, result), turnState(stepped(t.common), live, phase, t.life.stopping))
       }
@@ -247,7 +247,10 @@ object Moves:
     private[kernel] def grant(request: RequestId, rule: GuardRule, lifetime: GrantLifetime): Move[Accepting] =
       val live    = liveOf(s.life)
       val granted =
-        live.copy(grants = live.grants + ActiveGrant(rule, lifetime), pending = live.pending.filterNot(rule.covers))
+        live.copy(
+          grants = live.grants + ActiveGrant(rule, lifetime),
+          pending = live.pending.filterNot((call, _) => rule.covers(call))
+        )
       val common = stepped(s.common).copy(requests = s.common.requests + request, personWaits = true)
       Move.of(s, Entry.Granted(request, rule, lifetime), At(common, accepting(s.life, granted)))
 

@@ -71,6 +71,8 @@ final case class GuardRule(op: String, args: ArgMatch) derives Schema, CanEqual:
 
 object GuardRule:
 
+  val HostExecOp: String = "hostExec"
+
   /** The parts of a path in the normal form of `ArgMatch.Prefix`: no empty part, no `.` part and no `..` part. */
   private def parts(path: String): Vector[String] =
     path.split('/').foldLeft(Vector.empty[String]) {

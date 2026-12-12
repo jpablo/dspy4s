@@ -44,7 +44,7 @@ name = "Mutant: a Once grant goes at EffectStarted"
 [[mutant.edit]]
 file = "Moves.scala"
 old = "turnState(stepped(t.common).copy(jobs = jobs), t.life.live, phase, false)"
-new = "turnState(stepped(t.common).copy(jobs = jobs), t.life.live.afterEffect(OpenCall(op, args), EffectResult.Unknown), phase, false)"
+new = "turnState(stepped(t.common).copy(jobs = jobs), t.life.live.afterEffect(OpenCall(op, args), EffectResult.Unknown, t.nextSeq), phase, false)"
 
 [[mutant]]
 name = "Mutant: a Once grant stays after its call"
@@ -139,14 +139,14 @@ new = """    case Entry.Input(_, _, _, _)                         => true
 name = "Mutant: nothing goes to pending"
 [[mutant.edit]]
 file = "SessionState.scala"
-old = "case EffectResult.NeedsApproval(rule) if !grants.exists(_.rule.covers(rule)) => pending + rule"
+old = "case EffectResult.NeedsApproval(rule) if !grants.exists(_.rule.covers(rule)) => pending.updated(rule, seq)"
 new = "case EffectResult.NeedsApproval(rule) if !grants.exists(_.rule.covers(rule)) => pending"
 
 [[mutant]]
 name = "Mutant: a pending call stays after a new turn"
 [[mutant.edit]]
 file = "Moves.scala"
-old = "live.copy(pending = Set.empty, loop = loop)"
+old = "live.copy(pending = Map.empty, loop = loop)"
 new = "live.copy(loop = loop)"
 
 [[mutant]]

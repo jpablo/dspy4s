@@ -18,6 +18,10 @@ enum Command derives CanEqual:
   case Abort(reason: String)
   case StopJobs(which: JobSelector, reason: String)
   case Grant(request: RequestId, rule: GuardRule, lifetime: GrantLifetime)
+
+  /** The person approves the host command with this pending request number for one run. */
+  case GrantHost(request: RequestId, number: Long)
+
   case Close(outcome: SessionOutcome, reason: String)
   case ChangeModel(model: ModelChoice)
 
@@ -70,6 +74,9 @@ enum Rejection derives CanEqual:
   /** `StartLoop` from a sender that is not the person (8.5). */
   case NotPerson
 
+  /** A host command needs one approval from the person while the exact call is pending. */
+  case HostApproval
+
   /** `StartLoop` with a limit below 1 (8.5). */
   case LoopLimit(limit: Int)
 
@@ -98,4 +105,5 @@ enum Rejection derives CanEqual:
       case Releasing     => "the session runs its release, so it takes no message"
       case JobEnded(job) => s"the job ${job.cell}.${job.n} has ended"
       case NotPerson     => "only the person starts a goal loop"
+      case HostApproval  => "use /allow N once for a pending host command"
       case LoopLimit(n)  => s"the limit of a goal loop must be 1 or more, not $n"

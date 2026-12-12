@@ -30,7 +30,8 @@ final case class Bindings(
     llm     : Option[Llm]      = None,
     store   : Option[Store]    = None,
     sessions: Option[Sessions] = None,
-    children: Option[Children] = None
+    children: Option[Children] = None,
+    hostShell: Option[HostShell] = None
 )
 
 /** The result of one cell: the text that it printed, and its outcome. */
@@ -123,7 +124,9 @@ final class ScalaRepl(
   HeapGuard.watch(this)
   // The givens read the bindings before safe mode starts. The preamble of the session comes after, in safe mode, so a
   // cell can use its types, `submit` and its inputs.
-  for chunk <- givensFor(mode, key) :+ "import language.experimental.safe" :+ preamble if chunk.trim.nonEmpty do
+  for chunk <- givensFor(mode, key, bindings.hostShell.nonEmpty) :+ "import language.experimental.safe" :+ preamble
+      if chunk.trim.nonEmpty
+  do
     val result = execute(chunk)
     if result.outcome != CellOutcome.Ok then
       close()
@@ -388,13 +391,13 @@ object ScalaRepl:
     * The preamble has no top-level val of the `Bindings`. With such a val, the capture checker of the 3.10 nightly gave
     * each Array result of a later cell in safe mode a capture set, so `xs.map(f).sum` did not compile.
     */
-  def givensFor(mode: Mode, key: String): Vector[String] =
+  def givensFor(mode: Mode, key: String, hostExec: Boolean = false): Vector[String] =
     val bindings = s"""dspy4s.harness.repl.HostBindings.take("$key")"""
 
     def bind(c: Capability): Option[String] =
       val value = s"$bindings.${c.field}.get"
-      if c.givenIn(mode, full = true) then Some(s"@assumeSafe given ${c.givenName}: (${c.name}^) = $value")
-      else if c.givenIn(mode, full = false) then Some(s"@assumeSafe given ${c.givenName}: ${c.name} = $value")
+      if c.givenIn(mode, full = true, hostExec = hostExec) then Some(s"@assumeSafe given ${c.givenName}: (${c.name}^) = $value")
+      else if c.givenIn(mode, full = false, hostExec = hostExec) then Some(s"@assumeSafe given ${c.givenName}: ${c.name} = $value")
       else None
     Vector(
       """import language.experimental.captureChecking

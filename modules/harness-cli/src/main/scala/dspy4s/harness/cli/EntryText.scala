@@ -180,8 +180,10 @@ private def rawText(logged: Logged, reasoning: ReasoningView): Option[String] =
         else lines.take(OutputLines) :+ s"[${lines.size - OutputLines} more lines]"
       Some((s"> ${outcome.words}" +: shown).mkString("\n"))
     case Entry.EffectDone(_, EffectResult.NeedsApproval(rule)) =>
-      Some(s"A call waits for your approval: ${callText(rule)}. /allow ${logged.seq} allows it, with once, turn or " +
-        "session after the number. /allow allows each pending call, and a message refuses them.")
+      val how =
+        if rule.op == GuardRule.HostExecOp then s"Use /allow ${logged.seq} once to approve this host command."
+        else s"/allow ${logged.seq} allows it, with once, turn or session after the number."
+      Some(s"A call waits for your approval: ${callText(rule)}. $how A message refuses the call.")
     case Entry.Unparsed(error, start) =>
       Some((s"The reply did not follow the field format, so no cell ran: $error" +: Vector(start).filter(_.nonEmpty))
         .mkString("\n"))
@@ -246,14 +248,20 @@ private[cli] def reasoningText(reasoning: String, view: ReasoningView): Option[S
   */
 private[cli] def callText(rule: GuardRule): String =
   rule.args match
+    case ArgMatch.Exact(value) if rule.op == GuardRule.HostExecOp =>
+      val command = commandIn(value).fold(visible(value.print))(inQuotes)
+      val cwd = textArg(value, "directory").fold("")(path => s" in ${inQuotes(path)}")
+      s"Run $command$cwd outside the sandbox"
     case ArgMatch.Exact(value)        => s"${rule.op} ${commandIn(value).fold(visible(value.print))(inQuotes)}"
     case ArgMatch.Prefix(field, text) => s"${rule.op} with $field starting with ${inQuotes(text)}"
     case ArgMatch.AnyArgs             => s"each call of ${rule.op}"
 
 /** The text of the field `command` of `args`, if any. */
-private[cli] def commandIn(args: Json): Option[String] =
+private[cli] def commandIn(args: Json): Option[String] = textArg(args, "command")
+
+private def textArg(args: Json, name: String): Option[String] =
   args match
-    case Json.Object(fields) => fields.iterator.collectFirst { case ("command", Json.String(text)) => text }
+    case Json.Object(fields) => fields.iterator.collectFirst { case (`name`, Json.String(text)) => text }
     case _                   => None
 
 /** The text of the start of a call: `$ "command"` for an `exec`, and `[job] $ "command"` for a `spawn`, which starts a

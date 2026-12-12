@@ -73,6 +73,11 @@ final class SandboxedShell(
 
   def exec(command: String)(using Files): String = run(start(command))
 
+  /** The host invokes this path only after the person approves this command. */
+  private[harness] def execOnHost(command: String): String =
+    checkRoot()
+    run(startProcess(Vector("/bin/sh", "-c", command), None))
+
   /** The process of `command` under the profile of the mode, in the backend, in the folder of the scope, and under
     * `ProcessWrapper`. Its standard input is the pipe of the wrapper, and the command itself gets an empty one.
     *
@@ -86,17 +91,22 @@ final class SandboxedShell(
       "No OS sandbox works on this host, so exec did not run the command. macOS needs /usr/bin/sandbox-exec, and " +
         "Linux needs bwrap."
     ))
+    checkRoot()
+    // The direct network needs no proxy, so a command of the Open mode gets no proxy variables (choice 23).
+    val port = profile.net match
+      case Net.Proxy(_)              => Some(proxyPort())
+      case Net.Closed | Net.Internet => None
+    startProcess(sandbox.wrap(profile, root, Vector("/bin/sh", "-c", command), port), port)
+
+  private def checkRoot(): Unit =
     if !JFiles.isDirectory(root) then
       val fault =
         if JFiles.exists(root) then s"The path $root of the session is not a folder"
         else s"The folder $root of the session does not exist"
       throw SandboxError(s"$fault, so the command did not run.")
-    // The direct network needs no proxy, so a command of the Open mode gets no proxy variables (choice 23).
-    val port = profile.net match
-      case Net.Proxy(_)              => Some(proxyPort())
-      case Net.Closed | Net.Internet => None
-    val sandboxed = sandbox.wrap(profile, root, Vector("/bin/sh", "-c", command), port)
-    val wrapped   = ProcessWrapper.command(ProcessWrapper.quoted(sandboxed), (SandboxedShell.GraceMillis / 1000).toInt)
+
+  private def startProcess(argv: Vector[String], port: Option[Int]): Process =
+    val wrapped   = ProcessWrapper.command(ProcessWrapper.quoted(argv), (SandboxedShell.GraceMillis / 1000).toInt)
     val builder   = ProcessBuilder(wrapped*).directory(root.toFile).redirectErrorStream(true)
     val env       = builder.environment()
     env.clear()

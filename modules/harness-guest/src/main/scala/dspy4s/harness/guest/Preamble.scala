@@ -121,6 +121,7 @@ private val apiNames = Set(
   "write",
   "edit",
   "exec",
+  "hostExec",
   "execOutput",
   "spawn",
   "jobOutput",

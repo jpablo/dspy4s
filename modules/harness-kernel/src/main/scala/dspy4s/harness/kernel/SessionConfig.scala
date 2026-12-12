@@ -107,6 +107,9 @@ final case class SessionConfig(
   def unattendedLimit: TurnLimit =
     host.flatMap(_.limits.unattendedTurns).getOrElse(TurnLimit.AtMost(TurnLimit.DefaultTurns))
 
+  def hostExec: Boolean =
+    owner == Owner.User && kind == TurnKind.Chat && host.flatMap(_.settings).exists(_.hostExec)
+
 /** The limits and the sandbox of one activation (5.4, 5.6, 6, 7.1, 8.2). The host gives them in the `Activate` of each
   * open, so the journal shows what acted on each turn, and `/config` and the inspector show the same facts. A journal
   * of an older host has none.
@@ -126,7 +129,8 @@ final case class ActivationSettings(
     memoryViewChars: Int,
     instructions   : Option[String],
     exchangeLog    : Boolean,
-    revision       : String
+    revision       : String,
+    hostExec       : Boolean = false
 ) derives Schema, CanEqual
 
 /** The limits of the harness for an activation (`HarnessLimits`).
