@@ -2,16 +2,16 @@ package dspy4s.harness.inspect
 
 import dspy4s.core.contracts.RuntimeContext
 import dspy4s.core.runtime.RuntimeEnvironment
-import dspy4s.harness.{Memory, MemoryLine, MemoryLog, NodeId, Secrets, Support}
+import dspy4s.harness.{HarnessLimits, Memory, MemoryLine, MemoryLog, NodeId, Secrets, Support}
 import dspy4s.harness.guest.{Access, StrategyName}
 import dspy4s.harness.host.{
-  Catalog, ExchangeFile, FileLines, HarnessProbe, ListedModel, ListedModels, ModelCatalog, ModelEntry, ModelPair,
-  ModelSettings,
-  ProbeLink, ProviderFile, ProviderStore, RuntimeLimit, SessionDefaults, SessionFile, SessionOverrideStore,
-  WorkMode, catalogRow
+  Catalog, ExchangeFile, FileLines, HarnessProbe, HostSupport, ListedModel, ListedModels, ModelCatalog, ModelEntry,
+  ModelPair, ModelSettings, ProbeLink, ProviderFile, ProviderStore, RuntimeLimit, SessionDefaults, SessionFile,
+  SessionOverrideStore, WorkMode, catalogRow
 }
 import dspy4s.harness.host.HostSupport.withRoot
 import dspy4s.harness.kernel.*
+import dspy4s.harness.sandbox.HostList
 import dspy4s.lm.contracts.{ExchangeEnd, ExchangeRequest}
 import munit.ScalaCheckSuite
 import org.scalacheck.Gen
@@ -839,7 +839,7 @@ class InspectorLaws extends ScalaCheckSuite:
     withRoot { root =>
       val id      = SessionId("session-config")
       val choice  = ModelChoice("newer-model", Map("reasoning_effort" -> Json.String("low")), "fixture")
-      val entry   = Entry.Activated(Versions("3.10.0", "1"), Support.config(TurnKind.Chat, 3))
+      val entry   = Entry.Activated(Versions("3.10.0", "1"), HostSupport.config())
       val changes = Vector(Entry.ModelChanged(choice), Entry.GoalChanged("Latest goal."))
       // The strategy of the configuration is Window, so the page must show the strategy of the change.
       val strategy = Entry.StrategyChanged(StrategyName.MemoryTree)
@@ -858,6 +858,7 @@ class InspectorLaws extends ScalaCheckSuite:
         val (status, page) = get(inspector, path)
         assertEquals(status, 200)
         assert(page.contains("fixture/newer-model") && page.contains("Latest goal."), page)
+        assert(page.contains("<dt>Host execution</dt><dd>Off</dd>"), page)
         assert(page.contains("Use session strategy (Memory tree)"), page)
         assert(get(inspector, s"/s/${id.value}")._2.contains(s"""href="$path">Configuration"""))
         val defaults = RuntimeLimit.values.map(limit => limit.key -> "").toMap
@@ -888,6 +889,26 @@ class InspectorLaws extends ScalaCheckSuite:
         assertEquals(providers.read()._1, catalog)
         assert(Files.readAllBytes(SessionFile.pathOf(root, id)).sameElements(before))
         assertEquals(get(inspector, "/s/missing/config")._1, 404)
+      finally inspector.close()
+    }
+  }
+
+  test("Inspect: the session configuration shows host execution from the last activation") {
+    withRoot { root =>
+      val id       = SessionId("host-exec-config")
+      val home     = root.resolve("home")
+      val config   = HostSupport.config()
+      val versions = Versions("3.10.0", "1")
+      val limits   = HarnessLimits()
+      val facts    = limits.facts(None, HostList.empty, home, config.env)
+      val settings = ActivationSettings(limits.viewChars, None, false, "", hostExec = true)
+      val enabled  = config.copy(host = Some(facts.copy(settings = Some(settings))))
+      journal(root, id, Vector(Entry.Activated(versions, config), Entry.Activated(versions, enabled))): Unit
+      val inspector = Inspector.start(root, 0, home).fold(fail(_), identity)
+      try
+        val (status, page) = get(inspector, SessionConfigPage.path(id))
+        assertEquals(status, 200)
+        assert(page.contains("<dt>Host execution</dt><dd>On</dd>"), page)
       finally inspector.close()
     }
   }
@@ -948,6 +969,8 @@ class InspectorLaws extends ScalaCheckSuite:
         assert(get(inspector, "/config?saved=1")._2.contains("Saved harness defaults."))
         val runtime = get(inspector, "/config/runtime")._2
         assert(runtime.contains("<td>Files</td><td>Read</td>") && runtime.contains("Read-only files"), runtime)
+        assert(runtime.contains("<td>Host execution</td><td>Off by default</td><td>Off</td><td>Off</td>"), runtime)
+        assert(runtime.contains("<code>--host-exec</code>") && runtime.contains("<code>/allow N once</code>"), runtime)
         val tools = get(inspector, "/config/tools")._2
         assert(!tools.contains("<code>api.exec</code>"))
         assert(tools.contains("<code>api.read</code>"))

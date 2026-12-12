@@ -434,7 +434,13 @@ private[inspect] final class ConfigPages(root: Path, home: Path):
       "Sandbox backend"             -> backend.map(_.name).getOrElse("Unavailable"),
       "Effective HTTP exchange log" -> (if defaults.exchangesEnabled(sys.env) then "On" else "Off")
     )
-    val matrix = table(Vector("Capability", "Work session", "Controller", "Controller child ceiling"), modeRows)
+    val matrix = table(
+      Vector("Capability", "Work session", "Controller", "Controller child ceiling"),
+      modeRows :+ Vector("Host execution", "Off by default", "Off", "Off")
+    )
+    val hostExecution =
+      s"""<p class="facts">To enable it for one launch, open a work session with ${code("--host-exec")}. """ +
+        s"""Approve each host command in the terminal with ${code("/allow N once")}.</p>"""
     val limits = RuntimeLimit.values.toVector.map { limit =>
       number(
         limit.key,
@@ -471,7 +477,8 @@ private[inspect] final class ConfigPages(root: Path, home: Path):
       ) +
       save("Save inspector startup")
     s"""<div class="config-stack"><div class="config-grid">$edit<div class="config-stack">""" +
-      panel("Runtime settings", factList(host)) + panel("Capabilities", matrix) + startup + "</div></div></div>"
+      panel("Runtime settings", factList(host)) + panel("Capabilities", matrix + hostExecution) +
+      startup + "</div></div></div>"
 
   private def link(tab: ConfigTab, query: Map[String, String], label: String): String =
     s"""<a href="${escape(tab.location(query))}">$label</a>"""

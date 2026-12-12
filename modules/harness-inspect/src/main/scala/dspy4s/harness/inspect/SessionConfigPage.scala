@@ -80,6 +80,7 @@ private[inspect] object SessionConfigPage:
       "Goal"                  -> config.goal.getOrElse("None"),
       "Mode"                  -> modeName(config.mode),
       "Tool access"           -> modeWords(config.mode),
+      "Host execution"        -> (if config.hostExec then "On" else "Off"),
       "Child session ceiling" -> modeWords(config.ceiling),
       "Context strategy"      -> strategyLabel(config.strategy),
       "HTTP exchange log"     -> settings.fold("No record")(s => if s.exchangeLog then "On" else "Off")
