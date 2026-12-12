@@ -250,7 +250,7 @@ private[cli] def callText(rule: GuardRule): String =
   rule.args match
     case ArgMatch.Exact(value) if rule.op == GuardRule.HostExecOp =>
       val command = commandIn(value).fold(visible(value.print))(inQuotes)
-      val cwd = textArg(value, "directory").fold("")(path => s" in ${inQuotes(path)}")
+      val cwd     = textArg(value, "directory").fold("")(path => s" in ${inQuotes(path)}")
       s"Run $command$cwd outside the sandbox"
     case ArgMatch.Exact(value)        => s"${rule.op} ${commandIn(value).fold(visible(value.print))(inQuotes)}"
     case ArgMatch.Prefix(field, text) => s"${rule.op} with $field starting with ${inQuotes(text)}"

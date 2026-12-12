@@ -85,11 +85,12 @@ final case class LiveParts(grants: Set[ActiveGrant], pending: Map[GuardRule, Lon
     derives CanEqual:
 
   /** A restart removes the `Session` grants, host approvals and requests, and the goal loop (5.5, 8.5). */
-  def restarted: LiveParts = copy(
-    grants = grants.filterNot(g => g.lifetime == GrantLifetime.Session || g.rule.op == GuardRule.HostExecOp),
-    pending = pending.filterNot((rule, _) => rule.op == GuardRule.HostExecOp),
-    loop = None
-  )
+  def restarted: LiveParts =
+    copy(
+      grants = grants.filterNot(g => g.lifetime == GrantLifetime.Session || g.rule.op == GuardRule.HostExecOp),
+      pending = pending.filterNot((rule, _) => rule.op == GuardRule.HostExecOp),
+      loop = None
+    )
 
   /** The parts after the outcome `result` of the call `call`. `guarded` reads the grants after the commit of
     * `EffectStarted`, so a `Once` grant stays until the outcome, and the check of a pending call reads the grants
@@ -98,7 +99,7 @@ final case class LiveParts(grants: Set[ActiveGrant], pending: Map[GuardRule, Lon
   def afterEffect(call: OpenCall, result: EffectResult, seq: Long): LiveParts =
     val newPending = result match
       case EffectResult.NeedsApproval(rule) if !grants.exists(_.rule.covers(rule)) => pending.updated(rule, seq)
-      case _                                                                      => pending
+      case _                                                                       => pending
     val newLoop = result match
       case EffectResult.Value(_, _) if call.op == startOp => loop.map(l => l.copy(gave = l.gave + loopOf(call.args)))
       case _                                              => loop
@@ -154,23 +155,23 @@ type Endable = Phase.BeforeStep | Phase.InPolicy | Phase.Answered | Phase.Finish
   */
 final case class At[+L <: Life](common: SessionData, life: L) derives CanEqual:
 
-  def config: SessionConfig          = common.config
-  def nextSeq: Long                  = common.nextSeq
-  def waiting: Int                   = common.waiting
-  def store: Map[String, Json]       = common.store
-  def inputs: Map[String, Json]      = common.inputs
-  def requests: Set[RequestId]       = common.requests
-  def lastTurn: Long                 = common.lastTurn
-  def jobs: Map[EffectId, JobRecord] = common.jobs
-  def unattended: Int                = common.unattended
-  def personWaits: Boolean           = common.personWaits
-  def loopEnd: Option[LoopEnd]       = common.loopEnd
-  def afterLoop: Boolean             = common.afterLoop
-  def closed: Boolean                = life == Life.Closed
-  def grants: Set[ActiveGrant]       = life.liveParts.fold(Set.empty)(_.grants)
-  def pending: Set[GuardRule]        = pendingNumbers.keySet
+  def config: SessionConfig                = common.config
+  def nextSeq: Long                        = common.nextSeq
+  def waiting: Int                         = common.waiting
+  def store: Map[String, Json]             = common.store
+  def inputs: Map[String, Json]            = common.inputs
+  def requests: Set[RequestId]             = common.requests
+  def lastTurn: Long                       = common.lastTurn
+  def jobs: Map[EffectId, JobRecord]       = common.jobs
+  def unattended: Int                      = common.unattended
+  def personWaits: Boolean                 = common.personWaits
+  def loopEnd: Option[LoopEnd]             = common.loopEnd
+  def afterLoop: Boolean                   = common.afterLoop
+  def closed: Boolean                      = life == Life.Closed
+  def grants: Set[ActiveGrant]             = life.liveParts.fold(Set.empty)(_.grants)
+  def pending: Set[GuardRule]              = pendingNumbers.keySet
   def pendingNumbers: Map[GuardRule, Long] = life.liveParts.fold(Map.empty)(_.pending)
-  def loop: Option[GoalLoop]         = life.liveParts.flatMap(_.loop)
+  def loop: Option[GoalLoop]               = life.liveParts.flatMap(_.loop)
 
   def releasing: Boolean =
     life match

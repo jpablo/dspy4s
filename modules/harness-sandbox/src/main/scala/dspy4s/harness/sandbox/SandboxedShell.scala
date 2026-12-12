@@ -106,9 +106,9 @@ final class SandboxedShell(
       throw SandboxError(s"$fault, so the command did not run.")
 
   private def startProcess(argv: Vector[String], port: Option[Int]): Process =
-    val wrapped   = ProcessWrapper.command(ProcessWrapper.quoted(argv), (SandboxedShell.GraceMillis / 1000).toInt)
-    val builder   = ProcessBuilder(wrapped*).directory(root.toFile).redirectErrorStream(true)
-    val env       = builder.environment()
+    val wrapped = ProcessWrapper.command(ProcessWrapper.quoted(argv), (SandboxedShell.GraceMillis / 1000).toInt)
+    val builder = ProcessBuilder(wrapped*).directory(root.toFile).redirectErrorStream(true)
+    val env     = builder.environment()
     env.clear()
     childEnv(port).foreach((name, value) => env.put(name, value): Unit)
     builder.start()

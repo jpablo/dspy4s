@@ -194,7 +194,7 @@ object Cli:
         lazy val workId = cli.session match
           case None         => Right(SessionId(UUID.randomUUID().toString))
           case Some(wanted) => LocalHost.journals(cli.root).left.map(_.words).flatMap(resolveSession(_, wanted))
-        val work     = WorkEnv(
+        val work = WorkEnv(
           home,
           // Only a mode with `Network^`, the Open mode, reads the list: it gets the direct network (choice 23).
           HostList.internet,

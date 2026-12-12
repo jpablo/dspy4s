@@ -246,11 +246,10 @@ object Moves:
     /** Only a client of the person sends `Grant` (5.5). */
     private[kernel] def grant(request: RequestId, rule: GuardRule, lifetime: GrantLifetime): Move[Accepting] =
       val live    = liveOf(s.life)
-      val granted =
-        live.copy(
-          grants = live.grants + ActiveGrant(rule, lifetime),
-          pending = live.pending.filterNot((call, _) => rule.covers(call))
-        )
+      val granted = live.copy(
+        grants = live.grants + ActiveGrant(rule, lifetime),
+        pending = live.pending.filterNot((call, _) => rule.covers(call))
+      )
       val common = stepped(s.common).copy(requests = s.common.requests + request, personWaits = true)
       Move.of(s, Entry.Granted(request, rule, lifetime), At(common, accepting(s.life, granted)))
 

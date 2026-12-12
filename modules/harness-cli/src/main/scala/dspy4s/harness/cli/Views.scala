@@ -221,7 +221,8 @@ def configText(id: SessionId, current: SessionState, client: ClientFacts, facts:
   )
   val mode = lines(
     Vector("this session" -> modeWords(config.mode)) ++
-      Option.when(config.ceiling != config.mode)("the most for a session that it starts" -> modeWords(config.ceiling)) ++
+      Option.when(config.ceiling != config.mode)("the most for a session that it starts" ->
+        modeWords(config.ceiling)) ++
       Option.when(config.hostExec)("host execution" -> "on, with one approval per command")
   )
   val guard =

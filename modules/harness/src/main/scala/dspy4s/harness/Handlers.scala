@@ -65,7 +65,7 @@ final class Recorder(journal: Journal, ended: () => Boolean = () => false, mask:
     * the lock. The lock order is the recorder, then the journal. The journal never calls the recorder.
     */
   def call[A](op: String, args: Json)(run: => A)(using data: Data[A]): A =
-    val host = op == GuardRule.HostExecOp
+    val host   = op == GuardRule.HostExecOp
     val hidden = "A host command must be visible in full for approval."
     if host && !args.equals(mask(args)) then throw IllegalArgumentException(hidden)
     val (id, intent) = synchronized {
@@ -485,15 +485,17 @@ def recorded(
     },
     sessions = bindings.sessions.map(recordedSessions(_, recorder)),
     hostShell = bindings.hostShell.map { inner =>
-      val directory = base.getOrElse(throw IllegalArgumentException("Host execution needs a working directory.")).toString
+      val directory =
+        base.getOrElse(throw IllegalArgumentException("Host execution needs a working directory.")).toString
       new HostShell:
-        def exec(command: String): String = synchronized {
-          val fields = Vector("command" -> text(command), "directory" -> text(directory))
-          // Bind the grant to the original arguments even if the journal learns a new secret before it records them.
-          val digest = MessageDigest.getInstance("SHA-256").digest(args(fields*).print.getBytes(UTF_8))
-          val invocation = args((fields :+ ("digest" -> text(HexFormat.of().formatHex(digest))))*)
-          recorder.call(GuardRule.HostExecOp, invocation)(inner.exec(command))
-        }
+        def exec(command: String): String =
+          synchronized {
+            val fields = Vector("command" -> text(command), "directory" -> text(directory))
+            // Bind the grant to the original arguments even if the journal learns a new secret before it records them.
+            val digest     = MessageDigest.getInstance("SHA-256").digest(args(fields*).print.getBytes(UTF_8))
+            val invocation = args((fields :+ ("digest" -> text(HexFormat.of().formatHex(digest))))*)
+            recorder.call(GuardRule.HostExecOp, invocation)(inner.exec(command))
+          }
     }
   )
 

@@ -131,9 +131,9 @@ object ApiReference:
     * does not give what it needs.
     */
   private def definition(
-      comments: Vector[String],
-      code    : Vector[String],
-      owner   : Option[Capability],
+      comments : Vector[String],
+      code     : Vector[String],
+      owner    : Option[Capability],
       available: (Capability, Boolean) => Boolean
   ): Option[Item.Definition] =
     code.headOption.fold(Option(new Item.Definition(None, comments, code, Vector.empty, Vector.empty))) { head =>

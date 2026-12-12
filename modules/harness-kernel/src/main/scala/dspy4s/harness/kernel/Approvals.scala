@@ -18,7 +18,7 @@ def guardCheck(s: SessionState, op: String, args: Json): GuardResult =
   val host = op == GuardRule.HostExecOp
   if host && !s.config.hostExec then GuardResult.Refused("host execution is disabled for this session")
   else
-    val exact = GuardRule(op, ArgMatch.Exact(args))
+    val exact   = GuardRule(op, ArgMatch.Exact(args))
     val granted = s.grants.exists { grant =>
       if host then grant.lifetime == GrantLifetime.Once && grant.rule == exact
       else grant.rule.matches(op, args)

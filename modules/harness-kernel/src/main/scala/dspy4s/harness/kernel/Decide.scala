@@ -105,22 +105,21 @@ private def proposed(command: Command, s: SessionState, sender: Source): Either[
         which match
           case JobSelector.One(job) if ended(s, job) => Left(Rejection.JobEnded(job))
           case _                                     => Right(Vector(Entry.JobsStopRequested(which, reason)))
-    case Command.Grant(request, _, _) if s.requests(request) => Right(Vector.empty)
-    case Command.Grant(_, _, _) if s.closed                  => Left(Rejection.SessionClosed)
-    case Command.Grant(_, _, _) if s.releasing               => Left(Rejection.Releasing)
+    case Command.Grant(request, _, _) if s.requests(request)          => Right(Vector.empty)
+    case Command.Grant(_, _, _) if s.closed                           => Left(Rejection.SessionClosed)
+    case Command.Grant(_, _, _) if s.releasing                        => Left(Rejection.Releasing)
     case Command.Grant(_, rule, _) if rule.op == GuardRule.HostExecOp => Left(Rejection.HostApproval)
-    case Command.Grant(request, rule, lifetime)              =>
+    case Command.Grant(request, rule, lifetime)                       =>
       // A grant is an act of the person, so it frees a message that waits for the person (8.7, 8.5). A grant that
       // answers a pending call also gives the message that tells the model about it.
       val granted = Entry.Granted(request, rule, lifetime)
       if !s.pending.exists(rule.covers) then Right(Vector(granted))
       else Right(Vector(granted, approvalInput(request, rule)))
-    case Command.GrantHost(request, _) if s.requests(request) => Right(Vector.empty)
-    case Command.GrantHost(_, _) if s.closed                  => Left(Rejection.SessionClosed)
-    case Command.GrantHost(_, _) if s.releasing               => Left(Rejection.Releasing)
+    case Command.GrantHost(request, _) if s.requests(request)                   => Right(Vector.empty)
+    case Command.GrantHost(_, _) if s.closed                                    => Left(Rejection.SessionClosed)
+    case Command.GrantHost(_, _) if s.releasing                                 => Left(Rejection.Releasing)
     case Command.GrantHost(_, _) if sender != Source.User || !s.config.hostExec => Left(Rejection.HostApproval)
-    case Command.GrantHost(request, number) =>
-      s.pendingNumbers.collectFirst {
+    case Command.GrantHost(request, number)                                     => s.pendingNumbers.collectFirst {
         case (rule, `number`) if rule.op == GuardRule.HostExecOp =>
           Vector(Entry.Granted(request, rule, GrantLifetime.Once), approvalInput(request, rule))
       }.toRight(Rejection.HostApproval)

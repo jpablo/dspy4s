@@ -61,11 +61,14 @@ class CliLaws extends munit.FunSuite:
   }
 
   test("CLI: a host command needs a numbered, single-use approval and shows its command and directory") {
-    val host = GuardRule(GuardRule.HostExecOp, ArgMatch.Exact(Json.Object(Chunk(
-      "command" -> Json.String("ps -ax"),
-      "directory" -> Json.String("/fake/work")
-    ))))
-    val live = LiveParts.empty.copy(pending = Map(pushRule -> 8L, host -> 7L))
+    val host = GuardRule(
+      GuardRule.HostExecOp,
+      ArgMatch.Exact(Json.Object(Chunk(
+        "command"   -> Json.String("ps -ax"),
+        "directory" -> Json.String("/fake/work")
+      )))
+    )
+    val live  = LiveParts.empty.copy(pending = Map(pushRule -> 8L, host -> 7L))
     val state = At(pending.common.copy(lastTurn = 5L, nextSeq = 9L), Life.Idle(live))
     val asked = (number: Long) => Option.when(number == 6 || number == 7)(host)
     assertEquals(

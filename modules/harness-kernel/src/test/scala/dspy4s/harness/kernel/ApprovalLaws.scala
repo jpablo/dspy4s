@@ -40,24 +40,31 @@ class ApprovalLaws extends ScalaCheckSuite:
   }
 
   test("GrantHost: an earlier number cannot approve a repeat of the same host command in the same turn") {
-    val op = GuardRule.HostExecOp
-    val command = Json.Object("command" -> Json.String("printf x"))
-    val rule = GuardRule(op, ArgMatch.Exact(command))
-    val host = hostFacts.copy(settings = Some(ActivationSettings(0, None, false, "fixture", hostExec = true)))
-    val initial = folded(journal(cellEntries(config().copy(host = Some(host)))*))
-    def requested(s: SessionState, id: EffectId): SessionState = commit(s, Vector(
-      Entry.EffectStarted(id, op, command),
-      Entry.EffectDone(id, EffectResult.NeedsApproval(rule))
-    ))
+    val op                                                     = GuardRule.HostExecOp
+    val command                                                = Json.Object("command" -> Json.String("printf x"))
+    val rule                                                   = GuardRule(op, ArgMatch.Exact(command))
+    val host                                                   = hostFacts.copy(settings = Some(ActivationSettings(0, None, false, "fixture", hostExec = true)))
+    val initial                                                = folded(journal(cellEntries(config().copy(host = Some(host)))*))
+    def requested(s: SessionState, id: EffectId): SessionState =
+      commit(
+        s,
+        Vector(
+          Entry.EffectStarted(id, op, command),
+          Entry.EffectDone(id, EffectResult.NeedsApproval(rule))
+        )
+      )
 
-    val first = requested(initial, EffectId(cell, 0))
+    val first  = requested(initial, EffectId(cell, 0))
     val number = first.pendingNumbers(rule)
-    val ready = run(first, Command.GrantHost(RequestId("approve-first"), number))
-    val id = EffectId(cell, 1)
-    val ran = commit(ready, Vector(
-      Entry.EffectStarted(id, op, command),
-      Entry.EffectDone(id, EffectResult.Value(Json.String("x"), "x"))
-    ))
+    val ready  = run(first, Command.GrantHost(RequestId("approve-first"), number))
+    val id     = EffectId(cell, 1)
+    val ran    = commit(
+      ready,
+      Vector(
+        Entry.EffectStarted(id, op, command),
+        Entry.EffectDone(id, EffectResult.Value(Json.String("x"), "x"))
+      )
+    )
     val repeat = requested(ran, EffectId(cell, 2))
     assertEquals(repeat.lastTurn, first.lastTurn)
     assertEquals(decide(Command.GrantHost(RequestId("stale"), number), repeat), Left(Rejection.HostApproval))

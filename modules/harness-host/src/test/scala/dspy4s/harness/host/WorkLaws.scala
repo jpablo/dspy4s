@@ -96,8 +96,9 @@ class WorkLaws extends munit.FunSuite:
   // The task of a work session has the text only when a rule of its guard can ask. The default guard of a work session
   // asks for no call, and the text costs tokens at each turn.
   test("Work: a task says that the person types /allow when the guard of the session can ask, as the controller says") {
-    val rule = "When a call needs an approval, end the turn and tell the person to use the /allow command shown in the terminal. " +
-      "A message of the person instead of /allow refuses the call."
+    val rule =
+      "When a call needs an approval, end the turn and tell the person to use the /allow command shown in the terminal. " +
+        "A message of the person instead of /allow refuses the call."
     def count(task: String): Int = task.split(java.util.regex.Pattern.quote(rule), -1).length - 1
 
     val scope = Path.of("/tmp/fake-scope")
@@ -837,8 +838,8 @@ class WorkLaws extends munit.FunSuite:
 
   test("Work: host execution is limited to the selected session and uses one exact approval per run") {
     val original = """println(hostExec("printf x >> ../outside/host-exec.txt"))"""
-    val changed = """println(hostExec("printf y >> ../outside/host-exec.txt"))"""
-    val model = sessionModel(
+    val changed  = """println(hostExec("printf y >> ../outside/host-exec.txt"))"""
+    val model    = sessionModel(
       policy("try without opt-in", Some(original)),
       policy("unavailable", None),
       policy("ask", Some(original)),
@@ -851,8 +852,8 @@ class WorkLaws extends munit.FunSuite:
     val place = Place()
     try withRoot { root =>
         val marker = place.outside.resolve("host-exec.txt")
-        val env = WorkEnv(place.home, HostList.empty, None, Secrets.none, root, hostExecSession = Some(id(1)))
-        val base = WorkRuntime.config(place.root, "fake-model", limits, strategy = StrategyName.Window)
+        val env    = WorkEnv(place.home, HostList.empty, None, Secrets.none, root, hostExecSession = Some(id(1)))
+        val base   = WorkRuntime.config(place.root, "fake-model", limits, strategy = StrategyName.Window)
           .copy(guard = Guard.allowAll)
         val runtime = Models.withModel(model)(WorkRuntime.forWork(env, limits))
         withHost(root, runtime) { host =>
@@ -886,10 +887,13 @@ class WorkLaws extends munit.FunSuite:
             selected.run(Command.GrantHost(RequestId("stale"), number)),
             Left(HostError.Rejected(Rejection.HostApproval))
           )
-          assertEquals(entries(selected).count {
-            case Entry.EffectDone(_, EffectResult.NeedsApproval(r)) => r.op == GuardRule.HostExecOp
-            case _                                                  => false
-          }, 3)
+          assertEquals(
+            entries(selected).count {
+              case Entry.EffectDone(_, EffectResult.NeedsApproval(r)) => r.op == GuardRule.HostExecOp
+              case _                                                  => false
+            },
+            3
+          )
           assert(model.requests.asScala.exists(_.messages.flatMap(_.text).mkString.contains("def hostExec")))
         }
         val disabled = Models.withModel(model)(WorkRuntime.forWork(env.copy(hostExecSession = None), limits))

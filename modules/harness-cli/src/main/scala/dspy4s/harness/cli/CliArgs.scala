@@ -149,8 +149,8 @@ object CliArgs:
     @tailrec
     def walk(rest: List[String], got: CliArgs, folder: Option[Path], port: Boolean = false): Either[String, CliArgs] =
       rest match
-        case Nil if got.controller && got.session.nonEmpty                                           => Left(s"Give --session or --controller, not both.\n$usage")
-        case Nil if got.hostExec && (got.controller || got.list || got.inspect)                        =>
+        case Nil if got.controller && got.session.nonEmpty                      => Left(s"Give --session or --controller, not both.\n$usage")
+        case Nil if got.hostExec && (got.controller || got.list || got.inspect) =>
           Left(s"Give --host-exec with a work session.\n$usage")
         case Nil if port && got.list                                                                 => Left(s"Give --port with --inspect or a session, not with --list.\n$usage")
         case Nil if got.all && !got.list && !got.resume                                              => Left(s"Give --all with --list or --resume.\n$usage")

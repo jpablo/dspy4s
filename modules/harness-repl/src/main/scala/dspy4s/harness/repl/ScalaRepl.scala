@@ -23,14 +23,14 @@ import scala.concurrent.duration.*
   * them the preamble binds, and how: the bare type reads, and `T^` also writes.
   */
 final case class Bindings(
-    turn    : Turn,
-    files   : Option[Files]    = None,
-    shell   : Option[Shell]    = None,
-    network : Option[Network]  = None,
-    llm     : Option[Llm]      = None,
-    store   : Option[Store]    = None,
-    sessions: Option[Sessions] = None,
-    children: Option[Children] = None,
+    turn     : Turn,
+    files    : Option[Files]     = None,
+    shell    : Option[Shell]     = None,
+    network  : Option[Network]   = None,
+    llm      : Option[Llm]       = None,
+    store    : Option[Store]     = None,
+    sessions : Option[Sessions]  = None,
+    children : Option[Children]  = None,
     hostShell: Option[HostShell] = None
 )
 
@@ -124,8 +124,9 @@ final class ScalaRepl(
   HeapGuard.watch(this)
   // The givens read the bindings before safe mode starts. The preamble of the session comes after, in safe mode, so a
   // cell can use its types, `submit` and its inputs.
-  for chunk <- givensFor(mode, key, bindings.hostShell.nonEmpty) :+ "import language.experimental.safe" :+ preamble
-      if chunk.trim.nonEmpty
+  for
+    chunk <- givensFor(mode, key, bindings.hostShell.nonEmpty) :+ "import language.experimental.safe" :+ preamble
+    if chunk.trim.nonEmpty
   do
     val result = execute(chunk)
     if result.outcome != CellOutcome.Ok then
@@ -396,8 +397,10 @@ object ScalaRepl:
 
     def bind(c: Capability): Option[String] =
       val value = s"$bindings.${c.field}.get"
-      if c.givenIn(mode, full = true, hostExec = hostExec) then Some(s"@assumeSafe given ${c.givenName}: (${c.name}^) = $value")
-      else if c.givenIn(mode, full = false, hostExec = hostExec) then Some(s"@assumeSafe given ${c.givenName}: ${c.name} = $value")
+      if c.givenIn(mode, full = true, hostExec = hostExec) then
+        Some(s"@assumeSafe given ${c.givenName}: (${c.name}^) = $value")
+      else if c.givenIn(mode, full = false, hostExec = hostExec) then
+        Some(s"@assumeSafe given ${c.givenName}: ${c.name} = $value")
       else None
     Vector(
       """import language.experimental.captureChecking
